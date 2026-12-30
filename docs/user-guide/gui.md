@@ -1,12 +1,12 @@
 # Cloud Disk Explorer GUI
 
-`cdexp gui` starts a local web app for browsing disks. It looks like a desktop storage explorer: a
-tree of disks, volumes and folders on the left, a tabbed file grid in the middle, a Properties pane
-on the right and an Activities pane at the bottom.
+`cdexp gui` starts a local web app that you use to browse disks. It looks like a desktop storage explorer. A tree of
+disks, volumes and folders is on the left, and a file grid with tabs is in the middle. The Properties pane is on the
+right, and the Activities pane is at the bottom.
 
-The GUI uses the same saved disks, keys, caches and indexes as the command line. Anything you add,
-unlock or index in one is available in the other. See [cli.md](cli.md) for the command line, and
-[../reference/gui-api.md](../reference/gui-api.md) for the HTTP API behind the GUI.
+The GUI uses the same saved disks, keys, caches and indexes as the command line. If you add, unlock or index an item in
+one of them, it is available in the other. For the command line, see [cli.md](cli.md). For the HTTP API behind the GUI,
+see [../reference/gui-api.md](../reference/gui-api.md).
 
 - [Starting the GUI](#starting-the-gui)
 - [Layout](#layout)
@@ -42,26 +42,27 @@ cdexp gui --no-browser        # prints the link instead
 cdexp gui --port 8799         # fixed port (default: a random free port)
 ```
 
-The server listens on `127.0.0.1` only. With the default options, Cloud Disk Explorer prints
+The server listens on `127.0.0.1` only. With the default options, Cloud Disk Explorer prints this line:
 
 ```
 cdexp gui running at http://127.0.0.1:PORT/ (opening your browser; use --no-browser to print a link instead)
 ```
 
-and opens your browser through a private launch file (see [Security model](#security-model)). With
-`--no-browser` it prints the full session link, `http://127.0.0.1:PORT/#token=...`. Open that link
-in a browser on the same machine. The `#token=...` part is the session token. Treat the link like a
-password.
+Then it opens your browser through a private launch file (see [Security model](#security-model)).
 
-Stop the server with Ctrl+C in the terminal. Running index builds and exports stop with it.
+With `--no-browser`, it prints the full session link, `http://127.0.0.1:PORT/#token=...`. Open that link in a browser on
+the same computer. The `#token=...` part is the session token. **Treat the link like a password.**
 
-The frontend is prebuilt and ships inside the Python package, so you do not need Node.js. If the
-page says `the frontend is not built`, see `frontend/README.md`.
+To stop the server, push Ctrl+C in the terminal. The index builds and exports that are in progress stop with it.
 
-If you open `http://127.0.0.1:PORT/` without the token (for example from a bookmark), the page
-shows "This page needs its session link". Use the link from the current `cdexp gui` run. Each run
-has a new token. The page keeps the token in the browser tab's session storage and removes it from
-the address bar, so reloading the tab keeps working, but a new tab or window needs the link again.
+The GUI comes built in the Python package, so Node.js is not necessary. If the page says `the frontend is not built`, see
+`frontend/README.md`.
+
+Each run of `cdexp gui` has a new token. If you open `http://127.0.0.1:PORT/` without the token, for example from a
+bookmark, the page shows "This page needs its session link". Use the link from the current run.
+
+The page keeps the token in the session storage of the browser tab, and removes it from the address bar. Thus, you can
+reload the tab. But a new tab or window needs the link again.
 
 ## Layout
 
@@ -72,28 +73,30 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 | Title bar | **Cloud Disk Explorer**, the version, the case button (**No case open**, or **Case: NAME · recording**: see [Cases](#cases)), **Settings** (see [Settings](#settings)) and **About** (see [About Cloud Disk Explorer](#about-cloud-disk-explorer)). While a case is open, **Notes** too |
 | Activity bar (far left) | Explorer, the [Azure](#azure-view), [AWS](#aws-view) and [Google Cloud](#google-cloud-view) views, **Add disk**, and a button to show or hide Activities |
 | Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
-| Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
+| Tabs | One tab for each open volume, and one for each disk overview. To close a tab, middle-click it |
 | Command bar | Back, Forward, Up, **Refresh**, **Download**, **Export**, **Copy path**, **Show deleted**, **Properties**, **Analyze**, the search filter list, and the filter and search box |
 | Address bar | A breadcrumb: `DISK / Volume LABEL (FS, SIZE)` and the folders down to the current one |
-| File grid | The folder's contents, or search results |
-| Status bar | Item count, deleted count, and the number and total size of selected items |
-| Properties | What the index knows about the selected item, or about the disk on a disk tab. Of more than 50 extended attributes it shows the first 50 and says so; `cdexp stat` lists them all. For a deleted FAT or exFAT file it says the first cluster, whether the contents are read and why, and any other deleted entry that claims the same clusters; for ext, the owner and permissions; for a name or inode read where it lies, what it was read from. Its **Zone** line names the zone of record the times' local clock uses; **Set zone…** sets the examiner's (a tz database name such as `America/Chicago`, an offset such as `UTC-05:00`, or `UTC`) for this volume or every volume of the disk, remembered or for this session only, as `cdexp zone` does, and **Clear the examiner's zone** goes back to what the evidence says. A FAT time, or an exFAT one recorded without an offset, has no UTC until a zone is set |
-| Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with progress |
+| File grid | The contents of the folder, or search results |
+| Status bar | The number of items, the number of deleted items, and the number and total size of the selected items |
+| Properties | What the index knows about the selected item, or about the disk on a disk tab (see [Properties pane](#properties-pane)) |
+| Activities | Index builds, exports, analyses and Azure, AWS and Google Cloud jobs, with their progress |
 
-The panes can be resized by dragging the splitters. The theme follows your operating system's light
-or dark setting.
+To change the size of a pane, drag its splitter. The theme follows the light or dark setting of your operating system.
 
-**In a narrow window** (under 1000 CSS pixels wide: a small window, or zoom of about 150% and more on a
-small screen) one pane shows at a time. A row of buttons under the title bar moves between **Explorer** (or
-the cloud view that is open), **Files**, **Properties** and **Activities**, and the focus goes with it.
-Opening a disk, a volume or a job's results shows Files; the chevron beside a disk only opens it in the
-tree. The page scrolls down, and only the file list and tables scroll sideways.
+**In a narrow window,** one pane shows at a time. A window is narrow if it is less than 1000 CSS pixels wide. This can be a
+small window, or a zoom of about 150% and more on a small screen.
+
+- A row of buttons below the title bar moves between **Explorer** (or the cloud view that is open), **Files**,
+  **Properties** and **Activities**. The focus goes with it.
+- If you open a disk, a volume or the results of a job, Files shows. The chevron beside a disk only opens the disk in the
+  tree.
+- The page scrolls down. Only the file list and the tables scroll sideways.
 
 ### Explorer tree
 
 ![The Explorer tree, from tenant to folder](../screenshots/29-explorer-tree.png)
 
-The tree shows where each disk lives, as Azure Storage Explorer does:
+The tree shows where each disk is, as Azure Storage Explorer does:
 
 ```
 Azure
@@ -118,120 +121,155 @@ Web URLs
 Unplaced SAS URLs
 ```
 
-and below each disk, as before: volumes → the filesystem root → folders.
+Below each disk are its volumes. Below each volume are the root of the file system and the folders.
 
 ![AWS in the Explorer tree](../screenshots/31-aws-explorer-tree.png)
 
-- The **AWS** and **Google Cloud** branches list the disks you opened through those clouds (with
-  `cdexp aws open` / `cdexp gcp open`, or the [AWS](#aws-view) and [Google Cloud](#google-cloud-view)
-  views), placed by where they came from: an EBS snapshot under its account, region and the instance
-  whose volume it was; a Google Cloud snapshot under its project, zone and the VM of its source disk. A
-  snapshot shows its name tag and ID (AWS) or its name (Google Cloud), with the saved name dimmed after
-  it. The branches appear only when there is something in them; unlike Azure, they do not list
-  everything the sign-in can see (use the AWS and Google Cloud views for that).
-- Any other HTTP(S) URL (for example a public ISO on a vendor's download server) goes under **Web URLs**,
-  by host. These are not in any cloud account, so they have no **Place…** or **Locate in Azure**.
+- **AWS and Google Cloud:** these branches list the disks that you opened through those clouds. You can do this with
+  `cdexp aws open` and `cdexp gcp open`, or with the [AWS](#aws-view) and [Google Cloud](#google-cloud-view) views.
+  - An EBS snapshot is below its account, its region and the instance whose volume it was. It shows its name tag and ID.
+  - A Google Cloud snapshot is below its project, its zone and the VM of its source disk. It shows its name.
+  - The saved name is dimmed, after the name of the snapshot.
+  - A branch shows only when there is something in it. Unlike the Azure branch, these branches do not list everything that
+    the sign-in can see. For that, use the AWS and Google Cloud views.
+- **Web URLs:** this branch lists the other HTTP(S) URLs by host, for example a public ISO on the download server of a
+  vendor. These disks are not in a cloud account, so they have no **Place…** or **Locate in Azure**.
 
 ![Google Cloud in the Explorer tree](../screenshots/34-gcp-explorer-tree.png)
 
-- **Two ways in.** Disks you added (with Add disk, `cdexp add`, or by opening them through Azure)
-  are placed in the hierarchy. With **Show all Azure resources** on (the filter button at the top;
-  the default when `az login` works), the tree also lists everything your sign-in can see: every
-  VM's disks, every snapshot, every storage account, container and VHD blob, loaded as you expand
-  them. Items you have not opened are dimmed; their `...` menu offers **Open…** (a snapshot or blob:
-  a read-only SAS), or **Snapshot and open…** (a disk: Cloud Disk Explorer reads snapshots only,
-  so this first creates an incremental snapshot, which writes to your subscription and needs the
-  box ticked). When the job finishes, the item becomes a disk you can expand.
-- **Where a disk lives** is recorded when it is opened through Azure. A SAS URL pasted in for a
-  blob in your own storage account names the account, container and blob; the tree finds its
-  subscription and resource group (**Locate in Azure**; `cdexp locate`). A managed disk's or
-  snapshot's SAS URL points into a Microsoft-managed storage account and names nothing, so it goes
-  under **Unplaced SAS URLs** until you say which snapshot it is (**Place…**; `cdexp place`).
-- Azure names are case-insensitive, and Azure reports some in capitals (`RG-WEB` and `rg-web` are one
-  resource group): the tree merges them and shows the spelling with lowercase letters.
-- Listing blobs needs a blob data role on the storage account (Storage Blob Data Reader; Storage
-  Blob Delegator for the read-only SAS). Without it, the container says so; click the message (or
-  **Use the secondary access key…** in the account's `...` menu) to use the account's **secondary**
-  access key instead: fetched with your sign-in, or typed in and accepted only once confirmed to be
-  the secondary key. The primary key is never used. The key is kept in memory for the session only
-  (the account shows "secondary key"; **Forget the secondary key** drops it), never saved, logged or
-  sent back to the page. Blobs opened then get a read-only SAS signed with it (at most 7 days);
-  rotating the secondary key revokes them all. See [cli.md](cli.md#the-secondary-access-key).
-- `cdexp sources --tree` prints the same grouping of your saved disks.
+**Disks in Azure.** The tree gives a place to each disk that you added, with **Add disk**, with `cdexp add`, or by
+opening it through Azure. If **Show all Azure resources** is on, the tree also lists everything that your sign-in can see:
+the disks of each VM, and each snapshot, storage account, container and VHD blob. **Show all Azure resources** is the
+filter button at the top. It is on by default when `az login` works. The tree loads the items as you expand them.
+
+Items that you have not opened are dimmed. Their `...` menu has one of these commands:
+
+- **Open…**, for a snapshot or a blob. This makes a read-only SAS.
+- **Snapshot and open…**, for a disk. Cloud Disk Explorer reads snapshots only. Thus, this command first creates an
+  incremental snapshot. **That writes to your subscription,** and you must tick the box.
+
+When the job finishes, the item becomes a disk that you can expand.
+
+**Where a disk lives.** Cloud Disk Explorer records this when you open the disk through Azure. For a SAS URL that you
+paste, there are two conditions:
+
+- The SAS URL of a blob in your own storage account names the account, the container and the blob. The tree finds the
+  subscription and the resource group (**Locate in Azure**, `cdexp locate`).
+- The SAS URL of a managed disk or a snapshot points into a storage account that Microsoft manages, and names nothing.
+  Thus, the disk goes below **Unplaced SAS URLs** until you say which snapshot it is (**Place…**, `cdexp place`).
+
+Azure names are case-insensitive, and Azure reports some of them in capitals (`RG-WEB` and `rg-web` are one resource
+group). The tree merges them and shows the spelling with lowercase letters.
+
+**Permission to list blobs.** To list blobs, you need a blob data role on the storage account: Storage Blob Data Reader.
+For the read-only SAS, you need Storage Blob Delegator. If you do not have the role, the container tells you. You can then
+use the **secondary** access key of the account:
+
+1. Click the message, or click **Use the secondary access key…** in the `...` menu of the account.
+2. Get the key with your sign-in, or type it. Cloud Disk Explorer accepts a typed key only after it confirms that this is
+   the secondary key.
+
+- Cloud Disk Explorer never uses the primary key.
+- It keeps the secondary key in memory for the session only, and the account shows "secondary key". To remove the key, use
+  **Forget the secondary key**.
+- It never saves or logs the key, and never sends it back to the page.
+- Blobs that you then open get a read-only SAS that is signed with this key, for at most 7 days. If you rotate the
+  secondary key, you revoke them all. See [cli.md](cli.md#the-secondary-access-key).
+
+`cdexp sources --tree` prints your saved disks in the same groups.
 
 ![Snapshot and open](../screenshots/30-snapshot-and-open-dark.png)
 
-- Click a **disk** to open its overview tab. The overview shows the source (the URL without its
-  SAS token), size, format (VHD type or raw image; for an EnCase image also what it records about the
-  acquisition, see [EnCase images](#encase-images)), written size, and a table of volumes with their
-  filesystem, size, description and index state, and **Open**, **Build index** or **Unlock…**
-  buttons. Under the index state, **N problems noted** opens what was noted when the volume was indexed, such as a
-  part that could not be read or a [journal that was not replayed](cli.md#a-journal-that-was-not-replayed). An
-  export's manifest has the same notes.
-- Expand a disk to see its **volumes**. Each shows its label (`Volume 0`, `lvm:VG/LV`, or for optical
-  and Apple images labels such as `0:joliet` or `0:apfs0`, see
-  [Optical and Apple disk images](#optical-and-apple-disk-images)), the filesystem, the size, and
-  `not indexed` if there is no index yet. Hover for the partition description and offset. A volume
-  whose filesystem was recognized but cannot be read yet shows `unknown`, and its description ends
-  with the reason, for example `(not readable yet: ReFS 2.0 (a 2014-2015 Windows preview format) is not supported yet (1.x and 3.x are))`.
-- **ReFS** volumes (1.2, and 3.4 to 3.14) are browsed like NTFS ones. The properties panel shows the file ID as
-  Windows reports it (`0x702:0x2`, directory and file) and the named streams; a ReFS volume whose
-  metadata cannot be read shows `ReFS` with the reason in its description.
+**Disks and volumes in the tree:**
+
+- **To open the overview of a disk,** click the disk. The overview shows the source (the URL without its SAS token), the
+  size, the format and the written size. The format is the VHD type or a raw image. For an EnCase image, it also shows
+  what the image records about the acquisition (see [EnCase images](#encase-images)).
+- **The table of volumes** in the overview shows the file system, the size, the description and the index state of each
+  volume, and the **Open**, **Build index** or **Unlock…** button. Below the index state, **N problems noted** opens what
+  was noted when the volume was indexed. Examples are a part that could not be read, or a
+  [journal that was not replayed](cli.md#a-journal-that-was-not-replayed). The manifest of an export has the same notes.
+- **To see the volumes in the tree,** expand the disk. Each volume shows its label, its file system and its size, and
+  `not indexed` if there is no index yet. The label is `Volume 0` or `lvm:VG/LV`. For optical and Apple images, it is a
+  label such as `0:joliet` or `0:apfs0` (see [Optical and Apple disk images](#optical-and-apple-disk-images)). To see the
+  partition description and the offset, put the pointer on the volume.
+- **A volume that shows `unknown`** has a file system that was recognized but cannot be read yet. Its description ends with
+  the reason, for example `(not readable yet: ReFS 2.0 (a 2014-2015 Windows preview format) is not supported yet (1.x and 3.x are))`.
+- **ReFS** volumes (1.2, and 3.4 to 3.14) are browsed like NTFS volumes. The Properties pane shows the file ID as Windows
+  reports it (`0x702:0x2`, directory and file), and the named streams. A ReFS volume whose metadata cannot be read shows
+  `ReFS`, with the reason in its description.
 
 ![A ReFS volume](../screenshots/41-refs-browsing.png)
-- Click a volume to open it in a tab. Expand an indexed volume to see its folders. Folders load as
-  you expand them. The tree shows live folders only; deleted ones appear in the grid. A folder with
-  many subfolders shows them all, up to 50,000; past that, a last line says so and opens the folder,
-  whose view lists any number.
-- An ext3, ext4, XFS or Btrfs volume whose journal (Btrfs: log tree) was not replayed has a second volume beside it, `LABEL@replayed`: the volume as
-  Linux would show it after its replay, computed in memory. It is indexed, browsed and exported like any other, and
-  is not what lies on the disk: see [the command-line guide](cli.md#a-volume-with-its-journal-replayed).
-- A locked encrypted volume shows a lock icon. Clicking it opens **Unlock…** (see
+
+- **To open a volume in a tab,** click it. To see its folders, expand an indexed volume. The folders load as you expand
+  them. The tree shows live folders only. Deleted folders show in the grid. A folder shows up to 50,000 subfolders. If
+  there are more, a last line tells you, and opens the folder. The view of the folder lists any number.
+- **A volume with the label `LABEL@replayed`** is a second volume beside an ext3, ext4, XFS or Btrfs volume whose journal
+  (Btrfs: log tree) was not replayed. It is the volume as Linux would show it after its replay, computed in memory. You can
+  index, browse and export it as any other volume. **It is not what lies on the disk:** see
+  [the command-line guide](cli.md#a-volume-with-its-journal-replayed).
+- **A locked encrypted volume** shows a lock icon. If you click it, **Unlock…** opens (see
   [Encrypted volumes](#encrypted-volumes)).
-- The `...` menu on each item has more actions: **Open overview**, **Refresh**, **Check disk…**,
-  **Check image…** (EnCase images), **Page ranges…** and **Remove from list** for disks; **Open in new tab**, **Build index** or
-  **Rebuild index**, and **Analyze** for volumes (**Unlock…** instead, for a locked volume); **Open in new tab** for folders.
-  Middle-click a folder to open it in a new tab.
-- **Refresh** on a disk re-reads the disk's source URL and volume list. If the source URL changed
-  (for example after `cdexp azure renew`), the disk is reopened, unless an index build or export
-  on that disk is running.
-- The buttons at the top of the Explorer switch between all Azure resources and only added disks,
-  add a disk, and refresh everything: the list of saved disks, every disk already opened (as
-  **Refresh** does), and the Azure listings.
+
+**The `...` menu** of each item has more commands:
+
+- **Disk:** **Open overview**, **Refresh**, **Check disk…**, **Check image…** (EnCase images), **Page ranges…** and
+  **Remove from list**
+- **Volume:** **Open in new tab**, **Build index** or **Rebuild index**, and **Analyze**. A locked volume has **Unlock…**
+  instead
+- **Folder:** **Open in new tab**. You can also middle-click the folder.
+
+**Refresh** on a disk reads the source URL and the volume list of the disk again. If the source URL changed, for example
+after `cdexp azure renew`, the disk is opened again. This does not occur while an index build or an export on that disk is
+in progress.
+
+The buttons at the top of the Explorer do these functions:
+
+- Change between all Azure resources and only the added disks
+- Add a disk
+- Refresh everything: the list of saved disks, each disk that is open (as **Refresh** does), and the Azure lists.
 
 ### File grid
 
 <!-- screenshot: the file grid with a deleted entry (struck through) and the search banner -->
 
-Columns: **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search
-results add a **Path** column. Click a column header to sort; drag a header edge to resize.
+The columns are **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search results also
+have a **Path** column. To sort, click the heading of a column. To change the width of a column, drag the edge of its
+heading.
 
-The two time columns say which clock they show. FAT records the writer's local time with no zone, so there they are
-**Modified (local)** and **Created (local)** until a zone of record is set (**Set zone…** in the Properties pane), and
-UTC converted from it after. On exFAT, where some entries can lack an offset, a list with both is headed **(UTC or
-local)** and each local time is marked `local`.
+**Times.** The two time columns tell you which clock they show:
 
-Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), are shown
-in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
-Properties pane. Control and other invisible characters (ESC, U+202E right-to-left override, zero-width
-spaces, no-break and other look-alike spaces) are shown as escapes (`\x1b`, `\u202e`), by the same rule as
-the CLI (what Python's `str.isprintable()` rejects), so a crafted name cannot hide or disguise characters.
-The same goes for link targets, stream names, owners, 8.3 names, volume labels and descriptions, and tab
-titles. Emoji are shown as they are; a zero-width joiner *between two emoji* is part of
-an emoji sequence (a family, a flag) and is kept, so 👨‍👩‍👧‍👦 shows as one family; anywhere else it is
-escaped as `\u200d`. Names that are not valid Unicode are stored as visible escape text: a lone UTF-16
-surrogate on NTFS, exFAT or FAT as `\uD83D`, bytes that are not UTF-8 on ext or XFS as `\xff`
-([screenshot 38](../screenshots/38-emoji-names-ntfs.png)). Windows strips trailing dots and spaces, so its own tools can't show or open these
-entries. When the open folder itself has NTFS alternate data streams (the root directory too), a
-banner above the grid names them, with a download link for each.
+- FAT records the local time of the writer, with no zone. Thus, the columns are **Modified (local)** and
+  **Created (local)** until a zone of record is set (**Set zone…** in the Properties pane). After that, they show UTC that
+  is converted from the local time.
+- On exFAT, some entries can lack an offset. A list with the two types has the heading **(UTC or local)**, and each local
+  time has the mark `local`.
 
-A folder is loaded 10,000 entries at a time. When it holds more, a banner says so, and **Load more** fetches
-the next 10,000. Sorting and the name filter apply to the entries loaded so far; search the volume to find a
-name among the rest.
+**Names.** A crafted name cannot hide or disguise characters:
 
-With a keyboard, the arrow keys move through the tree and expand and collapse it, and **Enter** does what a click on
-the item does: a disk's overview or a volume's folder opens in a tab, and a locked volume asks to be unlocked.
-**Shift+F10** opens the item's menu.
+- A name with a leading space, or with a trailing dot or space (`'...'`, `'. .'`, `'file. .'`), shows in single quotes, as
+  `cdexp ls` prints it. This is the same in the grid, the tree, the breadcrumbs and the Properties pane.
+- Control characters and other invisible characters show as escapes (`\x1b`, `\u202e`). Examples are ESC, the U+202E
+  right-to-left override, zero-width spaces, and no-break and other look-alike spaces. The rule is the same as for the CLI:
+  what `str.isprintable()` of Python rejects. It also applies to link targets, stream names, owners, 8.3 names, volume
+  labels and descriptions, and tab titles.
+- Emoji show as they are. A zero-width joiner *between two emoji* is part of an emoji sequence (a family, a flag) and is
+  kept, so 👨‍👩‍👧‍👦 shows as one family. In all other places it shows as `\u200d`.
+- Names that are not valid Unicode are stored as visible escape text. A lone UTF-16 surrogate on NTFS, exFAT or FAT shows
+  as `\uD83D`. Bytes that are not UTF-8 on ext or XFS show as `\xff`
+  ([screenshot 38](../screenshots/38-emoji-names-ntfs.png)).
+- Windows removes trailing dots and spaces, so its own tools cannot show or open these entries.
+
+**Alternate data streams.** If the open folder itself has NTFS alternate data streams (the root directory too), a banner
+above the grid names them, with a download link for each.
+
+**Large folders.** The GUI loads 10,000 entries of a folder at a time. If the folder holds more, a banner tells you, and
+**Load more** gets the next 10,000. The sort and the name filter apply only to the entries that are loaded. To find a name
+among the others, search the volume.
+
+**Keyboard in the tree.** The arrow keys move through the tree, and expand and collapse it. **Enter** does the same as a
+click on the item: the overview of a disk or the folder of a volume opens in a tab, and a locked volume asks you to unlock
+it. **Shift+F10** opens the menu of the item.
 
 | Action | Mouse | Keyboard |
 |---|---|---|
@@ -250,9 +288,9 @@ the item does: a disk's overview or a volume's folder opens in a tab, and a lock
 | Switch between tabs | Click | Tab to the tab strip, then Left, Right, Home, End |
 | Close a tab | Middle-click, or its Close button | Delete on the tab |
 
-**Right-click menus.** A right-click on an item opens its menu at the pointer; Shift+F10 or the Menu key opens it
-under the focused item, and Escape closes it and returns the focus where it was. A right-click on an item that is not
-selected selects it first; on one that is, the menu applies to the whole selection.
+**Right-click menus.** To open the menu of an item, right-click it. The menu opens at the pointer. Shift+F10 or the Menu key
+opens it below the item that has the focus. Escape closes it, and the focus goes back to where it was. If the item is not
+selected, a right-click selects it first. If it is selected, the menu applies to the full selection.
 
 | Where | The menu |
 |---|---|
@@ -260,200 +298,260 @@ selected selects it first; on one that is, the menu applies to the whole selecti
 | A disk, volume, folder or cloud item in the Explorer tree | The same items as its ... button: for a disk, Open overview, Refresh, Check disk…, Page ranges…, Remove from list; for a volume, Unlock… or Open in new tab, Build index, Analyze |
 | A job in Activities | Open results and Save as (an analysis), Cancel (running), Copy output folder path (an export), Copy message |
 
-What works without a mouse, zoomed in or with a screen reader, and what does not yet, is in
+To know what works without a mouse, with zoom or with a screen reader, and what does not work yet, see
 [ACCESSIBILITY.md](../../ACCESSIBILITY.md).
 
-The rarer downloads (raw past the valid data length, before recall, a directory's hidden $DATA) stay in the
-Properties pane, which has the file's full details.
+The less usual downloads stay in the Properties pane, which has the full details of the file. These are the raw contents
+past the valid data length, the contents before recall, and the hidden $DATA of a directory.
 
 ### Properties pane
 
 For a file or folder, the Properties pane shows:
 
-- **General**: name, path, kind, size (with exact bytes), whether it is deleted, the MFT record
-  (segment) number on NTFS or the inode number elsewhere, the link target for symbolic links, the
-  disk and the volume.
-- **Timestamps**: created, modified, changed (on NTFS, "MFT entry changed") and accessed, in UTC with
-  full sub-second precision. On NTFS these are the `$STANDARD_INFORMATION` times. If one is more
-  than a second earlier than its `$FILE_NAME` counterpart and is a whole second (no fraction), it is
-  marked "Whole-second time earlier than the $FILE_NAME time: check for timestomping". An earlier time
-  alone is common on clean systems, so it is not marked.
-- **NTFS metadata**, when present: the owner and group SIDs; the 8.3 short name, with a warning when
-  it isn't derived from the long name; the object ID and birth volume, object and domain IDs (with
-  the time and node of version 1 UUIDs); the extended attributes, each with its size, its `NEED_EA`
-  flag, what it is when Windows writes it itself, and a preview, with a warning when any is not one
-  of Windows' own; and a marker for files that took part in an NTFS transaction (TxF). This is the
-  same as `cdexp stat`; see [screenshot 18](../screenshots/18-extended-attributes-properties.png).
-- **Extended attributes** (ext, XFS, Btrfs, F2FS, EROFS): each one's value or what it says (a program's capabilities, an ACL), its size and where
-  it is kept, as `cdexp stat` gives them; the first 50, and a warning with what could not be read.
-- **$FILE_NAME timestamps** (NTFS): created, modified, changed and accessed; the 8.3 name's copies
-  when they differ; and the **time pattern** of all eight times in the notation of Galhuber and Luh
-  (ARES 2021). NTFS times are marked "(whole second)" or "(whole millisecond)" when the digits
-  below are zero.
-- **Alternate data streams** (NTFS): each stream's name and size, with a download button.
+- **General**: the name, the path, the kind, the size (with exact bytes), and whether the item is deleted. It also shows
+  the MFT record (segment) number on NTFS, or the inode number on other file systems, the link target of a symbolic link,
+  the disk and the volume.
+- **Timestamps**: created, modified, changed (on NTFS, "MFT entry changed") and accessed, in UTC with full sub-second
+  precision. On NTFS, these are the `$STANDARD_INFORMATION` times. A time gets the mark "Whole-second time earlier than the
+  $FILE_NAME time: check for timestomping" if it is more than a second earlier than its `$FILE_NAME` counterpart and is a
+  whole second (no fraction). An earlier time alone is common on clean systems, so it gets no mark.
+- **Zone**: the zone of record that the local clock of the times uses. See [The zone of record](#the-zone-of-record).
+- **NTFS metadata**, when present:
+  - the owner and group SIDs
+  - the 8.3 short name, with a warning when it is not derived from the long name
+  - the object ID and the birth volume, object and domain IDs (with the time and node of version 1 UUIDs)
+  - the extended attributes, each with its size, its `NEED_EA` flag, a preview, and what it is when Windows writes it
+    itself. There is a warning when one of them is not one of Windows' own
+  - a marker for files that took part in an NTFS transaction (TxF).
 
-Copy buttons next to the name, path and number put them on the clipboard as shown: escaped, as `cdexp`
-prints them and accepts them typed back, so a name with a line break, an escape sequence or a bidi override
-cannot turn into something else where it is pasted. When the escaped text differs from the real one, a
-**raw** button next to it copies the exact characters; paste them only where they cannot run as a command.
+  This is the same as `cdexp stat`; see [screenshot 18](../screenshots/18-extended-attributes-properties.png).
+- **Extended attributes** (ext, XFS, Btrfs, F2FS, EROFS): the value of each one, or what it says (the capabilities of a
+  program, an ACL), its size and where it is kept, as `cdexp stat` gives them. If there are more than 50, the pane shows
+  the first 50 and tells you. `cdexp stat` lists them all. A warning tells you what could not be read.
+- **$FILE_NAME timestamps** (NTFS): created, modified, changed and accessed. If the copies of the 8.3 name are different,
+  the pane shows them too. It also shows the **time pattern** of all eight times in the notation of Galhuber and Luh (ARES
+  2021). NTFS times have the mark "(whole second)" or "(whole millisecond)" when the digits below are zero.
+- **Alternate data streams** (NTFS): the name and size of each stream, with a download button.
+- **A deleted FAT or exFAT file**: the first cluster, whether the contents are read and why, and any other deleted entry
+  that claims the same clusters.
+- **ext**: the owner and the permissions.
+- **A name or inode that was read where it lies**: what it was read from.
 
-A warning beside a value has a triangle, which a screen reader reads as "Warning", so its colour is not all that says
-so.
+The copy buttons next to the name, the path and the number copy them as shown: escaped, as `cdexp` prints them and accepts
+them when you type them. Thus, a name with a line break, an escape sequence or a bidi override cannot turn into something
+else where you paste it. If the escaped text is different from the real text, a **raw** button next to it copies the exact
+characters. **Paste them only where they cannot run as a command.**
 
-On a disk tab, the pane shows the disk's source, size, VHD type, written size and volumes.
+A warning beside a value has a triangle, which a screen reader reads as "Warning". Thus, its colour is not the only sign.
+
+On a disk tab, the pane shows the source, the size, the VHD type, the written size and the volumes of the disk.
+
+#### The zone of record
+
+**Set zone…** sets the zone of the examiner, for this volume or for every volume of the disk. The GUI can remember the zone,
+or use it for this session only, as `cdexp zone` does. The zone is one of these:
+
+- a tz database name, such as `America/Chicago`
+- an offset, such as `UTC-05:00`
+- `UTC`.
+
+**Clear the examiner's zone** goes back to what the evidence says. A FAT time has no UTC until a zone is set. The same is
+true for an exFAT time that was recorded without an offset.
 
 ## Adding a disk
 
 <!-- screenshot: the Add disk dialog -->
 
 1. Click **Add disk** (the `+` in the activity bar or the Explorer header).
-2. Enter a **Display name**: up to 100 characters, without `/`, `\` or control characters.
-3. In **SAS URL or path**, enter one of:
-   - a read-only SAS URL for a disk snapshot, or any other HTTP(S) URL that supports range requests
-     (for example an ISO on a download server),
-   - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
-     renewed SAS written to it is picked up),
-   - the path of a local image: raw, VHD (fixed, dynamic or differencing), VHDX, ISO/UDF, a raw CD image (BIN, MDF, NRG, CloneCD IMG)
-     or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, WIM, ...): an archive is one volume, and the
-     Properties pane shows what it records about each member under **Archive** (compression, packed size,
-     CRC-32, encryption, ...),
-   - the path of a floppy disk image, an ImageDisk file or a Teledisk file (see [Floppy images](cli.md#floppy-images)
-     in the CLI guide),
-   - `chain:CHILD+PARENT`, a differencing VHD or VHDX and its parent. Use this if the parent is not in the same folder,
-   - `parts:FIRST+SECOND+...`, the parts of a split archive or image, in sequence. Use this if Cloud Disk Explorer does
-     not find the other parts from part 1,
-   - `md:A+B`, the disks of a Linux RAID, or the DDF disks of a hardware RAID,
-   - `ldm:A+B[#VOLUME]`, Windows dynamic disks,
-   - `vg:A+B`, the disks of an LVM volume group,
-   - `spaces:A+B[#SPACE]`, the disks of a Storage Spaces pool. For `md:`, `ldm:`, `vg:` and `spaces:`, give each disk as
-     a saved name, a URL or a path,
-   - `inner:SOURCE#[VOLUME:]PATH`, a file inside another source opened as a disk (a VHDX in a zip, a 7z on a
-     disk's NTFS volume; see the CLI guide's [A file inside another source](cli.md#a-file-inside-another-source)),
-   - `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot (read with your AWS CLI sign-in),
-   - `optical:DATA+DESCRIPTOR[#TRACK]`, a raw CD image and its CUE sheet, MDS or CCD (each a saved name,
-     URL or path; see [Optical and Apple disk images](#optical-and-apple-disk-images)).
+2. Type a **Display name**. It can have up to 100 characters, without `/`, `\` or control characters.
+3. In **SAS URL or path**, type one of the sources below.
 4. Click **Add**.
 
-A `gcp://` source cannot be added here: it is created by `cdexp gcp open` or the
-[Google Cloud view](#google-cloud-view), which hold the reader VM's token.
+**Disk images and archives on this computer:**
 
-The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json`, readable only by you (mode 0600; an access list on Windows), and only
-ever shows it back without its query string. A file given with `@` must contain exactly one `http://`
-or `https://` URL; its contents are never shown, even in error messages.
+- The path of a local image: raw, VHD (fixed, dynamic or differencing), VHDX, ISO/UDF, a raw CD image (BIN, MDF, NRG,
+  CloneCD IMG) or a DMG
+- The path of a floppy disk image, an ImageDisk file or a Teledisk file (see [Floppy images](cli.md#floppy-images) in the
+  CLI guide)
+- The path of an archive (zip, tar, tar.gz, 7z, cab, RAR, WIM, ...). An archive is one volume. The Properties pane shows
+  what it records about each member under **Archive** (compression, packed size, CRC-32, encryption, ...).
 
-Adding a disk under an existing name replaces it, which is how you give a disk a new SAS URL after
-the old one expires. To create the snapshot and the SAS URL, use `cdexp azure open` on the command
-line (see [cli.md](cli.md#azure-open)), or the [Azure view](#azure-view). Disks opened that way, and
-through the AWS and Google Cloud views, appear in the GUI automatically.
+**Disks on a server or in a cloud:**
+
+- A read-only SAS URL for a disk snapshot, or another HTTP(S) URL that supports range requests, for example an ISO on a
+  download server
+- `@/path/to/file.sas`, the path of a file that holds the URL. Cloud Disk Explorer reads the file again, so it finds a
+  renewed SAS that you write to the file
+- `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot. Cloud Disk Explorer reads it with your AWS CLI sign-in.
+
+**Disks in more than one part.** Give each part as a saved name, a URL or a path:
+
+- `chain:CHILD+PARENT`, a differencing VHD or VHDX and its parent. Use this if Cloud Disk Explorer does not find the parent
+  beside the child
+- `parts:FIRST+SECOND+...`, the parts of a split archive or image, in sequence. Use this if Cloud Disk Explorer does not
+  find the other parts from part 1
+- `md:A+B`, the disks of a Linux RAID, or the DDF disks of a hardware RAID
+- `ldm:A+B[#VOLUME]`, Windows dynamic disks
+- `vg:A+B`, the disks of an LVM volume group
+- `spaces:A+B[#SPACE]`, the disks of a Storage Spaces pool
+- `optical:DATA+DESCRIPTOR[#TRACK]`, a raw CD image and its CUE sheet, MDS or CCD (see
+  [Optical and Apple disk images](#optical-and-apple-disk-images)).
+
+**A file inside another source:**
+
+- `inner:SOURCE#[VOLUME:]PATH` opens the file as a disk, for example a VHDX in a zip, or a 7z on the NTFS volume of a disk
+  (see [A file inside another source](cli.md#a-file-inside-another-source) in the CLI guide).
+
+You cannot add a `gcp://` source here. `cdexp gcp open` or the [Google Cloud view](#google-cloud-view) creates it, because
+they hold the token of the reader VM.
+
+**How the URL is kept.** The URL field is a password field. Cloud Disk Explorer stores the URL in `sources.json`, which only
+you can read (mode 0600, or an access list on Windows). It only ever shows the URL without its query string. A file that
+you give with `@` must contain exactly one `http://` or `https://` URL. The contents of that file are never shown, even in
+error messages.
+
+**To give a disk a new SAS URL** after the old one expires, add the disk again with the same name. This replaces the disk.
+
+To create the snapshot and the SAS URL, use `cdexp azure open` on the command line (see [cli.md](cli.md#azure-open)), or the
+[Azure view](#azure-view). Disks that you open in this way, or through the AWS and Google Cloud views, show in the GUI
+automatically.
 
 ## Building an index
 
-Browsing and searching need a local index of the volume, the same one the CLI uses. Building it
-reads the filesystem metadata once: the whole `$MFT` on NTFS, inode tables and directories on ext,
-or inode B+trees, inode chunks and directories on XFS. On FAT and exFAT Cloud Disk Explorer walks the directories;
-on ReFS it walks the directory tables; on ISO 9660, UDF, HFS+ and APFS it walks the directory tree
-through the volume's reader; in an archive it reads the member list.
+To browse and search, you need a local index of the volume. The CLI uses the same index. To build it, Cloud Disk Explorer
+reads the metadata of the file system one time:
 
-To build it, do one of the following:
+- **NTFS:** the whole `$MFT`
+- **ext:** the inode tables and directories
+- **XFS:** the inode B+trees, the inode chunks and the directories
+- **FAT and exFAT:** a walk of the directories
+- **ReFS:** a walk of the directory tables
+- **ISO 9660, UDF, HFS+ and APFS:** a walk of the directory tree through the reader of the volume
+- **An archive:** the member list.
 
-- Open the volume and click **Build index** in the tab.
+To build the index, do one of these:
+
+- Open the volume, and click **Build index** in the tab.
 - Click **Build index** in the disk overview.
-- Choose **Build index** from the volume's `...` menu in the Explorer.
+- Choose **Build index** from the `...` menu of the volume in the Explorer.
 
 <!-- screenshot: the "Build index" state of a volume tab, with a progress bar -->
 
-Progress appears in the tab and in Activities. When the build finishes, the tab loads the folder.
-If the build fails, the tab shows the error and a **Try again** button. An index build cannot be
-cancelled from the GUI.
+The progress shows in the tab and in Activities. When the build finishes, the tab loads the folder. If the build fails, the
+tab shows the error and a **Try again** button. You cannot cancel an index build from the GUI.
 
-To rebuild an existing index, choose **Rebuild index** from the volume's `...` menu. Only one build
-runs per volume at a time.
+To build an index again, choose **Rebuild index** from the `...` menu of the volume. Only one build runs at a time for each
+volume.
 
 For performance figures, see the [research log](../research-log.md).
 
 ## Browsing
 
-- Double-click a folder, or use the breadcrumb, Back, Forward and Up.
+- To open a folder, double-click it. You can also use the breadcrumb, Back, Forward and Up.
 - **Filter**: type in the box to filter the current folder by name.
-- **Search**: press Enter in the box to search the whole volume by name. Without `*` or `?`, the
-  text is searched as `*TEXT*`. With wildcards, the pattern is used as it is. Matching ignores the
-  case of ASCII letters. Results show a Path column. Alternate data stream names match too: a
-  stream result shows as `NAME:STREAM` (for example `Tracing:test.dll`), and opening, downloading
-  or exporting it acts on that stream. At most 5000 results are shown; a banner says when there were
-  more. **Clear search** returns to the folder.
-- **Search filter** (the list left of the box) is `cdexp find --with`: only entries with extended
-  attributes (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`),
-  `truncated-times` or a TxF marker. With a filter, an empty box searches every entry.
-- **Copy path** copies the selected paths (one per line, escaped as shown), or the current folder's path.
-- **Refresh** reloads the folder or the search.
+- **Search**: push Enter in the box to search the whole volume by name.
+  - Without `*` or `?`, the GUI searches for `*TEXT*`. With wildcards, it uses the pattern as it is. The search ignores the
+    case of ASCII letters.
+  - The results have a Path column. The GUI shows at most 5000 results. If there were more, a banner tells you.
+  - The names of alternate data streams match too. The result shows as `NAME:STREAM`, for example `Tracing:test.dll`. If you
+    open, download or export this result, the GUI uses that stream.
+  - To go back to the folder, use **Clear search**.
+- **Search filter** (the list to the left of the box) is `cdexp find --with`. It shows only entries with extended attributes
+  (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`), `truncated-times` or a TxF marker.
+  With a filter, an empty box searches every entry.
+- **Copy path** copies the selected paths (one on each line, escaped as shown), or the path of the current folder.
+- **Refresh** loads the folder or the search again.
 
-Paths and names are shown as the filesystem stores them, except that a `/` or NUL inside a name (which a
-crafted entry can hold) is shown as `\x2f` or `\x00`, so it cannot pose as a path into another folder.
-NTFS orphans (entries whose parent no longer exists), and entries whose path would be longer than 32,767
-characters, are under `/$Orphan`.
+Paths and names show as the file system stores them, with one exception. A crafted entry can hold a `/` or NUL inside a name.
+It shows as `\x2f` or `\x00`, so it cannot pose as a path into another folder.
+
+NTFS orphans are entries whose parent no longer exists. They are in `/$Orphan`, together with entries whose path would be
+longer than 32,767 characters.
 
 ### A disk that changes while it is open
 
-A warning above a folder, and on the disk's own page, says that the source of the disk changed after it was opened: a local image file has
-another size or time than then (the disk of a running virtual machine does), or a read of a remote file found another version of it. What is on
-the page can then be of two versions of the disk, and may not fit together. Make a copy or a snapshot that nothing writes to, and add that. The
-page asks the server when you open a folder or select a file, and every 15 seconds. A change of a remote file is seen only when something of it
-is read. No warning does not prove that nothing changed: for a disk with no strong version marker, or a device, it is not known.
+A warning above a folder, and on the page of the disk, tells you that the source of the disk changed after you opened it.
+There are two causes:
+
+- A local image file has a different size or time than it had then. The disk of a running virtual machine does this.
+- A read of a remote file found a different version of the file.
+
+What is on the page can then be of two versions of the disk, and may not fit together. Make a copy or a snapshot that nothing
+writes to, and add that copy.
+
+The page asks the server when you open a folder or select a file, and every 15 seconds. It sees a change of a remote file
+only when something of the file is read. **No warning does not prove that nothing changed.** For a disk with no strong
+version marker, or for a device, it is not known.
 
 ## Deleted files
 
-On NTFS, the index includes MFT records that are no longer in use; on exFAT, deleted directory entry
-sets; on ReFS, entries found in the slack of directory pages; on UDF, the file identifiers marked
-deleted (with the data their file entry still describes, if it survives); and on Commodore disks,
-scratched files. They appear in the grid dimmed and struck through, with a **Deleted** marker. Other
-filesystems do not show deleted entries.
+The index includes deleted entries on these file systems. Other file systems do not show deleted entries:
 
-- **Show deleted** in the command bar hides or shows them. The status bar says how many are hidden.
-- On ReFS 1.x, Windows truncates a file before deleting it, but the runs stay in the slack of the file's data
-  attribute. When they are whole, the file is read from them, and the Properties pane shows a **Data** line,
+- **NTFS:** MFT records that are no longer in use
+- **exFAT:** deleted sets of directory entries
+- **ReFS:** entries found in the slack of directory pages
+- **UDF:** file identifiers with the deleted mark, with the data that their file entry still describes, if it survives
+- **Commodore disks:** scratched files.
+
+In the grid, these entries are dimmed and struck through, and have a **Deleted** marker.
+
+- **Show deleted** in the command bar hides or shows them. The status bar tells you how many are hidden.
+- On ReFS 1.x, Windows truncates a file before it deletes the file, but the runs stay in the slack of the data attribute.
+  When the runs are whole, Cloud Disk Explorer reads the file from them. The Properties pane then shows a **Data** line,
   "Rebuilt from slack", with a warning that the clusters may since hold other data
   (`docs/screenshots/54-refs-rebuilt-deleted-file.png`; `cdexp stat` shows the same).
-- A deleted file and the live file that replaced it can have the same path. The GUI keeps track of
-  the exact entry you select (by path and MFT number), so downloads, exports and properties use
-  the one you chose. On FAT the entry is its own directory entry, and on ReFS its file ID, so two entries
-  of the same name each give their own data.
-- Downloading or exporting a deleted file reads the clusters its metadata still points to. They may
-  have been reused by other data, so treat the content as best effort.
+- A deleted file and the live file that replaced it can have the same path. The GUI keeps the exact entry that you select (by
+  path and MFT number). Thus, downloads, exports and properties use the entry that you chose. On FAT, the entry is its own
+  directory entry, and on ReFS it is the file ID. Two entries with the same name thus each give their own data.
+- If you download or export a deleted file, the GUI reads the clusters that its metadata still points to. Other data may have
+  used these clusters again, so **treat the content as best effort**.
 
 ## Viewing a file
 
-Right-click a file and choose **View** to see it without downloading it. The viewer reads the file's first part and
-shows it in one of three ways, with tabs to switch:
+To see a file without a download, right-click it and choose **View**. The viewer reads the start of the file and shows it in
+one of three ways. Tabs let you change between them:
 
-- **Text**: text files (`.txt`, `.log`, `.csv`, `.json`, `.xml`, `.ini` and the like), read as UTF-8 or UTF-16 where a
-  byte order mark says so, else as UTF-8 where it decodes, else as Windows-1252. The encoding used is said.
-- **Image**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp` and `.ico`, drawn as an image. An image larger than the
-  viewer's limit is not drawn.
+- **Text**: text files (`.txt`, `.log`, `.csv`, `.json`, `.xml`, `.ini` and the like). The viewer reads them as UTF-8 or
+  UTF-16 where a byte order mark says so. If there is no such mark, it reads them as UTF-8 where that decodes, and if not,
+  as Windows-1252. The viewer tells you which encoding it used.
+- **Image**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp` and `.ico`, drawn as an image. The viewer does not draw an
+  image that is larger than its limit.
 - **Hex**: any other file, as offsets, bytes in hex and their printable characters (the first 64 KiB).
 
-The viewer shows at most 8 MiB of a file by default: **Settings** sets this from 1 to 100 MiB. A longer text or hex view
-shows the file's first part and says so. A file over 100 MiB is downloaded, not viewed. Nothing in a file is run: text
-is shown as text, and images are drawn with a type the viewer sets itself. With a case open, each view is written to
-its examination record as `GET view`, with the hash and size of what was shown. A file a hash-set job matched to a
-known-bad set asks first, as a download does.
+By default, the viewer shows at most 8 MiB of a file. You can set this from 1 to 100 MiB in [Settings](#settings). If a text
+view or hex view is longer, it shows the start of the file and tells you. A file over 100 MiB is downloaded, not viewed.
+
+Nothing in a file is run. Text shows as text, and images are drawn with a type that the viewer sets itself.
+
+If a case is open, each view is a line of its examination record (`GET view`), with the hash and the size of what was shown.
+If a hash-set job matched the file to a known-bad set, the GUI asks you first, as for a download.
 
 ## Opening an archive or image inside a volume
 
-Right-click a file whose name says it is an archive or a disk image (`.zip`, `.7z`, `.rar`, `.tar`, `.gz`, `.cab`,
-`.E01`, `.vhd`, `.vhdx`, `.vmdk`, `.qcow2`, `.dmg`, `.iso`, `.img`, `.dd` and the like) and choose **Open inside**. It
-is opened as a disk of its own and listed under **Other disks** by the file's name and where it was ("inner.zip
-(inside meta)"). Its volume opens in a tab, ready to index and browse. It stays open until the GUI stops, or until it
-is removed. An archive or image inside that one opens the same way, up to four levels deep. This is the command line's
-`inner:DISK#VOLUME:PATH`, the API's `open-inner` and the MCP server's `cdexp_open_inner`.
+Right-click a file whose name says that it is an archive or a disk image, and choose **Open inside**. Examples are `.zip`,
+`.7z`, `.rar`, `.tar`, `.gz`, `.cab`, `.E01`, `.vhd`, `.vhdx`, `.vmdk`, `.qcow2`, `.dmg`, `.iso`, `.img` and `.dd`.
+
+- The file opens as a disk of its own. It is in the list below **Other disks**, with the name of the file and where it was
+  ("inner.zip (inside meta)").
+- Its volume opens in a tab. You can then index and browse it.
+- It stays open until the GUI stops, or until you remove it.
+- An archive or image inside that one opens in the same way, up to four levels deep.
+
+This is the same as `inner:DISK#VOLUME:PATH` on the command line, `open-inner` in the API and `cdexp_open_inner` in the MCP
+server.
 
 ## Downloading a file
 
-Select one file and click **Download**, double-click it, or press Enter. Your browser saves it under
-the file's name. If the file cannot be read to the end (a damaged or cut-short image), the download stops
-and the browser shows it as failed, never as a complete file. To download an alternate data stream, use the download button next to the stream
-in the Properties pane; it is saved as `NAME_STREAM`.
+Select one file, and click **Download**. You can also double-click the file, or push Enter. Your browser saves it with the
+name of the file.
 
-On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
+If the file cannot be read to the end (a damaged or cut-short image), the download stops. The browser shows it as failed,
+never as a complete file.
+
+To download an alternate data stream, use the download button next to the stream in the Properties pane. The stream is saved
+as `NAME_STREAM`.
+
+On NTFS, the Properties pane also offers the other things that `cdexp cat` can write:
 
 | Button | CLI | Saved as |
 |---|---|---|
@@ -463,64 +561,69 @@ On NTFS, the Properties pane also offers the other things `cdexp cat` can write:
 | **Download the hidden $DATA** (folders with an unnamed `$DATA` attribute) | `cat 'DIR::$DATA'` | `NAME.dir-data` |
 | **Download before recall** (deduplicated files written to since they were optimized) | `cat --before-recall` | `NAME.before-recall` |
 
-For a deduplicated file the Properties pane also shows its chunk store and, if it was written to since it was
-optimized, the byte ranges written (**Recalled**), as `cdexp stat` does.
+For a deduplicated file, the Properties pane also shows its chunk store. If the file was written to since it was optimized,
+the pane shows the byte ranges that were written (**Recalled**), as `cdexp stat` does.
 
-Downloads are not hashed or logged in a manifest. For evidence, use Export.
+**Downloads are not hashed or logged in a manifest. For evidence, use Export.**
 
-**Files matched to a known-bad hash set.** After a **Hash sets** analysis matched a file to a known-bad set, the
-folder view marks it **known-bad** (its tooltip names the set), and downloading it first asks **Download a file
-matched to a known-bad hash set?**, naming the set: **Cancel** downloads nothing. **Settings** (title bar) turns
-the question off: *Ask before downloading a file a hash-set job matched to a known-bad set*. It is on in a fresh
-install and kept in the configuration folder (`gui/settings.json`); the files stay marked either way. The marks last
-while the GUI runs; a new run asks once the analysis has run again.
+**Files matched to a known-bad hash set.** After a **Hash sets** analysis matches a file to a known-bad set, the folder view
+marks the file **known-bad**. The tooltip of the mark names the set. Before a download, the GUI asks **Download a file
+matched to a known-bad hash set?**, and names the set. **Cancel** downloads nothing.
+
+- To turn the question off, use *Ask before downloading a file a hash-set job matched to a known-bad set* in
+  [Settings](#settings). It is on in a fresh install. The files keep the mark when the question is off.
+- The marks last while the GUI runs. After you start the GUI again, it asks only after the analysis has run again.
+- An export, the view of raw bytes and the analyses do not ask. An analysis such as **Search file contents** can show a
+  part of the file.
 
 ## Exporting files
 
 <!-- screenshot: the Export dialog -->
 
-Export copies files to a folder on your computer, with the same hashing, safe file names and
-`cdexp-manifest.csv` as `cdexp cp` (see [cli.md](cli.md#the-manifest)). The manifest's `command`
-column is `gui`.
+Export copies files to a folder on your computer. It uses the same hashes, safe file names and `cdexp-manifest.csv` as
+`cdexp cp` (see [cli.md](cli.md#the-manifest)). The `command` column of the manifest is `gui`.
 
-1. Select files and folders in the grid, or select nothing to export the current folder.
+1. Select files and folders in the grid. To export the current folder, select nothing.
 2. Click **Export**.
-3. Check the **Output folder**. It must be an absolute path. The default is
-   `HOME/cdexp-export/DISK-TIMESTAMP`. The folder is created if needed.
-4. Choose whether to **Include deleted files**. The box is checked by default if your selection
-   contains a deleted entry.
-5. **Include alternate data streams** is on by default, as in `cdexp cp`; clear it for
-   `cp --no-streams`.
+3. Make sure that the **Output folder** is correct. It must be an absolute path. The default is
+   `HOME/cdexp-export/DISK-TIMESTAMP`. If the folder does not exist, Cloud Disk Explorer creates it.
+4. Choose whether to **Include deleted files**. By default, the box is ticked if your selection contains a deleted entry.
+5. If you do not want alternate data streams, clear **Include alternate data streams**. It is on by default, as in
+   `cdexp cp`. When it is clear, the export is the same as `cp --no-streams`.
 6. Click **Export**.
 
-Folders are exported recursively. The export runs in the background; follow it in Activities, where
-you can **Cancel** it and copy the output folder path. Cancelling stops before the next file, or at the next request to
-the disk's source, whichever comes first; the copy of the file it was in is removed. Files already written stay, with
-their manifest rows.
+The export includes the contents of folders at all levels. It runs in the background. In Activities, you can follow it,
+**Cancel** it, and copy the path of the output folder.
 
-Exports never overwrite a file. Entries that would land on the same path (for example a deleted
-file and its replacement, or exporting the same file twice into one folder) get a
-` (deleted, ref N)` or ` (ref N)` suffix, then a counter. File names from the disk are sanitized so
-nothing is written outside the output folder.
+**If you cancel an export,** it stops before the next file, or at the next request to the source of the disk, whichever
+comes first. The copy of the file that it was in is removed. Files that are already written stay, with their manifest rows.
 
-When the export finishes, Activities shows `Exported X of Y file(s) to FOLDER`, and the number of
-failures with the first error. A file that fails is skipped and the rest continue. If the disk's source is gone, the
-files that are left are not tried: the message counts them, and each has its row in the manifest, whose notes begin with
-`NOT EXPORTED:`. The message also counts symlinks, devices and the like, which have no contents to copy.
+**Exports never overwrite a file.** Some entries would land on the same path, for example a deleted file and its replacement,
+or the same file exported two times into one folder. They get a ` (deleted, ref N)` or ` (ref N)` suffix, and then a counter.
+Cloud Disk Explorer sanitizes the file names from the disk, so nothing is written outside the output folder.
 
-A stream found by a search (`NAME:STREAM`) is exported on its own as `NAME[STREAM]`, as
-`cdexp cp DISK 'PATH:STREAM'` does.
+**When the export finishes,** Activities shows `Exported X of Y file(s) to FOLDER`, and the number of failures with the first
+error.
+
+- If a file fails, the export skips it and continues with the others.
+- If the source of the disk is gone, the export does not try the files that are left. The message counts them. Each one has
+  its row in the manifest, with notes that begin with `NOT EXPORTED:`.
+- The message also counts symlinks, devices and the like, which have no contents to copy.
+
+A stream that a search found (`NAME:STREAM`) is exported on its own as `NAME[STREAM]`, as `cdexp cp DISK 'PATH:STREAM'` does.
 
 ## Encrypted volumes
 
 <!-- screenshot: the Unlock dialog for a BitLocker volume, with Azure Key Vault selected -->
 
-A locked BitLocker or LUKS volume, or a ZFS dataset with native encryption, shows a lock icon and "BitLocker,
-locked", "LUKS, locked" or "ZFS, locked" instead of a filesystem. To unlock it, open **Unlock…** in one of these ways:
+These volumes can be locked: a BitLocker volume, a LUKS volume, and a ZFS dataset with native encryption. A locked volume
+shows a lock icon, and "BitLocker, locked", "LUKS, locked" or "ZFS, locked" instead of a file system.
 
-- click the volume in the Explorer,
-- choose **Unlock…** from the volume's `...` menu,
-- click **Unlock…** in the disk overview's volume table.
+To unlock the volume, open **Unlock…** in one of these ways:
+
+- Click the volume in the Explorer.
+- Choose **Unlock…** from the `...` menu of the volume.
+- Click **Unlock…** in the table of volumes of the disk overview.
 
 Then choose a **Key source**:
 
@@ -530,130 +633,140 @@ Then choose a **Key source**:
 | A file | **BEK file (.BEK)** | **Key file** | **Key file** (a raw or hex key) |
 | Typed | **Recovery password** (48 digits in 8 groups of 6) | **Passphrase** | **Passphrase** |
 
-- **Azure Key Vault** uses your `az login`, like `cdexp unlock --keyvault` (see
-  [cli.md](cli.md#unlock)). Leave **Snapshot** empty to use the snapshot recorded by
-  `cdexp azure open` for this disk name, or enter the snapshot's name or resource ID. The request
-  runs while you wait and can take a few seconds.
-  A data disk added to a VM after Azure Disk Encryption was enabled is encrypted with its own key,
-  but its snapshot has no encryption settings. Cloud Disk Explorer then finds the vault through the VM the disk
-  is attached to and tries the keys in it. If the disk is no longer attached, enter the vault in
-  **Key Vault name (optional)**. Only the key that unlocks the volume is saved.
-- **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local Cloud Disk Explorer
-  server.
-- Passwords and passphrases are typed into a password field.
+- **Azure Key Vault** uses your `az login`, as `cdexp unlock --keyvault` does (see [cli.md](cli.md#unlock)). If you leave
+  **Snapshot** empty, it uses the snapshot that `cdexp azure open` recorded for this disk name. You can also type the name or
+  the resource ID of the snapshot. The request runs while you wait, and can take a few seconds.
+- **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local Cloud Disk Explorer server.
+- **Passwords and passphrases** go into a password field.
 
-An archive whose file list is encrypted (a 7z made with "encrypt file names") shows "Archive, locked"; one with
-encrypted members is browsable, its description counts the encrypted members, and **Password…** in the disk
-overview gives the password. Both open the **Archive password** dialog: one password field, checked on an
-encrypted member (or the file list) as `cdexp unlock --password-file` checks it, then saved readable only by you
-permissions. A wrong password is refused with the check that failed.
+**A data disk that was added to a VM after Azure Disk Encryption was enabled** is encrypted with its own key, but its snapshot
+has no encryption settings. Cloud Disk Explorer then finds the vault through the VM that the disk is attached to, and tries
+the keys in that vault. If the disk is no longer attached, type the vault in **Key Vault name (optional)**. Only the key that
+unlocks the volume is saved.
 
-Cloud Disk Explorer verifies the key exactly as `cdexp unlock` does: it unlocks the volume and looks for a
-filesystem inside. It saves the key (readable only by you, in the same key file the CLI uses) only if the key
-works, then shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk. A wrong
-key is reported ("the key did not unlock this LUKS volume") and nothing is saved. Keys are never
-shown again, and are never included in any response, error message or log.
+**Archives.** An archive whose file list is encrypted (a 7z made with "encrypt file names") shows "Archive, locked". If only
+the members are encrypted, you can browse the archive, and its description counts the encrypted members. To give the
+password, use **Password…** in the disk overview.
 
-After 5 failed attempts on one volume within a minute, further attempts are refused ("too many
-failed unlock attempts ...; try again in N s") until a minute has passed since the first of them.
+For the two types, the **Archive password** dialog opens, with one password field. Cloud Disk Explorer checks the password on
+an encrypted member (or on the file list), as `cdexp unlock --password-file` does. It then saves the password, and only you
+can read it. If the password is wrong, Cloud Disk Explorer refuses it, and tells you which check failed.
 
-A key saved with the CLI (`cdexp unlock`) works in the GUI after you choose **Refresh** on the disk.
-You do not need to restart the GUI. **Refresh** re-reads the disk's source URL and volume list.
+**How a key is checked and saved.** Cloud Disk Explorer verifies the key exactly as `cdexp unlock` does: it unlocks the volume
+and looks for a file system inside.
 
-Linux VMs with Azure Disk Encryption keep the LUKS header of the OS disk's root volume in a file,
-`/luks/osluksheader`, on a small boot partition (a *detached header*). The GUI finds it
-automatically, the same way the CLI does, so such a volume shows as "LUKS, locked" and unlocks like
-any other LUKS volume.
+- If the key works, Cloud Disk Explorer saves it in the same key file that the CLI uses, and only you can read it. The GUI
+  shows `Unlocked DISK / LABEL: ext inside. Key saved.` and refreshes the disk.
+- If the key is wrong, the GUI tells you ("the key did not unlock this LUKS volume"), and nothing is saved.
+- Keys are never shown again. They are never included in a response, an error message or a log.
 
-For any other detached header, enter it in the Unlock dialog's **Detached header** field (LUKS
-only) as `LABEL:PATH`: the volume label and the path of the header file on that volume, as
-`cdexp unlock --header` takes it.
+After 5 failed attempts on one volume within a minute, Cloud Disk Explorer refuses more attempts ("too many failed unlock
+attempts ...; try again in N s"). You can try again when a minute has passed since the first of them.
+
+**A key that you save with the CLI** (`cdexp unlock`) works in the GUI after you choose **Refresh** on the disk. It is not
+necessary to start the GUI again. **Refresh** reads the source URL and the volume list of the disk again.
+
+**Detached headers.** A Linux VM with Azure Disk Encryption keeps the LUKS header of the root volume of its OS disk in a file,
+`/luks/osluksheader`, on a small boot partition (a *detached header*). The GUI finds this header automatically, as the CLI
+does. Thus, such a volume shows as "LUKS, locked", and you unlock it as any other LUKS volume.
+
+For any other detached header, use the **Detached header** field of the Unlock dialog (LUKS only). Type `LABEL:PATH`: the volume
+label, and the path of the header file on that volume, as for `cdexp unlock --header`.
 
 | Volume state | Shown as | What you can do |
 |---|---|---|
 | Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
 | Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
-The GUI learns the filesystem inside an encrypted volume from `volumes.json` in the disk's cache
-directory (written by `cdexp unlock`, by **Unlock…** and by CLI commands that open the volume). If
-nothing is recorded yet, it unlocks the volume once with the saved key to find out; if that fails,
-the volume is shown as locked. If a saved key stops working after its filesystem was recorded, the
-volume is still listed as unlocked, and opening it fails with
-`the saved key no longer unlocks volume LABEL; unlock it again`. Save a working key with
-`cdexp unlock`, then **Refresh** the disk.
+**How the GUI knows the file system inside.** The GUI reads this from `volumes.json` in the cache directory of the disk.
+`cdexp unlock`, **Unlock…** and the CLI commands that open the volume write that file.
 
-The GUI decrypts locally with the saved key. Only ciphertext is downloaded. See
-[cli.md](cli.md#unlock) and [azure/disk-encryption.md](../azure/disk-encryption.md).
+- If nothing is recorded yet, the GUI unlocks the volume one time with the saved key to find out. If that fails, the volume
+  shows as locked.
+- A saved key can stop working after the file system was recorded. The volume is then still in the list as unlocked, but it
+  does not open. The error is `the saved key no longer unlocks volume LABEL; unlock it again`. Save a key that works with
+  `cdexp unlock`, and then choose **Refresh** on the disk.
+
+The GUI decrypts on your computer with the saved key. Only ciphertext is downloaded. See [cli.md](cli.md#unlock) and
+[azure/disk-encryption.md](../azure/disk-encryption.md).
 
 ## Optical and Apple disk images
 
-ISO, UDF, raw CD and DMG images open like any other disk, local or remote (a blob, or an HTTP(S) URL
-with range support); only the parts you browse are read.
+ISO, UDF, raw CD and DMG images open as any other disk does. They can be local or remote (a blob, or an HTTP(S) URL with range
+support). Cloud Disk Explorer reads only the parts that you browse.
 
 ![The Windows Server ISO's UDF tree, read over HTTPS](../screenshots/39-windows-iso-udf.png)
 
-- **One volume per directory tree.** An ISO can carry up to four trees over the same data: UDF, Rock
-  Ridge, Joliet and ISO 9660. They can disagree (a file missing from one, or named differently in each),
-  so each is its own volume: `0` is the richest (UDF, then Rock Ridge where it has names, then Joliet), then `0:rockridge`,
-  `0:joliet`, `0:iso9660` for the others. On a hybrid ISO (most Linux install media), which also has an
-  MBR or GPT, the trees are `iso`, `iso:joliet`, ... next to the partitions. The filesystem column shows
-  `ISO 9660` or `UDF`.
-- **Raw CD images** (BIN, MDF, NRG, CloneCD IMG) with one data track open on their own. For a disc with
-  several tracks, add `optical:DATA+DESCRIPTOR`, with `#TRACK` to pick a data track; an audio track is
-  refused with the reason. A data track in a later session (CD-Extra) is read in the whole disc's address
-  space, so its file system resolves.
-- **DMG** images are decompressed chunk by chunk as they are read. Inside, an **HFS+** volume shows as
-  `HFS+`, and each volume of an **APFS** container as its own volume `LABEL:apfsN` (the container
-  partition is marked `(APFS container)`; the volume's name is in its description). These need the
-  optional `[apple]` install extra. An encrypted DMG, sparse image or sparse bundle shows as locked: enter its
-  password in the **Image password** field on the disk's page and choose **Unlock**. Cloud Disk Explorer checks it
-  against the image, saves it readable only by you (as `cdexp unlock NAME -v image` does) and opens the disk. Five
-  wrong passwords in a minute make it wait. A sparse bundle is added by its folder (or its `Info.plist`). An
-  encrypted APFS volume (FileVault) shows `FileVault, locked` with its password hint; Unlock… asks for its password
-  or recovery key, checks it against the volume's keybag and saves it, readable only by you.
-- **Extended attributes** on HFS+ and APFS (`com.apple.quarantine`, `com.apple.metadata:kMDItemWhereFroms`, the
-  resource fork as `com.apple.ResourceFork`, ...) are listed in a file's properties under **Extended attributes**,
-  each with a download button, found by a search, and exported as `NAME[STREAM]`. Properties shows the POSIX
-  **Mode** (`-rw-r--r-- (0644)`) on these volumes.
+- **One volume per directory tree.** An ISO can carry up to four trees over the same data: UDF, Rock Ridge, Joliet and ISO
+  9660. They can disagree: a file can be missing from one, or have a different name in each. Thus, each tree is its own volume.
+  - `0` is the richest tree: UDF, then Rock Ridge where it has names, then Joliet. The others are `0:rockridge`, `0:joliet`
+    and `0:iso9660`.
+  - A hybrid ISO also has an MBR or GPT. Most Linux install media are of this type. Its trees are `iso`, `iso:joliet`, ...,
+    next to the partitions.
+  - The file system column shows `ISO 9660` or `UDF`.
+- **Raw CD images** (BIN, MDF, NRG, CloneCD IMG) with one data track open on their own. For a disc with more than one track,
+  add `optical:DATA+DESCRIPTOR`, with `#TRACK` to select a data track. Cloud Disk Explorer refuses an audio track, and gives
+  the reason. A data track in a later session (CD-Extra) is read in the address space of the whole disc, so its file system
+  resolves.
+- **DMG** images are decompressed chunk by chunk as they are read. An **HFS+** volume inside shows as `HFS+`. Each volume of an
+  **APFS** container is its own volume, `LABEL:apfsN`. The container partition has the mark `(APFS container)`, and the name
+  of the volume is in its description. These volumes need the optional `[apple]` install extra.
+- **An encrypted DMG, sparse image or sparse bundle** shows as locked. Type its password in the **Image password** field on the
+  page of the disk, and choose **Unlock**. Cloud Disk Explorer checks the password against the image, saves it so that only you
+  can read it (as `cdexp unlock NAME -v image` does), and opens the disk. After five wrong passwords in a minute, you must
+  wait. To add a sparse bundle, give its folder (or its `Info.plist`).
+- **An encrypted APFS volume** (FileVault) shows `FileVault, locked`, with its password hint. **Unlock…** asks for its password
+  or recovery key. Cloud Disk Explorer checks it against the keybag of the volume, and saves it so that only you can read it.
+- **Extended attributes** on HFS+ and APFS are in the properties of a file, under **Extended attributes**. Examples are
+  `com.apple.quarantine`, `com.apple.metadata:kMDItemWhereFroms`, and the resource fork as `com.apple.ResourceFork`. Each one
+  has a download button. A search finds them, and an export writes them as `NAME[STREAM]`. On these volumes, Properties also
+  shows the POSIX **Mode** (`-rw-r--r-- (0644)`).
 
-Details, verification and what is not supported yet: [cli.md](cli.md) and
+For the details, the verification and what is not supported yet, see [cli.md](cli.md) and
 [design/optical-and-apple-images.md](../design/optical-and-apple-images.md).
 
 ## EnCase images
 
 ![An EnCase image's overview](../screenshots/52-ewf-overview.png)
 
-An EnCase image (`.E01`) opens like any other disk, local or remote; add its first segment file, and the
-others (`.E02`, ...) are found beside it. The disk overview shows, after **Format**, one row for each fact the
-image records about its acquisition: the case and evidence number, examiner, notes and times, the media, the number of
-segment files, the set GUID, the stored MD5 and SHA-1, and any sectors the acquisition could not read.
-Every chunk is checked as it is read; a damaged one is an error for the file that needs it.
+An EnCase image (`.E01`) opens as any other disk does, local or remote. Add its first segment file. Cloud Disk Explorer finds
+the others (`.E02`, ...) beside it.
 
-**Check image…** (the overview's **Image check** row, and the disk's `...` menu) runs `cdexp check-image` in the background:
-it reads every chunk, checks it, and compares the media's MD5 and SHA-1 with the stored ones. Its results tab
-says `matches` or `DIFFERS` for each hash and lists damaged chunks and unread sectors. It reads the whole
-image, unless **Check a sample of the chunks only** is ticked
-([`--sample`](cli.md#a-sample-of-the-chunks---sample)): then only that share of the chunks has its checksum checked,
-no hash is computed, and the results begin **A SAMPLE, NOT A VERIFICATION**. The seed (`--seed`) picks which chunks,
-and **Go on with an interrupted sample** is `--resume`.
+After **Format**, the disk overview shows one row for each fact that the image records about its acquisition: the case and
+evidence number, the examiner, the notes and times, the media, the number of segment files, the set GUID, the stored MD5 and
+SHA-1, and any sectors that the acquisition could not read.
+
+Cloud Disk Explorer checks every chunk as it reads it. A damaged chunk is an error for the file that needs it.
+
+**Check image…** runs `cdexp check-image` in the background. It is in the **Image check** row of the overview, and in the `...`
+menu of the disk. It reads every chunk, checks it, and compares the MD5 and SHA-1 of the media with the stored ones. For each
+hash, the results tab says `matches` or `DIFFERS`. It also lists damaged chunks and unread sectors.
+
+Check image reads the whole image, unless you tick **Check a sample of the chunks only**
+([`--sample`](cli.md#a-sample-of-the-chunks---sample)). Then:
+
+- Only that share of the chunks has its checksum checked, and no hash is computed.
+- The results begin with **A SAMPLE, NOT A VERIFICATION**.
+- The seed (`--seed`) picks which chunks are checked. **Go on with an interrupted sample** is `--resume`.
 
 ![Check image on an EnCase image](../screenshots/53-ewf-check-image.png)
 
-Details: [cli.md](cli.md#encase-images-e01) and [`check-image`](cli.md#check-image).
+For the details, see [cli.md](cli.md#encase-images-e01) and [`check-image`](cli.md#check-image).
 
 ## Analyzing a volume
 
-On an NTFS volume the dialogs of Change journal, Event logs, Shortcuts, Jump lists, Shellbags, Explorer history,
-Programs run, Prefetch, Execution evidence and Scheduled tasks offer **Correct times by the logged clock changes**
-(`--clock-corrected`, as Timeline and Browser history do). The correction is an inference: the results keep each
-recorded time as it was and add the corrected one in `time_corrected`, with `clock_note` saying why.
-
 ![The check-volume results](../screenshots/22-check-volume-results.png)
 
-The **Analyze** menu (in the folder view's command bar, and in a volume's `...` menu in the tree)
-runs the command line's analyses on the volume. Each opens a dialog with the command's options,
-labelled with their CLI flags, and runs in the background (Activities shows its progress; it can be
-cancelled). The volume must be indexed.
+The **Analyze** menu runs the analyses of the command line on the volume. It is in the command bar of the folder view, and in
+the `...` menu of a volume in the tree. The volume must be indexed.
+
+Each analysis opens a dialog with the options of the command. The labels give the CLI flags. The analysis runs in the
+background. Activities shows its progress, and you can cancel it there.
+
+**Correct times by the logged clock changes** (`--clock-corrected`) is in these dialogs on an NTFS volume: Change journal, Event
+logs, Shortcuts, Jump lists, Shellbags, Explorer history, Programs run, Prefetch, Execution evidence and Scheduled tasks.
+Timeline and Browser history also have it. **The correction is an inference.** The results keep each recorded time as it was, and
+add the corrected time in `time_corrected`. `clock_note` says why.
 
 | Menu item | CLI | Saved as |
 |---|---|---|
@@ -726,191 +839,217 @@ cancelled). The volume must be indexed.
 | Any volume ▸ MFT records… (also on a volume that has no index or does not open) | [`mft-search`](cli.md#mft-search) | CSV, JSON |
 | Any volume ▸ Non-zero map… | [`nonzero-map`](cli.md#nonzero-map): `--start`, `--min-run`, `--granularity`, `--max-runs`, `--live` | CSV, JSON |
 
-The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so the menu fits a small window; each one's paths
-field, left empty, reads what the command reads with no PATH (the hint under it says what).
+The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any volume), so that the menu fits a small window.
+If you leave the paths field of an analysis empty, it reads what the command reads with no PATH. The hint below the field tells
+you what that is.
 
-When an analysis finishes, its results open in a tab: the coverage and counts the CLI prints, notes,
-and the rows in pages of 500. **Save as** writes the results in each of the command's formats, and
-the file is the same, byte for byte, as the command line's output with the same options (the GUI
-runs the same code; `tests/test_gui_parity.py` checks every format). Beside it the browser saves
-`NAME.provenance.json`, as the CLI writes beside an `--output` file: the analysis, the volumes it read, the
-exact build, and the file's SHA-256 and size. **Open results** in Activities
-reopens the tab. Results stay until the Activities list is cleared or the GUI stops; they are kept
-in a private folder (`~/.config/clouddiskexplorer/gui/results`, mode 0700) meanwhile, since they
-hold names and paths from the evidence.
+**Results.** When an analysis finishes, its results open in a tab: the coverage and counts that the CLI prints, the notes, and
+the rows in pages of 500.
 
-If the first note begins with `INCOMPLETE:`, something of the disk was not read because its source did not answer (a
-server error, a lost connection or a network share that went away, after every retry). The note names the files, and
-says when the run was ended early (its source is gone, or 25 files in a row could not be read though the source answers;
-Activities says so from the third on, and you can cancel it): the rows are then those found before, and what comes after
-was not looked at. Run the analysis again. When the note says that folders were not read when the index was built, choose **Rebuild index** first,
-since running it again would miss the same folders. An activity that failed or was cancelled can have lost reads too: the
-API's `source_failures` of the job has them. While a read that failed is tried again, Activities says so after the first
-try: what failed, how often it is tried again, and the longest that can take. **Cancel** ends the tries and the waits
-between them; the job says `Cancelling` until it has ended, and an analysis keeps the rows found before. See
-[Exit status](cli.md#exit-status) for the same on the command line.
+- **Save as** writes the results in each of the formats of the command. The file is the same, byte for byte, as the output of the
+  command line with the same options. The GUI runs the same code, and `tests/test_gui_parity.py` checks every format.
+- Beside that file, the browser saves `NAME.provenance.json`, as the CLI writes beside an `--output` file. It gives the analysis,
+  the volumes that it read, the exact build, and the SHA-256 and size of the file.
+- To open the tab again, use **Open results** in Activities.
+- The results stay until you clear the Activities list, or until the GUI stops. Until then, they are in a private folder
+  (`~/.config/clouddiskexplorer/gui/results`, mode 0700), because they hold names and paths from the evidence.
+
+**Incomplete results.** If the first note begins with `INCOMPLETE:`, something of the disk was not read, because its source did
+not answer. The cause can be a server error, a lost connection or a network share that went away, after every retry.
+
+- The note names the files. It also says when the run ended early. This occurs if the source is gone, or if 25 files in a row
+  could not be read though the source answers. In the second condition, Activities tells you from the third file on, and you can
+  cancel the run.
+- The rows are then those that were found before. What comes after was not looked at.
+- Run the analysis again. If the note says that folders were not read when the index was built, choose **Rebuild index** first. If
+  you do not, the analysis would miss the same folders again.
+- An activity that failed or was cancelled can have lost reads too. The `source_failures` of the job in the API has them.
+
+**Retries.** While Cloud Disk Explorer tries a failed read again, Activities tells you after the first try: what failed, how often
+it is tried again, and the longest time that this can take. **Cancel** ends the tries and the waits between them. The job says
+`Cancelling` until it has ended. An analysis keeps the rows that it found before. For the same on the command line, see
+[Exit status](cli.md#exit-status).
 
 ### What hashing would read
 
-Comparing contents (`--hash`) reads files from both volumes, which on a cloud disk is a download. In the **Compare
-with…** dialog, **Show what hashing would read** counts it first, with the dialog's other options and reading no
-file's contents ([`--hash-estimate`](cli.md#what-a-hashed-diff-would-read)): a sentence for the size limit typed (or
-none), and a table of the files, bytes and, for a remote disk, download under each limit. The dialog stays open, so
-the options can be changed and the estimate asked for again; closing it cancels a count still running.
+To compare contents (`--hash`), Cloud Disk Explorer reads files from the two volumes. On a cloud disk, this is a download.
 
-The estimate is not a limit: a run can download more, for example when the cache's disk is full. **Most to download from
-remote disks** (`--fetch-limit`) is one: the comparison stops with an error before it goes over, and what it had found
-until then is not the whole result.
+In the **Compare with…** dialog, **Show what hashing would read** counts this first. It uses the other options of the dialog, and
+reads no contents of files ([`--hash-estimate`](cli.md#what-a-hashed-diff-would-read)). It shows a sentence for the size limit
+that you typed (or for no limit). It also shows a table of the files, the bytes and, for a remote disk, the download under each
+limit.
 
+The dialog stays open, so you can change the options and ask for the estimate again. If you close the dialog, a count that still
+runs is cancelled.
+
+**The estimate is not a limit.** A run can download more, for example when the disk of the cache is full. **Most to download from
+remote disks** (`--fetch-limit`) is a limit: the comparison stops with an error before it goes over. What it found until then is
+not the whole result.
 
 ## Azure view
 
-The cloud button in the activity bar shows the Azure view, which does what `cdexp azure` does with
-your `az login`:
+The cloud button in the activity bar shows the Azure view. It does what `cdexp azure` does, with your `az login`:
 
-- **Disks and snapshots** of the chosen subscription (`azure disks`), with their resource group,
-  location, size, state, VM or source disk, and a warning when Azure Disk Encryption means a key is
-  needed.
-- **Open…** (`azure open`): a name and a SAS lifetime. A disk can only be opened by ticking
-  **Create an incremental snapshot first**, which writes to your subscription; the disk itself is
-  never read.
-- **Opened**: the names opened this way, with their expiry, **Renew…** (`azure renew`) and
-  **Close…** (`azure close`: revokes the SAS and removes the name). **Also delete the snapshot** is
-  offered only for snapshots Cloud Disk Explorer created.
-- **Preserve…** (`azure preserve`), on each opened name: the destination (`ACCOUNT/CONTAINER[/BLOB]`) and
-  the command's options except `--resume`, `--subscription` and `--custody-dir`: create the container, SHA-256 of the copy, compare with the source, a
-  legal hold tag and retention days. It runs as an activity. When it finishes, the activity gives the copy,
-  its SHA-256 and the path of the chain-of-custody record.
+- **Disks and snapshots** of the chosen subscription (`azure disks`). The list shows the resource group, the location, the size,
+  the state, and the VM or source disk. A warning tells you when a key is needed because of Azure Disk Encryption.
+- **Open…** (`azure open`): type a name and a SAS lifetime. For a disk (not a snapshot), you must also tick
+  **Create an incremental snapshot first**. **This writes to your subscription.** The disk itself is never read.
+- **Opened**: the names that you opened in this way, with their expiry.
+  - **Renew…** is `azure renew`.
+  - **Close…** is `azure close`: it revokes the SAS and removes the name. **Also delete the snapshot** is offered only for
+    snapshots that Cloud Disk Explorer created.
+- **Preserve…** (`azure preserve`), on each opened name: type the destination (`ACCOUNT/CONTAINER[/BLOB]`) and select the options.
+  - The options are: create the container, SHA-256 of the copy, compare with the source, a legal hold tag, and retention days.
+    `--resume`, `--subscription` and `--custody-dir` are only on the command line.
+  - It runs as an activity. When it finishes, the activity gives the copy, its SHA-256 and the path of the chain-of-custody record.
 
 ## AWS view
 
 ![The AWS view](../screenshots/32-aws-view.png)
 
-The cloud-with-a-cube button in the activity bar shows the AWS view, which does what `cdexp aws` does
-with your AWS CLI sign-in (`aws login`, `aws sso login`, or keys in the environment). Cloud Disk Explorer
-stores no credentials.
+The button with a cloud and a cube in the activity bar shows the AWS view. It does what `cdexp aws` does, with your AWS CLI
+sign-in (`aws login`, `aws sso login`, or keys in the environment). Cloud Disk Explorer stores no credentials.
 
-- **Profile** (`--profile`): an AWS CLI profile from this machine's configuration, or one typed in;
-  empty uses `$AWS_PROFILE` or the default chain. **Region** (`--region`): empty uses the profile's.
-  **List** shows the account (`aws accounts`) and the region's **Volumes and snapshots** (`aws disks`),
-  grouped by the instance they belong to, with size, state, encryption, a snapshot's source volume and
-  start time. When the sign-in is missing or expired, the error says to run
-  `aws login --profile PROFILE` in a terminal, then refresh.
-  Snapshots another account shared with this one are listed too, marked "shared by ACCOUNT"; public
-  snapshots are not. "encrypted" is EBS encryption at rest, with a KMS key: the snapshot reads as usual if the
-  sign-in may use the key (`kms:Decrypt`; an encrypted row says so below it). BitLocker or LUKS inside the guest is separate, is not in the list, and
-  is unlocked after opening. If EBS cannot use the key, opening fails and the error gives the next step.
-- **Open…** (`aws open`): a name. A snapshot is saved as an `ebs://` source, read block by block with
-  the EBS direct APIs; snapshots that are not `completed` cannot be opened. A volume can be opened only
-  by ticking **Create a snapshot first**, which writes to your AWS account (a snapshot tagged
-  `CreatedBy=CloudDiskExplorer`; minutes for a large volume); the volume itself is never read. Opening
-  runs as a job in Activities.
+- **Profile** (`--profile`): an AWS CLI profile from the configuration of this computer, or one that you type. If it is empty, the
+  view uses `$AWS_PROFILE` or the default chain.
+- **Region** (`--region`): if it is empty, the view uses the region of the profile.
+- **List** shows the account (`aws accounts`) and the **Volumes and snapshots** of the region (`aws disks`), in groups by the
+  instance that they belong to. It shows the size, the state, the encryption, and the source volume and start time of a snapshot.
+  - If the sign-in is missing or expired, the error tells you to run `aws login --profile PROFILE` in a terminal, and then to
+    refresh.
+  - The list includes snapshots that another account shared with this one, with the mark "shared by ACCOUNT". It does not include
+    public snapshots.
+  - "encrypted" is EBS encryption at rest, with a KMS key. If the sign-in may use the key (`kms:Decrypt`), the snapshot reads as
+    usual. An encrypted row tells you this below it. If EBS cannot use the key, the snapshot does not open, and the error gives the
+    next step.
+  - BitLocker or LUKS inside the guest is separate. It is not in the list, and you unlock it after you open the snapshot.
+- **Open…** (`aws open`): type a name.
+  - A snapshot is saved as an `ebs://` source. Cloud Disk Explorer reads it block by block with the EBS direct APIs. You cannot open
+    a snapshot that is not `completed`.
+  - To open a volume, you must tick **Create a snapshot first**. **This writes to your AWS account:** a snapshot with the tag
+    `CreatedBy=CloudDiskExplorer`, which takes minutes for a large volume. The volume itself is never read.
+  - It runs as a job in Activities.
 
 ![Open… on an EBS volume](../screenshots/33-aws-snapshot-and-open.png)
 
-- **Opened**: the names opened this way, with snapshot, region and profile, and **Close…**
-  (`aws close`: removes the name). **Also delete the snapshot** is offered only for snapshots Cloud Disk
-  Explorer created.
-- **Preserve…** (`aws preserve`), on each opened name: the region for the copy, a KMS key, governance
-  lock days, SHA-256 of the copy, compare with the source, and resume; everything the command takes
-  except `--custody-dir`. Ticking compare also hashes the copy. It runs as an activity. When it finishes,
-  the activity gives the copy's snapshot ID and region, its SHA-256, whether it was locked, and the path of
-  the chain-of-custody record.
+- **Opened**: the names that you opened in this way, with the snapshot, the region and the profile. **Close…** (`aws close`)
+  removes the name. **Also delete the snapshot** is offered only for snapshots that Cloud Disk Explorer created.
+- **Preserve…** (`aws preserve`), on each opened name: the region for the copy, a KMS key, governance lock days, SHA-256 of the
+  copy, compare with the source, and resume. These are all the options of the command, but not `--custody-dir`.
+  - If you tick compare, the copy is also hashed.
+  - It runs as an activity. When it finishes, the activity gives the snapshot ID and region of the copy, its SHA-256, whether it was
+    locked, and the path of the chain-of-custody record.
 
 ## Google Cloud view
 
 ![The Google Cloud view](../screenshots/35-gcp-view.png)
 
-The next button shows the Google Cloud view, which does what `cdexp gcp` does with your `gcloud`
-sign-in. Google Cloud has no API that reads snapshot data, so opening a snapshot starts a small
-**reader VM** with a disk made from the snapshot attached read-only, reached through an IAP tunnel (see
-[cli.md](cli.md) and [design/gcp.md](../design/gcp.md)).
+The next button shows the Google Cloud view. It does what `cdexp gcp` does, with your `gcloud` sign-in.
 
-- **Project** (`--project`): the projects gcloud can see. The view opens on the project last chosen in this
-  browser, else gcloud's default, passing over a project without Compute Engine enabled (a note says which). **Disks and
-  snapshots** (`gcp disks`) lists them by VM instance, with zone, size, state, a snapshot's source disk,
-  and whose key encrypts it, when not Google's: "customer-managed key", "customer-supplied key", or "customer's
-  key, kind not known". A row says below it what reading such a disk takes. One
-  under a customer-supplied key (CSEK) cannot be opened: the job fails, with the reason, before anything is created.
-- **Open…** (`gcp open`): a name, and:
-  - **Zone** (`--zone`): empty uses the source disk's zone;
-  - **Delete the reader VM after (hours)** (`--hours`, 0.17 to 168, default 8): Google deletes the
-    reader VM then, even if Cloud Disk Explorer is not running;
-  - **Spot VM** (`--spot`): 60-91% cheaper, but Google may reclaim it at any time;
-  - **Start a new reader even if one is running in this zone** (`--new-reader`): otherwise a reader
-    this machine started in the zone is reused, and the snapshot is attached to it as another
-    read-only disk (about 30 seconds instead of about a minute);
-  - for a disk, **create a snapshot of it first** (`--snapshot`), which must be ticked.
+Google Cloud has no API that reads snapshot data. Thus, when you open a snapshot, Cloud Disk Explorer starts a small **reader VM**.
+A disk that is made from the snapshot is attached to it read-only. Cloud Disk Explorer connects to the reader VM through an IAP
+tunnel (see [cli.md](cli.md) and [design/gcp.md](../design/gcp.md)).
 
-  The dialog's warning says what it writes to the project (a disk, an e2-small VM and an IAP firewall
-  rule) and that they cost money until closed. Opening runs as a job in Activities.
+- **Project** (`--project`): the projects that gcloud can see. The view opens on the project that you chose last in this browser,
+  and if there is none, on the default of gcloud. It skips a project that does not have Compute Engine enabled, and a note tells you
+  which one.
+- **Disks and snapshots** (`gcp disks`) lists them by VM instance, with the zone, the size, the state, and the source disk of a
+  snapshot.
+  - The list shows whose key encrypts a disk, when it is not a key of Google: "customer-managed key", "customer-supplied key", or
+    "customer's key, kind not known". Below such a row is what is necessary to read the disk.
+  - You cannot open a disk under a customer-supplied key (CSEK). The job fails, with the reason, before anything is created.
+- **Open…** (`gcp open`): type a name, and set these options:
+  - **Zone** (`--zone`): if it is empty, the zone of the source disk is used.
+  - **Delete the reader VM after (hours)** (`--hours`, 0.17 to 168, default 8): Google deletes the reader VM then, even if Cloud Disk
+    Explorer is not running.
+  - **Spot VM** (`--spot`): 60-91% cheaper, but Google may reclaim it at any time.
+  - **Start a new reader even if one is running in this zone** (`--new-reader`): if you do not tick this, a reader that this computer
+    started in the zone is used again. The snapshot is attached to it as another read-only disk. This takes about 30 seconds
+    instead of about a minute.
+  - For a disk, **create a snapshot of it first** (`--snapshot`). You must tick this.
+
+  The warning in the dialog says what it writes to the project: a disk, an e2-small VM and an IAP firewall rule. **They cost money
+  until you close them.** It runs as a job in Activities.
 
 ![Open… on a Google Cloud snapshot](../screenshots/36-gcp-open-reader.png)
 
-- **Opened (reader VMs running)**: each name with its snapshot, project, zone and reader VM, the device
-  when it shares a reader, Spot, and when Google deletes the VM. **Close…** (`gcp close`, a job)
-  deletes the reader VM and its disk (or, on a shared reader, detaches and deletes only this disk), and
-  the IAP firewall rule when no reader is left. **Also delete the snapshot** is offered only for
-  snapshots Cloud Disk Explorer created.
-- **Preserve…** (`gcp preserve`), on each opened name: the evidence project (required), the copy's
-  name, the storage location, SHA-256 of the copy (through a reader VM, closed afterwards), compare with
-  the source (through this name's reader), and resume; everything the command takes except
-  `--custody-dir`. The dialog says that Google has no snapshot lock, so the evidence project's
-  permissions protect the copy. It runs as an activity. When it finishes, the activity gives the copy,
-  whether its content was read, its SHA-256, and the path of the chain-of-custody record.
-- Leftover disks: when Google has deleted a reader VM at its time limit, the disk made from the
-  snapshot stays (Google refuses auto-delete on a disk attached read-only) and is still billed. The view
-  then shows a warning listing the disks with their zone and size, and **Delete leftover disks
-  (gcp cleanup --yes)**, which deletes those this computer made, forgets the names that read them, and removes the
-  firewall rule it made when no reader is left. The snapshots stay. A disk that is not shown to be made by this
-  computer says so and is not deleted ([`gcp cleanup`](cli.md#gcp-cleanup)).
-- Opening, closing and cleaning up readers take turns in a project, with `cdexp gcp` in a terminal too. An
-  activity that waits for another says so; **Delete leftover disks** waits 20 seconds, then asks you to try again.
+- **Opened (reader VMs running)**: each name with its snapshot, project, zone and reader VM, the device when it shares a reader,
+  Spot, and when Google deletes the VM.
+  - **Close…** (`gcp close`, a job) deletes the reader VM and its disk. On a shared reader, it detaches and deletes only this disk.
+    When no reader is left, it also deletes the IAP firewall rule.
+  - **Also delete the snapshot** is offered only for snapshots that Cloud Disk Explorer created.
+- **Preserve…** (`gcp preserve`), on each opened name: the evidence project (required), the name of the copy, the storage location,
+  SHA-256 of the copy (through a reader VM, closed afterwards), compare with the source (through the reader of this name), and
+  resume. These are all the options of the command, but not `--custody-dir`.
+  - Google has no snapshot lock, as the dialog says. Thus, the permissions of the evidence project protect the copy.
+  - It runs as an activity. When it finishes, the activity gives the copy, whether its content was read, its SHA-256, and the path of
+    the chain-of-custody record.
+- **Leftover disks**: when Google deletes a reader VM at its time limit, the disk that was made from the snapshot stays, and **you
+  still pay for it**. (Google refuses auto-delete on a disk that is attached read-only.) The view then shows a warning with a list
+  of the disks, their zone and their size.
+  - **Delete leftover disks (gcp cleanup --yes)** deletes the disks that this computer made, and forgets the names that read them.
+    When no reader is left, it also removes the firewall rule that it made. The snapshots stay.
+  - A disk that is not shown to be made by this computer says so, and is not deleted ([`gcp cleanup`](cli.md#gcp-cleanup)).
+- **Turns**: in one project, only one activity at a time opens, closes or cleans up readers. This includes `cdexp gcp` in a terminal
+  on this computer.
+  An activity that waits for another one says so. **Delete leftover disks** waits 20 seconds, and then asks you to try again.
 
 ## Cases
 
-The title bar's case button says whether a case is open, and is the menu for everything a case has done to it.
-What it does is what `cdexp case` does in a terminal, to the same case: one opened here is open in a terminal too,
-and the other way round.
+The case button in the title bar says whether a case is open. It is also the menu for everything that you can do with a case. It
+does what `cdexp case` does in a terminal, to the same case. A case that you open here is also open in a terminal, and the other
+way round.
 
-- **No case open** → **Open or start a case…**: the case folder (type its full path, or **Browse…** for the
-  folders of this computer, one level at a time: names of folders only, never files; **Show hidden folders** lists
-  those whose names begin with a dot too, and **New folder** makes one there, private to you, and puts it in the
-  field), a case name or number (the
-  folder's name if left empty) and the authority the examination is under (it can be set later). Under the folder,
-  **Recently opened cases** lists the last ten case folders this GUI opened, newest first: a click fills the field,
-  and × takes one off the list (the folder and its record are not touched). Only the folders' paths are kept, in
-  `gui/recent-cases.json` in the configuration folder; one that no longer holds a record is marked so. A new folder is
-  made; a folder that already holds an examination record is checked first and, if every line of it still
-  verifies, continued (**Reopen case**). A record that does not verify is not added to. Keep the case folder off
-  the evidence.
-- **No case open** → **Check or report on a closed case…**: name a case folder (or **Browse…**) and **Check** its
-  record or save its draft report, without opening the case. Nothing is added to the record.
-- **Case: NAME · recording** →
-  - **Notes and bookmarks…** (below);
-  - **Set the authority…**: recorded with each action from that line on; earlier lines keep what they had;
-  - **Check the record…**: each line against the one before it, as `cdexp case verify` does, with the record's
-    last hash;
-  - **Draft report (Markdown)** / **(JSON)**: `cdexp case report`'s draft sections, saved by the browser where you
-    choose. It is a draft for you to complete, and says so. Your exports here are listed and checked in it. When some
-    copies are not the whole files they were copied from, the message says how many, as the top of the draft does;
-  - **Close the case…**: after it nothing is recorded until a case is open again. It shows the record's line count
-    and **last hash**: put that in your notes, since a later rewrite of the record cannot match it. A job still
-    running ends in that case's record all the same.
+**To open or start a case,** click **No case open**, and then **Open or start a case…**. Fill in these fields:
 
-The case's own lines made here (opened, reopened, authority, closed) carry `"via": "gui"` in the record; those a
-terminal makes carry nothing, as before. Agents working through the MCP server are not offered any of this: opening
-and closing a case is the examiner's.
+- **The case folder.** Type its full path, or use **Browse…**. This shows the folders of this computer, one level at a time: names
+  of folders only, never files. **Show hidden folders** also lists the folders whose names begin with a dot. **New folder** makes a
+  folder there, private to you, and puts it in the field. **Keep the case folder off the evidence.**
+- **A case name or number.** If you leave this empty, it is the name of the folder.
+- **The authority** that the examination is under. You can also set this later.
+
+If the folder does not exist, Cloud Disk Explorer makes it. If the folder already holds an examination record, Cloud Disk Explorer
+checks the record first. If every line still verifies, the case continues (**Reopen case**). Nothing is added to a record that does
+not verify.
+
+**Recently opened cases** lists the last ten case folders that this GUI opened, newest first. Click one to fill the field. Click × to
+take one off the list: this does not touch the folder or its record. Only the paths of the folders are kept, in
+`gui/recent-cases.json` in the configuration folder. A folder that no longer holds a record has a mark that says so.
+
+**To check or report on a closed case,** click **No case open**, and then **Check or report on a closed case…**. Name a case folder
+(or use **Browse…**). You can **Check** its record or save its draft report. This does not open the case, and adds nothing to the
+record.
+
+**While a case is open,** click **Case: NAME · recording** for these commands:
+
+- **Notes and bookmarks…** (see below)
+- **Set the authority…**: the authority is recorded with each action from that line on. Earlier lines keep what they had.
+- **Check the record…**: compares each line with the one before it, as `cdexp case verify` does, and shows the last hash of the record.
+- **Draft report (Markdown)** / **(JSON)**: the draft sections of `cdexp case report`. The browser saves them where you choose. **It is
+  a draft for you to complete,** and says so. It lists the exports in the record of the case, those from the GUI and those from the command line, and compares each copy
+  with its manifest. If some copies are not the whole
+  files that they were copied from, the message says how many. The top of the draft says this too.
+- **Close the case…**: after this, nothing is recorded until a case is open again. It shows the number of lines of the record and its
+  **last hash**. **Put that hash in your notes:** a later rewrite of the record cannot match it. A job that still runs ends in the
+  record of that case all the same.
+
+The lines about the case itself that are made here (opened, reopened, authority, closed) carry `"via": "gui"` in the record. The lines
+that a terminal makes do not carry this. Agents that work through the MCP server cannot use these commands: to open and close a case is
+the task of the examiner.
 
 ## Case notes and bookmarks
 
-While a case is open (the title bar says **Case: NAME · recording**), the
-title bar has **Notes**: it lists the case's notes and bookmarks, in the record's order, and **Add note** adds
-yours. In a folder, right-click one file or folder and choose **Bookmark…** to record it in the case: where it is
-and what it was (size, times), with your note, and for a file its SHA-256 if **Read the file and record its
-SHA-256** is ticked (the default). Each goes in the case's examination record as a line of its own, chained like
-every other, so a later change to it shows in `cdexp case verify`; `cdexp case notes` lists them in a terminal. With no
-case open, **Bookmark…** is greyed out and **Notes** is not shown: there is nowhere to record them.
+While a case is open, the title bar says **Case: NAME · recording**, and also has **Notes**.
+
+- **Notes** lists the notes and bookmarks of the case, in the sequence of the record. To add a note, use **Add note**.
+- **To record a file or folder in the case,** right-click it in a folder, and choose **Bookmark…**. The bookmark records where the item is
+  and what it was (size, times), with your note. For a file, it also records the SHA-256 if **Read the file and record its SHA-256** is
+  ticked (the default).
+
+Each note and bookmark is a line of its own in the examination record of the case, in the same chain as all the other lines. Thus,
+`cdexp case verify` shows a later change to it. To list them in a terminal, use `cdexp case notes`.
+
+If no case is open, **Bookmark…** is greyed out and **Notes** does not show, because there is nowhere to record them.
 
 ## Settings
 
@@ -942,22 +1081,25 @@ It does not apply to Azure, AWS and Google Cloud sources, or to web servers that
 
 ![The About box](../screenshots/37-about.png)
 
-**About** in the title bar shows the version, the licence (AGPL-3.0-or-later), and the statement that
-Cloud Disk Explorer is an independent open-source project, not affiliated with, endorsed, sponsored or
-supported by Microsoft, Amazon or Google, with their trademark notices and a link to the bundled
-components' licences (third-party notices). The text comes from the server, so it is the same as
-`cdexp about` prints.
+**About** in the title bar shows:
+
+- The version and the licence (AGPL-3.0-or-later)
+- The statement that Cloud Disk Explorer is an independent open-source project, not affiliated with, endorsed, sponsored or supported by
+  Microsoft, Amazon or Google, with their trademark notices
+- A link to the licences of the bundled components (third-party notices).
+
+The text comes from the server, so it is the same as the text that `cdexp about` prints.
 
 ## Removing a disk
 
-Choose **Remove from list** from the disk's `...` menu (`cdexp remove NAME` on the command line).
-This removes the name from `sources.json`. It does not delete the cache, the index or saved keys.
+Choose **Remove from list** from the `...` menu of the disk. On the command line, this is `cdexp remove NAME`. It removes the name from
+`sources.json`. **It does not delete the cache, the index or the saved keys.**
 
-A disk opened from the Azure, AWS or Google Cloud view (`azure open`, `aws open`, `gcp open`) cannot be
-removed this way, and its name cannot be added again: it has a SAS file, an access grant, or a reader VM and
-its token, which only Close… cleans up. Remove from list says so; use Close… in that view (`cdexp azure
-close`, `aws close`, `gcp close`). A reader VM keeps costing money until it is closed or reaches its time
-limit.
+You cannot remove a disk in this way if you opened it from the Azure, AWS or Google Cloud view (`azure open`, `aws open`, `gcp open`).
+You also cannot add its name again. Such a disk has a SAS file, an access grant, or a reader VM and its token. Only **Close…** cleans
+these up. **Remove from list** tells you this. Use **Close…** in that view (`cdexp azure close`, `aws close`, `gcp close`).
+
+**A reader VM costs money** until you close it or it reaches its time limit.
 
 ## Parity with the command line
 
@@ -966,8 +1108,8 @@ Most CLI commands have a GUI equivalent. The table that marks those with none is
 
 ## Security model
 
-The GUI is a web server on your machine. These measures keep other local users, other websites in
-your browser, and other processes from using it:
+The GUI is a web server on your computer. These measures keep other local users, other websites in your browser, and other processes from
+using it:
 
 | Measure | What it does |
 |---|---|
@@ -983,28 +1125,37 @@ your browser, and other processes from using it:
 | No secrets in responses | Error messages have URL query strings removed, and every JSON response is checked for the SAS tokens (and Google Cloud reader tokens) of the open disks. A URL file's contents are never echoed. |
 | Quiet logging | The server does not log request paths to the console, because they can name evidence files, except in the one line it prints for an unexpected error, which is escaped like the CLI's output. |
 
-What this does not protect against:
+**What this does not protect against:**
 
-- Anyone who has the session token (for example from the `--no-browser` output or your browser's
-  session storage) can use the API as you, while the server runs. That includes reading any file you
-  can read through `@FILE` disk entries, and exporting to any folder you can write to.
-- Other processes running as your user can read your configuration directory, saved keys and SAS
-  files directly. The GUI does not add protection against them.
+- A person who has the session token can use the API as you, while the server runs. They can get the token from the `--no-browser` output or
+  the session storage of your browser, for example. They can then read any file that you can read, through `@FILE` disk entries. They can also
+  export to any folder that you can write to.
+- Other processes that run as your user can read your configuration directory, your saved keys and your SAS files directly. The GUI does not
+  add protection against them.
 
-See [SECURITY.md](../../SECURITY.md) for the full threat model.
+For the full threat model, see [SECURITY.md](../../SECURITY.md).
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| "This page needs its session link" | The tab has no token. Use the link from the current `cdexp gui` run, or restart it. |
-| "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Restart `cdexp gui` and open the new link. |
-| A disk shows "Can't open: ..." | The disk overview's hint depends on the error. An Azure SAS URL expired or is wrong: renew it (`cdexp azure renew NAME`) or add the disk again under the same name with a new URL. An EBS snapshot (`EBS` or `aws:` in the error): the AWS sign-in expired; run `aws login` (or `aws sso login`). A Google Cloud disk (`gcp`, `IAP` or `reader VM` in the error): check that gcloud is signed in and the reader VM is running (Google deletes it at its time limit; open the snapshot again). Or the image path no longer exists. Then **Refresh** (or click the error). |
-| "NAME is an encrypted Apple disk image ...: enter its password" | Enter the image's password on the disk's page and choose **Unlock** (or run `cdexp unlock NAME -v image` and **Refresh** the disk). |
-| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`cdexp azure renew NAME`) or add the disk again under the same name, then choose **Refresh** on the disk. **Refresh** re-reads the source URL and reopens the disk, unless an index build or export on that disk is running. |
-| An unlocked volume still shows as locked | Choose **Refresh** on the disk (for example after `cdexp unlock` on the command line). If it is still locked, the saved key no longer unlocks the volume: unlock it again. |
-| "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds shown, then check the key and try again. |
-| A volume shows "unknown" and cannot be opened | No supported filesystem was recognized, or one was recognized that cannot be read yet: hover for the description, which then ends with `(not readable yet: REASON)`. |
-| "volume ... is not indexed yet" | Build the index. |
-| `missing or wrong X-Cdexp-Token` when using the API directly | Send the token in the `X-Cdexp-Token` header. See [../reference/gui-api.md](../reference/gui-api.md). |
-| `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name. |
+| "This page needs its session link" | The tab has no token. Use the link from the current `cdexp gui` run, or start it again |
+| "Cannot reach the Cloud Disk Explorer server. Is it still running?" | The server stopped. Start `cdexp gui` again, and open the new link |
+| A disk shows "Can't open: ..." | Find the cause in the table below. The hint in the disk overview depends on the error. Then choose **Refresh**, or click the error |
+| "NAME is an encrypted Apple disk image ...: enter its password" | Type the password of the image on the page of the disk, and choose **Unlock**. You can also run `cdexp unlock NAME -v image`, and then **Refresh** the disk |
+| Reads fail on a disk that opened earlier in this session | The SAS URL probably expired. Renew it (`cdexp azure renew NAME`), or add the disk again with the same name. Then choose **Refresh** on the disk. This reads the source URL again and opens the disk again. It does not occur while an index build or export on that disk is in progress |
+| An unlocked volume still shows as locked | Choose **Refresh** on the disk, for example after `cdexp unlock` on the command line. If it is still locked, the saved key no longer unlocks the volume. Unlock it again |
+| "too many failed unlock attempts for volume ...; try again in N s" | 5 attempts with a wrong key failed within a minute. Wait the number of seconds that the message shows, then check the key and try again |
+| A volume shows "unknown" and cannot be opened | No supported file system was recognized, or one was recognized that cannot be read yet. Put the pointer on the volume to see its description. For the second cause, the description ends with `(not readable yet: REASON)` |
+| "volume ... is not indexed yet" | Build the index |
+| `missing or wrong X-Cdexp-Token` when using the API directly | Send the token in the `X-Cdexp-Token` header. See [../reference/gui-api.md](../reference/gui-api.md) |
+| `bad Host header` | Use `127.0.0.1:PORT` or `localhost:PORT`, not another host name |
+
+If a disk shows "Can't open: ...":
+
+| Disk | Cause and fix |
+|---|---|
+| An Azure SAS URL | The URL expired or is wrong. Renew it (`cdexp azure renew NAME`), or add the disk again with the same name and a new URL |
+| An EBS snapshot (`EBS` or `aws:` in the error) | The AWS sign-in expired. Run `aws login` (or `aws sso login`) |
+| A Google Cloud disk (`gcp`, `IAP` or `reader VM` in the error) | Make sure that gcloud is signed in and that the reader VM is running. Google deletes the VM at its time limit. If it is deleted, open the snapshot again |
+| A local image | The path of the image possibly no longer exists |
