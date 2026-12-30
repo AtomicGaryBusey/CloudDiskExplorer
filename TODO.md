@@ -313,6 +313,19 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
   takes them all, so only the dialog is missing.
 
+## macOS: what only a Mac can show (2026-12-30)
+
+- [x] A file that macOS's privacy settings refuse is explained (`macprivacy`), and a split set whose folder cannot be listed still says what it
+  lacks. Tested with macOS's sandbox, which gives the same errors.
+- [ ] The same with the privacy settings themselves, in a test VM: an image on the Desktop, in Documents and on an external volume, and a
+  permission that is taken away while the disk is open.
+- [x] A long command or GUI job holds off idle sleep (`awake`). Its Windows half waits for a run on Windows.
+- [ ] A repeatable comparison with Apple's own tools on a test VM's disk, with made-up data only: `log show`, `mdls`, `hdiutil`, `fsck_apfs`.
+- [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
+- [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
+- [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
+  all from one night's damage tests on small made-up images. Say how many are of files that are not there, and offer to clear those.
+
 ## The question before a known-bad file (2026-12-30)
 
 - [ ] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask, and the marks are
