@@ -2924,6 +2924,9 @@ in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what 
 folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
 Explorer. Windows uses it only when the folder has the read-only or system attribute.
 
+On APFS, a file can be `dataless`: macOS keeps the name and size of a file that is in iCloud only, and its contents are not on this disk. Where no
+block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so.
+
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
 `i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows
 it, the octal permissions with setuid, setgid and sticky, and the file type), `links`, and `deleted at` (the inode's

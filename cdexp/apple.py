@@ -125,7 +125,25 @@ def _xattr_name(name: str) -> str:
 
 
 UF_COMPRESSED = 0x20   # a BSD owner flag: the file's data is in its decmpfs attribute (or its resource fork)
+SF_DATALESS = 0x40000000   # the file's contents are not on the disk (iCloud and other cloud services)
 MAX_CATALOG_NODES = 1 << 24
+
+
+NOT_HERE = ("its contents are not on this disk: macOS marks it dataless (it kept the name of a file that iCloud or another cloud "
+            "service has), and no block of the disk is recorded for it")
+
+
+def _open_data(node):
+    """An APFS file's data. AppleError for a file marked dataless with no block recorded: it read as zeros up to its size, or as
+    empty, and was hashed as that. The mark alone refuses nothing, as whoever can write to the disk can set it."""
+    from dissect.apfs import stream as apfs_stream
+
+    fh = node.open()
+    if node.bsd_flags & SF_DATALESS and not isinstance(fh, apfs_stream.DecmpfsStream):
+        found = apfs_extents(fh) if isinstance(fh, apfs_stream.FileStream) else ([], 0)
+        if found is not None and all(first is None for first, _ in found[0]):
+            raise AppleError(NOT_HERE)
+    return fh
 
 
 def hfs_compressed_ids(fh) -> set[int]:
@@ -1382,7 +1400,7 @@ class ApfsFS:
         return found
 
     def open(self, entry: Entry):
-        return self.volume.inode(entry.ref).open()
+        return _open_data(self.volume.inode(entry.ref))
 
     def open_ref(self, ref: int):
         """A file's data by the inode number the index recorded for it, as open() reads it, without first walking
@@ -1390,7 +1408,9 @@ class ApfsFS:
         if not 0 < ref < OID_LIMIT:
             raise AppleError(f"no inode {ref}")
         try:
-            return self.volume.inode(ref).open()
+            return _open_data(self.volume.inode(ref))
+        except AppleError:
+            raise
         except Exception as exc:
             raise AppleError(f"inode {ref} not readable: {str(exc)[:200]}") from None
 
