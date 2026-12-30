@@ -145,6 +145,73 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261230c: 23f72dce (named 2026-12-30, tag object `e1b1ad34`)
+
+The forty-eighth named build, named on my own judgment under the owner's standing word of 2026-12-19, and the commit from which release 0.1.1 is to be made
+when the owner says so. 11 commits after `stable-20261230b`. What cdexp reads and says is the same as in that build; what changed:
+
+- The version is 0.1.1, and CHANGELOG.md has the section of the release.
+- **Packages:** they hold the licence texts of yara-x and uv, and the files in them have the line ends of the commit, so that a package made on Windows is the
+  same with every setting of git. The Windows package was installed and tried on a real Windows.
+- The documents: the index names every page, and what was out of date is corrected.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- \* **Can affect results:** on a Mac disk, a file whose contents are only in iCloud, with no block on the disk, is read, exported and hashed as zeros of its size, with no
+  word of it. Seen with a file made for it, not with one that macOS wrote.
+- \* **Can affect results:** on HFS+, a file that has the header of a compressed file and is not marked as compressed is shown as empty, as macOS shows it, but its
+  resource fork, which can hold the contents, is not listed.
+- \* **Can affect results:** on ext, XFS, Btrfs and F2FS, a file in a container's upper layer that overlayfs marks as metadata only (its option `metacopy`) is read, exported
+  and hashed as zeros of its size. Its contents are in a lower layer.
+- \* HFS+ dates of 0, which mean that there is none, are shown as 1904, and the size of a symbolic link on APFS as 0.
+- \* The attributes of a FAT entry (hidden, system, read-only) are not shown.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- \* A Mac program without an extension, and a registry hive such as `SYSTEM`, are reported as files whose extension does not fit, and a binary file that begins `FF FE` or `FE FF` is called text.
+- Characters that show as nothing or as a blank, but count as printable (U+3164 for one), are not escaped in names: two names can look the same.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+- Its own documents have statements that are not right: that the GUI never shows a file's contents, which it does with View, and that `case verify` finds each removed line,
+  which it does not at the end of a record. The current documents are corrected.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `23f72dce97beb67fba2bfdd0a56f72450eb51b3b`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,154 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 978 of 978 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 60 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,189 passed, 150 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 190 passed each; both installs | 155 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,204 passed, 135 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 59 min |
+| Linux x86-64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,202 passed, 137 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 93 min |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 10,193 passed, 138 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 191 each, 1 skipped; both installs | 150 min |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`. The installer of the Windows x64 package was not yet run to its end.
+
+The MCP server's build for it is `45304d0e` (`mcp-stable-20261230c`), whose suite passed against it on macOS (12,677 passed, 89 skipped, 0 failed),
+Windows x64 (12,640 passed, 126 skipped, 0 failed), Linux ARM64 (12,669 passed, 97 skipped, 0 failed) and Linux x86-64 (12,669 passed, 97 skipped, 0 failed). It was not
+yet run on Windows ARM64.
+
 ### stable-20261230b: efc75048 (named 2026-12-30, tag object `643780ee`)
 
 The forty-seventh named build, named on my own judgment under the owner's standing word of 2026-12-19. 16 commits after `stable-20261230`, records of
