@@ -2913,7 +2913,7 @@ Explorer. Windows uses it only when the folder has the read-only or system attri
 On APFS and HFS+, `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
 `locked (uchg)`, `locked by the system (schg)`, `append-only`, `restricted (System Integrity Protection)`, `compressed` and others.
 `dataless` means that the file's contents are not on this disk: macOS keeps the name and size of a file that is in iCloud
-only. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and
+only. Where no block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and
 `find --with mac-dataless` list the files that have them. A file whose name begins with a full stop is hidden too, with no flag.
 
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with

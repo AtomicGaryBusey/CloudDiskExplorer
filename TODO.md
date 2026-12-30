@@ -325,6 +325,10 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The same for exFAT and FAT, for snapshots, and for the unified log, Spotlight and `fsck_apfs` on a test VM's disk, with made-up data only.
 - [x] A Mac file's flags (`chflags`: hidden, locked; dataless) in `stat`, the API and the GUI, and `find --with mac-hidden` and `mac-dataless`.
 - [ ] The owner and group of a file on APFS and HFS+, which `stat` does not show (ext and XFS have them).
+- [ ] A dataless file as macOS really writes one: tested only with the mark set on a file with holes. A dataless folder is listed as empty or
+  in part, with the flag as the only word of it.
+- [ ] UTF-16 text with no byte order mark (any platform): the GUI's file viewer shows it wrongly, Latin text as UTF-8 with NUL characters
+  between the letters, Korean, Japanese and Russian as Windows-1252. Let the reader choose the encoding. `file type` says "not recognized".
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
 - [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
 - [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly

@@ -110,3 +110,43 @@ def test_a_hidden_file_is_found(tmp_path, monkeypatch, capsys, kind):
     assert "locked (uchg) (0x2)" in capsys.readouterr().out
     cli.main(["stat", str(image), "/shown.txt"])
     assert "flags" not in capsys.readouterr().out
+
+
+@ON_A_MAC
+def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, monkeypatch):
+    """No program can set the mark, so it is set here as the inode is read. With blocks recorded, the mark refuses nothing."""
+    import os
+
+    import compare
+    from cdexp import disk, files
+    from linuxvm import compare as judged
+
+    image = tmp_path / "one.dmg"
+    compare._hdiutil("create", "-size", "20m", "-fs", "APFS", "-volname", "CDEXPCMP", "-type", "UDIF", image)
+    (tmp_path / "mnt").mkdir()
+    with compare.mounted(image, tmp_path / "mnt"):
+        for name, size in (("cloud.bin", 300_000), ("empty.bin", 0)):
+            (tmp_path / "mnt" / name).touch()
+            os.truncate(tmp_path / "mnt" / name, size)
+        (tmp_path / "mnt" / "here.bin").write_bytes(b"here" * 5000)
+    label = next(v.label for v in disk.volumes(cli.open_any(str(image))) if v.fs_type == "apfs")
+    session, _ = judged.open_session(image, label)
+
+    def read(name):
+        return b"".join(files.stream(session.volume, session.disk, session.index.lookup(name)))
+
+    assert read("/cloud.bin") == bytes(300_000)         # with no mark, a hole
+    inode = session.volume.fs.volume.inode
+
+    def marked(*args):
+        node = inode(*args)
+        node.bsd_flags = apple.SF_DATALESS
+        return node
+
+    monkeypatch.setattr(session.volume.fs.volume, "inode", marked)
+    for name in ("/cloud.bin", "/empty.bin"):
+        with pytest.raises(Exception, match="not on this disk"):
+            read(name)
+        with pytest.raises(apple.AppleError, match="not on this disk"):
+            session.volume.fs.open(session.volume.fs.entry(session.index.lookup(name)["ref"]))
+    assert read("/here.bin") == b"here" * 5000
