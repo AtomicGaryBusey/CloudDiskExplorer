@@ -145,6 +145,68 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261230b: efc75048 (named 2026-12-30, tag object `643780ee`)
+
+The forty-seventh named build, named on my own judgment under the owner's standing word of 2026-12-19. 16 commits after `stable-20261230`, records of
+builds and tests among them. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** on XFS what an entry is comes from its inode, not from the folder that names it. On a volume that was cut off some folders
+  were listed as files, without what is in them, and links without a target (tests/test_xfs_types.py; 37 entries on 10 of 75 volumes of random work,
+  all right now). Look again at XFS volumes that were not unmounted.
+- **Fixed, can affect results:** `xfs-deleted` gives no hash and no file type of free blocks that a file deleted later names too, nor of blocks that
+  it had no room to compare: `blocks_state` begins `not known to be the file's blocks` (tests/test_linux_kernel.py). Results of `xfs-deleted` from
+  earlier builds should be made again.
+- **Fixed, can affect results:** `reiserfs-deleted` gives no hash where there were too many blocks to compare a file with the others.
+- **Fixed, can affect results:** in `LABEL@replayed` of an XFS volume, block map updates that the log had begun are finished, as Linux does. Files whose
+  blocks were being shared or moved had their earlier contents there, and the note said that updates were left out (tests/test_xfs_unfinished_maps.py).
+- **New:** the page of an open disk in the GUI warns where its source changed since it was opened (tests/test_frontend_source.py).
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- A Mac program without an extension, and a registry hive such as `SYSTEM`, are reported as files whose extension does not fit, and a binary file that begins `FF FE` or `FE FF` is called text.
+- Characters that show as nothing or as a blank, but count as printable (U+3164 for one), are not escaped in names: two names can look the same.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `efc750488b646e61a5e1d3bf88f80ac1d992476d`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,147 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 978 of 978 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 60 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,182 passed, 150 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 978 of 978 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 133 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,199 passed, 0 failed, 0 ResourceWarnings | 15 reports, all met or partly met | 978 of 978 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 each; both installs | 59 min |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `16c1b39b` (`mcp-stable-20261230b`), whose suite passed against it on macOS (12,587 passed, 88 skipped, 0 failed),
+Windows x64 (12,550 passed, 125 skipped, 0 failed), Windows ARM64 (12,579 passed, 96 skipped, 0 failed) and Linux ARM64 (12,579 passed, 96 skipped, 0 failed). Known in it, and fixed after it: where the
+start of a volume cannot be read just after a search, a read or the start of a recovery job, the call gives an error in place of its result.
+
 ### stable-20261230: f9bb54f9 (named 2026-12-29, tag object `6caf6461`)
 
 The forty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19. 12 commits after `stable-20261229c`, records of
