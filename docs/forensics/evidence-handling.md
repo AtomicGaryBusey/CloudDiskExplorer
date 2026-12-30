@@ -260,12 +260,18 @@ These actions write lines in the record:
 - **A job** (an analysis, an export or an index build) writes one more line when it ends. That line names the start line of
   the request that started the job.
 
-Thus, a start line without an end means that the command, the download or the job was stopped. For example, a person killed
-the command, or the computer or the GUI stopped. `cdexp case report` lists these lines.
+Thus, a start line without an end means that the command, the download or the job was stopped, or that it still runs. For
+example, a person killed the command, or the computer or the GUI stopped. `cdexp case report` lists these lines.
 
-Each line carries the SHA-256 of the line before it. `cdexp case verify` finds a line that was changed, removed or added.
-`case close` prints the hash of the last line. Record this hash in your notes: it anchors the record against a rewrite of
-the whole chain.
+Each line carries the SHA-256 of the line before it. Thus, `cdexp case verify` finds a line that was changed, removed or
+added before the last line. **It cannot find these changes from the record alone:**
+
+- Lines that were removed from the end of the record
+- A change to the last line
+- A rewrite of the whole chain.
+
+To find them, you need the hash of the last line. `case close` prints this hash. Record it in your notes, and compare it with
+the hash that `case verify` shows.
 
 The record supports disclosure of the facts or data considered (FRE 705, Rules 16 and 26). It does not replace your
 contemporaneous notes. See [case](../user-guide/cli.md#case).

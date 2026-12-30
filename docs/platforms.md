@@ -10,8 +10,10 @@ each with its reason (the owner's choice, 2026-12-04): a check in any other file
 layer cannot spread. A new difference goes in one of those files, or adds its file there and a row here.
 
 **Where cdexp is tested:** macOS 27 on Apple silicon (ARM64), Windows 11 on x64 and ARM64, and Ubuntu 24.04 on
-ARM64: the fleet's machines, which run the whole suite for every stable build (docs/stable-builds.md). **Untested:**
-Linux on x86-64, other Linux distributions, and Windows 10. Nothing known stops them, but no run of the whole suite
+ARM64: the fleet's machines, which run the whole suite for every stable build (docs/stable-builds.md). Ubuntu 24.04 on
+x86-64 has had one whole run, of the 0.1.1 release's commit (23f72dce, 2026-12-30: 10,202 tests passed and none failed,
+with the GUI sweep and the installs), on a cloud machine with the server image and no screen. **Untested:** other Linux
+distributions and Windows 10. Nothing known stops them, but no run of the whole suite
 shows they work (the owner's choice, 2026-12-14, after the claims audit). The Linux archives
 (docs/strategy/packaged-builds.md) passed the black-box tests in Debian 12 containers on ARM64 and, emulated, on x86-64
 (161 each, 2026-12-21).

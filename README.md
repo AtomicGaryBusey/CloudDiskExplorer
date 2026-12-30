@@ -444,8 +444,8 @@ uv pip install -e ".[aws,apple]"          # optional extras: aws, apple, yara, m
 
 ### Tested platforms
 
-cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Linux on x86-64, other
-distributions and Windows 10 are untested.
+cdexp is tested on macOS 27 (Apple silicon), Windows 11 (x64 and ARM64) and Ubuntu 24.04 (ARM64). Ubuntu 24.04 on x86-64
+passed one full test run, for release 0.1.1. Other Linux distributions and Windows 10 are untested.
 
 On an Intel Mac, the locked install fails, because one pinned library has no build for that computer. The install without
 the lock files works there. It uses an older version of that library, which gets no more fixes
