@@ -39,7 +39,7 @@ def parse_attribute(raw: bytes) -> dict | None:
         text = raw.decode("utf-8").rstrip("\0")
     except UnicodeDecodeError:
         return None
-    parts = text.split(";")
+    parts = text.removeprefix("q/").split(";")          # "q/": as the ._ files in macOS's own ZIP and tar archives have it
     if len(parts) < 2:
         return None
     try:

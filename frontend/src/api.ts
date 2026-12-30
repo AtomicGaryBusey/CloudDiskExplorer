@@ -113,6 +113,9 @@ export interface Entry {
   unix_owner?: { uid: number; gid: number };
   /** APFS and HFS+: the file's flags as words (feature mac-flags); [] where it has none. */
   mac_flags?: string[];
+  /** Single entry (feature appledouble): the name as a Mac shows it, and where a symbolic link kept as a file leads. */
+  mac_name?: string;
+  mac_link?: string;
   /** ext, single entry: the owner and mode its inode records, with the names the volume's passwd and group give. */
   owner?: {
     uid: number;
@@ -125,7 +128,7 @@ export interface Entry {
     links: number;
     dtime: string | null;
   } | null;
-  /** ext, XFS, Btrfs, F2FS and EROFS, single entry: its extended attributes (feature linux-xattrs). Absent where it has none. */
+  /** ext, XFS, Btrfs, F2FS and EROFS, single entry: its extended attributes (feature linux-xattrs); on any, those in its ._ file (appledouble). Absent where it has none. */
   xattrs?: {
     attributes: {
       name: string;

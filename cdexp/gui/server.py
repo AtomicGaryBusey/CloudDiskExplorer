@@ -61,7 +61,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["mac-owner", "mac-flags", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["appledouble", "mac-owner", "mac-flags", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -1589,7 +1589,7 @@ class App:
                 raise
         except Exception:
             pass  # details only
-        from .. import account, xattrs
+        from .. import account, appledouble, xattrs
 
         try:
             with fs_locked(state):
@@ -1600,8 +1600,22 @@ class App:
             held = {"attributes": [], "problems": [account.NOT_READ]}
         except Exception:
             held = {"attributes": [], "problems": [account.NOT_READ]}
-        if held:
-            result["xattrs"] = held
+        if (shown := appledouble.mac_name(row["name"])) is not None:
+            result["mac_name"] = shown
+        try:
+            with fs_locked(state):
+                double = appledouble.details(state.open_volume(), state.disk_state.disk, state.require_index(), row)    # (cdexp stat shows the same)
+                leads = appledouble.link_of(state.open_volume(), state.disk_state.disk, row)
+            if leads is not None:
+                result["mac_link"] = leads
+        except ApiError as exc:
+            if exc.code == "source_waiting":
+                raise
+            double = {"attributes": [], "problems": [f"AppleDouble file: {account.NOT_READ}"]}
+        except Exception:
+            double = {"attributes": [], "problems": [f"AppleDouble file: {account.NOT_READ}"]}
+        if held or double:
+            result["xattrs"] = {part: [*(held or {}).get(part, ()), *(double or {}).get(part, ())] for part in ("attributes", "problems")}
         return result
 
     def find(self, name, label, query, told: dict | None = None):

@@ -2965,6 +2965,18 @@ present:
 | `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
 | `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
 
+**`AppleDouble`: what macOS keeps in `._NAME` files.** FAT, exFAT, NTFS and network shares have no place for a Mac file's extended attributes,
+Finder information and resource fork. macOS writes them in a second file, `._NAME`, in the same folder. In a ZIP file that a Mac made, it is in
+`__MACOSX/`. `stat` finds this file and lists what it holds, for example the address that the file was downloaded from. `stat` on the `._` file
+itself lists the same. A `._` file is an ordinary file: anyone can write one, and it stays when the file it is about is deleted elsewhere.
+
+On the same volumes, macOS keeps two more things in another form, and `stat` shows them:
+
+| Line | What it is |
+|---|---|
+| `name on a Mac` | The name as a Mac shows it. These file systems refuse some characters in a name (`" * : < > ? \ \|`, a space or a full stop at the end). macOS writes another character for each, U+F001 to U+F029, and `ls` shows these as `\uf022` |
+| `link kept as a file` | Where a symbolic link leads. macOS keeps it as a file of 1,067 bytes that starts with `XSym`. Linux and Samba do the same on some shares |
+
 On ext2, ext3, ext4, XFS, Btrfs, F2FS and EROFS, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
 does not show, those that only root may list included. Each has its size, where it is kept, and what it says:
 
@@ -3690,6 +3702,11 @@ URL and the page it was on) and `kMDItemDownloadedDate` (`downloaded`), and the 
 event or a where-from), and one per event no file on the volume carries (`event`: the file deleted, moved off the
 volume, or its attribute removed). `--all` adds every other file macOS marked (`marked`): sandboxed apps' own files
 carry the attribute too, with no event.
+
+**On any other volume, and in ZIP and tar files,** it reads the `._` files in which macOS keeps these attributes (see [stat](#stat)): a USB stick, a
+Windows share, an archive that a Mac made. `path` is then the file that the `._` file is about, and the `note` names the `._` file. The note also
+says when the file itself is not there. macOS leaves the quarantine out of some archives and keeps the where-from: `quarantined` and `flags` are
+then empty.
 
 Checked on a macOS 27.0.1 VM: Safari's two downloads matched their events by UUID, with the attribute's time equal to
 the event's; their URLs were only in `kMDItemWhereFroms` (Safari left the event's URL columns empty). The other

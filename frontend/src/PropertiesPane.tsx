@@ -409,6 +409,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
       ) : (
         entry.unix_owner && <Prop name="Owner" value={`uid ${entry.unix_owner.uid}, gid ${entry.unix_owner.gid}`} />
       )}
+      {entry.mac_name !== undefined && <Prop name="Name on a Mac" value={printable(entry.mac_name)} />}
+      {entry.mac_link !== undefined && <Prop name="Link kept as a file" value={`-> ${printable(entry.mac_link)}`} />}
       {entry.xattrs && (
         <Prop
           name="Extended attributes"

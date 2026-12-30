@@ -255,7 +255,7 @@ def test_every_type_cdexp_names_is_in_a_group():
     grouped = frozenset().union(*filetype.TYPE_GROUPS.values())
     plain = {"Windows shortcut (LNK)", "Windows registry hive", "Windows event log (EVTX)", "XML document",
              "binary property list", "Outlook data file (PST/OST)", "vCard", "iCalendar", "RIFF data",
-             "Windows animated cursor", "Windows thumbnail cache (Thumbs.db)"}
+             "Windows animated cursor", "Windows thumbnail cache (Thumbs.db)", filetype.APPLEDOUBLE, filetype.XSYM}
     assert set(filetype._every_type()) - grouped <= plain | {"HEIF image"}
     assert "HEIF image" in filetype.TYPE_GROUPS["image"] and all(filetype.TYPE_GROUPS.values())
     assert filetype.TYPE_GROUPS["image"] >= {"JPEG image", "PNG image", "BMP image", "HEIC image", "Photoshop image"}

@@ -3560,17 +3560,26 @@ def cmd_stat(args):
             fields.append(("links", owner["links"]))
             if owner["dtime"]:
                 fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
-    from . import xattrs
+    from . import appledouble, xattrs
 
-    held = xattrs.details(session.volume, row)              # those of READ_ON
-    if held:
-        fields.append(("extended attributes", f"{len(held['attributes'])}" + (
-            "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")))
+    def attributes(what, held, note=""):
+        fields.append((what, f"{len(held['attributes'])}{note}"))
         for a in held["attributes"]:
             said = a["meaning"] or a["preview"]
             digest = f"  (SHA-256 {a['sha256']})" if a["sha256"] and "value_hex" not in a else ""
-            fields.append((f"  {a['name']}", f"{a['size']} bytes, {a['where']}" + (f": {said}" if said else "") + digest))
-        fields.extend(("  not read", p) for p in held["problems"])
+            fields.append((f"  {_printable(a['name'])}", f"{a['size']} bytes, {_printable(a['where'])}" + (f": {_printable(said)}" if said else "") + digest))
+        fields.extend(("  not read", _printable(p)) for p in held["problems"])
+
+    held = xattrs.details(session.volume, row)              # those of READ_ON
+    if held:
+        attributes("extended attributes", held, "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")
+    if (shown := appledouble.mac_name(row["name"])) is not None:
+        fields.append(("name on a Mac", _printable(shown)))
+    if (leads := appledouble.link_of(session.volume, session.disk, row)) is not None:
+        fields.append(("link kept as a file", f"-> {_printable(leads)}"))
+    double = appledouble.details(session.volume, session.disk, session.index, row)
+    if double:
+        attributes("AppleDouble", double, "  (kept by macOS in a ._ file)")
     if session.volume.fs_type == "ntfs":
         from . import ntfsmeta
 
@@ -3678,7 +3687,7 @@ def with_filters(names, fs_type: str | None) -> tuple[list, list]:
         only = WITH_ONLY.get(name)
         if only and fs_type not in only:
             *first, last = ({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs", "f2fs": "F2FS",
-                             "erofs": "EROFS"}.get(fs, fs) for fs in only)
+                             "erofs": "EROFS", "hfs": "HFS+", "apfs": "APFS"}.get(fs, fs) for fs in only)
             where = f"{', '.join(first)} and {last}" if first else last
             raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
                              f"{fs_type or 'of another kind'}")

@@ -322,7 +322,13 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] A long command or GUI job holds off idle sleep (`awake`). Its Windows half waits for a run on Windows.
 - [x] A repeatable comparison with macOS of random APFS and HFS+ volumes (`tests/macos/compare.py`, 2026-12-30). It found an unlisted resource
   fork, an HFS+ date of 0 given as 1904, and APFS links of size 0.
-- [ ] The same for exFAT and FAT, for snapshots, and for the unified log, Spotlight and `fsck_apfs` on a test VM's disk, with made-up data only.
+- [x] The same for FAT12, FAT16, FAT32 and exFAT (2026-12-30): contents, names and times agree. It led to `appledouble.py`: the attributes that macOS
+  keeps in `._` files, links kept as files (`XSym`), and the characters that macOS writes for those that these file systems refuse.
+- [ ] A FAT entry's attributes (hidden, system, read-only) are not in the index: `stat`, the API and `find` do not give them. exFAT's are.
+- [ ] A FAT folder's own `.` entry has times too. macOS changes only those when the folder's contents change, and shows them. cdexp shows the ones
+  in the parent folder.
+- [ ] The resource fork and attributes in a `._` file as streams that can be read and exported.
+- [ ] The same for snapshots, and for the unified log, Spotlight and `fsck_apfs` on a test VM's disk, with made-up data only.
 - [x] A Mac file's flags (`chflags`: hidden, locked; dataless) in `stat`, the API and the GUI, and `find --with mac-hidden` and `mac-dataless`.
 - [x] The owner and group of a file on APFS and HFS+ (`stat`, the API, the GUI).
 - [ ] A dataless file as macOS really writes one: tested only with the mark set on a file with holes. A dataless folder is listed as empty or

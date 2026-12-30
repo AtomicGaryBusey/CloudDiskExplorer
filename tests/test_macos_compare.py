@@ -37,6 +37,20 @@ def test_random_volumes_read_as_macos_reads_them(tmp_path, kind, seed):
 
 
 @ON_A_MAC
+@pytest.mark.parametrize("kind", ["MS-DOS FAT12", "MS-DOS FAT16", "MS-DOS FAT32", "ExFAT"])
+def test_volumes_with_no_place_for_a_macs_attributes_read_as_macos_reads_them(tmp_path, kind):
+    """Links kept as files, attributes in ._ files, and names with characters that these file systems refuse."""
+    import compare
+    from cdexp import appledouble
+
+    image, entries = compare.made(tmp_path, kind, 1, 200)
+    report = compare.compared(image, entries)
+    assert report.live["entries"] == len(entries) > 100 and report.differences == []
+    paths = [bytes.fromhex(e["path"]).decode() for e in entries]
+    assert any("link" in e for e in entries) and any(":" in p for p in paths) and any(appledouble.is_double("/" + p) for p in paths)
+
+
+@ON_A_MAC
 def test_the_resource_fork_of_a_file_no_longer_marked_compressed(tmp_path):
     """Its data is in the fork: macOS shows an empty file and lists the fork, and cdexp showed the empty file alone."""
     import os

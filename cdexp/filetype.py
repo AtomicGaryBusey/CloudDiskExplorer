@@ -22,6 +22,7 @@ HEAD = 8192                 # bytes read from the start of a file
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
 # (offset, bytes, type, its usual extensions): the first match wins, so more specific signatures come first.
+APPLEDOUBLE, XSYM = "AppleDouble (what macOS keeps of another file)", "symbolic link kept as a file (XSym)"
 SIGNATURES = [
     (0, OLE_MAGIC, "OLE2 compound file", ()),            # refined from its directory (_ole)
     (0, b"PK\x03\x04", "ZIP archive", ("zip",)),           # refined from its first members (_zip)
@@ -70,6 +71,8 @@ SIGNATURES = [
     (0, b"<?xml", "XML document", ("xml", "plist", "config", "manifest", "xaml", "svg", "rss", "kml", "gpx")),
     (0, b"<svg", "XML document", ("svg", "xml", "html", "htm")),           # an SVG without the XML header
     (0, b"bplist00", "binary property list", ("plist",)),
+    (0, b"\x00\x05\x16\x07\x00", APPLEDOUBLE, ()),            # ._NAME (appledouble.py)
+    (0, b"XSym\n", None, ()),                              # checked further: a symbolic link kept as a file
     (4, b"ftyp", None, ("mp4", "m4a", "m4v", "mov", "3gp", "heic", "heif")),   # refined by brand (_ftyp)
     (257, b"ustar", "tar archive", ("tar",)),
     (0, b"RIFF", None, ("avi", "wav", "webp", "ani")),                         # refined by form (_riff)
@@ -191,6 +194,10 @@ def identify(read, size: int | None = None) -> dict | None:
             if len(head) < 18 or struct.unpack_from("<I", head, 14)[0] not in (12, 40, 52, 56, 64, 108, 124):
                 continue
             kind = "BMP image"
+        elif magic == b"XSym\n":
+            if size != 1067 or not head[5:9].isdigit():
+                continue
+            kind = XSYM
         elif magic == b"ftyp":
             brand = head[8:12]
             kind, extensions = FTYP_KINDS.get(brand, ("MPEG-4 media", extensions))
@@ -267,7 +274,7 @@ def _every_type() -> list[str]:
     labels = [kind for _, _, kind, _ in SIGNATURES if kind] + [kind for _, kind, _ in ZIP_KINDS] + \
         [kind for _, kind, _ in OLE_KINDS] + [kind for kind, _ in FTYP_KINDS.values()] + \
         [kind for kind, _ in RIFF_KINDS.values()]
-    return list(dict.fromkeys(labels + ["OLE2 compound file", "BMP image", "MPEG-4 media", "RIFF data", "text"]))
+    return list(dict.fromkeys(labels + [XSYM, "OLE2 compound file", "BMP image", "MPEG-4 media", "RIFF data", "text"]))
 
 
 def _groups() -> dict[str, frozenset]:
@@ -338,6 +345,8 @@ def mismatch(name: str, found: dict | None) -> str | None:
     ext = extension(name)
     if ext in found["extensions"]:
         return None
+    if found["type"] == XSYM or found["type"] == APPLEDOUBLE and name.rsplit("/", 1)[-1].startswith("._"):
+        return None             # the extension is that of the file it leads to, or is about
     known = {e for _, _, _, exts in SIGNATURES for e in exts} | {e for _, _, exts in ZIP_KINDS for e in exts} | \
         {e for _, _, exts in OLE_KINDS for e in exts} | set(TEXTUAL)
     if found["type"] == "text":
