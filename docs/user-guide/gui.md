@@ -1024,7 +1024,7 @@ record.
 
 **While a case is open,** click **Case: NAME · recording** for these commands:
 
-- **Notes and bookmarks…** (see below)
+- **Notes and bookmarks…** (see [Case notes and bookmarks](#case-notes-and-bookmarks))
 - **Set the authority…**: the authority is recorded with each action from that line on. Earlier lines keep what they had.
 - **Check the record…**: compares each line with the one before it, as `cdexp case verify` does, and shows the last hash of the record.
 - **Draft report (Markdown)** / **(JSON)**: the draft sections of `cdexp case report`. The browser saves them where you choose. **It is

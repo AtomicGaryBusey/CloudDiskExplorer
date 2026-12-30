@@ -46,6 +46,7 @@ const config = {
         docs: {
           path: "build-input/docs",
           routeBasePath: "/",
+          numberPrefixParser: false, // release-notes/0.1.1/2026-12-30 is a name, not an order
           sidebarPath: require.resolve("./sidebars.js"),
           // no edit links until the hosting decision (docs-site-plan.md)
         },

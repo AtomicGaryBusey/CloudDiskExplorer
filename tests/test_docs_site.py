@@ -51,8 +51,10 @@ def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
     listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"})
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
-    others = {p for p in on_site if not p.startswith("cli/")}
+    cut = ("cli/", "gui/", "reference/gui-api/", "release-notes/")            # the pages of the files in CUT
+    others = {p for p in on_site if not p.startswith(cut)}
     assert others == listed
+    assert all(any(p.startswith(c) for p in on_site) for c in cut)
     text = "\n".join(p.read_text(encoding="utf-8") for p in docs.rglob("*.md"))
     for internal in ("research-log", "docs/findings/", "docs/upstream/", "OPERATOR-BACKLOG"):
         assert f"]({internal}" not in text and f"/{internal}" not in re.findall(r"\]\(([^)]+)\)", text)
@@ -192,3 +194,74 @@ def test_the_generated_tables_name_each_column(staged):
         lines = (docs / page).read_text(encoding="utf-8").splitlines()
         heads = [a for a, b in zip(lines, lines[1:]) if re.fullmatch(r"\|(?:-+\|)+", b)]
         assert heads and all(cell.strip() for head in heads for cell in head.strip("|").split("|")), page
+
+
+def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
+    """The two guides, the API reference and the release notes are cut into pages: no section is lost or shown twice."""
+    from collections import Counter
+
+    site, docs = staged
+    for source, cut in site.CUT.items():
+        text = (ROOT / source).read_text(encoding="utf-8")
+        if source == site.CHANGES:                       # what git adds to a merge's message is left out
+            text = "\n".join(line for line in text.splitlines() if not site.CONFLICTS.match(line))
+        pages = cut(text)
+        assert len({page for page, *_ in pages}) == len(pages), source
+        whole = Counter(t for _, _, t in site.headings(text.splitlines()))
+        parts = Counter(t for *_, body in pages for _, _, t in site.headings(body.splitlines()))
+        assert not whole - parts, source
+        assert all(whole[t] in (0, n) for t, n in parts.items()), source        # only added titles are not in the file
+        # and no line of the text is lost
+        lines = Counter(line for line in text.splitlines() if line.strip() and not site.HEADING.match(line))
+        assert not lines - Counter(line for *_, body in pages for line in body.splitlines()), source
+
+
+def test_each_page_has_one_title_and_no_line_of_a_merge(staged):
+    site, docs = staged
+    for page in docs.rglob("*.md"):
+        levels = [level for _, level, _ in site.headings(page.read_text(encoding="utf-8").splitlines())]
+        assert levels.count(1) == 1 and levels[0] == 1, page.relative_to(docs)
+    notes = "\n".join(p.read_text(encoding="utf-8") for p in (docs / "release-notes").rglob("*.md"))
+    assert "# Conflicts:" not in notes
+
+
+def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
+    import json
+    from collections import Counter
+
+    site, docs = staged
+    grouped = Counter(c for _, commands in site.COMMAND_GROUPS for c in commands)
+    assert set(grouped.values()) == {1}
+    assert not set(grouped) - _commands(), "COMMAND_GROUPS names a command that cdexp does not have"
+    with pytest.raises(SystemExit, match="telltale"):
+        site.command_groups(["ls", "telltale"])
+    with pytest.raises(SystemExit, match="telltale"):
+        site.cut_api((ROOT / site.API).read_text(encoding="utf-8").replace("### GET /api/limits", "### GET /api/limits\n\n### telltale"))
+
+    def pages(items):
+        for item in items:
+            yield from [item] if isinstance(item, str) else pages(item["items"])
+    sidebar = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["docs"]
+    command_line = next(i for i in sidebar if isinstance(i, dict) and i["label"] == "Command line")
+    commands = command_line["items"][-1]["items"]
+    assert commands[0] == "cli/commands/index"
+    assert [c["label"] for c in commands[1:]] == [group for group, _ in site.COMMAND_GROUPS]
+    shown = Counter(pages(sidebar))
+    assert set(shown.values()) == {1}
+    assert set(shown) == {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
+
+
+def test_the_output_folder_is_the_named_one_and_no_other_folder_is_emptied(tmp_path):
+    spec = importlib.util.spec_from_file_location("docs_site_out", ROOT / "tools" / "docs_site.py")
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
+    assert site.OUT == ROOT / "website" / "build-input"
+    for _ in range(2):                                   # an earlier stage is replaced
+        assert site.main(["--out", str(tmp_path / "stage")]) == 0
+        assert (tmp_path / "stage" / "docs" / "index.md").is_file()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "keep.txt").write_text("kept", encoding="utf-8")
+    with pytest.raises(SystemExit, match="did not write"):
+        site.main(["--out", str(other)])
+    assert (other / "keep.txt").read_text(encoding="utf-8") == "kept"

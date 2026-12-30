@@ -66,7 +66,8 @@ these hold:
   lockfile, installed with `npm ci`. The pages are read as plain Markdown, not MDX (`format: md`), so nothing in
   them is run as code.
 - `tools/docs_site.py` stages the pages into `website/build-input/` (not committed): the files listed in one
-  table, the long CLI guide cut into one page per command at its `###` headings, links between them rewritten, and
+  table, the long ones cut (the CLI guide into a page per command at its `###` headings, the GUI guide into a page per
+  section, the API reference by subject, the release notes by release and day), links between them rewritten, and
   the generated pages added. The sources stay the one copy; the stage is thrown away and made again each build.
 - Search: a local index built with the site (a maintained plugin, or Pagefind), no outside service. Whether it
   works from a folder opened with no server is tested, not assumed.
@@ -76,7 +77,7 @@ these hold:
 ## Building it
 
 ```
-python tools/docs_site.py                  # stage the pages into website/build-input/
+python tools/docs_site.py                  # stage the pages into website/build-input/ (--out DIR: another folder)
 cd website && npm ci && npm run build      # build website/build/
 npx docusaurus serve                       # look at it on http://localhost:3000
 ```
