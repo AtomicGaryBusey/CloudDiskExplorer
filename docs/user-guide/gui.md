@@ -14,6 +14,8 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 - [Building an index](#building-an-index)
 - [Browsing](#browsing)
 - [Deleted files](#deleted-files)
+- [Viewing a file](#viewing-a-file)
+- [Opening an archive or image inside a volume](#opening-an-archive-or-image-inside-a-volume)
 - [Downloading a file](#downloading-a-file)
 - [Exporting files](#exporting-files)
 - [Encrypted volumes](#encrypted-volumes)
@@ -23,6 +25,8 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 - [Azure view](#azure-view)
 - [AWS view](#aws-view)
 - [Google Cloud view](#google-cloud-view)
+- [Cases](#cases)
+- [Case notes and bookmarks](#case-notes-and-bookmarks)
 - [About Cloud Disk Explorer](#about-cloud-disk-explorer)
 - [Removing a disk](#removing-a-disk)
 - [Parity with the command line](#parity-with-the-command-line)
@@ -303,7 +307,7 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
 
 1. Click **Add disk** (the `+` in the activity bar or the Explorer header).
 2. Enter a **Display name**: up to 100 characters, without `/`, `\` or control characters.
-3. In **SAS URL**, enter one of:
+3. In **SAS URL or path**, enter one of:
    - a read-only SAS URL for a disk snapshot, or any other HTTP(S) URL that supports range requests
      (for example an ISO on a download server),
    - `@/path/to/file.sas`, the path of a file that holds the URL (Cloud Disk Explorer re-reads the file, so a
@@ -642,9 +646,9 @@ cancelled). The volume must be indexed.
 
 | Menu item | CLI | Saved as |
 |---|---|---|
-| Check volume… (NTFS, ReFS): options to export bad clusters, slack and unowned clusters with hashes, to check RAM slack (NTFS), and to check every integrity stream (ReFS) | `check-volume` with `--extract-bad`, `--extract-slack`, `--extract-unowned`, `--ram-slack`, `--integrity` | text, JSON |
+| Check volume… (NTFS, ReFS, FAT, exFAT, UDF, XFS, Btrfs): options to export bad clusters, slack and unowned clusters with hashes, to check RAM slack (NTFS), and to check every integrity stream (ReFS) | `check-volume` with `--extract-bad`, `--extract-slack`, `--extract-unowned`, `--ram-slack`, `--integrity` | text, JSON |
 | Check archive… (archives: every member against its CRC-32 or checksums; zip local headers) | `check-archive --all` | text, JSON, CSV |
-| Check timestamps… (NTFS) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
+| Check timestamps… (NTFS, APFS, FAT, exFAT) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
 | Change journal… (NTFS, ReFS) | `journal`, with every filter, `--rules` and `--summary` | CSV, JSON, bodyfile (text and JSON with `--summary`) |
 | $LogFile… (NTFS) | `logfile`, with `--record` | CSV, JSON, bodyfile |
 | Deduplication… (NTFS): every stream in the Data Deduplication chunk store; deleted and rewritten files' contents rebuilt, and with a folder written out | `dedup`, with `--extract` | CSV, JSON |
@@ -653,6 +657,7 @@ cancelled). The volume must be indexed.
 | Timeline… | `timeline` | bodyfile |
 | Orphaned directories… (FAT) | [`fat-orphans`](cli.md#fat-orphans), its options as there | CSV, JSON |
 | Earlier directory versions… (UDF) | [`udf-history`](cli.md#udf-history), its options as there | CSV, JSON |
+| Owner of offsets… | [`owner`](cli.md#owner): the offsets, and `--disk-offset` where they are the disk's and not the volume's (`--cluster` is on the command line only) | CSV, JSON |
 | Recycle Bin… | [`recycle-bin`](cli.md#recycle-bin), its options as there | CSV, JSON |
 | Collect… | `collect`: targets, `--deleted`, `--no-streams`, and either `--dry-run` or a folder to copy into (an export, with the manifest). A size limit in GiB (`--max-size`, 16 by default, 0 for none): the files it skips are named in the activity's message | text (dry run) |
 | Compare with… | `diff`: this volume is A; pick disk and volume B, and `--only`; `--hash`, `--hash-max-size`, `--fetch-limit` and **Show what hashing would read** ([see below](#what-hashing-would-read)) | text, JSON |
@@ -663,6 +668,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ Prefetch… | `prefetch`: paths, `--name`, `--files` | CSV, JSON |
 | Windows artifacts ▸ Execution evidence… | `execution`: `--source` | CSV, JSON |
 | Windows artifacts ▸ Shortcuts…, Jump lists…, Shellbags… | `lnk`, `jumplists`, `shellbags`: paths | CSV, JSON |
+| Windows artifacts ▸ Text logs (mIRC)… | [`text-logs`](cli.md#text-logs): paths, `--address`, `--grep`, `--after`, `--before` | CSV, JSON |
 | Windows artifacts ▸ Browser history… | `browser-history`: paths, `--kind`, `--after`, `--before`, `--search-urls` | CSV, JSON |
 | Windows artifacts ▸ Scheduled tasks… | `tasks` | CSV, JSON |
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
@@ -679,7 +685,7 @@ cancelled). The volume must be indexed.
 | Windows artifacts ▸ SRUM… | `srum`: paths, `--table` | CSV, JSON |
 | Windows artifacts ▸ Search index… | `search-index`: paths, `--store`, `--grep`, `--text` | CSV, JSON |
 | Windows artifacts ▸ Mail stores… | `mail`: paths, `--bodies` | CSV, JSON |
-| Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--grep`, `--after`, `--before` | CSV, JSON |
+| Linux ▸ Login records…, Text logs… | `logins`: paths; `text-logs`: paths, `--address`, `--grep`, `--after`, `--before` | CSV, JSON |
 | Linux ▸ systemd journal… | [`systemd-journal`](cli.md#systemd-journal): paths, `--unit`, `--grep`, `--after`, `--before`, `--limit`, `--fields` | CSV, JSON |
 | Linux ▸ XFS deleted files… (XFS) | `xfs-deleted` (reading for type and SHA-256, or `--no-hash`) | CSV, JSON |
 | Linux ▸ Deleted inodes…, ext journal… (ext) | `ext-deleted` (reading for type and SHA-256, or `--no-hash`), `ext-journal` | CSV, JSON |
@@ -918,7 +924,7 @@ limit.
 
 ## Parity with the command line
 
-Every CLI command has a GUI equivalent; the table is in the
+Most CLI commands have a GUI equivalent. The table that marks those with none is in the
 [API reference](../reference/gui-api.md#parity-with-the-command-line).
 
 ## Security model
