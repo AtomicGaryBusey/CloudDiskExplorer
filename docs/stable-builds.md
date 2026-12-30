@@ -145,6 +145,62 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261230: f9bb54f9 (named 2026-12-29, tag object `6caf6461`)
+
+The forty-sixth named build, named on my own judgment under the owner's standing word of 2026-12-19. 12 commits after `stable-20261229c`, records of
+builds and tests among them. CHANGELOG.md has every change; what matters most:
+
+- **Fixed, can affect results:** `ext-deleted` gave some deleted files as recoverable, with a hash, though another file had had their blocks since.
+  It compares the block bitmaps in the journal now, says `overwritten`, and gives no hash (tests/test_ext_given_again.py).
+- **Fixed, can affect results:** `ext-deleted` gives no hash of blocks that two deleted files name where nothing tells which one had them last:
+  `recovery` begins `not known to be the file's blocks` (tests/test_ext_journal.py). Results of `ext-deleted` from earlier builds should be made again.
+- **New:** the GUI's API says of an open disk whether its source was seen to change, for clients that list or read without a job (feature
+  `disk-source-changed`, tests/test_changed_image.py).
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- What the log of an XFS volume had begun and not finished is not in its view, and the view says how much that is.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** \* `xfs-deleted` gives a hash and a file type of free blocks that a file deleted later names too, and they can be of that
+  file. Look for rows whose `extents` overlap, and do not rely on the hash there. Where `note` says that the log does not hold the file's list
+  of extents, a hash can be of other data also with no such overlap. Earlier builds have it.
+- \* `reiserfs-deleted` gives a hash where there were too many blocks to compare a file with the others; a note of the result says that it was so.
+- \* The GUI's own pages do not show that a local image changed since it was opened, but for a job's result. The API says it (`source_changed`).
+
+The automatic security review of each commit is a program's, not an independent review. What it found in these commits was fixed before this build.
+
+Commit `f9bb54f94f7375bc268e088ead40f5ccc28bebbe`.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,112 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,148 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 148 min |
+| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `f851672a` (`mcp-stable-20261230`), whose suite passed against it on macOS (12,573 passed, 88 skipped, 0 failed),
+Windows x64 (12,536 passed, 125 skipped, 0 failed) and Windows ARM64 (12,565 passed, 96 skipped, 0 failed).
+
 ### stable-20261229c: ea84e00d (named 2026-12-29, tag object `27a6fac0`)
 
 The forty-fifth named build, named on my own judgment under the owner's standing word of 2026-12-19. 13 commits after `stable-20261229b`, records of
