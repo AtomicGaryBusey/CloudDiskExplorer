@@ -14,6 +14,15 @@ No folder or file that iCloud itself emptied has been examined: how cdexp tells 
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### EROFS: a map header that contradicts itself is said to be damaged (2026-12-30, 51842676)
+A file with the compact index has one flag for each of its two kinds of cluster, and
+they are the same or the header is damaged. Linux reads none of such a file; its
+bytes were given with no word of it. mkfs.erofs 1.7.1 writes such files itself, with
+blocks of 1 KiB: one inode over the map header of another.
+
+Found by the session on Linux ARM64, by comparing random images with Linux 6.8. The
+check is the one Linux makes. TODO.md lists what the comparison left open.
+
 ### docs: one name for each processor, "x64" and "ARM64", on every system (2026-12-30, b53dc2e7)
 "Linux x86-64" stood beside "Windows x64" and read like another processor. The names in
 commands, wheels and archive files stay as those tools write them (x86_64, aarch64).
