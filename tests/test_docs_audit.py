@@ -182,6 +182,32 @@ def test_relative_links_name_tracked_files_in_their_exact_case():
     assert not bad, f"broken relative links: {bad}"
 
 
+INDEX = "docs/README.md"
+UNLISTED = ("docs/upstream/issue-drafts/", "docs/upstream/security-reviews/")   # the index names these folders instead
+
+
+def not_in_index(index: str, files: set[str]) -> list[str]:
+    """The Markdown pages under docs/ that the index has no link to, but for the folders it names as a whole."""
+    linked = {os.path.normpath(os.path.join("docs", target.split("#")[0])).replace(os.sep, "/")
+              for target in re.findall(r"\]\(([^)\s]+)\)", index) if "://" not in target}
+    return sorted(f for f in files if f.startswith("docs/") and f.endswith(".md") and f != INDEX
+                  and not f.startswith(UNLISTED) and f not in linked)
+
+
+def test_the_index_of_the_docs_lists_every_page():
+    """The documentation review of 2026-12-30: 100 pages were not in it, the release and stable build pages among them."""
+    index = read(INDEX)
+    assert not (left := not_in_index(index, set(tracked()))), f"add to {INDEX}: {left}"
+    assert all(folder.removeprefix("docs/") in index for folder in UNLISTED)
+    assert "(docs/README.md)" in read("README.md")
+
+
+def test_the_index_check_can_fail():
+    files = {"docs/README.md", "docs/a.md", "docs/b/c.md", "docs/upstream/issue-drafts/x.md", "docs/a.txt", "README.md"}
+    assert not_in_index("[a](a.md#part) [c](b/c.md)", files) == []
+    assert not_in_index("[a](a.md), and b/c.md without a link", files) == ["docs/b/c.md"]
+
+
 def test_the_link_check_can_fail():
     files = set(tracked())
     assert broken_links({"README.md": "see [it](docs/platforms.md)"}, files) == []

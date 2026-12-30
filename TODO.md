@@ -567,8 +567,9 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] (done 2026-12-27) ReiserFS: the objects no name reaches are listed, and what a damaged tree lost is said of the file and folder.
 - [x] (done 2026-12-27) QNX6: an entry whose inode is past the table, one whose long name is lost, and a cleared slot whose name
   holds a slash are listed. QNX4: the same for a link.
-- [ ] `ext-deleted`: 1 to 2% of its rows have other contents than the file had, where nothing in the journal shows the reuse
-  (the row says its blocks may have been overwritten). `xfs-log`: blocks used and freed again since, and a freed entry's name.
+- [ ] `ext-deleted`: a hash can still be of another file's data where nothing on the volume shows the reuse, as when the other file got the blocks and lost
+  them within one transaction. Measured on 2026-12-29, after the journal's block bitmaps were compared: 1 of 601 hashes on 320 random volumes
+  (it was 1 to 2% of the rows before). The row has only the standing words. Left also: `xfs-log`: blocks used and freed again since, and a freed entry's name.
 - [x] (done 2026-12-25) The examination record says that the output was cut where its reader closed the pipe (the status stays 0).
 
 ## The MCP server's round r1224 (scored 2026-12-21: asked 26/26, 0 leaks, 0 invented; its score's section 4b)

@@ -4,8 +4,8 @@ A plan of 2026-12-04, being built since 2026-12-21; the owner's decisions are li
 
 **Built so far:** the unsigned macOS package (`tools/package.py macos --out DIR`, for the Mac's own processor; made on
 arm64), the Linux archives (`tools/package.py linux --out DIR`, run on Linux; made for aarch64 and x86_64), and the
-Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), made on ARM64, not yet for x64,
-and not yet installed anywhere. The macOS signing and notarization is written and has not been run. No package is published.
+Windows package (`tools/package.py windows --out DIR`; "The Windows package", below), made on ARM64 and on x64;
+only the ARM64 one was installed, in a virtual machine (2026-12-29). The macOS signing and notarization is written and has not been run. No package is published.
  It follows the platform-complexity analysis, whose Track 1 it fills in. Prices were looked up on 2026-12-04
 from the sources listed; check them again before buying.
 
@@ -341,7 +341,7 @@ What a throwaway machine needs, from Microsoft's documentation (read 2026-12-23)
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
 2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
    where it can be built and checked end to end.
-3. The Windows packages. Built in part (above): next are an install, and x64.
+3. The Windows packages. Built, unsigned (above): next are an install of the x64 one, and the signing.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 

@@ -1505,8 +1505,8 @@ Errors: `404 no_job`.
 
 ## Parity with the command line
 
-Every command of the CLI has a GUI equivalent; the analyses run the same code as the CLI, with the
-same options, and save their results in the same formats, byte for byte.
+Most commands of the CLI have a GUI equivalent; `—` marks those that have none. The analyses run the same code as the CLI, with
+the same options, and save their results in the same formats, byte for byte.
 
 | CLI | GUI | API |
 |---|---|---|
@@ -1529,6 +1529,8 @@ same options, and save their results in the same formats, byte for byte.
 | `unlock -v image` | Image password (on the locked disk's page) | `POST /api/disks/{disk}/unlock-image` |
 | `diff` | Compare with… | analysis `diff` |
 | `timeline` | Timeline… | analysis `timeline` |
+| `carve` | — (planned: TODO.md) | analysis `carve` |
+| `doctor`, `reproduce` | — | none |
 | `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `fat-orphans`, `udf-history`, `check-archive` | Analyze menu | analyses of the same names (`check-archive`'s `all` defaults to true over the API, so every member is listed; the CLI lists only the others without `--all`) |
 | `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place`; `preserve` takes `subscription` and `custody_dir` (`--subscription`, `--custody-dir`: an absolute folder; feature `preserve-custody-dir`) |
 | `aws preserve --custody-dir`, `gcp preserve --custody-dir` | — | the preserve endpoints' `custody_dir` |

@@ -1,7 +1,8 @@
 # Evidence seal: where the examiner's signing keys live
 
 Status: decided by the owner (2026-12-11): the passphrase key file is the one store (no 1Password option, no OS
-keystore), and every sealing command asks for the passphrase (none is cached). Nothing here is built yet.
+keystore), and every sealing command asks for the passphrase (none is cached). Built since: `cdexp seal key` and `cdexp seal`
+([the command line guide](../user-guide/cli.md#seal)). The text below is the design as it was decided.
 
 The seal signs what cdexp records (case checkpoints, export manifests, custody records) with two signatures over the
 same statement: ML-DSA-87 (the owner's choice, 2026-12-11; FIPS 204, CNSA 2.0's algorithm) and Ed25519, both or

@@ -9,6 +9,9 @@ filesystem over HTTPS, fetching only the parts it needs.
 > Azure, AWS and Google Cloud are supported. Only the bottom layer (range reads and the list of written
 > blocks) is cloud-specific; everything above it is the same for all three.
 
+Documentation: [the index of all pages](docs/README.md), [the command line](docs/user-guide/cli.md), [the GUI](docs/user-guide/gui.md),
+[what changed](CHANGELOG.md), and [what is planned or known to be missing](TODO.md).
+
 ## Why
 
 Forensic triage of an Azure VM usually means downloading a 127 GB disk, or attaching a copy to an
@@ -552,7 +555,8 @@ NTFS alternate data streams are listed by `ls -l` and `stat`, and read with `cat
   (on AWS, in the Name tag or the ID), the list narrows to those, and a search nothing matches says "No results
   found".
 
-Everything the command line does, the GUI does too ([parity table](docs/reference/gui-api.md#parity-with-the-command-line)).
+Most of what the command line does, the GUI does too; carving files (`cdexp carve`) is not in it yet. The
+[parity table](docs/reference/gui-api.md#parity-with-the-command-line) lists each command, and `—` marks those that the GUI does not have.
 
 It listens on 127.0.0.1 only and requires a per-session token, which reaches the browser through a
 private launch file and never through the command line. It sends no CORS headers.

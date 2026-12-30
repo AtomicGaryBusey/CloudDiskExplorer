@@ -2,7 +2,8 @@
 
 Status: decided by the owner (2026-12-11): plain canonical JSON; seals made only when asked (`cdexp seal FILE`,
 `--seal` on export, preserve and `case close`); a trusted timestamp (RFC 3161) built now, as an option of the first
-version, with the seal saying plainly that today's authorities sign with classical keys. Nothing here is built yet.
+version, with the seal saying plainly that today's authorities sign with classical keys. Built since: `cdexp seal`
+([the command line guide](../user-guide/cli.md#seal)). The text below is the design as it was decided.
 Decided already
 (docs/design/evidence-seal-keys.md): ML-DSA-87 with Ed25519, both or neither; the keys in a passphrase file, the
 passphrase asked for by every sealing command.
