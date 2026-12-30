@@ -398,7 +398,8 @@ def test_the_folder_a_package_is_made_in_has_a_path_of_one_length(package, monke
     long = Path("C:/Users/" + "n" * 60 + "/Temp/cdexp-package-12345678")
     assert package.level_folder(long) == long / "a folder" and "not be the same" in capsys.readouterr().err
 
-    # and the build uses it
+    # and the build uses it (with a length that no temporary folder here is over)
+    monkeypatch.setattr(package, "LEVEL", 400)
     class Enough(Exception):
         pass
 
@@ -411,7 +412,7 @@ def test_the_folder_a_package_is_made_in_has_a_path_of_one_length(package, monke
     with pytest.raises(Enough) as made:
         package.windows(Path("out"), None, True)
     work, home = made.value.args
-    assert home.parent == package.level_folder(work)
+    assert home.parent == package.level_folder(work) and len(str(home.parent).encode()) == 400
 
 
 @windows_only
