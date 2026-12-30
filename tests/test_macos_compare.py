@@ -2,14 +2,12 @@
 
 import datetime
 import sys
-from pathlib import Path
 
 import pytest
 
 from cdexp import apple, cli
 from test_dmg import mac_xattrs  # noqa: F401
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "macos"))
 ON_A_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="compares with macOS")
 
 
@@ -28,7 +26,7 @@ def test_an_hfs_date_of_zero_is_none():
 @ON_A_MAC
 @pytest.mark.parametrize("kind, seed", [("APFS", 1), ("Case-sensitive APFS", 2), ("Journaled HFS+", 2), ("Case-sensitive HFS+", 2)])
 def test_random_volumes_read_as_macos_reads_them(tmp_path, kind, seed):
-    import compare
+    from macos import compare
 
     image, entries = compare.made(tmp_path, kind, seed, 250)
     report = compare.compared(image, entries)
@@ -40,7 +38,7 @@ def test_random_volumes_read_as_macos_reads_them(tmp_path, kind, seed):
 @pytest.mark.parametrize("kind", ["MS-DOS FAT12", "MS-DOS FAT16", "MS-DOS FAT32", "ExFAT"])
 def test_volumes_with_no_place_for_a_macs_attributes_read_as_macos_reads_them(tmp_path, kind):
     """Links kept as files, attributes in ._ files, and names with characters that these file systems refuse."""
-    import compare
+    from macos import compare
     from cdexp import appledouble
 
     image, entries = compare.made(tmp_path, kind, 1, 200)
@@ -56,7 +54,7 @@ def test_the_resource_fork_of_a_file_no_longer_marked_compressed(tmp_path):
     import os
     import subprocess
 
-    import compare
+    from macos import compare
     from cdexp import disk, files
     from linuxvm import compare as judged
 
@@ -106,7 +104,7 @@ def test_the_words_of_flags():
 def test_a_hidden_file_is_found(tmp_path, monkeypatch, capsys, kind):
     import os
 
-    import compare
+    from macos import compare
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
@@ -132,7 +130,7 @@ def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, m
     """No program can set the mark, so it is set here as the inode is read. With blocks recorded, the mark refuses nothing."""
     import os
 
-    import compare
+    from macos import compare
     from cdexp import disk, files
     from linuxvm import compare as judged
 
