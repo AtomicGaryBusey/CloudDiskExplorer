@@ -138,8 +138,8 @@ Below each disk are its volumes. Below each volume are the root of the file syst
 ![Google Cloud in the Explorer tree](../screenshots/34-gcp-explorer-tree.png)
 
 **Disks in Azure.** The tree gives a place to each disk that you added, with **Add disk**, with `cdexp add`, or by
-opening it through Azure. If **Show all Azure resources** is on, the tree also lists everything that your sign-in can see:
-the disks of each VM, and each snapshot, storage account, container and VHD blob. **Show all Azure resources** is the
+opening it through Azure. If **Show all Azure resources** is on, the tree also lists all that your sign-in can see.
+These are the disks of each VM, and each snapshot, storage account, container and VHD blob. **Show all Azure resources** is the
 filter button at the top. It is on by default when `az login` works. The tree loads the items as you expand them.
 
 Items that you have not opened are dimmed. Their `...` menu has one of these commands:
@@ -260,7 +260,7 @@ heading.
   ([screenshot 38](../screenshots/38-emoji-names-ntfs.png)).
 - Windows removes trailing dots and spaces, so its own tools cannot show or open these entries.
 
-**Alternate data streams.** If the open folder itself has NTFS alternate data streams (the root directory too), a banner
+**Alternate data streams.** If the open folder itself has NTFS alternate data streams (the root folder too), a banner
 above the grid names them, with a download link for each.
 
 **Large folders.** The GUI loads 10,000 entries of a folder at a time. If the folder holds more, a banner tells you, and
@@ -268,8 +268,7 @@ above the grid names them, with a download link for each.
 among the others, search the volume.
 
 **Keyboard in the tree.** The arrow keys move through the tree, and expand and collapse it. **Enter** does the same as a
-click on the item: the overview of a disk or the folder of a volume opens in a tab, and a locked volume asks you to unlock
-it. **Shift+F10** opens the menu of the item.
+click on the item. The overview of a disk or the folder of a volume opens in a tab. A locked volume asks you to unlock it. **Shift+F10** opens the menu of the item.
 
 | Action | Mouse | Keyboard |
 |---|---|---|
@@ -309,8 +308,8 @@ past the valid data length, the contents before recall, and the hidden $DATA of 
 For a file or folder, the Properties pane shows:
 
 - **General**: the name, the path, the kind, the size (with exact bytes), and whether the item is deleted. It also shows
-  the MFT record (segment) number on NTFS, or the inode number on other file systems, the link target of a symbolic link,
-  the disk and the volume.
+  the disk, the volume, and the link target of a symbolic link. On NTFS, it shows the MFT record (segment) number. On other
+  file systems, it shows the inode number.
 - **Timestamps**: created, modified, changed (on NTFS, "MFT entry changed") and accessed, in UTC with full sub-second
   precision. On NTFS, these are the `$STANDARD_INFORMATION` times. A time gets the mark "Whole-second time earlier than the
   $FILE_NAME time: check for timestomping" if it is more than a second earlier than its `$FILE_NAME` counterpart and is a
@@ -337,8 +336,8 @@ For a file or folder, the Properties pane shows:
 - **ext**: the owner and the permissions.
 - **A name or inode that was read where it lies**: what it was read from.
 
-The copy buttons next to the name, the path and the number copy them as shown: escaped, as `cdexp` prints them and accepts
-them when you type them. Thus, a name with a line break, an escape sequence or a bidi override cannot turn into something
+The copy buttons next to the name, the path and the number copy them as shown, which is the escaped form. `cdexp` prints
+this form, and accepts it when you type it. Thus, a name with a line break, an escape sequence or a bidi override cannot turn into something
 else where you paste it. If the escaped text is different from the real text, a **raw** button next to it copies the exact
 characters. **Paste them only where they cannot run as a command.**
 
@@ -503,8 +502,8 @@ In the grid, these entries are dimmed and struck through, and have a **Deleted**
 - A deleted file and the live file that replaced it can have the same path. The GUI keeps the exact entry that you select (by
   path and MFT number). Thus, downloads, exports and properties use the entry that you chose. On FAT, the entry is its own
   directory entry, and on ReFS it is the file ID. Two entries with the same name thus each give their own data.
-- If you download or export a deleted file, the GUI reads the clusters that its metadata still points to. Other data may have
-  used these clusters again, so **treat the content as best effort**.
+- If you download or export a deleted file, the GUI reads the clusters that its metadata still points to. Other data can be
+  in these clusters now, so **the content can be incorrect**.
 
 ## Viewing a file
 
@@ -598,8 +597,8 @@ The export includes the contents of folders at all levels. It runs in the backgr
 **If you cancel an export,** it stops before the next file, or at the next request to the source of the disk, whichever
 comes first. The copy of the file that it was in is removed. Files that are already written stay, with their manifest rows.
 
-**Exports never overwrite a file.** Some entries would land on the same path, for example a deleted file and its replacement,
-or the same file exported two times into one folder. They get a ` (deleted, ref N)` or ` (ref N)` suffix, and then a counter.
+**Exports never overwrite a file.** Some entries have the same path, for example a deleted file and its replacement.
+This also occurs if you export the same file two times into one folder. These entries get a ` (deleted, ref N)` or ` (ref N)` suffix, and then a counter.
 Cloud Disk Explorer sanitizes the file names from the disk, so nothing is written outside the output folder.
 
 **When the export finishes,** Activities shows `Exported X of Y file(s) to FOLDER`, and the number of failures with the first
@@ -639,7 +638,7 @@ Then choose a **Key source**:
 - **Files** can be at most 64 KiB. The browser reads the file and sends it only to the local Cloud Disk Explorer server.
 - **Passwords and passphrases** go into a password field.
 
-**A data disk that was added to a VM after Azure Disk Encryption was enabled** is encrypted with its own key, but its snapshot
+**A data disk that was added to a VM after Azure Disk Encryption was enabled** is encrypted with its own key. But its snapshot
 has no encryption settings. Cloud Disk Explorer then finds the vault through the VM that the disk is attached to, and tries
 the keys in that vault. If the disk is no longer attached, type the vault in **Key Vault name (optional)**. Only the key that
 unlocks the volume is saved.
@@ -666,8 +665,8 @@ attempts ...; try again in N s"). You can try again when a minute has passed sin
 **A key that you save with the CLI** (`cdexp unlock`) works in the GUI after you choose **Refresh** on the disk. It is not
 necessary to start the GUI again. **Refresh** reads the source URL and the volume list of the disk again.
 
-**Detached headers.** A Linux VM with Azure Disk Encryption keeps the LUKS header of the root volume of its OS disk in a file,
-`/luks/osluksheader`, on a small boot partition (a *detached header*). The GUI finds this header automatically, as the CLI
+**Detached headers.** A Linux VM with Azure Disk Encryption has a *detached header*: the LUKS header of the root volume
+of its OS disk is a file, `/luks/osluksheader`, on a small boot partition. The GUI finds this header automatically, as the CLI
 does. Thus, such a volume shows as "LUKS, locked", and you unlock it as any other LUKS volume.
 
 For any other detached header, use the **Detached header** field of the Unlock dialog (LUKS only). Type `LABEL:PATH`: the volume
@@ -675,10 +674,10 @@ label, and the path of the header file on that volume, as for `cdexp unlock --he
 
 | Volume state | Shown as | What you can do |
 |---|---|---|
-| Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a filesystem. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
-| Key saved and working | The filesystem inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
+| Locked: no saved key, or a saved key that failed when the GUI tried it | Lock icon, and "BitLocker, locked" or "LUKS, locked" instead of a file system. The description starts with ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` `` (`Luks-encrypted` for LUKS). | **Unlock…** only. There is no Open or Build index. |
+| Key saved and working | The file system inside, for example NTFS. The description starts with `Bitlocker (unlocked with saved key)` (or `Luks (...)`). | Open and index it as usual. |
 
-**How the GUI knows the file system inside.** The GUI reads this from `volumes.json` in the cache directory of the disk.
+**How the GUI knows the file system inside.** The GUI reads this from `volumes.json` in the cache folder of the disk.
 `cdexp unlock`, **Unlock…** and the CLI commands that open the volume write that file.
 
 - If nothing is recorded yet, the GUI unlocks the volume one time with the saved key to find out. If that fails, the volume
@@ -732,9 +731,12 @@ For the details, the verification and what is not supported yet, see [cli.md](cl
 An EnCase image (`.E01`) opens as any other disk does, local or remote. Add its first segment file. Cloud Disk Explorer finds
 the others (`.E02`, ...) beside it.
 
-After **Format**, the disk overview shows one row for each fact that the image records about its acquisition: the case and
-evidence number, the examiner, the notes and times, the media, the number of segment files, the set GUID, the stored MD5 and
-SHA-1, and any sectors that the acquisition could not read.
+After **Format**, the disk overview shows one row for each fact that the image records about its acquisition:
+
+- The case number, the evidence number, the examiner, the notes and the times
+- The media, the number of segment files, and the set GUID
+- The stored MD5 and SHA-1
+- The sectors that the acquisition could not read.
 
 Cloud Disk Explorer checks every chunk as it reads it. A damaged chunk is an error for the file that needs it.
 
@@ -843,8 +845,8 @@ The artifact analyses are in four submenus (Windows artifacts, macOS, Linux, Any
 If you leave the paths field of an analysis empty, it reads what the command reads with no PATH. The hint below the field tells
 you what that is.
 
-**Results.** When an analysis finishes, its results open in a tab: the coverage and counts that the CLI prints, the notes, and
-the rows in pages of 500.
+**Results.** When an analysis finishes, its results open in a tab. The tab shows the coverage and counts that the CLI prints,
+the notes, and the rows in pages of 500.
 
 - **Save as** writes the results in each of the formats of the command. The file is the same, byte for byte, as the output of the
   command line with the same options. The GUI runs the same code, and `tests/test_gui_parity.py` checks every format.
@@ -865,8 +867,8 @@ not answer. The cause can be a server error, a lost connection or a network shar
   you do not, the analysis would miss the same folders again.
 - An activity that failed or was cancelled can have lost reads too. The `source_failures` of the job in the API has them.
 
-**Retries.** While Cloud Disk Explorer tries a failed read again, Activities tells you after the first try: what failed, how often
-it is tried again, and the longest time that this can take. **Cancel** ends the tries and the waits between them. The job says
+**Retries.** While Cloud Disk Explorer tries a failed read again, Activities gives you this data after the first try: what failed,
+how many times it tries again, and the longest time that this can take. **Cancel** stops the tries at any time. The job says
 `Cancelling` until it has ended. An analysis keeps the rows that it found before. For the same on the command line, see
 [Exit status](cli.md#exit-status).
 
@@ -937,8 +939,8 @@ sign-in (`aws login`, `aws sso login`, or keys in the environment). Cloud Disk E
 - **Preserve…** (`aws preserve`), on each opened name: the region for the copy, a KMS key, governance lock days, SHA-256 of the
   copy, compare with the source, and resume. These are all the options of the command, but not `--custody-dir`.
   - If you tick compare, the copy is also hashed.
-  - It runs as an activity. When it finishes, the activity gives the snapshot ID and region of the copy, its SHA-256, whether it was
-    locked, and the path of the chain-of-custody record.
+  - It runs as an activity. When it finishes, the activity gives the snapshot ID, the region and the SHA-256 of the copy. It
+    also tells you if the copy was locked, and gives the path of the chain-of-custody record.
 
 ## Google Cloud view
 
@@ -984,8 +986,8 @@ tunnel (see [cli.md](cli.md) and [design/gcp.md](../design/gcp.md)).
   - Google has no snapshot lock, as the dialog says. Thus, the permissions of the evidence project protect the copy.
   - It runs as an activity. When it finishes, the activity gives the copy, whether its content was read, its SHA-256, and the path of
     the chain-of-custody record.
-- **Leftover disks**: when Google deletes a reader VM at its time limit, the disk that was made from the snapshot stays, and **you
-  still pay for it**. (Google refuses auto-delete on a disk that is attached read-only.) The view then shows a warning with a list
+- **Leftover disks**: Google deletes a reader VM at its time limit. But the disk that was made from the snapshot stays, and **you
+  continue to pay for it**. (Google refuses auto-delete on a disk that is attached read-only.) The view then shows a warning with a list
   of the disks, their zone and their size.
   - **Delete leftover disks (gcp cleanup --yes)** deletes the disks that this computer made, and forgets the names that read them.
     When no reader is left, it also removes the firewall rule that it made. The snapshots stay.
@@ -1026,9 +1028,8 @@ record.
 - **Set the authority…**: the authority is recorded with each action from that line on. Earlier lines keep what they had.
 - **Check the record…**: compares each line with the one before it, as `cdexp case verify` does, and shows the last hash of the record.
 - **Draft report (Markdown)** / **(JSON)**: the draft sections of `cdexp case report`. The browser saves them where you choose. **It is
-  a draft for you to complete,** and says so. It lists the exports in the record of the case, those from the GUI and those from the command line, and compares each copy
-  with its manifest. If some copies are not the whole
-  files that they were copied from, the message says how many. The top of the draft says this too.
+  a draft for you to complete,** and says so. It lists the exports in the record of the case, from the GUI and from the command line. It compares
+  each copy with its manifest. If some copies are not the whole files that they were copied from, the message says how many. The top of the draft says this too.
 - **Close the case…**: after this, nothing is recorded until a case is open again. It shows the number of lines of the record and its
   **last hash**. **Put that hash in your notes:** a later rewrite of the record cannot match it. A job that still runs ends in the
   record of that case all the same.
@@ -1047,7 +1048,9 @@ While a case is open, the title bar says **Case: NAME · recording**, and also h
   ticked (the default).
 
 Each note and bookmark is a line of its own in the examination record of the case, in the same chain as all the other lines. Thus,
-`cdexp case verify` shows a later change to it. To list them in a terminal, use `cdexp case notes`.
+`cdexp case verify` finds a later change to it, unless it is the last line of the record. To find that change also, compare
+the last hash with the one in your notes (see [the examination record](../forensics/evidence-handling.md#examination-record)).
+To list them in a terminal, use `cdexp case notes`.
 
 If no case is open, **Bookmark…** is greyed out and **Notes** does not show, because there is nowhere to record them.
 
@@ -1117,20 +1120,20 @@ using it:
 | Host header check | Requests are refused (HTTP 421) unless the `Host` header is exactly `127.0.0.1:PORT` or `localhost:PORT`. This defeats DNS rebinding, where a hostile website points its own domain name at 127.0.0.1. |
 | Session token | A random token is created each run. Every API request must send it in the `X-Cdexp-Token` header. The token is never accepted in a URL query string. |
 | Unlock keys | Unlock keys are verified and saved like `cdexp unlock`, never echoed, and failed attempts are limited to 5 per volume per minute. |
-| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page that redirects to the session link into `$CDEXP_CONFIG/gui/` (directory mode 0700, file mode 0600; on Windows an access list for you, SYSTEM and Administrators), opens the browser on that file, and deletes the file after 15 seconds and when the server stops. |
+| Launch file | Cloud Disk Explorer does not put the token on a browser command line, where other local users could read it from the process list. It writes a small HTML page into `$CDEXP_CONFIG/gui/`, and opens the browser on that file. The page redirects to the session link. The folder has mode 0700 and the file has mode 0600. On Windows, they have an access list for you, SYSTEM and Administrators. Cloud Disk Explorer deletes the file after 15 seconds and when the server stops. |
 | URL fragment | The token is in the `#token=` fragment, which browsers do not send to servers or in `Referer` headers. The page moves it into session storage and removes it from the address bar. |
-| Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works once, expires after 60 seconds, and is bound to what it was asked for: one entry and stream of a volume, one range of bytes, or one analysis result. Only the three download routes (a file, raw bytes, and an analysis result) accept a ticket in place of the token. |
+| Download tickets | A plain download link cannot send a header. So the page first asks the API (with the token) for a ticket, and puts only the ticket in the link. A ticket is random, works one time, and expires after 60 seconds. It is only for the item that the page asked for: one entry and stream of a volume, one range of bytes, or one analysis result. Only the three download routes (a file, raw bytes, and an analysis result) accept a ticket in place of the token. |
 | No CORS | The server sends no `Access-Control-*` headers and refuses `OPTIONS` requests. JSON request bodies must have `Content-Type: application/json`, which other websites cannot send without a preflight. So other origins can neither call the API nor read its responses. |
 | Response headers | `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy: same-origin`. Pages also get a strict `Content-Security-Policy`. API responses are `Cache-Control: no-store`. |
 | No secrets in responses | Error messages have URL query strings removed, and every JSON response is checked for the SAS tokens (and Google Cloud reader tokens) of the open disks. A URL file's contents are never echoed. |
-| Quiet logging | The server does not log request paths to the console, because they can name evidence files, except in the one line it prints for an unexpected error, which is escaped like the CLI's output. |
+| Quiet logging | The server does not print request paths in the terminal, because they can name evidence files. The exception is the one line that it prints for an unexpected error. That line is escaped like the output of the CLI. |
 
 **What this does not protect against:**
 
 - A person who has the session token can use the API as you, while the server runs. They can get the token from the `--no-browser` output or
   the session storage of your browser, for example. They can then read any file that you can read, through `@FILE` disk entries. They can also
   export to any folder that you can write to.
-- Other processes that run as your user can read your configuration directory, your saved keys and your SAS files directly. The GUI does not
+- Other processes that run as your user can read your configuration folder, your saved keys and your SAS files directly. The GUI does not
   add protection against them.
 
 For the full threat model, see [SECURITY.md](../../SECURITY.md).
