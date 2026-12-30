@@ -2,13 +2,11 @@
 
 import datetime
 import sys
-from pathlib import Path
 
 import pytest
 
 from cdexp import apple, cli
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / "macos"))
 ON_A_MAC = pytest.mark.skipif(sys.platform != "darwin", reason="compares with macOS")
 
 
@@ -27,7 +25,7 @@ def test_an_hfs_date_of_zero_is_none():
 @ON_A_MAC
 @pytest.mark.parametrize("kind, seed", [("APFS", 1), ("Case-sensitive APFS", 2), ("Journaled HFS+", 2), ("Case-sensitive HFS+", 2)])
 def test_random_volumes_read_as_macos_reads_them(tmp_path, kind, seed):
-    import compare
+    from macos import compare
 
     image, entries = compare.made(tmp_path, kind, seed, 250)
     report = compare.compared(image, entries)
@@ -41,7 +39,7 @@ def test_the_resource_fork_of_a_file_no_longer_marked_compressed(tmp_path):
     import os
     import subprocess
 
-    import compare
+    from macos import compare
     from cdexp import disk, files
     from linuxvm import compare as judged
 
@@ -68,7 +66,7 @@ def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, m
     """No program can set the mark, so it is set here as the inode is read. With blocks recorded, the mark refuses nothing."""
     import os
 
-    import compare
+    from macos import compare
     from cdexp import disk, files
     from linuxvm import compare as judged
 
