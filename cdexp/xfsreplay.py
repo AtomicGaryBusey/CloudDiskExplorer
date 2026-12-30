@@ -1197,7 +1197,7 @@ class _Map:
         if len(self.view.held) + len(out) * sb.block + sb.inode > MAX_HELD or len(self.view.map) + len(out) + 1 > self.view.map.limit:
             return False
         blocks = struct.unpack_from(">Q", raw, 64)[0] + self.delta
-        if blocks < 0:
+        if not 0 <= blocks < 1 << 63:                   # (more than the volume has can be right: blocks shared in one file)
             return False
         struct.pack_into(">Q", raw, 64, blocks)
         struct.pack_into(*((">Q", raw, 24) if self.many else (">I", raw, 76)), n)

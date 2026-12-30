@@ -259,6 +259,17 @@ def test_nothing_is_changed_where_too_much_would_be_kept(monkeypatch):
     assert not tree.write(0) and not changes.view.map and not changes.view.held
 
 
+@pytest.mark.parametrize("told, flags, right", [((1 << 64) - 1, X.MAPPED, False), ((1 << 63) - 1, X.MAPPED, False), (1, X.UNMAPPED, False),
+                                                ((1 << 63) - 2, X.MAPPED, True), (2, X.UNMAPPED, True)])
+def test_a_count_of_blocks_that_cannot_be_leaves_the_file_as_it_is(told, flags, right):
+    made = Made(_pieces(6))
+    struct.pack_into(">Q", made.data, AT + 64, told)
+    changes = made.changes()
+    tree = X._Map(changes, INO)
+    assert tree.sound and tree.update(3000, 100 if flags == X.MAPPED else 0, 1 if flags == X.MAPPED else 2, flags)
+    assert tree.write(0) is right and bool(changes.view.map) is right
+
+
 def test_all_of_a_files_updates_are_done_or_none():
     """Of two files, one with an update that cannot be done: it keeps both of its own, and the other's is finished."""
     changes = X._Changes.__new__(X._Changes)
