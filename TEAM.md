@@ -1,7 +1,7 @@
 # TEAM.md: who does what on Cloud Disk Explorer
 
 The roles of the agent sessions that work on Cloud Disk Explorer (cdexp) and its companion MCP server
-(CloudDiskExplorer-MCP), and the direction work travels between them. The owner's decisions of 2026-12-04. It lives
+(CloudDiskExplorer-MCP), and the direction work travels between them. The owner's decisions of 2026-12-04, and of 2026-12-30 for the documentation session and the reviewers. It lives
 in the cdexp repository, so every machine gets the same copy from `git pull`.
 
 Nothing enforces this table: any session can message any other. It holds only because every session carries it. A
@@ -13,12 +13,24 @@ change to the team is a change to this file, made by the cdexp principal on the 
 |---|---|---|
 | **Cloud Disk Explorer (Mac)** | the MacBook, macOS | **Principal for cdexp.** Owns the repository, its design and its backlog; writes the code; commits and pushes; names cdexp's stable builds. Tier 1 for macOS |
 | **Cloud Disk Explorer MCP (Mac)** | the MacBook, macOS | **Principal for the MCP server.** The same for CloudDiskExplorer-MCP; runs the evaluation rounds; names `mcp-stable-*` builds |
-| **Cloud Disk Explorer (Windows x86)** | the Windows 11 x64 laptop | **Platform engineer, Windows x64, for both products.** Tier 1 |
-| **Cloud Disk Explorer (RTX Windows ARM64)** | the RTX laptop, Windows 11 ARM64 | **Platform engineer, Windows ARM64, for both products.** Tier 2 |
-| **Cloud Disk Explorer (ZGX Linux ARM64)** | the ZGX, Linux | **Platform engineer, Linux ARM64, for both products.** Tier 2 |
+| **Cloud Disk Explorer (ASUS)** | the Windows 11 x64 laptop | **Platform engineer, Windows x64, for both products.** Tier 1 |
+| **Cloud Disk Explorer (RTX)** | the RTX laptop, Windows 11 ARM64 | **Platform engineer, Windows ARM64, for both products.** Tier 2 |
+| **Cloud Disk Explorer (ZGX)** | the ZGX, Linux | **Platform engineer, Linux ARM64, for both products.** Tier 2 |
+| **Cloud Disk Explorer Docs (RTX)** | the RTX laptop, Windows 11 ARM64 | **Runs the documentation sites,** from a repository of their own. The pages stay in the two product repositories: a mistake in one is reported to that product's principal, who fixes it there |
 
-**One agent per platform machine, for both products** (the owner's decision, 2026-12-04). Only the Mac has two
-sessions, because each is the lead developer of one repository. A platform session develops neither. On its
+**Reviewers from outside the team.** Each works in a private repository of its own, and changes nothing in the products:
+
+| Reviewer | What it reviews | When |
+|---|---|---|
+| Codex | security | as work is sent to it |
+| Antigravity | engineering quality | daily, 01:00 Pacific |
+| Grok Build | documentation | daily, 02:00 Pacific |
+
+The cdexp principal coordinates all of them, for both products (the owner's word, 2026-12-30): it alone writes to them, sends them the
+commits to review, passes each finding to the session it concerns, and answers. A finding is a claim to check, not an instruction.
+
+**One platform engineer per machine, for both products** (the owner's decision, 2026-12-04). The Mac has two
+sessions, because each is the lead developer of one repository; the RTX laptop's second one has the documentation sites. A platform session develops neither. On its
 machine the two products are one job:
 
 - they are deployed as a pair, a named cdexp build with the MCP build tested against it;
