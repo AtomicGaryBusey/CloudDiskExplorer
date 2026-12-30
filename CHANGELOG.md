@@ -15,6 +15,17 @@ Each of these can give a result that is wrong or not complete, with no word of i
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### The comparison with macOS leaves out what macOS adds by itself, whenever it does (2026-12-30, a7c4acad)
+macOS writes .fseventsd to a volume when it likes. On a busy Mac it did so before the
+image was compared, its own listing left it out, and cdexp's had it: four tests failed
+in a whole run and in none before. cdexp was right.
+
+### Release 0.1.1, with three wrong answers corrected (2026-12-30, f63f9ac7)
+The build named stable-20261230c gives zeros or nothing, with no word of it, for three
+kinds of file: contents in iCloud only, an HFS+ file with a compression header and no
+mark, and a container's file that is metadata only. This commit is that build, the
+corrected documents and the three corrections. The changelog names what is known in it.
+
 ### stat says of a file whose contents cannot be read that its type is not known (2026-12-30, f1d81999)
 It said "not recognized", as of contents that were read. And the comparison with
 macOS and the one with Linux had the same module name, so that whichever test ran
