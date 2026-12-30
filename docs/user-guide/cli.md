@@ -9201,11 +9201,17 @@ agent, through the MCP server) carries `written_by`, and `case notes` shows it. 
 shows in `case verify`. `case notes` lists them in the record's order (`--json`: the lines themselves). They need an
 open case: with none, nothing is recorded and the command says so.
 
-**Tamper evidence.** `case verify` checks the chain: a line that was changed, removed or added makes the line
-after it fail, and its exit status is 1. Someone who rewrites every line from the changed one onwards can make
-the chain verify again. The anchor is the hash of the last line (SHA-256), which `case close` and `case verify`
-print, with the SHA-384 of the whole record file beside it (`record_sha384`). Put both in your notes or report,
-where a later rewrite cannot reach them. The record is a file on your computer. It is not signed.
+**Tamper evidence.** `case verify` checks the chain. If a line before the last line was changed, removed or added, the
+line after it fails, and the exit status is 1. **`case verify` cannot find these changes from the record alone:**
+
+- Lines that were removed from the end of the record
+- A change to the last line
+- A rewrite of every line from the changed line to the end.
+
+To find them, you need the hash of the last line (SHA-256). `case close` and `case verify` print this hash, with the
+SHA-384 of the whole record file beside it (`record_sha384`). Put the two hashes in your notes or report, where a later
+rewrite cannot reach them. Then compare them with the hashes that `case verify` prints. The record is a file on your
+computer. It is not signed.
 
 **Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
 a draft for you and counsel: it paraphrases the rules and is not legal advice. What must not be missed before it is
