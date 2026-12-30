@@ -18,5 +18,40 @@
   --ifm-color-primary-lighter: #73b6f8;
   --ifm-color-primary-lightest: #9fcdfa;
 }
-/* long tables (the platform table, the options) scroll inside the page instead of widening it */
-.markdown table { display: block; overflow-x: auto; }
+/* Accessibility (WCAG 2.2 AA). The numbers are the success criteria. */
+
+/* 1.4.10, 1.3.1: a wide table scrolls in its own box (src/theme/MDXComponents) and stays a table for screen readers */
+.markdown table { display: table; margin-bottom: 0; }
+.table-scroll { overflow-x: auto; margin-bottom: var(--ifm-spacing-vertical); }
+
+/* 1.4.1: a link in text is underlined, not only blue */
+.markdown a:not(.hash-link) { text-decoration: underline; }
+
+/* 2.4.7, 1.4.11: one clear focus indicator */
+:focus-visible { outline: 3px solid var(--ifm-color-primary); outline-offset: 2px; }
+.footer :focus-visible { outline-color: #fff; }
+
+/* 2.4.11: the bar at the top does not cover the item that has the focus */
+html { scroll-padding-top: calc(var(--ifm-navbar-height) + 1rem); }
+[class*="anchorTargetStickyNavbar"] { scroll-margin-top: 0; }
+
+/* 1.4.3, 1.4.11: the search box and the keys shown in it */
+.navbar__search-input { border: 1px solid var(--ifm-color-emphasis-700); }
+.navbar__search-input::placeholder { color: var(--ifm-color-emphasis-800); opacity: 1; }
+.navbar kbd { color: var(--ifm-color-emphasis-900); }
+
+/* 1.4.4: at 200 % text size, names in the bar and in the menu wrap; they are not cut off */
+.navbar { height: auto; min-height: var(--ifm-navbar-height); }
+.navbar__title { white-space: normal; overflow: visible; }
+.menu__link span { display: inline; overflow: visible; -webkit-line-clamp: unset; line-clamp: unset; }
+
+/* 1.4.11: code boxes are dark in the two themes: a light focus indicator, inside the box */
+.theme-code-block pre:focus-visible { outline-color: #9fcdfa; outline-offset: -3px; }
+.theme-code-block button:focus-visible { outline-color: #9fcdfa; }
+
+/* 1.4.3: a command that is also a link, on the grey of the dark theme's code */
+[data-theme="dark"] .markdown a > code { color: var(--ifm-color-primary-lightest); }
+
+.only-for-screen-readers {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}

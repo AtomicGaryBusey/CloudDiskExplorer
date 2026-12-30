@@ -3,6 +3,15 @@
 // locally only: nothing here is hosted or published (the owner's decision, 2026-12-05).
 // @ts-check
 
+const { themes } = require("prism-react-renderer");
+
+// The default code colours, with the two that are too faint on their background made lighter (WCAG 2.2, 1.4.3)
+const LIGHTER = { "rgb(105, 112, 152)": "#a6accd", "rgb(255, 88, 116)": "#ff9db0" };
+const codeTheme = {
+  ...themes.palenight,
+  styles: themes.palenight.styles.map((s) => ({ ...s, style: { ...s.style, color: LIGHTER[s.style.color] ?? s.style.color } })),
+};
+
 if (!require("fs").existsSync(require("path").join(__dirname, "build-input", "sidebars.json"))) {
   throw new Error("No staged pages: run `python tools/docs_site.py` from the repository first (docs/design/docs-site-plan.md)");
 }
@@ -13,6 +22,7 @@ const config = {
   tagline: "Read cloud and local disk images in place, without downloading them",
   favicon: "img/favicon.svg",
   staticDirectories: ["static", "build-input/static"], // llms.txt and llms-full.txt, written by the staging
+  clientModules: [require.resolve("./src/phone-menu.js")],
   url: "http://localhost",
   baseUrl: "/",
   trailingSlash: true, // each page is a folder with index.html: any static server, and an offline copy, serve it as it is
@@ -62,7 +72,7 @@ const config = {
         style: "dark",
         copyright: "Cloud Disk Explorer is free software under the AGPL-3.0-or-later. Built from the repository's own pages.",
       },
-      prism: { additionalLanguages: ["powershell", "bash", "json"] },
+      prism: { theme: codeTheme, additionalLanguages: ["powershell", "bash", "json"] },
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 4 },
     }),
 };

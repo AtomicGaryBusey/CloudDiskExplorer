@@ -183,3 +183,12 @@ def test_a_colon_before_a_name_and_a_bracket_stays_text(staged):
         assert site.plain_colons(kept) == kept
     syntax = (docs / "cli" / "syntax.md").read_text(encoding="utf-8")
     assert "parents\\:DIR[+DIR]#CHILD" in syntax and "parents:DIR[+DIR]#CHILD" not in syntax
+
+
+def test_the_generated_tables_name_each_column(staged):
+    """A screen reader says a column's title with each cell (WCAG 2.2, 1.3.1): none is empty."""
+    _site, docs = staged
+    for page in ("cli/syntax.md", "reference/optional-readers.md"):
+        lines = (docs / page).read_text(encoding="utf-8").splitlines()
+        heads = [a for a, b in zip(lines, lines[1:]) if re.fullmatch(r"\|(?:-+\|)+", b)]
+        assert heads and all(cell.strip() for head in heads for cell in head.strip("|").split("|")), page

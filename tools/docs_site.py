@@ -292,7 +292,7 @@ def syntax_page() -> str:
             help_text = (action.help or "") if action.help != argparse.SUPPRESS else ""
             rows.append(f"| {names} | {_cell(help_text)} | {_cell('; '.join(notes))} |")
         if rows:
-            out.extend(["| Argument | Meaning | |", "|---|---|---|", *rows, ""])
+            out.extend(["| Argument | Meaning | Values |", "|---|---|---|", *rows, ""])
         inner = subparsers(parser)
         if inner:
             for sub, sub_parser in sorted(inner.choices.items()):
