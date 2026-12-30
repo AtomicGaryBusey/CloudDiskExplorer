@@ -1498,7 +1498,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   the size of a block. Give the rows `data_runs` as `ext-deleted` has, and the block size in the summary, so that a search match can be placed in a
   deleted XFS file. A flag in `features`; tell the MCP server the names first.
 - [ ] **Left of the engineering review (lows, found missing from this list 2026-12-30), after 0.1.1's release commit:**
-  - **D-902**, cdexp's part (`cdexp/filetype.py`): a program without an extension (Mach-O, ELF) is reported as an extension that does not fit; any file that
+  - **D-902**, cdexp's part (`cdexp/filetype.py`): a Mac program (Mach-O) or a registry hive without an extension is reported as an extension that does not fit; any file that
     begins `FF FE` or `FE FF` is called text, and need not decode as UTF-16; an SVG without an XML header is only text.
   - **D-1003**: characters that show as nothing or as a blank but count as printable (U+3164, U+115F, U+2800, U+034F, variation selectors outside emoji) are not
     escaped by `cli._printable`, so two names can look the same. Its copies in the frontend and the MCP server go with it.
