@@ -672,6 +672,17 @@ def _end(chunk: bytes) -> int:
     return free if CHUNK_HEADER <= free <= CHUNK_SIZE else CHUNK_SIZE
 
 
+def _counted(chunk: bytes, known: set[int]) -> tuple[int, int] | None:
+    """The first and last number of the records that a chunk's header counts, of the numbers their own headers have (`known`:
+    those found). The header has two such pairs: the records' places in the file, and their EventRecordIDs. In a new log they
+    are the same. In one that was cleared, or of a Windows installed from a prepared image, they are not, and a record's
+    header has its EventRecordID; in one that was exported (wevtutil epl) it has its place. So the pair is taken that holds
+    more of those found. None where neither can be right."""
+    pairs = [pair for pair in (struct.unpack_from("<QQ", chunk, 24), struct.unpack_from("<QQ", chunk, 8))
+             if pair[0] <= pair[1] < pair[0] + CHUNK_SIZE // 28]
+    return max(pairs, key=lambda pair: sum(pair[0] <= n <= pair[1] for n in known), default=None)
+
+
 def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], short: bool = False,
                   left: Left | None = None):
     """The records of one 64 KiB chunk, checked against its two checksums; what fails goes in `problems`. A record
@@ -681,7 +692,6 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
 
     _use_own_readers()
 
-    first, last = struct.unpack_from("<QQ", chunk, 8)
     free, records_crc = struct.unpack_from("<II", chunk, 48)
     sound = header_sound(chunk)
     if not sound:
@@ -756,7 +766,8 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                         " of it, inside its records: what was there is lost")
     # The chunk header's own count, which holds when a record's header is gone too (a chunk of 65,024 bytes of records
     # holds 2,322 of the smallest). A header behind its records names fewer than were read, which is no loss
-    if sound and first <= last < first + CHUNK_SIZE // 28:
+    if sound and (counted := _counted(chunk, read.union(failed))):
+        first, last = counted
         lost = [n for n in range(first, last + 1) if n not in read]
         if len(lost) > len(failed) - behind:
             problems.append(f"{where}: its header counts records {first} to {last}, and {len(lost)} of them are not "

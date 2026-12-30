@@ -1616,3 +1616,42 @@ def test_a_chunk_the_file_header_counts_and_is_not_there_is_said(over):
     assert len(told) == 1 and told[0].startswith("1 of the 3 chunk(s) the file header counts have no chunk header")
     # chunks the header does not count and never used (a log's file is made larger than it needs) are no loss
     assert _read(log.bytes() + bytes(evtx.CHUNK_SIZE))[1] == []
+
+
+def _with_places(log, less: int, chunk: int = 0) -> bytes:
+    """A log whose chunk header counts the records' places in the file from `less` lower than their EventRecordIDs, as in a log
+    that was cleared after `less` records; its checksum is made good again."""
+    data = bytearray(log.bytes())
+    at = 4096 + chunk * evtx.CHUNK_SIZE
+    first, last = struct.unpack_from("<QQ", data, at + 24)
+    struct.pack_into("<QQ", data, at + 8, first - less, last - less)
+    struct.pack_into("<I", data, at + 124, zlib.crc32(data[at:at + 120] + data[at + 128:at + 512]))
+    assert evtx.header_sound(bytes(data[at:at + evtx.CHUNK_SIZE]))
+    return bytes(data)
+
+
+@pytest.mark.parametrize("cleared,count", [(25, 7), (3, 9), (363, 40)], ids=["apart", "overlapping", "far apart"])
+def test_a_log_that_was_cleared_lost_no_record(cleared, count):
+    """Its records' EventRecordIDs go on from before the clear, and their places in the file start at 1. All of them were said to
+    be lost, though each was read (found on a Windows 11 log of 25 events, cleared, and 7 more)."""
+    log = made.Log()
+    log.next = cleared + 1
+    log, starts = _numbered(count, log)
+    records, problems = _read(_with_places(log, cleared))
+    assert [r.record for r in records] == list(range(cleared + 1, cleared + count + 1)) and problems == []
+
+    log.chunks[0][starts[2]] ^= 0xFF                 # and one that is truly lost is said, by its own number
+    records, problems = _read(_with_places(log, cleared))
+    assert len(records) == count - 1
+    assert problems[-1].endswith(f"its header counts records {cleared + 1} to {cleared + count}, and 1 of them are not read: {cleared + 3}")
+
+
+def test_the_records_of_an_exported_log_are_counted_by_their_places():
+    """wevtutil epl numbers the records' headers from 1, and the chunk's header keeps the EventRecordIDs beside those."""
+    log, starts = _numbered(9)
+    log.chunks[0][starts[4]] ^= 0xFF
+    data = bytearray(log.bytes())
+    struct.pack_into("<QQ", data, 4096 + 24, 501, 509)
+    struct.pack_into("<I", data, 4096 + 124, zlib.crc32(data[4096:4096 + 120] + data[4096 + 128:4096 + 512]))
+    records, problems = _read(bytes(data))
+    assert len(records) == 8 and problems[-1].endswith("its header counts records 1 to 9, and 1 of them are not read: 5")

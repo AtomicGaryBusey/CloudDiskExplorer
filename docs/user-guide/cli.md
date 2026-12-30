@@ -5034,8 +5034,8 @@ a shadow copy's) overlap before reading either whole. It takes none of the filte
   bound the log's times. (The Data Leakage PC's MUI log: record 1 was written a day after record 14.)
 - An `.evt` is small, and its header is stale in a log not closed cleanly, so it is read whole (`read` is `whole
   file`): the range is of its live records, not the recovered ones.
-- A record number is the log's own count, and a cleared log starts again at 1. The same number in two copies is the
-  same record only when its written time is the same too.
+- A record number is the log's own count. Where Windows 11 cleared an `.evtx` log, the count went on: 25 events, then the clear, and the next
+  event was 26. A log that was made anew starts at 1. The same number in two copies is the same record only when its written time is the same too.
 - The written time is the record header's. It can differ from `time_created`, which is in the record's data (30
   seconds apart on the Hacking Case's first System record).
 - `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
