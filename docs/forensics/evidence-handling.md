@@ -115,8 +115,8 @@ that it does:
 - **Parser faults.** A damaged MFT record, or a part of `$MFT` that cannot be read, costs the records it lies in
   and is counted (`corrupt_records`, `lost_records` in the index metadata) instead of aborting the index. Planner failures fall back to plain walks.
 - **Odd names.** Names that are not valid Unicode are kept visible, not dropped: lone UTF-16 surrogates
-  as `\uD83D`, non-UTF-8 bytes as `\xff`. Invisible characters are escaped, except a zero-width joiner
-  between two emoji, which is part of an emoji sequence.
+  as `\uD83D`, non-UTF-8 bytes as `\xff`. Invisible characters are escaped, also those that Unicode counts as
+  printable (U+3164 for one), except a zero-width joiner between two emoji and the style of an emoji, which are part of it.
 - **Decompression bombs.** DMG chunks are never decompressed beyond their declared size, and
   compressed streams that claim more are refused.
 - **Optical images with several trees.** An ISO can carry ISO 9660, Joliet, Rock Ridge and UDF trees over

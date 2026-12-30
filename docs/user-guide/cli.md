@@ -1419,7 +1419,9 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   name cannot send escape sequences to your terminal, and you can type the escaped form back (see
   [Path syntax](#path-syntax)). One exception: a zero-width joiner (U+200D) between two emoji is part
   of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
-  Characters such as U+202E (right-to-left override) are always escaped. This applies to listings,
+  Characters such as U+202E (right-to-left override) are always escaped. So are characters that count as printable and show
+  as nothing or as a blank (U+3164, U+115F, U+2800, U+034F and the variation selectors), as two names could look the same
+  for them. The style of an emoji (U+FE0E, U+FE0F directly after it, or in a keycap) is shown as is. This applies to listings,
   `info`, `stat`, `sources`, the `azure`, `aws` and `gcp` listings, and to analysis output (`journal`,
   `logfile`, `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
 - **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `logfile`, `mlog`,

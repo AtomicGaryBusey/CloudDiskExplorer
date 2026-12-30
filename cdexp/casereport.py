@@ -33,6 +33,7 @@ from pathlib import Path
 
 from . import bulkhash
 from . import build, case
+from .names import shows_nothing
 
 DRAFT = ("DRAFT for the examiner and counsel. Drafted by Cloud Disk Explorer from the examination record; it "
          "paraphrases the rules and is not legal advice. Check every statement against the record and your notes "
@@ -657,9 +658,10 @@ def _md(value) -> str:
     name can make a link, an image, HTML, a heading, a table cell or a line of its own in a draft meant for a court
     (the commit security review of aa1840ae). Never used inside a code span, where backslashes do not escape."""
     out = []
-    for ch in str(value):
+    text = str(value)
+    for i, ch in enumerate(text):
         code = ord(ch)
-        if unicodedata.category(ch) in _HIDDEN:
+        if unicodedata.category(ch) in _HIDDEN or shows_nothing(text, i):
             out.append(f"\\x{code:02x}" if code < 0x100 else f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}")
         elif ch == "&":
             out.append("&amp;")

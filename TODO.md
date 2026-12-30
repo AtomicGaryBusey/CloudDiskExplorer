@@ -1537,8 +1537,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - [ ] **Left of the engineering review (lows, found missing from this list 2026-12-30), after 0.1.1's release commit:**
   - **D-902**, cdexp's part (`cdexp/filetype.py`): a Mac program (Mach-O) or a registry hive without an extension is reported as an extension that does not fit; any file that
     begins `FF FE` or `FE FF` is called text, and need not decode as UTF-16; an SVG without an XML header is only text.
-  - **D-1003**: characters that show as nothing or as a blank but count as printable (U+3164, U+115F, U+2800, U+034F, variation selectors outside emoji) are not
-    escaped by `cli._printable`, so two names can look the same. Its copies in the frontend and the MCP server go with it.
+  - **D-1003**, done 2026-12-30: characters that show as nothing or as a blank but count as printable are escaped (names.shows_nothing), in the CLI, the GUI, the
+    drafted report and the MCP server.
   - **D-303**, cdexp's part: `private.py`'s helpers do not take a path of 260 characters and more on Windows (config and cache folders).
 - [ ] A folder that two names lead to is listed under the first only. The volume's problems say so with up to 3 examples; the second name's own row
   should say where its files are, too (ZGX's cases xfs-log:1003 and xfs-log:1020).

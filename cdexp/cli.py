@@ -29,6 +29,7 @@ from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_en
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again, open_index, other_kind, other_source, recorded_problems
+from .names import EMOJI, shows_nothing, within
 from .unread import answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -2423,24 +2424,27 @@ NTFS_ATTRIBUTE_TYPES = {
 }
 
 
-_EMOJI = ((0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF), (0xFE0F, 0xFE0F))
+_EMOJI = EMOJI + ((0xFE0F, 0xFE0F),)
 
 
 def _emoji(c: str) -> bool:
     """Emoji, emoji modifiers and VS16: the characters a zero-width joiner may join (the GUI uses the same
     ranges, frontend/src/format.ts)."""
-    return any(lo <= ord(c) <= hi for lo, hi in _EMOJI)
+    return within(c, _EMOJI)
 
 
 def _printable(name: str) -> str:
-    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly.
+    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly, and those that show as
+    nothing or as a blank though they count as printable (names.shows_nothing), so that no two names look the same for them.
 
     A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession, a flag)
     and is kept; anywhere else it is escaped like any invisible character. Half of a surrogate pair is written as
     the index stores it (\\uD83D, names.py), so a name reads the same in a listing, a manifest and a message."""
+    if name.isascii() and name.isprintable():
+        return name
     out = []
     for i, c in enumerate(name):
-        if c.isprintable() or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
+        if c.isprintable() and not shows_nothing(name, i) or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
                                and _emoji(name[i + 1])):
             out.append(c)
         else:

@@ -214,7 +214,7 @@ Names with a leading space, or a trailing dot or space (`'...'`, `'. .'`, `'file
 in single quotes, as `cdexp ls` prints them, here and in the tree, the breadcrumbs and the
 Properties pane. Control and other invisible characters (ESC, U+202E right-to-left override, zero-width
 spaces, no-break and other look-alike spaces) are shown as escapes (`\x1b`, `\u202e`), by the same rule as
-the CLI (what Python's `str.isprintable()` rejects), so a crafted name cannot hide or disguise characters.
+the CLI (what Python's `str.isprintable()` rejects, and characters that show as nothing or as a blank, such as U+3164), so a crafted name cannot hide or disguise characters.
 The same goes for link targets, stream names, owners, 8.3 names, volume labels and descriptions, and tab
 titles. Emoji are shown as they are; a zero-width joiner *between two emoji* is part of
 an emoji sequence (a family, a flag) and is kept, so 👨‍👩‍👧‍👦 shows as one family; anywhere else it is

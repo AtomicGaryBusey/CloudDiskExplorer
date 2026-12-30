@@ -102,9 +102,25 @@ export function displayName(name: string): string {
 
 /** Emoji, emoji modifiers and VS16: what a zero-width joiner may join (the same ranges as cdexp/cli.py). */
 const EMOJI: [number, number][] = [[0x2300, 0x23ff], [0x2600, 0x27bf], [0x2b00, 0x2bff], [0x1f000, 0x1faff], [0xfe0f, 0xfe0f]];
-const isEmoji = (ch: string | undefined) => {
+const within = (ch: string | undefined, ranges: [number, number][]) => {
   const cp = ch?.codePointAt(0);
-  return cp !== undefined && EMOJI.some(([lo, hi]) => cp >= lo && cp <= hi);
+  return cp !== undefined && ranges.some(([lo, hi]) => cp >= lo && cp <= hi);
+};
+const isEmoji = (ch: string | undefined) => within(ch, EMOJI);
+
+/** Printable by Unicode's word, but shown as nothing or as a blank (names.BLANK in cdexp/names.py, the same ranges). */
+const BLANK: [number, number][] = [[0x34f, 0x34f], [0x115f, 0x1160], [0x17b4, 0x17b5], [0x180b, 0x180d], [0x180f, 0x180f], [0x2800, 0x2800],
+  [0x3164, 0x3164], [0xfe00, 0xfe0f], [0xffa0, 0xffa0], [0x16fe4, 0x16fe4], [0x1d159, 0x1d159], [0xe0100, 0xe01ef]];
+/** What the text and emoji styles (U+FE0E, U+FE0F) are for: names.STYLED. */
+const STYLED: [number, number][] = [...EMOJI.slice(0, 4), [0xa9, 0xa9], [0xae, 0xae], [0x203c, 0x203c], [0x2049, 0x2049], [0x2122, 0x2122],
+  [0x2139, 0x2139], [0x2194, 0x21aa], [0x25aa, 0x25fe], [0x2934, 0x2935], [0x3030, 0x3030], [0x303d, 0x303d], [0x3297, 0x3297], [0x3299, 0x3299]];
+
+/** names.shows_nothing: the style of an emoji, directly after it or in a keycap, is part of it. */
+const showsNothing = (chars: string[], i: number) => {
+  if (!within(chars[i], BLANK)) return false;
+  const style = chars[i] === "\ufe0f";
+  if (!style && chars[i] !== "\ufe0e") return true;
+  return !(within(chars[i - 1], STYLED) || (style && /^[0-9#*]$/.test(chars[i - 1] ?? "") && chars[i + 1] === "\u20e3"));
 };
 
 /** What Python's str.isprintable() rejects, so the CLI's _printable escapes: controls, format characters
@@ -114,7 +130,8 @@ const NOT_PRINTABLE = /^[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]$/u;
 
 /** Show non-printable characters as escapes (\xNN, \uNNNN, \UNNNNNNNN) by the CLI's rule (_printable in
  * cdexp/cli.py), so a name reads the same in both and `cdexp` accepts it typed back. Names come from
- * evidence and may be crafted to hide or disguise characters (ESC, U+202E, U+2060).
+ * evidence and may be crafted to hide or disguise characters (ESC, U+202E, U+2060), or to look like another
+ * name by a character that shows as nothing (U+3164).
  * A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession) and is kept;
  * anywhere else it is escaped like any invisible character. */
 export function printable(name: string): string {
@@ -124,7 +141,7 @@ export function printable(name: string): string {
     const ch = chars[i];
     const cp = ch.codePointAt(0)!;
     const joiner = cp === 0x200d && isEmoji(chars[i - 1]) && isEmoji(chars[i + 1]);
-    if (joiner || ch === " " || !NOT_PRINTABLE.test(ch)) { out += ch; continue; }
+    if (joiner || ch === " " || (!NOT_PRINTABLE.test(ch) && !showsNothing(chars, i))) { out += ch; continue; }
     const hex = cp.toString(16);
     out += cp <= 0xff ? `\\x${hex.padStart(2, "0")}`
       : cp >= 0xd800 && cp <= 0xdfff ? `\\u${hex.toUpperCase()}`     // half a surrogate pair: as the index stores it
