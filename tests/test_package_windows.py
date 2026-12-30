@@ -387,6 +387,33 @@ os._exit(0)
         assert left == sorted({"OPENSSL_CONF", *more})
 
 
+def test_the_folder_a_package_is_made_in_has_a_path_of_one_length(package, monkeypatch, capsys):
+    """The length of that path is in the launchers, and so in the package's hash (two Windows machines, 2026-12-30)."""
+    found = {}
+    for name in ("al", "someone", "a-name-of-20-letters", "caf\u00e9"):
+        work = Path(f"C:/Users/{name}/AppData/Local/Temp/cdexp-package-12345678")
+        found[name] = package.level_folder(work)
+        assert found[name].parent == work and " " in found[name].name
+    assert {len(str(folder).encode()) for folder in found.values()} == {package.LEVEL} and not capsys.readouterr().err
+    long = Path("C:/Users/" + "n" * 60 + "/Temp/cdexp-package-12345678")
+    assert package.level_folder(long) == long / "a folder" and "not be the same" in capsys.readouterr().err
+
+    # and the build uses it
+    class Enough(Exception):
+        pass
+
+    def prepared(work, home, *_):
+        raise Enough(work, home)
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(package.sysconfig, "get_platform", lambda: "win-amd64")
+    monkeypatch.setattr(package, "prepared", prepared)
+    with pytest.raises(Enough) as made:
+        package.windows(Path("out"), None, True)
+    work, home = made.value.args
+    assert home.parent == package.level_folder(work)
+
+
 @windows_only
 def test_a_program_that_is_not_uvs_launcher_is_refused(package, tmp_path):
     exe = tmp_path / "other.exe"

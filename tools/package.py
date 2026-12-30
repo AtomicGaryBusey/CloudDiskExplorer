@@ -800,6 +800,22 @@ def installer_version(version: str) -> str:
     return ".".join(map(str, numbers))
 
 
+# uv writes the path of the Python into its launchers, and set_launcher's zeros over it are as many as it was long. So the folder
+# the package is made in has a path of one length on every computer: the longest that a usual one had, for a user name of 20
+LEVEL = 80
+
+
+def level_folder(work: Path) -> Path:
+    """A folder in `work`, whose path is LEVEL bytes long in UTF-8. Its name has a space, as many a user's own folder has."""
+    short = work / "a folder"
+    missing = LEVEL - len(str(short).encode())
+    if missing < 0:
+        print(f"note: the build's folder has a path of {LEVEL - missing} bytes, more than {LEVEL}: the package will not be the same, byte for "
+              "byte, as one made elsewhere. Set TEMP to a shorter folder for that.", file=sys.stderr)
+        return short
+    return work / ("a folder" + "-" * missing)
+
+
 def windows(out: Path, wheel: Path | None, allow_dirty: bool, signing: WindowsSigning | None = None,
             released: Path | None = None) -> Path:
     if sys.platform != "win32":
@@ -814,7 +830,7 @@ def windows(out: Path, wheel: Path | None, allow_dirty: bool, signing: WindowsSi
     arch = WINDOWS_ARCHES[sysconfig.get_platform()]
     with tempfile.TemporaryDirectory(prefix=WORK) as folder:
         work = Path(folder).resolve()
-        home = work / "a folder" / FOLDER               # a space, as in many a user's own folder
+        home = level_folder(work) / FOLDER
         version = prepared(work, home, f"windows-{arch}", wheel, allow_dirty)
         if signing:
             signing.confirm(version)
