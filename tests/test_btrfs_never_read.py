@@ -130,8 +130,12 @@ def test_a_small_file_in_a_tree_block_read_from_its_second_copy_is_whole(env, re
             entry = session.index.lookup_all(small)[0]
             look = neverread.Look(session.volume, session.disk, entry)
             assert look.pending
-            read = look.during(lambda: b"".join(files.stream(session.volume, session.disk, entry)))
-            assert (look.gap is None) is whole and (read == text or not whole)
+            if whole:
+                assert look.during(lambda: b"".join(files.stream(session.volume, session.disk, entry))) == text
+            else:                       # the item that holds its contents is lost with the sector: refused, where it gave zeros
+                with pytest.raises(files.ContentsUnavailable, match="its attributes could not all be read"):
+                    look.during(lambda: b"".join(files.stream(session.volume, session.disk, entry)))
+            assert (look.gap is None) is whole
         finally:
             session.close()
 
