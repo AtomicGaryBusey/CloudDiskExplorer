@@ -1545,7 +1545,10 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - [ ] tests/linuxvm: `compare.py` compares ACLs in their stored form with Linux's converted one, and reports them as different.
 - [ ] tests/linuxvm: in ext4:35 and ext4:1025 a replayed time differs from Linux's by 3 s and 61 s. Not looked into.
 - [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** (Install, upgrade and removal tried on ARM64, 2026-12-29: they work.) (Built for x64, 2026-12-30;
-  the licence texts of uv's launchers and yara-x are in, 2026-12-30.) Install the x64 one for a trial; a PATH that is very long, empty, or has `%NAME%` in it.
+  the licence texts of uv's launchers and yara-x are in, 2026-12-30.) (The x64 one installed, used and removed, 2026-12-30.) Left: a PATH that is very long, empty, or has `%NAME%` in it.
+- [ ] **The Windows package's bytes depend on the length of the build folder's path** (Windows x64 session, 2026-12-30). `set_launcher` in tools/package.py writes zeros over
+  uv's old resource values, as many as the old value was long, and Windows leaves them in the file. Try on a Windows machine: a build folder whose path has one
+  length, or a launcher without the old bytes. Proof: two builds from paths of different length, with one SHA-256.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
 - [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
   (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.

@@ -247,8 +247,10 @@ wrapper, which Apple's tools make, holds the time of the build and the account n
   `cdexp doctor` warns of it. The hashes of disks, files and exports are Windows' own instead (below, Hashing on Windows ARM64).
 - **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
   owner's signature too: 93 programs and libraries of 94 on ARM64.
-- **For x64:** built on Windows 11 x64 (2026-12-30, twice, with the same bytes; 160 tests of the package passed). Not installed yet.
-- **Not done yet:** a trial install of the x64 one, the signing, and SmartScreen on a downloaded file.
+- **For x64:** built on Windows 11 x64 (2026-12-30, twice, with the same bytes; 160 tests of the package passed), and installed there by a silent install (below).
+- **The same bytes from two builders:** not yet. The length of the build folder's path shows in the two launchers, as a run of zeros
+  (`tools/package.py`, `set_launcher`), so that two computers give the same package only where those paths are of one length. Found 2026-12-30: 2 of 6,220 files.
+- **Not done yet:** the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.
@@ -313,8 +315,14 @@ The ways that were weighed:
 **Done on ARM64 on 2026-12-29,** with the owner's agreement: a Windows 11 virtual machine (Parallels on a Mac), an ordinary session of its user with no
 administrator's rights, the unsigned package of c7799f06, built there. `tools/package_install_check_windows.py` installed a made-up older version
 and the package over it, ran cdexp from a new terminal's PATH, was refused the older version, removed the package, and found nothing left. One thing
-differs after a removal: Windows Installer leaves out a `;` that ended the user's PATH, which names no folder. Not tried: the x64 package, a
+differs after a removal: Windows Installer leaves out a `;` that ended the user's PATH, which names no folder. Not tried: a
 signed one, SmartScreen on a downloaded file, and the last point of this list.
+
+**Done on x64 on 2026-12-30:** a Windows 11 Enterprise 25H2 virtual machine in Azure, an ordinary interactive session with no administrator's rights, the
+unsigned package of bca62ed9, built there. The same script passed. A second install, with `msiexec /qn`, gave 6,220 files; cdexp ran from a new terminal,
+a file exported from a test image had the right SHA-256, the GUI started, and after the removal nothing of cdexp was left in the files or the
+registry. Windows Installer does not start for a session that is signed on as a batch job (error 1601): use an interactive one. Defender found nothing, with
+signatures of 2025-09-17, which says little. Not tried: a double-click, the page in Settings, and SmartScreen's window, which a silent install never shows.
 
 What a throwaway machine needs, from Microsoft's documentation (read 2026-12-23):
 
@@ -341,7 +349,7 @@ What a throwaway machine needs, from Microsoft's documentation (read 2026-12-23)
 1. Route 1 (GitHub "Verified" tags): minutes, once the owner adds the key.
 2. The macOS package: signing exists; the work is the build step and notarization. The first, since the Mac is
    where it can be built and checked end to end.
-3. The Windows packages. Built, unsigned (above): next are an install of the x64 one, and the signing.
+3. The Windows packages. Built and installed, unsigned (above): next is the signing.
 4. The Linux archive.
 5. The install wizard for third-party tools (Track 1, step 4), on top of the packages and `cdexp doctor`.
 
