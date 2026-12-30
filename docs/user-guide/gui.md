@@ -27,6 +27,7 @@ unlock or index in one is available in the other. See [cli.md](cli.md) for the c
 - [Google Cloud view](#google-cloud-view)
 - [Cases](#cases)
 - [Case notes and bookmarks](#case-notes-and-bookmarks)
+- [Settings](#settings)
 - [About Cloud Disk Explorer](#about-cloud-disk-explorer)
 - [Removing a disk](#removing-a-disk)
 - [Parity with the command line](#parity-with-the-command-line)
@@ -68,7 +69,7 @@ the address bar, so reloading the tab keeps working, but a new tab or window nee
 
 | Area | What it shows |
 |---|---|
-| Title bar | **Cloud Disk Explorer**, the version, and **About** (see [About Cloud Disk Explorer](#about-cloud-disk-explorer)) |
+| Title bar | **Cloud Disk Explorer**, the version, the case button (**No case open**, or **Case: NAME · recording**: see [Cases](#cases)), **Settings** (see [Settings](#settings)) and **About** (see [About Cloud Disk Explorer](#about-cloud-disk-explorer)). While a case is open, **Notes** too |
 | Activity bar (far left) | Explorer, the [Azure](#azure-view), [AWS](#aws-view) and [Google Cloud](#google-cloud-view) views, **Add disk**, and a button to show or hide Activities |
 | Explorer | The tree: **Disks**, then each saved disk, its volumes, and their folders |
 | Tabs | One tab per opened volume (and one per disk overview). Middle-click a tab to close it. |
@@ -316,6 +317,16 @@ On a disk tab, the pane shows the disk's source, size, VHD type, written size an
      or a DMG, or of an archive (zip, tar, tar.gz, 7z, cab, RAR, WIM, ...): an archive is one volume, and the
      Properties pane shows what it records about each member under **Archive** (compression, packed size,
      CRC-32, encryption, ...),
+   - the path of a floppy disk image, an ImageDisk file or a Teledisk file (see [Floppy images](cli.md#floppy-images)
+     in the CLI guide),
+   - `chain:CHILD+PARENT`, a differencing VHD or VHDX and its parent. Use this if the parent is not in the same folder,
+   - `parts:FIRST+SECOND+...`, the parts of a split archive or image, in sequence. Use this if Cloud Disk Explorer does
+     not find the other parts from part 1,
+   - `md:A+B`, the disks of a Linux RAID, or the DDF disks of a hardware RAID,
+   - `ldm:A+B[#VOLUME]`, Windows dynamic disks,
+   - `vg:A+B`, the disks of an LVM volume group,
+   - `spaces:A+B[#SPACE]`, the disks of a Storage Spaces pool. For `md:`, `ldm:`, `vg:` and `spaces:`, give each disk as
+     a saved name, a URL or a path,
    - `inner:SOURCE#[VOLUME:]PATH`, a file inside another source opened as a disk (a VHDX in a zip, a 7z on a
      disk's NTFS volume; see the CLI guide's [A file inside another source](cli.md#a-file-inside-another-source)),
    - `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot (read with your AWS CLI sign-in),
@@ -900,6 +911,32 @@ and what it was (size, times), with your note, and for a file its SHA-256 if **R
 SHA-256** is ticked (the default). Each goes in the case's examination record as a line of its own, chained like
 every other, so a later change to it shows in `cdexp case verify`; `cdexp case notes` lists them in a terminal. With no
 case open, **Bookmark…** is greyed out and **Notes** is not shown: there is nowhere to record them.
+
+## Settings
+
+To see the settings, click **Settings** in the title bar. Cloud Disk Explorer saves a change immediately, in the file
+`gui/settings.json` in the configuration folder. If a case is open, the case also records the change.
+
+| Setting | Initial value | Function |
+|---|---|---|
+| **Ask before downloading a file a hash-set job matched to a known-bad set** | On | Cloud Disk Explorer asks you before it downloads the file (see [Downloading a file](#downloading-a-file)). The **known-bad** mark on the file does not change with this setting |
+| **The file viewer shows at most (MiB)** | 8 | You can set a value from 1 to 100. If a file is larger, the text view and the hex view show only the start of the file, and tell you. The viewer does not show a larger picture (see [Viewing a file](#viewing-a-file)) |
+| **Reuse bytes already read from a web source that has no strong version marker** | Off | See [Web sources without a strong ETag](#web-sources-without-a-strong-etag) |
+
+### Web sources without a strong ETag
+
+An ETag is a mark that a web server gives to one version of a file. If the server does not give a strong ETag, Cloud
+Disk Explorer cannot make sure that the source stays the same between two reads. The third setting is for these sources:
+
+- **Off:** Cloud Disk Explorer gets the data from the source again for each read. This is slower.
+- **On:** Cloud Disk Explorer keeps the data from each read, and uses it again in the same session. This is faster. But
+  if the source changes, you do not see the change in that data.
+
+**With the setting On or Off, Cloud Disk Explorer cannot prove which version of the source it read.** The disk details,
+the exports and the provenance records tell you this.
+
+A change to this setting applies to the disks that you open after the change. It also applies to the `cdexp` commands.
+It does not apply to Azure, AWS and Google Cloud sources, or to web servers that give a strong ETag.
 
 ## About Cloud Disk Explorer
 
