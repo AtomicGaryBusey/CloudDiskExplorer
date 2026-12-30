@@ -133,6 +133,23 @@ def _blocks(records):
     return out
 
 
+def _first(view, fsb, head):
+    """The offset that a tree block begins with, each key over it being the one that its own block begins with."""
+    raw = view.at(fsb * BLOCK, BLOCK)
+    level, count = struct.unpack_from(">HH", raw, 4)
+    if not level:
+        return struct.unpack_from(">Q", raw, head)[0] >> 9
+    keys, below = (struct.unpack_from(f">{count}Q", raw, at) for at in (head, head + 8 * ((BLOCK - head) // 16)))
+    assert list(keys) == [_first(view, child, head) for child in below]
+    return keys[0]
+
+
+def _keys_are_right(tree, view):
+    count = struct.unpack_from(">H", tree.raw, tree.start + 2)[0]
+    keys, below = (struct.unpack_from(f">{count}Q", tree.raw, tree.start + 4 + at) for at in (0, 8 * ((tree.room - 4) // 16)))
+    return list(keys) == [_first(view, child, tree.head) for child in below]
+
+
 def _pieces(n, step=4):
     """`n` extents of two blocks, none next to another."""
     return [(i * step, 1000 + i * 3, 2, 0) for i in range(n)]
@@ -168,6 +185,7 @@ def test_random_updates_give_the_blocks_that_a_plain_list_gives(n, per, mid, man
             continue
         again = X._Map(made.changes(view=changes.view), INO)
         assert again.sound and again.records == tree.records
+        assert again.form == 2 or _keys_are_right(again, changes.view)
         held = 0 if again.form == 2 else len(again.leaves) + len(again.nodes)
         assert struct.unpack_from(">Q", again.raw, 64)[0] == len(wanted) + held
         assert again.form == (2 if len(tree.records) <= tree.room // 16 else 3)
