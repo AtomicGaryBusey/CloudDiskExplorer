@@ -209,8 +209,7 @@ Not verified: no command was run against a live AWS, Azure or Google Cloud accou
 `install.wim` or `install.esd`. The installer of the Windows x64 package was not yet run to its end.
 
 The MCP server's build for it is `45304d0e` (`mcp-stable-20261230c`), whose suite passed against it on macOS (12,677 passed, 89 skipped, 0 failed),
-Windows x64 (12,640 passed, 126 skipped, 0 failed), Linux ARM64 (12,669 passed, 97 skipped, 0 failed) and Linux x86-64 (12,669 passed, 97 skipped, 0 failed). It was not
-yet run on Windows ARM64.
+Windows x64 (12,640 passed, 126 skipped, 0 failed), and Windows ARM64, Linux ARM64 and Linux x86-64 (12,669 passed, 97 skipped, 0 failed on each).
 
 ### stable-20261230b: efc75048 (named 2026-12-30, tag object `643780ee`)
 
