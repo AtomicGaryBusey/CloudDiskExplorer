@@ -462,7 +462,8 @@ folder view marks it **known-bad** (its tooltip names the set), and downloading 
 matched to a known-bad hash set?**, naming the set: **Cancel** downloads nothing. **Settings** (title bar) turns
 the question off: *Ask before downloading a file a hash-set job matched to a known-bad set*. It is on in a fresh
 install and kept in the configuration folder (`gui/settings.json`); the files stay marked either way. The marks last
-while the GUI runs; a new run asks once the analysis has run again.
+while the GUI runs; a new run asks once the analysis has run again. An export does not ask: it copies such files too, and
+names them in its final message and in the `notes` of the manifest.
 
 ## Exporting files
 

@@ -1469,7 +1469,7 @@ class Analyses:
             if warning:     # shown while the copy runs, and kept in the job's final message
                 job.update(f"Warning: {warning}", None)
             done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}",
-                          anchor=anchor)
+                          anchor=anchor, known_bad=lambda path: self.app.known_bad(name, label, path))
             return f"{done} Warning: {warning}" if warning else done
 
         try:

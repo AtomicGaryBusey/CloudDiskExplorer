@@ -342,8 +342,9 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 
 ## The question before a known-bad file (2026-12-30)
 
-- [ ] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask, and the marks are
-  lost when the GUI is restarted. Decide what an export does with such files: ask once with their number, or name them in the manifest.
+- [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it
+  names them in its message and in the manifest.
+- [ ] The marks are lost when the GUI is restarted: keep them, or say so where the volume has a finished hash-set job from before.
 
 ## Platform test coverage
 

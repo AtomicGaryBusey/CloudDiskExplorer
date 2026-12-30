@@ -235,6 +235,38 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
     assert "known-bad-confirm" in server.json("GET", "/api/info")["features"]
 
 
+def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, server, capsysbinary):  # noqa: F811
+    """An export does not ask, as a download does: it copies them, and its message, its job and the manifest say which they are."""
+    import csv
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    capsysbinary.readouterr()
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+
+    def exported(folder):
+        job = server.json("POST", vol_url("kb", "0", "export"), {"paths": ["/"], "output": str(tmp_path / folder)}, expect=202)["job"]
+        done = server.wait_job(job["id"])
+        manifest = (tmp_path / folder / "cdexp-manifest.csv").read_text(encoding="utf-8-sig")
+        return done, {r["path"]: r["notes"] for r in csv.DictReader(manifest.splitlines())}
+
+    done, notes = exported("before")
+    assert done["status"] == "done" and "known_bad" not in done and "known-bad" not in done["message"] + "".join(notes.values())
+    job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    done, notes = exported("after")
+    sets = "bad (known-bad, by sha256: owned.txt)"
+    assert done["known_bad"] == [f"/owned.txt: {sets}"] and f"; 1 of them matched a known-bad hash set (first: /owned.txt: {sets})" in done["message"]
+    assert f"matched a known-bad hash set ({sets})" in notes["/owned.txt"]
+    assert not any("known-bad" in note for path, note in notes.items() if path != "/owned.txt") and "/ea.txt" in notes
+    assert (tmp_path / "after" / "owned.txt").read_bytes() == contents["owned.txt"]
+    assert "export-known-bad" in server.json("GET", "/api/info")["features"]
+
+
 def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):
     """Three platform sessions noticed that nothing asserted this (2026-12-04): the settings file holds choices that
     turn safeguards off, so it and its folder are private, the first time and each time it is rewritten, whatever
