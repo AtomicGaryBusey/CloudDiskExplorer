@@ -31,6 +31,7 @@ pages below.
 | [user-guide/hashes-and-seals.md](user-guide/hashes-and-seals.md) | The hashes that cdexp records, and post-quantum signatures |
 | [user-guide/hostile-evidence.md](user-guide/hostile-evidence.md) | How to work safely with images that can contain an attack |
 | [user-guide/how-it-reads.md](user-guide/how-it-reads.md) | Why cdexp does not download the disk, measured times, and what it sends and writes |
+| [user-guide/unread-sectors.md](user-guide/unread-sectors.md) | What cdexp tells you about bad sectors that an image recorded |
 | [user-guide/how-we-tested.md](user-guide/how-we-tested.md) | What we compared the results of the readers with |
 | [user-guide/cli.md](user-guide/cli.md) | Complete command-line reference: every subcommand and flag, path syntax, volume labels, output formats, files and permissions, and an end-to-end investigation walkthrough |
 | [user-guide/gui.md](user-guide/gui.md) | How to launch and use the graphical browser (`cdexp gui`), and its security model |

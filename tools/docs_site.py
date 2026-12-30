@@ -44,6 +44,7 @@ PAGES = [
     ("docs/user-guide/encrypted-volumes.md", "encrypted-volumes", "Images and file systems", "Encrypted volumes"),
     ("docs/user-guide/hostile-evidence.md", "hostile-evidence", "Examining evidence", "Hostile evidence"),
     ("docs/forensics/evidence-handling.md", "forensics/evidence-handling", "Examining evidence", "Evidence handling"),
+    ("docs/user-guide/unread-sectors.md", "unread-sectors", "Examining evidence", "Sectors not read"),
     ("docs/user-guide/triage-collections.md", "triage-collections", "Examining evidence", "Triage collections"),
     ("docs/user-guide/hashes-and-seals.md", "hashes-and-seals", "Examining evidence", "Hashes and seals"),
     ("docs/user-guide/ntfs-and-refs.md", "ntfs-and-refs", "Examining evidence", "NTFS and ReFS"),

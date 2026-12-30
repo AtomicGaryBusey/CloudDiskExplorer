@@ -6121,175 +6121,126 @@ Columns not named above: `offset` (the offset asked for) and `disk_offset` (the 
 
 ### cp
 
-`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
-
-Extract files to a local directory, hash them, and append a row per file to a CSV manifest.
+Copies files from a volume to a folder on your computer. It calculates the hashes of each file, and writes them in a
+manifest.
 
 ```
 cdexp cp [-v LABEL] -o OUTPUT [-r] [--deleted] [--no-streams] [--seal [--timestamp]] [--passphrase-stdin] DISK PATH [PATH ...]
 ```
 
+#### Examples of cp
+
+```sh
+# one folder, with all that it contains
+cdexp cp web01 /Windows/System32/config -r -o ./case42
+# the same, with the deleted files
+cdexp cp web01 /Users/alice -r --deleted -o ./case42
+```
+
+#### Options of cp
+
 | Option | Meaning |
 |---|---|
-| `PATH ...` | Files, directories, `@N` references, or `PATH:STREAM` |
-| `-o`, `--output OUTPUT` | Output directory (required). Created if needed. |
-| `-r`, `--recursive` | Required to copy a directory. Copies every file below it (symbolic links and other non-file entries are skipped). |
-| `--deleted` | Also extract deleted files (best effort). |
-| `--no-streams` | NTFS: copy only the files' main contents, without their alternate data streams |
-| `-v`, `--volume LABEL` | Volume (default `auto`) |
+| `PATH ...` | One or more files or folders. You can also use `@N` (the number of an entry) or `PATH:STREAM` |
+| `-o`, `--output OUTPUT` | The output folder. This option is necessary. cdexp makes the folder if it does not exist |
+| `-r`, `--recursive` | Copy a folder, with all the files below it |
+| `--deleted` | With `-r`, also copy the deleted files that cdexp finds |
+| `--no-streams` | On NTFS, do not copy the alternate data streams, the extended attributes and the earlier contents of deduplicated files |
+| `-v`, `--volume LABEL` | The volume (default `auto`) |
+| `--seal` | [Seal](#seal) the manifest. cdexp first asks for the passphrase of the seal |
+| `--passphrase-stdin` | Read this passphrase from the standard input |
+| `--timestamp` | With `--seal`, add a trusted timestamp from the service that `seal tsa` named |
 
-Behavior:
+#### What cp writes
 
-- **Extended attributes.** An entry's NTFS extended attributes are written next to it as
-  `NAME[$EA]`, the raw `$EA` attribute (a list of FILE_FULL_EA_INFORMATION entries); the manifest
-  row (`PATH::$EA`) names the EAs. `--no-streams` skips them too.
-- **Deduplicated files written to since they were optimized.** The earlier contents the chunk store keeps
-  (`cat --before-recall`) go next to the file as `NAME[before-recall]`, in the manifest as
-  `PATH::before-recall`. `--no-streams` skips them too.
-- **Alternate data streams.** By default every NTFS alternate data stream of a copied file is
-  copied too, and so are the streams of every directory that `-r` covers, including the starting
-  directory and the root. Streams hide data that a copy of the main contents misses: a DLL in a
-  directory stream (`C:\Windows\Tracing:test.dll`), an upload saved as a stream
-  (`uploads:foo.ps1`), `Zone.Identifier` marks of downloads. The streams of NTFS system files
-  (`$BadClus:$Bad` spans the whole volume) are skipped; name one to copy it, for example
-  `/$Extend/$UsnJrnl:$J`.
+Each file goes to its own path below the output folder. For example, `/Windows/System32/config/SYSTEM` goes to
+`OUTPUT/Windows/System32/config/SYSTEM`. Other data of a file goes beside it:
 
-- **Layout.** Each file is written at its volume path under `OUTPUT`. For example,
-  `/Windows/System32/config/SYSTEM` goes to `OUTPUT/Windows/System32/config/SYSTEM`. An alternate
-  data stream goes next to its file as `NAME[STREAM]`. An EFS-encrypted file is written as
-  ciphertext up to the next 512-byte boundary (what decryption needs), and its `$EFS` key blobs go
-  next to it as `NAME[$EFS]`; see [findings/efs-ciphertext-length.md](../findings/efs-ciphertext-length.md).
-  The same holds on ReFS (Windows Server 2025 encrypts ReFS files with EFS): the key blobs come from ReFS's
-  `$EFS` attribute, and both were checked against Windows' raw EFS backup of the same files.
-- **Deleted files.** `--deleted` controls deleted entries found by a recursive copy (`-r`).
-  An entry you name explicitly, by path or `@N`, is copied even without `--deleted`. Cloud Disk Explorer
-  reads whatever the deleted entry's metadata still points to. Those clusters may have been reused, so check the content.
-- **Safe paths.** Every path component is sanitized. Control characters, `/` and `\` become `_`,
-  and `.` and `..` become `_` and `__`. On Windows, names that Windows can't create are changed
-  too: `<>:"|?*` become `_`, reserved device names get a leading `_` (`_CON`, `_aux.txt`), and a
-  trailing dot or space becomes `_`. The manifest keeps the original path. Cloud Disk Explorer refuses to write anywhere outside `OUTPUT`, including
-  through a symbolic link planted in it.
-- **No overwriting.** Cloud Disk Explorer never overwrites a file. If the destination exists, or another entry
-  in the same run already used it, the new file gets a suffix: ` (deleted, ref N)` or ` (ref N)`
-  for entries with a number, then a counter (` 2`, ` 3`, ...). Entries without a number get a
-  counter alone. The suffix goes before the first `.` in the name, for example
-  `notes (deleted, ref 99).txt` or `HELLO 1.TXT`. Where a file already holds a directory's name (on a
-  case-insensitive disk such as macOS or Windows, the file `/home/User` and the directory `/home/user`
-  are one path), the directory is written as `user (dir)`; the manifest keeps each file's real path.
-- **Prefetch.** When copying more than one file, Cloud Disk Explorer first fetches the contents of all files up
-  to 256 MiB each in parallel batches (contiguous volumes only), then copies them one by one.
-- **What has no contents.** A symlink, junction, device, pipe or socket is not copied. One that you name is reported as
-  `  ! PATH: no contents to copy: it is a symlink`, has a manifest row that begins `NOT EXPORTED:`, and makes the status 1. Those below
-  a folder copied with `-r` are counted in a last line: `note: not copied, as they have no contents of their own: 5 symlinks`.
-  An entry of which only the name is left (its inode or directory entry was overwritten) gives that reason: its contents can still be
-  on the disk, but nothing says where. Below a folder: `not copied, as only its name is left (contents can still be on the disk): 1 entry`.
-- **Errors.** A path given that is not in the volume stops the command before anything is copied: `not found:
-  PATH` (with why, when an unread folder or a deleted name explains it), status 1, and no output folder made.
-  A file that cannot be read is reported on stderr as `  ! PATH: ERROR` and skipped; the rest continue. A read that ends before the file's size (the image is cut short, or the file's runs
-  point past its end) is such an error: `short read: only N of SIZE bytes could be read ...`; a member of an archive that is cut
-  short is not: its copy is kept, and the manifest says `CUT SHORT`, as does its `  note:` line (see [Archives](#archives)).
-  A last `warning: N of them not the whole file(s) copied from` counts these copies, and every other whose `not_whole`
-  column gives a reason (see [The manifest](#the-manifest)). A copy that
-  fails part way is deleted, and the message ends with `(the partial copy was removed)`, so no file is
-  left at the name. A file that failed still has a manifest row: its `notes` begin `NOT EXPORTED:` with the reason,
-  and its `size`, hashes and `output` are empty, so the manifest alone shows the export is incomplete (see
-  [The manifest](#the-manifest)). The summary line `copied X of Y file(s), ...` shows how many succeeded. If any
-  file failed, Cloud Disk Explorer also prints `warning: N file(s) failed; see the messages above` and exits
-  with status 1, or with 3 when the disk's source not answering was the only reason (see [Exit status](#exit-status)).
-- **Sparse output.** Runs of zeros of 64 KiB or more are left as holes in the output file instead of
-  being written, so a sparse or mostly empty file does not fill the output disk. The file reads back the
-  same, and the hashes are those of every byte.
-- **Permissions.** Output files are created private to you: mode 0600 (directories 0700), because Cloud Disk
-  Explorer runs with umask 077; on Windows, an access list for you, SYSTEM and Administrators. The folder you
-  export into keeps its own permissions. See [Files, keys and caches](#files-keys-and-caches).
+| Name | Contents |
+|---|---|
+| `NAME[STREAM]` | An NTFS alternate data stream. With `-r`, also the streams of folders |
+| `NAME[$EA]` | The NTFS extended attributes |
+| `NAME[$EFS]` | The key data of a file with EFS encryption. The file itself stays encrypted |
+| `NAME[before-recall]` | The earlier contents of a deduplicated file that changed after its optimization |
+| `cdexp-manifest.csv` | [The manifest](#the-manifest) |
 
-Progress on stderr shows `[n/total] PATH (SIZE) sha256=...` per file.
+- **cp never overwrites a file.** If the name is in use, the new file gets ` (deleted, ref N)` or ` (ref N)`, and then a
+  number if necessary.
+- **cp never writes outside the output folder.** It replaces characters that are not safe in a name with `_`. The manifest
+  keeps the original path.
+- **Only you can read the files.** Their mode is 0600. On Windows, an access list does the same. The output folder keeps
+  its own permissions.
+- **Long parts with only zeros use no space** on your disk. The contents and the hashes do not change.
+- **Long paths on Windows:** to open a copy whose path has 240 characters or more, put `\\?\` before the path.
+
+cp does not copy the streams of NTFS system files automatically. To copy one, give its name, for example
+`/$Extend/$UsnJrnl:$J`.
+
+#### Deleted files
+
+If you give the name or the number of a deleted file, `--deleted` is not necessary. cdexp reads the clusters that the
+deleted entry points to. A different file can use these clusters now. Thus, examine the contents, and look at the columns
+`clusters_in_use` and `not_whole` in the manifest.
+
+#### If a file cannot be copied
+
+| Problem | What cp does |
+|---|---|
+| A path is not in the volume | It stops before it copies a file, and shows `not found: PATH` |
+| A file cannot be read | It shows `! PATH: ERROR`, and continues with the next file |
+| A copy stops before its end | It deletes that copy, and tells you |
+| You name a symbolic link, a device, a pipe or a socket | It copies nothing, because these have no contents |
+| Such an entry is below a folder that you copy | It shows the number of these entries at the end |
+
+Each file that you name and that cp could not copy has a row in the manifest. The `notes` of the row start with `NOT EXPORTED:` and give the
+cause. If a file could not be copied, the [exit status](#exit-status) is 1. If the only cause is that the source of the disk
+did not answer, it is 3.
 
 #### The manifest
 
-`OUTPUT/cdexp-manifest.csv` is created with a header row if it does not exist. Later runs into the
-same directory append to it. `cp`, `collect` and the GUI's Export all write the same columns:
+`cp`, `collect` and the export of the graphical interface write the same file: `cdexp-manifest.csv` in the output folder.
+A second export into the same folder adds its rows to the file.
 
-| Column | Content |
+| Column | Contents |
 |---|---|
-| `source` | The URL without its query string, or the local image path |
-| `volume` | Volume label |
-| `path` | Path in the volume; `PATH:STREAM` for an alternate data stream |
-| `size` | Bytes written to the output file |
-| `md5`, `sha1`, `sha256` | Hashes of the bytes written. MD5 and SHA-1 are kept for matching older hash sets and tools: they are collision-broken, and no copy is authenticated by them alone |
-| `deleted` | `1` if the entry was deleted, else `0` |
-| `btime`, `mtime`, `ctime`, `atime` | Indexed timestamps in UTC (ending in `Z`, with every fractional digit the file system keeps), or `-` where none is recorded. FAT (and exFAT entries with no UTC offset) records its writer's local clock and no zone: with no [zone of record](#zone) that clock is written as it is, with no `Z`, as `ls -l` shows it; with one, it is converted to UTC |
-| `extracted_at` | UTC time the row was written |
-| `output` | Absolute path of the output file; for an export into a folder held open by its identity (the GUI API's `output_identity`, which the MCP server uses), the path below that folder, with "output is relative to the output folder held open" and the folder's device and inode in `notes` |
-| `ref` | MFT segment or inode number; on exFAT and FAT the directory entry offset |
-| `command` | `cp`, `collect TARGET,...`, or `gui` |
-| `notes` | Warnings about the contents, for example `EFS-encrypted: contents are ciphertext` or `decompressed from WOF (XPRESS4K)`. Empty if none. `NOT EXPORTED: REASON` for a file that could not be copied (its row has no size, hashes or output). Where the volume's index has problems (see [`info`](#info)), the first row an export writes ends with them (the first 20), and every other row with their number |
-| `tool_version` | The exact build that wrote the row (see [Version](#version)), for example `0.1.0.dev0+g9c8f1be0` |
-| `sha384` | SHA-384 of the bytes written, computed in the same pass as the others: a second modern hash beside SHA-256, never in place of it (SHA-384 keeps 128-bit collision resistance even against quantum collision search; SHA-256 keeps it against classical attack) |
-| `clusters`, `clusters_in_use` | Of a deleted file: how many clusters the copy was read from, and how many of them are in use again now, so hold a later file's bytes (`notes` says so too). On UDF, QNX4 and QNX6 they are blocks. `unknown` where that cannot be told: a UDF disc with no space bitmap (write-once), not closed as it was last written, or a file with a packet a sparing table moved; a QNX volume whose bitmap cannot be read or does not cover the file's blocks; and files kept elsewhere (deduplicated). Empty for a live file, for a deleted one kept in its MFT record or UDF file entry, and for one on JFFS2, whose pieces each name their file. `0` in use means free now, not proven the file's own. New columns go last, so older manifests keep theirs. `cat` says the same on stderr. Where the copy is only zeros, or some of its clusters are, `notes` says so ([what that means](#deleted-files-that-read-as-zeros)); the copy is kept |
-| `not_whole` | Why the copy is not the whole file it was copied from; empty when nothing says so. Its hashes are then those of the part, or of the bytes there now, not of the original file. The reasons: the archive the file is in is cut short inside it (`cut short after N bytes: ...`); a deleted file's clusters are in use again, so its bytes are most likely a later file's; bytes of a deleted JFFS2 file are in no node left on the flash, and are zeros in the copy; some of the file lies on sectors the image's acquisition could not read (`512 of its 5000 bytes lie on sectors the acquisition could not read, ...: file bytes 512-1023 at disk bytes ...`: up to eight places, then how many more). `notes` says each too. Zeros of the file's own (a sparse file's holes, the bytes past its valid data length) are no reason, nor is a file copied as it is stored (EFS). Empty is not a proof: see the limits below |
+| `source` | The path of the image, or the URL without its query string |
+| `volume` | The label of the volume |
+| `path` | The path in the volume |
+| `size` | The number of bytes that cdexp wrote |
+| `md5`, `sha1`, `sha256`, `sha384` | The hashes of these bytes. MD5 and SHA-1 are only for old hash sets: do not use them alone to show that a file did not change |
+| `deleted` | `1` for a deleted file, or `0` |
+| `btime`, `mtime`, `ctime`, `atime` | The times of the file in UTC, with a `Z` at the end. `-` shows that there is no time. A time without a `Z` is a local time from FAT or exFAT: see [zone](#zone) |
+| `extracted_at` | When cdexp wrote the row (UTC) |
+| `output` | The path of the copy |
+| `ref` | The number of the entry: the MFT segment, the inode, or the position of the entry on FAT and exFAT |
+| `command` | `cp`, `collect TARGET,...` or `gui` |
+| `notes` | What you must know about the contents. For example, that they are encrypted or were decompressed. Also `NOT EXPORTED:` with the cause |
+| `tool_version` | The [version](#version) of cdexp |
+| `clusters`, `clusters_in_use` | For a deleted file: the number of its clusters, and how many of them are in use again. `unknown` if cdexp cannot find this. `0` does not prove that the contents are from this file |
+| `not_whole` | Why the copy is not the full file. Empty if cdexp found no cause, which is not proof |
 
-Manifests written by earlier versions have no `notes`, `tool_version`, `sha384`, `clusters` or `not_whole` columns; Cloud Disk Explorer
-appends rows without them to such files rather than mixing column sets (so an export into a folder whose manifest an
-older build began records no SHA-384: export into a new folder for it). `case report` re-hashes each copy by SHA-256,
-and by SHA-384 too in a manifest that has the column: there a copied row's blank SHA-384 counts as a difference (an
-edited row), while a manifest without the column is checked by SHA-256 as before. A copy that is
-there but cannot be read (another program holds it, or it is a link) is counted apart from one that is not found.
+> [!WARNING]
+> Look at `not_whole` before you use a copy as evidence. A copy that is not the full file still agrees with its hashes in
+> the manifest.
 
-Every file asked for has a row, so the manifest alone shows whether an export is complete: one that could not be
-copied (a read error, a destination that refused it, a symlink or device, which has no contents) has a row whose `notes` begin `NOT EXPORTED:` with the reason,
-and empty `size`, hashes and `output`. `cdexp case report` counts them apart from copies it could check.
+The causes in `not_whole` are:
 
-A copy that is not the whole file still matches its hashes, so check `not_whole` before you say what a copy is.
-`case report`, `seal verify`, the GUI's export message and the last line of `cp` and `collect` count these rows. In a
-manifest with no `not_whole` column (or a row an older build added to a newer one) they go by the words of `notes`:
-`CUT SHORT, not the whole file`, `... cluster(s) are in use again, so the copy most likely holds a later file's bytes`
-`... bytes are in no node left` and `... lie on sectors the acquisition could not read`. Limits: a deleted file whose `clusters` is `unknown` may not be whole, and
-`case report` says so apart.
+- The archive that contains the file ends too early.
+- The clusters of a deleted file are in use again. The contents are probably from a different file.
+- A part of the file is on sectors that the acquisition could not read. See
+  [Sectors that an acquisition could not read](unread-sectors.md).
+- A part of a deleted file on JFFS2 is no longer on the flash memory.
 
-**Sectors nobody read.** An acquisition that met a bad sector put something in its place, mostly zeros, and an E01
-records which sectors those are ([info](#info) lists them); AFF images (pages missing) and AFF4 images (unreadable
-data) keep such a record too. A copy, [stat](#stat) (`never read`), [cat](#cat), [hashset](#hashset) and `diff --hash`
-say when some of a file's bytes are on such sectors, so are not the evidence's:
+If all of a deleted file, or a part of it, is zeros, `notes` tells you. Read
+[what this means](#deleted-files-that-read-as-zeros).
 
-- Where the file's place on the disk is known, by that alone: `512 of its 5000 bytes lie on sectors ...`, with the bytes
-  of the file and of the disk.
-- Where it is not (a volume put together from others by LVM, RAID or a storage space, a shadow copy, an image inside
-  another, a file that is compressed or packed with others), by what the image is asked for while the file is read:
-  `up to 4096 of the bytes read for it lie on sectors ...`. "Up to", as whole blocks are read, and the file system's
-  own maps with them: some of it may be a neighbour's. `stat` reads no contents, so it says that it is not known.
-- On Btrfs, not of bytes that agree with the checksum the volume keeps of them: they are what was written, also where they
-  were read from a second copy because the first is on such a sector. A file with two copies is told by reading it.
+A manifest from an earlier version can have fewer columns. cdexp adds rows with the same columns to it. To get all the
+columns, use a new output folder.
 
-This is not a failed read. A disk's source that did not answer (`not read: the disk's source did not answer`,
-`source_failures`) may answer when the command is run again; what the acquisition could not read is lost to this image.
+#### Examine the copies later
 
-What the list of files is made from (folders, inodes, maps, the MFT) can be on such sectors too, and a folder that reads as
-zeros can look like an empty one. The index says so among its problems, which [info](#info) shows: `of what the list of
-files is made from, up to 512 of the bytes read for it lie on sectors ...`. Files can then be missing from the list, or
-listed with wrong facts. An index made before 2026-12-28 cannot say it, and `info` then says so: run [index](#index) again.
-
-A journal can be on such sectors too. [`journal`](#journal), [`logfile`](#logfile), [`ext-journal`](#ext-journal),
-[`ext-deleted`](#ext-deleted), [`xfs-log`](#xfs-log), [`check-times`](#check-times) and [`recycle-bin`](#recycle-bin) then say
-`the journal was not read whole: of it, ...`, with the disk bytes: what it recorded there is missing from the list. `recycle-bin`
-then says `cannot be told` in `folder_was_empty` where only that journal tells it.
-
-Not said of the file itself: that its own record (its MFT record, inode or FAT chain, or a file kept in it) is on such a sector. Where
-the file's place is not known, two readers go on from what they have in memory: that of an archive whose files are
-packed together (a solid 7z, a cab), when files are read one after another, and APFS's, for the nodes of its trees. There,
-that nothing is said is no proof that all of the file was read. A
-floppy image's missing sectors read as zeros and are only counted ([info](#info)). The parts an Apple disk image (UDIF)
-skips read as zeros as well, and no file is marked for them: hdiutil skips the volume's free space that way, so skipped
-is not unread.
-
-On Windows, copies whose paths reach 240 characters or more are written through extended-length paths (`\\?\C:\...`),
-so a deep case folder works without the LongPathsEnabled setting. The `output` column keeps the ordinary path; to
-open such a copy yourself on Windows, put `\\?\` in front of it.
-
-`size` is what was actually read. It can differ from the indexed size, for example for a deleted
-file whose clusters were reused or are no longer allocated.
-
-To check extracted files later:
+`cdexp case report` calculates the hashes of the copies again and compares them with the manifest. You can also use this
+program, for which cdexp is not necessary:
 
 ```sh
 python3 -c 'import csv,hashlib,sys
