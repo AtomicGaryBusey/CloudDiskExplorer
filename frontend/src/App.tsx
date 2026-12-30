@@ -46,6 +46,7 @@ import { DiskOverview } from "./DiskOverview";
 import { ExplorerTree, innerLabel, type DiskState } from "./ExplorerTree";
 import { FolderView, type FolderTabState } from "./FolderView";
 import { baseName, printable } from "./format";
+import { ProductIcon } from "./ProductIcon";
 import { PropertiesPane, type PropertiesTarget } from "./PropertiesPane";
 import { SourceChanged } from "./SourceChanged";
 import { useJobs } from "./useJobs";
@@ -580,7 +581,7 @@ function Explorer() {
   return (
     <div className={narrow ? "app narrow" : "app"} data-pane={narrow ? pane : undefined}>
       <header className="titlebar">
-        <HardDrive16Regular />
+        <ProductIcon />
         <h1 className="title">Cloud Disk Explorer</h1>
         <span className="subtitle">read-only disk image browser{info ? ` · v${info.about?.version ?? info.version}` : ""}</span>
         <span className="spacer" />

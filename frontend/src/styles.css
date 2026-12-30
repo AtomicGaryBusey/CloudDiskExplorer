@@ -43,6 +43,15 @@ body {
   font-size: var(--fontSizeBase300);
   user-select: none;
 }
+.titlebar .product-icon {
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 2px;
+  flex: none;
+  background: #ffffff;
+  border-radius: var(--borderRadiusMedium);
+}
 .titlebar .title {
   margin: 0;
   font-size: inherit;
