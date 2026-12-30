@@ -2,7 +2,156 @@
 
 ## 0.1.1 (2026-12-30)
 
+### Known in this release
+
+Each of these can give a result that is wrong or not complete, with no word of it:
+
+- **EROFS:** a file that overlayfs marks as metadata only (as in a composefs image that is read alone) is read, exported and hashed as zeros of its size. Linux gives the
+  same zeros where such an image is mounted alone. On ext, XFS, Btrfs and F2FS such a file is refused, and the reason is given.
+- A folder on APFS whose contents are only in iCloud is listed as empty, or with a part of its files.
+- What macOS keeps beside a file on FAT, exFAT and in archives (`._NAME`) is listed as files of its own, and is not read into the file's attributes.
+- The attributes of a FAT entry (hidden, system, read-only) are not shown.
+
+docs/stable-builds.md lists what else is known of the build that this release was made from.
+
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### stat says of a file whose contents cannot be read that its type is not known (2026-12-30, f1d81999)
+It said "not recognized", as of contents that were read. And the comparison with
+macOS and the one with Linux had the same module name, so that whichever test ran
+second got the other's.
+
+### A container's file that is metadata only is not read as zeros (2026-12-30, d063db97)
+With overlayfs's metacopy on, a change of a file's owner, mode or times copies
+only its metadata to the container's upper layer. The file there has its full
+size, no block of the disk and the attribute trusted.overlay.metacopy (user. with
+userxattr; one more overlay. for each overlay that it is in). It read as zeros up
+to its size, and was exported and hashed as that, with no word. It is now refused,
+as a file whose contents are in iCloud only is, and the message says why.
+
+The attribute alone refuses nothing, as whoever can write to the disk can set it:
+a marked file with a block, written or only reserved, or with contents in its
+inode, is read as before. On ext, XFS, Btrfs and F2FS. EROFS is not among them:
+such a file there still reads as zeros, and the guide says so.
+
+`find --with metacopy` lists the files that have the mark, in the CLI, the API and
+the GUI. The index is as it was.
+
+Seven images hold the layers of an overlay that Linux 6.8 mounted itself, on ext4
+with and without extents, XFS 5 and 4, Btrfs with and without no-holes, and F2FS.
+
+### A file whose contents are in iCloud only is not read as zeros (2026-12-30, 92ed24bf)
+macOS marks such a file dataless and keeps its name and size. With no block of
+the disk recorded for it, it read as zeros up to its size, or as empty, and was
+exported and hashed as that, with no word. It is now refused, and the message
+says why.
+
+The mark alone refuses nothing, as whoever can write to the disk can set it: a
+marked file with blocks recorded is read as before.
+
+Asked by the MCP server's session. Not seen on a file that iCloud made: the test
+sets the mark on a file with a hole.
+
+### HFS+ and APFS are compared with macOS itself, and three differences are corrected (2026-12-30, 428e3213)
+tests/macos/compare.py makes disk images with hdiutil, fills them at random with
+made-up files, asks macOS for all it says of each, and compares cdexp's answers.
+It found:
+
+- HFS+: a file with a compression header that is not marked compressed was given
+  as empty, with no word of its resource fork, where its contents can still be.
+  One chflags command puts a file in that state. The fork is now listed and read.
+- HFS+: a date of 0, which means none, was given as 1904-01-01.
+- APFS: the size of a symbolic link was 0, not the length of its target.
+
+16 volumes of 500 random steps, 3,969 entries, then showed no difference, but for
+HFS+ dates before 1970, which macOS shows as 1970 and cdexp as they are on disk.
+
+Indexes of HFS+ and APFS volumes are built again.
+
+### docs: a second pass on the words of the GUI guide (2026-12-30, 92e5463b)
+Long sentences are divided. One statement is corrected: `case verify` finds a later change to a note or a bookmark,
+unless it is the last line of the record; for that one, the last hash from the notes is necessary.
+
+### docs: a second pass on the words of the README's install section and the evidence page (2026-12-30, f0955977)
+Two statements are corrected. The evidence page said that SAS tokens are redacted in all the places where URLs are
+stored: the configuration folder keeps the full URLs of saved disks. The README said that the install without the lock
+files works on an Intel Mac: it was tried with Intel code on an Apple silicon Mac only.
+
+### docs: the evidence page says where the full SAS URL is kept (2026-12-30, d3dd202a)
+It said that cdexp redacts the URLs in all the places where it stores them. The
+configuration folder keeps them whole, as SECURITY.md and the README say.
+
+### The site keeps `parents:DIR[+DIR]` whole: Docusaurus read :NAME[...] as a directive (2026-12-30, c2c0dc1e)
+The command syntax page showed `parents+DIR#CHILD` in all 89 places where the options' help says
+`parents:DIR[+DIR]#CHILD`. The staging now escapes such a colon outside code. A test holds it.
+
+### docs: the CLI guide says what `case verify` cannot find without the last hash (2026-12-30, 41abfe35)
+Tried on a made-up record of 12 lines: lines removed from the end and a changed last line verify; a line changed,
+removed or added before the last line does not.
+
+### docs: what `case verify` cannot find, and one whole run on Linux x86-64 (2026-12-30, 81abf8e1)
+Deleting the last lines of an examination record, or changing its last line,
+leaves a chain that verifies: only the last hash in the examiner's notes shows
+it. The evidence page said that any removed line is found.
+
+Ubuntu 24.04 on x86-64 passed one whole run, of the 0.1.1 release's commit. The
+README and the platforms page said that it was untested.
+
+### docs: the GUI guide in Simplified Technical English, and what the known-bad question does not cover (2026-12-30, 3faf7c5c)
+The text follows ASD-STE100. Its headings, links, screenshots, tables and numbers are the same. Added, tried at this
+commit: an export, the view of raw bytes and the analyses do not ask about a file matched to a known-bad set.
+
+### docs: the GUI guide tells about all the settings and the ways to add a disk (2026-12-30, ef2d5b83)
+
+### docs: the README's installation section in Simplified Technical English (2026-12-30, aba1b50e)
+It has two new headings: Without the lock files, and Tested platforms.
+
+### docs: the CLI guide's installation section agrees with the README (2026-12-30, 5dc58eba)
+
+### docs: a first page for a new user, from the install to a file copied from a practice image (2026-12-30, 6906c368)
+The page is in ASD-STE100. docs/README.md and the site list it, and the example tests run its commands.
+
+### docs: the evidence page in Simplified Technical English, and what the known-bad question does not cover (2026-12-30, 995b920c)
+The text follows ASD-STE100. Its headings, links, tables and numbers are the same.
+
+Corrected: the GUI shows the contents of a file with View, and it asks before a view as well as before a download of a
+file that a hash-set job matched to a known-bad set. Both are lines of the examination record when a case is open.
+
+Added, each one tried at this commit: the marks go when the GUI stops, and an export, the view of raw bytes and the
+analyses do not ask.
+
+### docs: ten statements in the README and the GUI guide that claimed too much (2026-12-30, 0d44b045)
+Found by the documentation review of 2026-12-30, which checked every "all",
+"every", "never" and "only" of the two at ad682be9; each was confirmed in the
+code. The tenth, on the GUI's equivalents, was corrected in 757f0f78.
+
+- With --no-browser the GUI's link, with its token, is printed in the
+  terminal. The README said that the token never goes that way.
+- `azure open` reads a snapshot only. `add` takes any URL.
+- Three download routes take a ticket, not two.
+- fletcher2 is not computed. At most 100,000 Btrfs subvolumes are listed.
+- The GUI has no carving, not every journal filter, and shows the first 50
+  extended attributes.
+
+### docs: the site plan's decisions of 2026-12-30, corrected (2026-12-30, 9517bf9d)
+Pages that belong to neither product are in the sites' repository, and the
+decision on pushing was missing. Found by the documentation session.
+
+### docs: the GUI guide has what the menu has, and a test holds it to that (2026-12-30, 757f0f78)
+From the documentation session's reading of 2026-12-30:
+
+- Two items of the Analyze menu were not in the guide: Owner of offsets, and
+  Text logs under Windows artifacts.
+- Check volume and Check timestamps work on more file systems than it said.
+- It said that every command has an equivalent in the GUI. Some have none.
+- Four sections were not in its list of contents.
+- The field for a disk's source is "SAS URL or path".
+
+The plan of the documentation site has the owner's decisions of 2026-12-30.
+
+### Release 0.1.1 (2026-12-30, 23f72dce)
+The code of stable-20261230b (efc75048), with the changes since then to the
+packaging tools, the tests and the documents.
+
 ### TEAM.md: the documentation session, and the three reviewers (2026-12-30, 67c94a28)
 The owner's decisions of 2026-12-30. The platform sessions have their present names.
 
