@@ -813,6 +813,9 @@ cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.quarantine
 cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.metadata:kMDItemWhereFroms | plutil -p -
 ```
 
+On HFS+, a date of 0 is given as none: macOS writes 0 where there is no date, and also for the first second of 1970. A
+date before 1970 is given as it is on the disk, where macOS shows 1970.
+
 As macOS does, a compressed file's own attributes are not listed (`com.apple.decmpfs`, and the resource fork holding
 its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target).
 Compressed means marked so (the `UF_COMPRESSED` flag, read on HFS+ from the catalog): a decmpfs attribute on a file not

@@ -116,7 +116,8 @@ UFS_READER = "2"
 # when each name was put in its folder; 2: APFS times before 1970; 3: damage in HFS+'s
 # catalog is said; 4: HFS+'s hard links that macOS before 10.5 and Linux made (they were listed as empty files), and
 # those of folders, as links to where the volume keeps the folder; 5: HFS+ files whose attributes are lost keep their size.
-APPLE_READER = "5"
+# 6: the resource fork of a file with a decmpfs attribute that is not marked compressed; an APFS link's size; an HFS+ date of 0 is none
+APPLE_READER = "6"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
 # 3: what is behind damage is found, and said (isowalk.py); 4: Rock Ridge's access, change and creation times;
