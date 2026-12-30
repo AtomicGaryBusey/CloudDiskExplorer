@@ -881,6 +881,32 @@ def test_a_release_page_is_the_notes_up_to_their_changes_with_where_the_rest_is(
     assert hashlib.sha256(b"archive").hexdigest() in body and len(body) < 125_000
 
 
+def test_the_locks_name_no_folder_of_the_computer_that_made_them(monkeypatch):
+    """uv writes the name of its input into the lock: that of the build's own was a temporary file's, with a path that is
+    this computer's (found 2026-12-29 in a rehearsal; no release had it)."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("release_tool", Path(__file__).parents[1] / "tools" / "release.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    ran = []
+    monkeypatch.setattr(tool, "run", lambda *args, **more: ran.append(([str(a) for a in args], more)) or "")
+    tool.compile_locks()
+    assert [args[-1] for args, _ in ran] == list(R.LOCKS)
+    assert not [a for args, _ in ran for a in args if "/" in a or "\\" in a]
+    given = ran[-1][1]["given"]
+    assert "-" in ran[-1][0] and given == "".join(f"{one}\n" for one in tool.build_requires())
+
+
+def test_what_is_given_to_a_program_reaches_it():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("release_tool", Path(__file__).parents[1] / "tools" / "release.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    assert tool.run(sys.executable, "-c", "print(input())", capture=True, given="hatchling==1\n").strip() == "hatchling==1"
+
+
 def test_a_junction_in_a_release_folder_is_a_link_not_a_folder(tmp_path):
     """On Windows a junction is a folder to lstat and is_symlink says no, yet it leads out of the folder as a
     symbolic link does: check_sums took `dir/f` through one for a file of the release (2026-12-03). Any reparse

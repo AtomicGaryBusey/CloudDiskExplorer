@@ -51,9 +51,9 @@ EXTRAS = ("aws", "apple", "yara", "mail", "zstd", "gzip", "postgres")
 LOCK_PYTHON = "3.11"                                   # the oldest Python pyproject allows
 
 
-def run(*args, cwd=ROOT, env=None, capture=False) -> str:
+def run(*args, cwd=ROOT, env=None, capture=False, given=None) -> str:
     done = subprocess.run([str(a) for a in args], cwd=cwd, env=env, check=False, text=True, encoding="utf-8", errors="replace",
-                          capture_output=capture)
+                          capture_output=capture, input=given)
     if done.returncode != 0:
         detail = (done.stderr or done.stdout or "")[-3000:] if capture else ""
         raise SystemExit(f"failed ({done.returncode}): {' '.join(map(str, args))}\n{detail}")
@@ -96,10 +96,8 @@ def compile_locks() -> None:
     run(*common, "pyproject.toml", *[x for e in EXTRAS for x in ("--extra", e)], "-o", LOCK)
     run(*common, "pyproject.toml", *[x for e in (*EXTRAS, "dev") for x in ("--extra", e)], "-c", LOCK, "-o",
         TEST_LOCK)
-    with tempfile.TemporaryDirectory() as folder:
-        wanted = Path(folder) / "build-requires.in"
-        wanted.write_text("\n".join(build_requires()) + "\n", encoding="utf-8")
-        run(*common, wanted, "-o", BUILD_LOCK)
+    # on stdin: the lock names the file it was made from, and a temporary one's path is this computer's own
+    run(*common, "-", "-o", BUILD_LOCK, given="\n".join(build_requires()) + "\n")
 
 
 def prepare(version: str) -> None:
