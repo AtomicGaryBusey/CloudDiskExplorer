@@ -1475,6 +1475,9 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   with the others as holders of the same blocks, though a copy of the inode in the journal can name their blocks (its case ext4:1012, inode 1283).
 - [ ] **`ext-deleted`: the words "held other data since" say more than is known** where only the journal's block bitmaps show it: the block was in use
   again, and its bytes can still be the file's (ZGX's case ext4:1007, inode 543). Tell the MCP session first: it reads these words.
+- [ ] **After 0.1.1's release commit (the MCP server's request, 2026-12-30):** `xfs-deleted` gives its `extents` as FILE_BLOCK+COUNT@VOLUME_BYTE and nowhere
+  the size of a block. Give the rows `data_runs` as `ext-deleted` has, and the block size in the summary, so that a search match can be placed in a
+  deleted XFS file. A flag in `features`; tell the MCP server the names first.
 - [ ] A folder that two names lead to is listed under the first only. The volume's problems say so with up to 3 examples; the second name's own row
   should say where its files are, too (ZGX's cases xfs-log:1003 and xfs-log:1020).
 - [ ] tests/linuxvm: `compare.py` compares ACLs in their stored form with Linux's converted one, and reports them as different.
