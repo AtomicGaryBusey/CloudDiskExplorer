@@ -21,7 +21,8 @@ these hold:
 
 | Question | Decision |
 |---|---|
-| Where the text lives | In the product repositories, as now, and only there. The sites' repository builds and publishes it from pinned commits |
+| Where the text lives | In the product repositories, as now. Pages that belong to neither product, such as landing pages, are in the sites' repository, which builds and publishes all of it from pinned commits |
+| Pushing | Finished work goes to `main` of the sites' repository, each commit checked first for personal details, credentials and internal material. Unfinished work stays on the laptop where it is made |
 | The GUI's API | Described as it is, and free to change between versions: no promise of stability |
 | Hosting | Azure Static Web Apps, Free tier, with Bicep, one app for each site. Prepared only: the resources, DNS, tokens, going live, and making the sites' repository public each need the owner's separate yes |
 
