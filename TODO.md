@@ -1549,6 +1549,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - [ ] **The Windows package's bytes depend on the length of the build folder's path** (Windows x64 session, 2026-12-30). `set_launcher` in tools/package.py writes zeros over
   uv's old resource values, as many as the old value was long, and Windows leaves them in the file. Try on a Windows machine: a build folder whose path has one
   length, or a launcher without the old bytes. Proof: two builds from paths of different length, with one SHA-256.
+  The cause is proven: from a path of the same length, two Windows machines (11 Pro and 11 Enterprise) made the same package, byte for byte.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
 - [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
   (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.
