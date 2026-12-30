@@ -149,7 +149,6 @@ def test_random_updates_give_the_blocks_that_a_plain_list_gives(n, per, mid, man
         tree = X._Map(changes, INO)
         assert tree.sound and tree.records == _pieces(n)
         wanted = _blocks(tree.records)
-        before, = struct.unpack_from(">Q", tree.raw, 64)
         for _ in range(rng.randrange(1, 9)):
             offset, blocks, unwritten = rng.randrange(n * 4 + 8), rng.randrange(1, 12), rng.randrange(2)
             if rng.random() < .5:
@@ -171,7 +170,7 @@ def test_random_updates_give_the_blocks_that_a_plain_list_gives(n, per, mid, man
         assert again.sound and again.records == tree.records
         held = 0 if again.form == 2 else len(again.leaves) + len(again.nodes)
         assert struct.unpack_from(">Q", again.raw, 64)[0] == len(wanted) + held
-        assert again.form == (2 if len(wanted and tree.records) <= tree.room // 16 else 3) and before
+        assert again.form == (2 if len(tree.records) <= tree.room // 16 else 3)
 
 
 def test_full_and_empty_leaves_are_shared_out_and_no_new_one_is_made():
@@ -185,6 +184,21 @@ def test_full_and_empty_leaves_are_shared_out_and_no_new_one_is_made():
     assert tree.update(3300, 14, 1, X.MAPPED) and tree._shares() is None and not tree.write(0)      # both are
     tree = X._Map(Made(_pieces(full + 24), full).changes(), INO)
     assert tree.update(1, full * 4, 400, X.UNMAPPED) and [len(s) for s in tree._shares()] == [13, 14]
+
+
+@pytest.mark.parametrize("mid, blocks", [(False, 3), (True, 12)])
+def test_a_list_that_fits_in_the_inode_again_has_no_tree(mid, blocks):
+    changes = Made(_pieces(60), 6 if mid else 20, mid=mid).changes()
+    tree = X._Map(changes, INO)
+    room = (INODE - 176) // 16
+    assert struct.unpack_from(">Q", tree.raw, 64)[0] == 120 + blocks
+    assert tree.update(1, 4 * (room + 1), 400, X.UNMAPPED) and tree.write(0)
+    again = X._Map(Made([(0, 1, 1, 0)]).changes(view=changes.view), INO)
+    assert (again.form, len(again.records), struct.unpack_from(">Q", again.raw, 64)[0]) == (3, room + 1, 2 * (room + 1) + blocks)
+    assert again.update(1, 4 * room, 400, X.UNMAPPED) and again.write(0)
+    last = X._Map(Made([(0, 1, 1, 0)]).changes(view=changes.view), INO)
+    assert last.sound and (last.form, last.records) == (2, _pieces(room))
+    assert struct.unpack_from(">Q", last.raw, 64)[0] == 2 * room
 
 
 def test_a_file_that_is_not_sound_is_left_as_it_is():
