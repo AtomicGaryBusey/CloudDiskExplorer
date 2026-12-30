@@ -42,8 +42,9 @@ The file has one line for each HTTP request:
 
 - **Session line:** each session starts with a line that names the build (`"event": "session"`). It gives the version with
   the commit, tells you if the code had changes, and gives the versions of the parser libraries.
-- **SAS token:** the token never appears in the file. Cloud Disk Explorer redacts the URLs in all the places where it
-  stores them.
+- **SAS token:** the token never appears in the file, and it is not in `source.json`. **The configuration folder is
+  different:** it keeps the full SAS URL of a saved disk (`sources.json` and the `sas` folder). Do not give that folder to
+  another person.
 - **`source.json`:** this file records the redacted URL, the size, the ETag and the Last-Modified time of the blob that
   was read.
 - **EBS snapshot:** the cache directory is `ebs-SNAPSHOT`. Each line names the API operation (`list_snapshot_blocks`,
