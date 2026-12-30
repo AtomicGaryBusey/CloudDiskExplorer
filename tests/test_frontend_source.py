@@ -27,3 +27,16 @@ def test_a_page_says_that_the_disks_source_changed():
     built = FRONTEND.parent.parent / "cdexp" / "gui" / "static"
     script, = re.findall(r'src="\.?/?(assets/index-[^"]+\.js)"', (built / "index.html").read_text(encoding="utf-8"))
     assert "The source of this disk changed after it was opened" in (built / script).read_text(encoding="utf-8")
+
+
+def test_the_products_icon_is_one_drawing():
+    """The browser's tab, the title bar and the page that is served have the same one."""
+    def drawn(text):
+        return re.findall(r'<path fill="(#\w+)" d="([^"]+)"', text)
+
+    tab = (FRONTEND.parent / "public" / "favicon.svg").read_text(encoding="utf-8")
+    static = FRONTEND.parent.parent / "cdexp" / "gui" / "static"
+    assert len(drawn(tab)) == 2 and drawn(tab) == drawn((FRONTEND / "ProductIcon.tsx").read_text(encoding="utf-8"))
+    assert (static / "favicon.svg").read_text(encoding="utf-8") == tab
+    script, = re.findall(r'src="\.?/?(assets/index-[^"]+\.js)"', (static / "index.html").read_text(encoding="utf-8"))
+    assert all(d in (static / script).read_text(encoding="utf-8") for _, d in drawn(tab))
