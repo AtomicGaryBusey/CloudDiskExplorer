@@ -37,8 +37,23 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
 
 Cloud Disk Explorer needs Python 3.11 to 3.14 (3.15 is not yet supported: [platforms](../platforms.md#python-and-its-libraries)).
 
+Install Cloud Disk Explorer from a copy of its repository. It is not on PyPI. These commands install the same library
+versions that the tests of the stable builds use:
+
 ```sh
-uv pip install -e .        # or: pip install -e .
+git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git && cd CloudDiskExplorer
+python -m venv .venv
+.venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock      # Windows: .venv\Scripts\pip
+.venv/bin/pip install --no-deps -e .
+```
+
+The `cdexp` command is in the `.venv/bin` folder (`.venv\Scripts` on Windows). Activate the environment, or type the
+full path of the command. To examine the installation, use `cdexp doctor`.
+
+For the data about your system, read [Install](../../README.md#install) in the README. That section also tells you how
+to install other library versions. The tests of the stable builds do not use those versions.
+
+```sh
 cdexp --help
 ```
 
@@ -52,7 +67,8 @@ Versions before the rename were called `azvhd` and kept their files in `~/.confi
 `~/.cache/azvhd`. On first run, Cloud Disk Explorer moves those folders to the new names below and
 updates saved names that point at SAS files. It never overwrites an existing folder.
 
-Optional extras:
+The commands above also install the optional extras that have a package for your system. If you do not use
+`requirements.lock`, install the extras that are necessary for your work:
 
 | Extra | Installs | Needed for |
 |---|---|---|
