@@ -565,6 +565,7 @@ export const FIND_FILTERS = [
   "compressed-end",
   "dir-data",
   "ea",
+  "metacopy",
   "mixed-utc-offsets",
   "object-id",
   "odd-short-name",

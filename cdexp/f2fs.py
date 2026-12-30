@@ -61,7 +61,7 @@ COMPRESS_HEADER = 24                        # a compressed cluster's clen, chksu
 COMPRESS_CHKSUM = 0x1                       # i_compress_flag: each cluster's CRC is kept
 ALGORITHMS = {0: "LZO", 1: "LZ4", 2: "Zstandard", 3: "LZO-RLE"}
 MAX_LOG_CLUSTER = 8                         # Linux's MAX_COMPRESS_LOG_SIZE: 256 blocks, 1 MiB
-INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x20
+INLINE_XATTR, INLINE_DATA, INLINE_DENTRY, DATA_EXIST, EXTRA_ATTR = 0x01, 0x02, 0x04, 0x08, 0x20
 FEATURE_ENCRYPT, FEATURE_EXTRA_ATTR, FEATURE_FLEXIBLE_INLINE_XATTR = 0x1, 0x8, 0x40
 FEATURE_CASEFOLD, FEATURE_COMPRESSION = 0x1000, 0x2000
 CP_COMPACT_SUM, CP_CRC_RECOVERY, CP_LARGE_NAT_BITMAP = 0x4, 0x40, 0x400
@@ -593,6 +593,16 @@ class F2fsFS:
                 self.fh.seek(at)
                 out[start:start + length] = self.fh.read(length).ljust(length, b"\0")
         return bytes(out)
+
+    def no_block(self, nid: int) -> bool:
+        """Whether a file has no block on the disk by its own inode: no address, a reserved one's included, no node of
+        addresses, and nothing inline. A small file that was made longer and never written is marked inline with no data, and
+        the place for it is all zeros: Linux's mark is not taken alone."""
+        ino = self.inode(nid)
+        if ino["inline"] & INLINE_DATA:
+            return not (ino["inline"] & DATA_EXIST or any(self._inline(ino)))
+        return not (any(struct.unpack_from("<5I", ino["raw"], I_NID))
+                    or any(struct.unpack_from(f"<{ino['addrs']}I", ino["raw"], ino["first"])))
 
     def _runs(self, nid: int, size: int) -> list[tuple[int, int]]:
         runs: list[list[int]] = []

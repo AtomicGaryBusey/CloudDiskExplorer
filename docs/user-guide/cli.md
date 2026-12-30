@@ -2848,7 +2848,7 @@ stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory st
 `/Windows/Tracing:test.dll`.
 
 `--with WHAT` keeps only entries that have the given metadata; repeat it to require several. `truncated-times`
-works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext, XFS, Btrfs, F2FS and EROFS; `user-ea` and `acl` on the same but NTFS;
+works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext, XFS, Btrfs, F2FS and EROFS; `user-ea`, `acl` and `metacopy` on the same but NTFS;
 the others on NTFS. Elsewhere they are refused, as an empty list would read as "no file here has one".
 Use the pattern `'*'` to search the whole volume.
 
@@ -2865,6 +2865,7 @@ Use the pattern `'*'` to search the whole volume.
 | `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
 | `user-ea` | ext, XFS, Btrfs, F2FS and EROFS: an extended attribute whose name begins with `user.` | (not NTFS) |
 | `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
+| `metacopy` | ext, XFS, Btrfs, F2FS and EROFS: overlayfs's mark of a file that is [metadata only](#metadata-only), whether it has contents of its own or not | (not NTFS) |
 | `compressed-end` | A file compressed by NTFS whose contents cdexp gave **wrong before 2026-12-28**: the last part still compressed, so its hash was wrong too. They are read right now. Use it to check an earlier report | not measured |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
 
@@ -2877,7 +2878,7 @@ cdexp find web01 -v 1 "*" --with compressed-end
 
 #### Find by extended attribute
 
-On ext, XFS, Btrfs, F2FS and EROFS, `--with ea`, `--with user-ea` and `--with acl` read the inode of each entry that the other filters leave,
+On ext, XFS, Btrfs, F2FS and EROFS, `--with ea`, `--with user-ea`, `--with acl` and `--with metacopy` read the inode of each entry that the other filters leave,
 as it is now, and the block where its attributes are; no value is given. (On Btrfs the volume's folders are
 read first, once.) Each line ends with `[attributes: NAMES]`. On a
 system with SELinux nearly every file has the attribute `security.selinux`, so `ea` lists them all: `user-ea` is what
@@ -2889,6 +2890,19 @@ many were not looked at. The end of a small file's contents that ext4 keeps in t
 cdexp find web01 -v 1 "*" --with user-ea
 cdexp find web01 -v 1 "*" --under /home --with acl
 ```
+
+#### Metadata only
+
+A container's files can be metadata only. Containers write to an upper layer over the layers of their image (overlayfs:
+Docker's `overlay2/ID/diff`, Podman's `overlay/ID/diff`). With overlayfs's option `metacopy`, a change of a file's owner, mode
+or times copies only those up: the file in the upper layer has its full size, no block of the disk, and the attribute
+`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs and F2FS
+`cat`, `cp`, `grep` and every hash refuse such a file and say so (before 2026-12-30 they gave zeros up to its size,
+with no word: check an earlier report with `find --with metacopy`). The attribute alone refuses nothing, as anyone who can write to
+the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before. On EROFS
+such a file is not refused yet, and still reads as zeros.
+
+#### UTC offsets of exFAT
 
 **exFAT's UTC offsets.** exFAT records, with each time, the UTC offset of the device that wrote it, or no offset.
 `stat` shows it beside each time (`written at UTC-04:00`); a time recorded without one is the writer's local time,

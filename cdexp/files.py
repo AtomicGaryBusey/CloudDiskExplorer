@@ -193,6 +193,14 @@ def node_runs(node) -> list:
     return runs() if callable(runs) else runs
 
 
+def _metadata_only(volume, entry, runs, node=None) -> None:
+    """ContentsUnavailable for a file of a container's upper layer whose contents are in a lower one (overlayfs.py)."""
+    from . import overlayfs
+
+    if why := overlayfs.why_not_read(volume, entry, runs, node):
+        raise ContentsUnavailable(why)
+
+
 def _udf_unit(fs, default: int) -> int:
     """A UDF volume's logical block size (its sector size: 2048 on a disc, 512 on most hard disks), else `default`."""
     block = getattr(fs, "block", None)
@@ -398,6 +406,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else getattr(fs, "run_unit", None) or SECTOR
         runs = [(offset // unit, -(-length // unit)) for offset, length in found.runs
                 if offset is not None and offset % unit == 0]
+        if not runs and volume.fs_type in ("btrfs", "f2fs"):
+            _metadata_only(volume, entry, found.runs)
         # a piece not on a unit's boundary (EROFS's tail packed beside its inode, in a block it shares) is no run in
         # units, but its bytes are on the disk: allocated_bytes counts them as they are (2026-12-03)
         fh.cdexp_unaligned_bytes = sum(length for offset, length in found.runs
@@ -431,6 +441,8 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
             if unread.unanswered(exc):      # a file with no runs is one with no blocks
                 raise
             runs = []
+        else:
+            _metadata_only(volume, entry, runs, node)
         return node.open(), runs, fs.block_size
     if volume.fs_type == "fat":
         return _open_fat(fs, entry)

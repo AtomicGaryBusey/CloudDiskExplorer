@@ -18,6 +18,7 @@ Nothing read here is trusted: all counts, offsets and block numbers are checked,
 
 import bisect
 import hashlib
+import re
 import struct
 
 from . import seeking
@@ -456,11 +457,21 @@ def value_of(volume, ref: int, name: str) -> tuple[bytes, int]:
 
 # -- a search (find --with) --------------------------------------------------------------------------------------------
 
+# overlayfs's mark of a file that is metadata only (overlayfs.py). An overlay in an overlay has its attributes escaped, with
+# one more `overlay.` for each that it is in.
+METACOPY = re.compile(r"(?:trusted|user)\.overlay\.(?:overlay\.)*metacopy")
+
+
+def is_metacopy(name: str) -> bool:
+    return METACOPY.fullmatch(name) is not None
+
+
 NAMES_KEPT = 32
 SEARCHED = {        # `find --with`: the attributes that each word takes. (system.data is the end of a small file's contents)
     "ea": lambda name: name != "system.data",
     "user-ea": lambda name: name.startswith("user."),
     "acl": lambda name: name.startswith(("system.posix_acl_", "trusted.SGI_ACL_")) or name == "system.richacl",
+    "metacopy": is_metacopy,
 }
 
 

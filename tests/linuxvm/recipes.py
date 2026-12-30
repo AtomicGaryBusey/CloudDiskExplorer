@@ -514,6 +514,53 @@ def cut_off_fast(root, remount):
         write(f"{root}/d/made{n}.txt", text(f"made{n}", 3000))
 
 
+def overlay(root, remount):
+    """The layers of an overlayfs with metacopy and redirect_dir on, as Linux left them, and files with its mark made by hand."""
+    def data(path, size):
+        write(root + path, text(path, size))
+
+    for folder in ("lower", "lower/dir", "lower/replaced", "upper", "work", "hand"):
+        os.mkdir(f"{root}/{folder}")
+    for name, size in (("mode.txt", 60_000), ("owner.txt", 9000), ("moved.txt", 9000), ("written.txt", 9000), ("gone.txt", 100),
+                       ("small.txt", 40), ("dir/in.txt", 100), ("replaced/old.txt", 100), ("same.txt", 100)):
+        data("/lower/" + name, size)
+    write(root + "/lower/hole.bin", b"")
+    os.truncate(root + "/lower/hole.bin", 50_000)
+    subprocess.run(["modprobe", "overlay"], check=True)
+    top = "/tmp/overlay"
+    os.makedirs(top, exist_ok=True)
+    subprocess.run(["mount", "-t", "overlay", "overlay", "-o", "metacopy=on,redirect_dir=on,index=off,xino=off,"
+                    f"lowerdir={root}/lower,upperdir={root}/upper,workdir={root}/work", top], check=True)
+    for name in ("mode.txt", "small.txt", "hole.bin"):
+        os.chmod(f"{top}/{name}", 0o600)
+    os.chown(top + "/owner.txt", 1000, 1000)
+    os.rename(top + "/moved.txt", top + "/renamed.txt")
+    write(top + "/written.txt", b"changed", 100)
+    write(top + "/added.txt", text("added", 100))
+    os.unlink(top + "/gone.txt")
+    os.rename(top + "/dir", top + "/dir2")
+    remove(top, "replaced/old.txt")
+    os.rmdir(top + "/replaced")
+    os.mkdir(top + "/replaced")
+    write(top + "/replaced/new.txt", text("new", 100))
+    subprocess.run(["umount", top], check=True)
+    trusted, user = "trusted.overlay.metacopy", "user.overlay.metacopy"
+    for name, mark in (("plain", None), ("user", user), ("nested", "trusted.overlay.overlay.metacopy"), ("lookalike", "user.overlay.metacopy2"),
+                       ("reserved", trusted), ("whole", trusted), ("tail", trusted), ("inline", trusted), ("empty", trusted)):
+        path = f"{root}/hand/{name}"
+        write(path, {"whole": text("whole", 20_000), "inline": text("inline", 40)}.get(name, b""))
+        if name == "reserved":
+            fd = os.open(path, os.O_WRONLY)
+            os.posix_fallocate(fd, 0, 20_000)
+            os.close(fd)
+        elif name not in ("whole", "inline", "empty"):
+            os.truncate(path, 20_000)
+        if name == "tail":
+            write(path, b"the end", 19_993)
+        if mark:
+            os.setxattr(path, mark, b"")
+
+
 # recipes that end with the plug pulled, not an unmount; and those mounted with options of their own
 CUT = {"xfs-cut", "xfs-cut-v4", "ext4-cut", "ext4-cut-fast"}
 MOUNT = {"ext4-cut": "noatime,data=journal", "ext4-cut-fast": "noatime"}
@@ -528,6 +575,17 @@ RECIPES = {
     "xfs-cut-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
                                "size=256,attr=2", "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"],
                    cut_off),
+    "overlay-ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^resize_inode", "-J", "size=1", "-N",
+                                 "96"], overlay),
+    "overlay-ext3": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^extent,^64bit,^metadata_csum,^resize_inode", "-J",
+                                 "size=1", "-N", "96"], overlay),
+    "overlay-xfs": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0", "-i",
+                                "nrext64=1", "-d", "agcount=1"], overlay),
+    "overlay-xfs-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i", "size=256,attr=2",
+                                   "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"], overlay),
+    "overlay-btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], overlay),
+    "overlay-btrfs-holes": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096", "-O", "^no-holes"], overlay),
+    "overlay-f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], overlay),
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
                          "^resize_inode", "-J", "size=1", "-N", "400"], ext4),
     "ext4-deleted": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode", "-J", "size=1", "-N",

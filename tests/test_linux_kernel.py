@@ -77,6 +77,15 @@ def test_ext_times_before_1970_and_past_2038(differences):
     assert of(differences("ext4"), "mtime", "atime", "ctime", "btime") == []
 
 
+@pytest.mark.parametrize("name", ["ext4", "ext3", "xfs", "xfs-v4", "btrfs", "btrfs-holes", "f2fs"])
+def test_the_layers_of_an_overlay(differences, name):
+    """Linux, asked for the upper layer itself, gives zeros for what is metadata only: that is all it is not agreed on."""
+    found = differences(f"overlay-{name}")
+    assert {path for _, path, _ in found} == {f"/upper/{n}" for n in ("mode.txt", "owner.txt", "renamed.txt", "small.txt", "hole.bin")} \
+        | {"/hand/user", "/hand/nested"}
+    assert all(kind == "LOUD contents not read" and "metadata only" in str(detail) for kind, _, detail in found)
+
+
 @pytest.mark.parametrize("name", ["xfs-v4", "xfs-v5"])
 def test_xfs_times_before_1970_and_no_birth_time_in_version_4(differences, name):
     """Seconds were read as unsigned, and a version 4 inode's data fork as a birth time."""
