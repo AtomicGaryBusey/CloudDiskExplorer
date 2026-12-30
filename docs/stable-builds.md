@@ -204,14 +204,14 @@ macOS had written its own `.fseventsd` into the volumes that the test compares, 
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,219 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 passed each; both installs | 65 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,247 passed, 156 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 190 passed each; both installs | 147 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,264 passed, 139 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 59 min |
-| Linux x86-64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,262 passed, 141 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 107 min |
+| Linux x64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,262 passed, 141 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 107 min |
 | Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 10,251 passed, 144 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 191 each; both installs | 142 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
 The MCP server's build for it is `bd0a26c5` (`mcp-stable-20261230d`), whose suite passed against it on macOS (12,782 passed) and Windows x64 (12,744 passed).
-It also passed on Linux ARM64 and Linux x86-64 (12,772 passed on each) and Windows ARM64 (12,773 passed).
+It also passed on Linux ARM64 and Linux x64 (12,772 passed on each) and Windows ARM64 (12,773 passed).
 
 ### stable-20261230c: 23f72dce (named 2026-12-30, tag object `e1b1ad34`)
 
@@ -270,14 +270,14 @@ Commit `23f72dce97beb67fba2bfdd0a56f72450eb51b3b`.
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,154 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 978 of 978 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 60 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,189 passed, 150 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 190 passed each; both installs | 155 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,204 passed, 135 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 59 min |
-| Linux x86-64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,202 passed, 137 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 93 min |
+| Linux x64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,202 passed, 137 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 93 min |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 10,193 passed, 138 skipped, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 191 each, 1 skipped; both installs | 150 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`. The installer of the Windows x64 package was not yet run to its end.
 
 The MCP server's build for it is `45304d0e` (`mcp-stable-20261230c`), whose suite passed against it on macOS (12,677 passed, 89 skipped, 0 failed),
-Windows x64 (12,640 passed, 126 skipped, 0 failed), and Windows ARM64, Linux ARM64 and Linux x86-64 (12,669 passed, 97 skipped, 0 failed on each).
+Windows x64 (12,640 passed, 126 skipped, 0 failed), and Windows ARM64, Linux ARM64 and Linux x64 (12,669 passed, 97 skipped, 0 failed on each).
 
 ### stable-20261230b: efc75048 (named 2026-12-30, tag object `643780ee`)
 
