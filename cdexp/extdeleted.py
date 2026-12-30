@@ -613,11 +613,11 @@ def used_again(copies) -> dict[int, tuple[int, int]]:
     was free after the file had it, and in use after that, was given to another file. What was given and freed again within one
     transaction is in no copy."""
     out: dict[int, tuple[int, int]] = {}
-    later_used = seen = 0           # bits set in a later copy; those that are in `out`
+    next_used = seen = 0            # bits set in the copy after this one; those that are in `out`
     after = None                    # the order of the copy after this one
     for order, data in copies:
         bits = int.from_bytes(data, "little")
-        new = later_used & ~bits & ~seen
+        new = next_used & ~bits & ~seen
         seen |= new
         if new:
             then = order, after     # one for all of them: there can be a bit for every block of a group
@@ -627,7 +627,7 @@ def used_again(copies) -> dict[int, tuple[int, int]]:
                     low = byte & -byte
                     out[found.start() * 8 + low.bit_length() - 1] = then
                     byte ^= low
-        later_used |= bits
+        next_used = bits
         after = order
     return out
 

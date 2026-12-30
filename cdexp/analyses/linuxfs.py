@@ -2448,7 +2448,7 @@ def run_ext_deleted(session, opts, log) -> Result:
                     later += b not in places
                     whose = whose or (f"inode {rival}'s", f"which was deleted later, {_ext_dtime(gone)}, and still names "
                                                           "them" + (" through a list of blocks" if by_list else ""))
-                elif order is not None and (then := given_again(b, order)):
+                elif order is not None and (then := given_again(b, order)) and logged_last.get(b, order) < then.order:
                     again += 1
                     as_metadata = False
                     taken += b not in places
