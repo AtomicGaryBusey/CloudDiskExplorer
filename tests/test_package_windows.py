@@ -12,6 +12,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 import zipfile
 from pathlib import Path
 
@@ -610,6 +611,22 @@ def test_windows_installer_is_not_started_without_the_name_even_past_the_first_g
         with pytest.raises(SystemExit, match="no one agreed"):
             tool.msiexec(agreed, tmp_path / "log", "/i", tmp_path / "p.msi")
     assert started == []
+
+
+def test_what_the_install_check_calls_a_change_of_the_users_variables(monkeypatch):
+    """Windows Installer takes away the `;` that ends a PATH when it takes a folder out: the first real run of the check, on Windows
+    11 on 2026-12-29, failed for that alone."""
+    if sys.platform != "win32":                 # what it compares needs no Windows, its imports do
+        monkeypatch.setitem(sys.modules, "winreg", types.ModuleType("winreg"))
+        monkeypatch.setenv("LOCALAPPDATA", "x")
+        monkeypatch.setenv("SystemRoot", "x")
+    tool = _tool("package_install_check_windows")
+    before = {"Path": ("a;b;", 2), "TEMP": ("t;", 2)}
+    assert tool.changed(before, before) == tool.changed(before, {**before, "Path": ("a;b", 2)}) == []
+    for after, said in (({**before, "Path": ("a", 2)}, ["Path"]), ({**before, "Path": ("a;b", 1)}, ["Path"]),
+                        ({**before, "Path": ("b;a", 2)}, ["Path"]), ({**before, "TEMP": ("t", 2)}, ["TEMP"]),
+                        ({"TEMP": ("t;", 2)}, ["Path"]), ({**before, "NEW": ("", 1)}, ["NEW"])):
+        assert tool.changed(before, after) == said
 
 
 def test_the_documents_give_the_folder_the_windows_package_installs():

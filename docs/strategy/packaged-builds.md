@@ -242,7 +242,7 @@ wrapper, which Apple's tools make, holds the time of the build and the account n
 - **What a signed one vouches for:** the pinned Python's files come unsigned, so they and the libraries would carry the
   owner's signature too: 93 programs and libraries of 94 on ARM64.
 - **Not done yet:** the licence texts of two parts that bring none (uv's launchers; yara-x, whose wheel holds only its
-  name, in the macOS and Linux packages too), a run of the install check, a build for x64, the signing, and SmartScreen on a downloaded file.
+  name, in the macOS and Linux packages too), a build for x64, the signing, and SmartScreen on a downloaded file.
 
 To remove an installed copy: Settings > Apps > Installed apps > Cloud Disk Explorer > Uninstall. A user's saved disks
 and cache stay in their own folders.
@@ -304,8 +304,13 @@ The ways that were weighed:
 
 ## Trying the install on a throwaway machine
 
-The package has never been installed. `tools/package_install_check_windows.py` does it, on a machine that is thrown away
-afterwards. Nothing has been set up or downloaded for it. What it needs, from Microsoft's documentation (read 2026-12-23):
+**Done on ARM64 on 2026-12-29,** with the owner's agreement: a Windows 11 virtual machine (Parallels on a Mac), an ordinary session of its user with no
+administrator's rights, the unsigned package of c7799f06, built there. `tools/package_install_check_windows.py` installed a made-up older version
+and the package over it, ran cdexp from a new terminal's PATH, was refused the older version, removed the package, and found nothing left. One thing
+differs after a removal: Windows Installer leaves out a `;` that ended the user's PATH, which names no folder. Not tried: the x64 package, a
+signed one, SmartScreen on a downloaded file, and the last point of this list.
+
+What a throwaway machine needs, from Microsoft's documentation (read 2026-12-23):
 
 - **Which Windows:** Windows 11 on ARM64 for the ARM64 package. It runs as a virtual machine only on an ARM64
   computer: Hyper-V on x64 cannot run it. The x64 package needs an x64 machine or virtual machine of its own.

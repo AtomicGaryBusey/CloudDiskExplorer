@@ -1468,9 +1468,19 @@ merged. The other 29 are open; no commit since they were filed is linked to them
   Next: phases 3 (hosting) and 4 (releases), each on the owner's word. Hosting (Azure Static Web Apps) and release integration wait for the owner's word.
 - [x] (done 2026-12-29) macOS package: its table of contents named the building account. It is packed again without owners and times before it is
   signed, and a build whose package has them stops, the signed one too. The time of the packing itself stays: `xar` always writes it.
-- [ ] macOS package: Installer has not yet installed one that was packed again (packages.yml does it on GitHub's Macs), and no signed one was made.
-- [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** Try install, upgrade and removal on a throwaway
-  machine (the owner's choice of which); build the x64 one; the licence texts of uv's launchers and yara-x.
+- [x] (done 2026-12-29) macOS package: Installer installs one that was packed again: installed over an older version, run and removed on clean macOS 15 and 26
+  (packages.yml at c7799f06). Half of its payload's entries are named `._`: they hold only the mark `com.apple.provenance`, and become no files.
+- [ ] macOS package: no signed one was made.
+- [ ] **`ext-deleted`, from ZGX's comparison of 2026-12-29:** the earlier files of an inode number that is in use again have no rows, and are not compared
+  with the others as holders of the same blocks, though a copy of the inode in the journal can name their blocks (its case ext4:1012, inode 1283).
+- [ ] **`ext-deleted`: the words "held other data since" say more than is known** where only the journal's block bitmaps show it: the block was in use
+  again, and its bytes can still be the file's (ZGX's case ext4:1007, inode 543). Tell the MCP session first: it reads these words.
+- [ ] A folder that two names lead to is listed under the first only. The volume's problems say so with up to 3 examples; the second name's own row
+  should say where its files are, too (ZGX's cases xfs-log:1003 and xfs-log:1020).
+- [ ] tests/linuxvm: `compare.py` compares ACLs in their stored form with Linux's converted one, and reports them as different.
+- [ ] tests/linuxvm: in ext4:35 and ext4:1025 a replayed time differs from Linux's by 3 s and 61 s. Not looked into.
+- [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** (Install, upgrade and removal tried on ARM64, 2026-12-29: they work.) Build and
+  try the x64 one; the licence texts of uv's launchers and yara-x; a PATH that is very long, empty, or has `%NAME%` in it.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
 - [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
   (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.

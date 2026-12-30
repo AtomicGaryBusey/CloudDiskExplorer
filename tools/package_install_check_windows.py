@@ -38,6 +38,7 @@ CHANGES = f"""\
 On this computer, for this user only, and undone again at the end:
   - the folder {HOME} (made, replaced once, removed)
   - this user's PATH (HKEY_CURRENT_USER\\Environment): the package's bin folder added at its end, and taken out
+    (Windows Installer leaves out a `;` that stood at its end, which names no folder)
   - Windows Installer's own records of an installed program: under HKEY_CURRENT_USER\\Software\\Microsoft, under
     HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Installer\\UserData, and a copy of the package in
     {os.environ['SystemRoot']}\\Installer (written by the Windows Installer service, not by this script)
@@ -85,6 +86,15 @@ def environment() -> dict[str, tuple]:
     with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
         rows = [winreg.EnumValue(key, k) for k in range(winreg.QueryInfoKey(key)[1])]
     return {name: (value, kind) for name, value, kind in rows}
+
+
+def changed(before: dict[str, tuple], after: dict[str, tuple]) -> list[str]:
+    """The variables that are not as they were. Windows Installer takes the `;` at the end of a PATH away when it takes a
+    folder out (Windows 11, 2026-12-29): that names no folder, and is no change."""
+    def shown(rows: dict, name: str):
+        value, kind = rows.get(name, (None, None))
+        return (value.removesuffix(";") if name.lower() == "path" and isinstance(value, str) else value), kind
+    return sorted(name for name in before.keys() | after.keys() if shown(before, name) != shown(after, name))
 
 
 def state() -> dict[str, set[str]]:
@@ -174,9 +184,8 @@ def check(new: Path, work: Path, agreed: str | None) -> None:
     left = {where: sorted(names - before.get(where, set())) for where, names in state().items()}
     if left := {where: names[:5] for where, names in left.items() if names}:
         fail(f"left behind (or another program was installed meanwhile): {left}")
-    after = environment()
-    if changed := sorted(n for n in variables.keys() | after.keys() if variables.get(n) != after.get(n)):
-        fail(f"this user's variables are not as they were: {changed} (before: {work / 'environment-before.json'})")
+    if other := changed(variables, environment()):
+        fail(f"this user's variables are not as they were: {other} (before: {work / 'environment-before.json'})")
 
 
 def main() -> int:
