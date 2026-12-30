@@ -810,7 +810,8 @@ birth IDs, the owner SID) are read on demand by `ntfsmeta.details`. EA names in 
 ## Threading
 
 **CLI.** The CLI is single-threaded except inside `RemoteDisk`, which uses thread pools for
-parallel fetches (`prefetch_ranges`, Get Page Ranges).
+parallel fetches (`prefetch_ranges`, Get Page Ranges), and one waiting thread of `awake.py`, which holds off the computer's
+idle sleep once a command or a GUI job has worked for a minute.
 
 **`RemoteDisk`.** Safe for concurrent `get_page` and `prefetch_ranges` calls:
 

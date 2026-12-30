@@ -16,6 +16,7 @@ ALLOWED = {
     "winpath.py": "long paths: Windows' extended-length form",
     "macprivacy.py": "what macOS's privacy settings refuse (EPERM): the message says so, and what to do",
     "private.py": "private files: access lists on Windows, file modes elsewhere",
+    "awake.py": "holding off idle sleep: caffeinate on macOS, SetThreadExecutionState on Windows",
     "bulkhash.py": "the hashes of much data: Windows' own (CNG) on Windows ARM64, where Python's OpenSSL is slower",
     "sparse.py": "holes in written files: FSCTL_SET_SPARSE on NTFS, F_PUNCHHOLE on APFS",
     "case.py": "the examination record's lock: msvcrt on Windows, flock elsewhere",

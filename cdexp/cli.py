@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import account, bounded, bulkhash
+from . import account, awake, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
 from .blob import RemoteError, kept_by_all_sources, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
@@ -9967,7 +9967,8 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        with account.use(run), account.asked_by(account.Asker(log=log)):
+        with account.use(run), account.asked_by(account.Asker(log=log)), \
+                contextlib.nullcontext() if args.command == "gui" else awake.held():        # the GUI's jobs hold it, one by one
             returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)

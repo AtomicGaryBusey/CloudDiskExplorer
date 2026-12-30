@@ -183,6 +183,7 @@ def test_a_whole_disks_hash_that_a_thread_could_not_read_for_ends_with_an_error(
 STARTED = {
     "archive/external.py": 2,       # the tool's output, no read of the source; its input: handed
     "archive/stream.py": 1,         # bzip2 blocks: handed
+    "awake.py": 1,                  # holds off the computer's sleep: it reads nothing
     "blob.py": 3,                   # the ranges in use, without which all is read; pages read ahead (the test above); one
                                     # request of a job, whose answer or error the reader waits for and takes
     "carve.py": 1,                  # PhotoRec's output

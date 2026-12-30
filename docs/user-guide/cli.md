@@ -9451,6 +9451,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
 | `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
 | `CDEXP_HASHLIB` | | `1`: on Windows ARM64, compute every hash with Python's own library, not Windows' (the hashes are the same: this repeats a result both ways). No effect elsewhere |
+| `CDEXP_ALLOW_SLEEP` | | Set to `1`, cdexp lets the computer go to sleep while it works. Otherwise, on macOS and Windows, a command or a GUI job that runs for more than a minute holds off idle sleep until it ends. The display still turns off, and a closed lid still puts the computer to sleep |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 | `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
