@@ -344,7 +344,9 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 
 - [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it
   names them in its message and in the manifest.
-- [ ] The marks are lost when the GUI is restarted: keep them, or say so where the volume has a finished hash-set job from before.
+- [x] After a restart of the GUI the marks are gone, and an export had no word of it (the MCP server's wish of 2026-12-30). Each export job now says how
+  much of the volume was looked up in a known-bad set since the server started (`known_bad_compared`).
+- [ ] Keep the marks over a restart of the GUI.
 
 ## Platform test coverage
 

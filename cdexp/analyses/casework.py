@@ -1331,6 +1331,13 @@ def run_hashset(session, opts, log) -> Result:
         notes += hash_set.notes
     counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
               "conflicts": 0, "md5_only": 0, "unmatched": 0, "only_zeros": 0}
+    # how much of the volume was looked up in a known-bad set, for a client that finds no match of a file (the GUI's exports)
+    if not any(s.kind == "known-bad" for s in sets):
+        counts["known_bad_compared"] = "no"
+    elif opts.path or any(not h["sha256"] for h in hashed):
+        counts["known_bad_compared"] = "part"
+    else:
+        counts["known_bad_compared"] = "all" if deleted else "live"
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():

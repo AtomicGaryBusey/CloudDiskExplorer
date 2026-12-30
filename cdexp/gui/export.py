@@ -95,10 +95,11 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
-           anchor=None, left: files.LeftOut | None = None, known_bad=None) -> str:
-    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+           anchor=None, left: files.LeftOut | None = None, known_bad=None, compared: str = "no") -> str:
+    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `compared`: how much of the volume such jobs looked up (App.known_bad_compared). `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
+    job.meta["known_bad_compared"] = compared
     written = {"rows": 0, "not_whole": 0}
     failures = {"count": 0, "requests": []}
     try:

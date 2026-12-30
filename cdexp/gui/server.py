@@ -61,7 +61,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["export-known-bad", "overlay-metacopy", "appledouble", "mac-owner", "mac-flags", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["export-known-bad-compared", "export-known-bad", "overlay-metacopy", "appledouble", "mac-owner", "mac-flags", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -86,6 +86,7 @@ MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads 
 MAX_UNREAD_RANGES = 1000   # unread ranges one GET /unread lists (all are counted)
 MAX_UNREAD_ASKED = 256          # ranges asked of GET .../unread in one request (`ranges`)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
+COMPARED = ("no", "part", "live", "all")     # how much of a volume was looked up in a known-bad hash set, least first
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
 MAX_NESTING = 4            # open-inner on an image open-inner opened, at most this deep
@@ -210,19 +211,36 @@ class App:
         self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
         # {(disk, volume): {SHA-256: the sets that matched}}: the contents of those files, for what an export says of a copy
         self._known_bad_contents: dict[tuple[str, str], dict[str, str]] = {}
+        # {(disk, volume): how much of it was looked up in a known-bad set}, and {disk: how often its name was given up}
+        self._known_bad_compared: dict[tuple[str, str], str] = {}
+        self._forgotten: dict[str, int] = {}
 
     # -- known-bad files ------------------------------------------------------------------------
 
-    def note_known_bad(self, name: str, label: str, rows) -> None:
+    def times_forgotten(self, name: str) -> int:
+        with self.lock:
+            return self._forgotten.get(name, 0)
+
+    def known_bad_compared(self, name: str, label: str) -> str:
+        """How much of the volume hash-set jobs looked up in a known-bad set since the server started: the most that one job did."""
+        with self.lock:
+            return self._known_bad_compared.get((name, label), "no")
+
+    def note_known_bad(self, name: str, label: str, rows, compared: str = "no", at: int | None = None) -> None:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
-        live one at the same path are both asked about: the cautious reading)."""
+        live one at the same path are both asked about: the cautious reading). `at`: times_forgotten when the job started. If the
+        name was given up since, the rows are another disk's, and nothing is noted."""
         rows = [r for r in rows if r.get("verdict") == "known-bad" and r.get("path")]
         found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows}
         contents = {r["sha256"]: str(r.get("sets") or "a known-bad hash set") for r in rows if r.get("sha256")}
-        if found:
-            with self.lock:
+        with self.lock:
+            if at is not None and at != self._forgotten.get(name, 0):
+                return
+            if found:
                 self._known_bad.setdefault((name, label), {}).update(found)
                 self._known_bad_contents.setdefault((name, label), {}).update(contents)
+            self._known_bad_compared[name, label] = max(self._known_bad_compared.get((name, label), "no"), compared,
+                                                        key=COMPARED.index)
 
     def known_bad_contents(self, name: str, label: str, sha256: str) -> str | None:
         """The sets, if a copy with this SHA-256 has the contents of a file that a hash-set job matched. Not by the path: a deleted and a
@@ -233,7 +251,8 @@ class App:
     def forget_known_bad(self, name: str) -> None:
         """The disk of this name was removed, or is another one now."""
         with self.lock:
-            for held in (self._known_bad, self._known_bad_contents):
+            self._forgotten[name] = self._forgotten.get(name, 0) + 1
+            for held in (self._known_bad, self._known_bad_contents, self._known_bad_compared):
                 for key in [key for key in held if key[0] == name]:
                     del held[key]
 
@@ -2441,7 +2460,8 @@ class App:
         def work(job):
             job.account.index_short(short, account.rebuild(name, label))
             return export(job, state, targets, output_path, deleted, anchor=anchor, left=left,
-                          known_bad=lambda sha256: self.known_bad_contents(name, label, sha256))
+                          known_bad=lambda sha256: self.known_bad_contents(name, label, sha256),
+                          compared=self.known_bad_compared(name, label))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
         anchor = self._output_anchor(output_path, body)

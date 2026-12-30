@@ -255,6 +255,25 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
         return done, {r["path"]: r["notes"] for r in csv.DictReader(manifest.splitlines())}
 
     done, notes = exported("before")
+    assert done["known_bad_compared"] == "no"
+    # how much was looked up: nothing in a known-bad set, a part, the live files, all; and a lesser job after it takes nothing away
+    good = tmp_path / "good.sha256"
+    good.write_text("1" * 64 + "  x\n")
+    clean = tmp_path / "clean.sha256"
+    clean.write_text("2" * 64 + "  y\n")
+    cli.main(["hashsets", "add", "good", str(good), "--known-good"])
+    cli.main(["hashsets", "add", "clean", str(clean), "--known-bad"])
+    capsysbinary.readouterr()
+    for n, (body, said, after) in enumerate((
+            ({"sets": ["good"]}, "no", "no"), ({"sets": ["clean"], "path": ["/ea.txt"]}, "part", "part"),
+            ({"sets": ["clean"], "max_size": 1}, "part", "part"), ({"sets": ["clean"]}, "live", "live"),
+            ({"sets": ["good"]}, "no", "live"), ({"sets": ["clean"], "deleted": True}, "all", "all"))):
+        job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), body, expect=202)["job"]
+        done = server.wait_job(job["id"])
+        assert done["status"] == "done", done["message"]
+        assert server.json("GET", f"/api/jobs/{job['id']}/result")["summary"]["known_bad_compared"] == said, body
+        done, notes = exported(f"compared{n}")
+        assert done["known_bad_compared"] == after, body
     assert done["status"] == "done" and "known_bad" not in done and "known-bad" not in done["message"] + "".join(notes.values())
     job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
@@ -273,10 +292,14 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
     other = tmp_path / "other.img"
     other.write_bytes(image.read_bytes())
     server.json("POST", "/api/disks", {"name": "kb", "url": str(other)}, expect=201)
-    assert server.app.known_bad("kb", "0", "/owned.txt") is None
+    assert server.app.known_bad("kb", "0", "/owned.txt") is None and server.app.known_bad_compared("kb", "0") == "no"
+    # a job that began before that, and ended after it, read the other disk
+    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sha256": "0" * 64}], "all", at=server.app.times_forgotten("kb") - 1)
+    assert server.app.known_bad("kb", "0", "/ea.txt") is None and server.app.known_bad_compared("kb", "0") == "no"
     job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
-    assert "known_bad" not in exported("replaced")[0]
+    replaced = exported("replaced")[0]
+    assert "known_bad" not in replaced and replaced["known_bad_compared"] == "no"
 
 
 def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):
