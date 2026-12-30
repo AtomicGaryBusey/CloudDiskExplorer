@@ -192,14 +192,15 @@ Commit `f9bb54f94f7375bc268e088ead40f5ccc28bebbe`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,112 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,148 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 148 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
-| Windows ARM64 (Surface laptop) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX, Python 3.14.6) | 2 | `tools/ci.py run` | 10,165 passed, 132 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.15, 3.12.3, 3.13.14, 3.14.6: 192 passed each; both installs passed | 60 min |
+| Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 10,152 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 166 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
 The MCP server's build for it is `f851672a` (`mcp-stable-20261230`), whose suite passed against it on macOS (12,573 passed, 88 skipped, 0 failed),
-Windows x64 (12,536 passed, 125 skipped, 0 failed) and Windows ARM64 (12,565 passed, 96 skipped, 0 failed).
+Windows x64 (12,536 passed, 125 skipped, 0 failed), Windows ARM64 (12,565 passed, 96 skipped, 0 failed) and Linux ARM64 (12,565 passed,
+96 skipped, 0 failed).
 
 ### stable-20261229c: ea84e00d (named 2026-12-29, tag object `27a6fac0`)
 
@@ -252,7 +253,7 @@ Commit `ea84e00d5080a9812a9285ab8e84f5f35dcbf606`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,101 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,137 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 149 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | not run |  |  |  |  |  |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 10,141 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 144 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
@@ -318,7 +319,7 @@ Commit `a4fe3732319ca49c0d3c46b1301d02fb25a88949`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,953 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 69 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,989 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `900dd255` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 0 failed each; locked and unpinned installs passed | 147 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | not run |  |  |  |  |  |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,993 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 143 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
@@ -379,7 +380,7 @@ Commit `900dd2552846b1080c85458bfeda5ad48330272c`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,847 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 65 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,883 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `adaf8bb3` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 0 failed each; locked and unpinned installs passed | 149 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | not run |  |  |  |  |  |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,887 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 139 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
@@ -443,7 +444,7 @@ Commit `adaf8bb3bfc30c6486d3a86ea3ab5c5762bd4199`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,806 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 968 of 968 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 65 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,842 passed, 0 failed, 0 errors, 0 ResourceWarnings, 149 skipped, the same as at `a60e0f94` | 15 reports, all met or partly met | 968 of 968 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed, 2 skipped each; locked and unpinned installs passed | 146 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | not run |  |  |  |  |  |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,846 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 968 of 968 | 3.11, 3.12, 3.13, 3.14: 191 passed each; both installs passed | 139 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
@@ -509,7 +510,7 @@ Commit `a60e0f94c86e253fbb6579339f941a59cc617c1b`.
 |---|---|---|---|---|---|---|---|
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 9,682 passed, 0 failed, 0 errors, 0 ResourceWarnings; the two test files that need `unrar` were run apart, and passed | 15 reports, all met or partly met | 962 of 962 | 3.11.16, 3.12.9, 3.13.2, 3.14.9: 192 passed each; locked and unpinned installs passed | 67 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 9,718 passed, 149 skipped, 0 failed, 0 errors, 0 ResourceWarnings; `tests/test_rar7_unpack.py`, which needs `unrar`, among them | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.10, 3.13.14, 3.14.6: 190 passed each; locked and unpinned installs passed | 141 min |
-| Linux ARM64 (the ZGX) | 2 | not run yet |  |  |  |  |  |
+| Linux ARM64 (the ZGX) | 2 | not run |  |  |  |  |  |
 | Windows ARM64 (Surface laptop) | 2 | `tools/ci.py run` | 9,722 passed, 137 skipped, 0 failed, 0 errors, 0 ResourceWarnings | 15 reports, all met or partly met | 962 of 962 | 3.11.18, 3.12.16, 3.13.18, 3.14.10: 191 passed each; both installs passed | 151 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
