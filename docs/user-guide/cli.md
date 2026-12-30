@@ -6866,9 +6866,9 @@ there are (the index has them as the checkpoint does, or not at all).
 | `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
 | `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
 | `live_overlap` | a live file holds some of those blocks now: the data was written over |
-| `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen. Empty: no reuse is known |
+| `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen, and `not known: ...` where there were too many blocks to compare. Empty: no reuse is known |
 | `file_type`, `type_mismatch` | from the data as named |
-| `sha256` | of what the blocks hold now (not with `--no-hash`). None where `live_overlap` or `reused_by` says some are another's now or since (an earlier version of a live file shares the blocks not written since, and keeps its hash), or where part of the file is not known |
+| `sha256` | of what the blocks hold now (not with `--no-hash`). None where `live_overlap` or `reused_by` says some are another's now or since, or that this is not known (an earlier version of a live file shares the blocks not written since, and keeps its hash), or where part of the file is not known |
 
 On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On
 the CFReDS Moto E chip-off's userdata it lists 11,737 deleted files, most of them Android's atomic rewrites (each
@@ -7331,6 +7331,20 @@ a volume copied or cut off while mounted, `note` says when the log, not replayed
 number: the row is then of a file before that one. In 60 random file systems
 made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files whose blocks were called free had another file's data
 before this check; after it, none without a note.
+
+Two deleted files can name the same blocks: the second got them after the first was deleted, and then was deleted too. Where
+the log no longer holds the second, only its freed inode shows this. So the deleted files are compared with each other. The
+one deleted first has the `blocks_state` `not known to be the file's blocks: they are free now, and inode N, a file deleted
+TIME, names some of them too`, with no `file_type` and no hash; where both were deleted at the same time, or a time is not
+known, each can have it. The order is that of `deleted`, so a clock that was set back can turn it round. Past a limit of
+comparisons `blocks_state` says that the blocks `were not compared with those that other deleted files name (too many)`,
+also with no hash.
+
+**A hash here can still be another file's.** Where the inode of the second file is in use again too, and the log no longer
+holds that file, nothing in these rows shows it. On 60 volumes that Linux 6.8 wrote, small and with a small log that had been
+written round, each sector of a file saying whose it is, 113 of 488 hashes were of other data before this comparison, and
+57 of 425 after it. On 60 volumes whose log still held all of the work, none of 92 was, before or after. So look at `note`: it says
+where the log does not hold the file's list of extents. All of the 57 had that note.
 
 ### xfs-log
 

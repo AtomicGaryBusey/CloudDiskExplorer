@@ -1126,3 +1126,67 @@ def test_xfs_log_version_4_file_with_only_its_deletion_logged(analysis, monkeypa
     assert only["mode"] == "0" and only["names"] == "/new/late" + FREED
     rows, _ = analysis("xfs-folders-v4", "xfs-deleted")
     assert next(r["names"] for r in rows if r["inode"] == late) is None
+
+
+def _xfs_two_names(rows):
+    """{a deleted file of the volume: its row}: by the inode numbers that the six files and the seventh had."""
+    return {name: next(r for r in rows if r["inode"] == inode and r["extents"])
+            for name, inode in (("new", 67), ("old1", 68), ("old2", 69), ("old3", 70), ("old4", 71), ("old5", 72))}
+
+
+def test_xfs_deleted_files_that_name_the_same_blocks(analysis):
+    """"new" took the inode of old0 and the blocks of old0, old1 and a part of old2, and was deleted too; the log has none
+    of it. Every sector says whose it is (tests/fixtures/make-xfs-named-by-two.py)."""
+    rows, data = analysis("xfs-named-by-two", "xfs-deleted")
+    files = _xfs_two_names(rows)
+
+    def held(row):
+        first, count, at = (int(n) for n in re.fullmatch(r"(\d+)\+(\d+)@(\d+)", row["extents"]).groups())
+        assert first == 0
+        return data[at:at + count * 1024]
+    for name, row in files.items():
+        whole = b"".join((b"%s:%06d;" % (name.encode(), n)).ljust(512, b".") for n in range(len(held(row)) // 512))
+        if name in ("old1", "old2"):
+            assert held(row) != whole and row["blocks_sha256"] is None and row["file_type"] is None
+            assert row["blocks_state"] == ("not known to be the file's blocks: they are free now, and inode 67, a file deleted "
+                                           f"{files['new']['deleted']}, names some of them too")
+        else:
+            assert held(row) == whole and row["blocks_sha256"] == hashlib.sha256(whole).hexdigest()
+            assert row["blocks_state"].startswith("free now (")
+
+
+def test_xfs_deleted_files_of_one_time_or_of_none(analysis, monkeypatch):
+    """Which of the two had the blocks last is not known then: neither has a hash."""
+    from cdexp import xfsdeleted
+
+    scan = xfsdeleted.scan
+    for time, said in ((10**18, "a file deleted 2001-09-09T01:46:40"), (None, "a file deleted at a time not known, names")):
+        monkeypatch.setattr(xfsdeleted, "scan", lambda *a: ((n, {**i, "changed": time}) for n, i in scan(*a)))
+        files = _xfs_two_names(analysis("xfs-named-by-two", "xfs-deleted")[0])
+        assert [n for n, r in files.items() if r["blocks_sha256"] is None] == ["new", "old1", "old2"]
+        assert all(said in files[n]["blocks_state"] for n in ("new", "old1", "old2"))
+
+
+def test_xfs_deleted_with_no_room_to_compare(analysis, monkeypatch):
+    import cdexp.ops  # noqa: F401 - first: linuxfs and ops import each other
+    from cdexp.analyses import linuxfs
+
+    monkeypatch.setattr(linuxfs._XfsLogClaims, "BUDGET", 0)
+    files = _xfs_two_names(analysis("xfs-named-by-two", "xfs-deleted")[0])
+    assert all(r["blocks_sha256"] is None and r["file_type"] is None and r["blocks_state"] ==
+               "not known to be the file's blocks: they are free now, and were not compared with those that other deleted files name "
+               "(too many)" for r in files.values())
+
+
+def test_reiserfs_blocks_that_were_not_compared(monkeypatch):
+    from types import SimpleNamespace
+
+    import cdexp.ops  # noqa: F401 - first: linuxfs and ops import each other
+    from cdexp.analyses import linuxfs
+
+    items = [{"object": (2, 3), "name": "a", "blocks": [(100, 4, 7)]}, {"object": (2, 4), "name": "b", "blocks": []}]
+    fs = SimpleNamespace(node_copies=[], tree_nodes=[])
+    assert linuxfs._reiserfs_reused(fs, items) == ([(None, False), (None, False)], True)
+    monkeypatch.setattr(linuxfs._BlockClaims, "BUDGET", 0)
+    said = "not known: too many blocks to compare with those of the others"
+    assert linuxfs._reiserfs_reused(fs, items) == ([(said, True), (None, False)], False)      # b has no blocks to compare

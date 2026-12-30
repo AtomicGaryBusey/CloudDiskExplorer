@@ -7,6 +7,9 @@
 
 ### Why a search of files found nothing (2026-12-26)
 
+- **Fixed, can affect results:** `xfs-deleted` gave a hash and a file type of free blocks that a file deleted later names too: they can be of that
+  file. `blocks_state` now begins `not known to be the file's blocks`, and names the other inode. In older results, look for rows whose
+  `extents` overlap. `reiserfs-deleted` gives no hash where there were too many blocks to compare a file with the others.
 - **Fixed, can affect results:** `ext-deleted` gave a hash of blocks that two deleted files name where nothing tells which one had them last, and
   called both recoverable. `recovery` now begins `not known to be the file's blocks`, and no hash is given.
 - **Fixed, can affect results:** `ext-deleted` gave some deleted files as recoverable, with a hash, though another file had had their blocks since.

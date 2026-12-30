@@ -32,6 +32,7 @@ HASH_MEANS = ("a SHA-256 here is of what the blocks hold now: one that is a know
               "another file's data or of an earlier state")
 XFS_FREED_ENTRY = "perhaps an earlier file with this number"        # a name whose file is not known (xfs-log, xfs-deleted)
 EXT_SLACK_BASIS = "by the inode number only: a name can be an earlier file's with this number"     # ext-deleted's names_now
+NOT_ITS_BLOCKS = "not known to be the file's blocks"             # what is there now may be another deleted file's: no hash
 FREE_USED_AGAIN = "free now, but used again later in the "         # log or journal (as metadata: ...)
 
 
@@ -140,6 +141,20 @@ def run_xfs_deleted(session, opts, log) -> Result:
         for n in found:
             found_low.setdefault(n & 0xFFFFFFFF, []).append(n)
         hashed = {"any": False}
+        lists = {}                  # a deleted inode: (its blocks as its row gives them, whether the log's list was read)
+        claims = _XfsLogClaims(geo)
+        for number, info in found.items():
+            last, readable = (logged or {}).get((number, (info["generation"] - 1) & 0xFFFFFFFF)), True
+            extents = info["extents"]
+            if last is not None and last["extents"] and last["extents"] != text_of(extents):
+                try:
+                    extents = X.parse_extents(last["extents"], geo)
+                except ValueError:
+                    readable = False
+            lists[number] = extents, readable
+            # one with no time can have been the last: it counts as later than each of the others
+            claims.add(info["changed"] if info["changed"] is not None else 1 << 127, number, extents)
+        claims.done()
         shown: set = set()          # (inode, name) of the entries the log has for another file than the deleted one
         for number, info in sorted(found.items()):
             # Freeing an inode leaves its list of extents as it was last written in place, which may be before the
@@ -150,13 +165,12 @@ def run_xfs_deleted(session, opts, log) -> Result:
             last = (logged or {}).get((number, generation))
             if last is not None and last["extents"]:
                 reused = last["reused"]
-                if last["extents"] != text_of(info["extents"]):
-                    try:
-                        info = {**info, "extents": X.parse_extents(last["extents"], geo)}
-                        said.append("the extents are the log's last list for it: the one left in the inode is older, "
-                                    "or an earlier file's")
-                    except ValueError:
-                        last = None
+                if not lists[number][1]:
+                    last = None
+                elif last["extents"] != text_of(info["extents"]):
+                    info = {**info, "extents": lists[number][0]}
+                    said.append("the extents are the log's last list for it: the one left in the inode is older, "
+                                "or an earlier file's")
             if last is None or not last["extents"]:
                 said.append("the log does not hold its list of extents: this one is as last written in the inode, "
                             "which may be older than the file's end, or an earlier file's with this inode number")
@@ -179,7 +193,18 @@ def run_xfs_deleted(session, opts, log) -> Result:
                 said.append("its blocks are free now, but the log shows another use of them after this file: what is there "
                             "may be of that")
             else:
-                state = FREE_NOW
+                # another deleted file that names them, deleted at the same time or later, can have had them last
+                state, gone = FREE_NOW, info["changed"]
+                other = claims.reused(info["extents"], gone - 1 if gone is not None else -(1 << 127), number)
+                if other is not None:
+                    state = (f"{NOT_ITS_BLOCKS}: they are free now, and inode {other}, a file deleted "
+                             f"{_ns_text(found[other]['changed']) or 'at a time not known'}, names some of them too")
+                    counts["free"] -= 1
+                    counts["named by another too"] += 1
+                elif claims.exhausted:
+                    state = f"{NOT_ITS_BLOCKS}: they are free now, and were not compared with those that other deleted files name (too many)"
+                    counts["free"] -= 1
+                    counts["not compared"] += 1
             if number in later:
                 said.append("the log, not replayed yet, has a later file with this inode number: this is one before it")
             these, others = whose(number, generation)
@@ -1146,6 +1171,8 @@ def _reiserfs_reused(fs, found: list[dict]) -> tuple[list, bool]:
                         said += " (before or after: free space does not say)"
                 if taken:
                     break
+        if said is None and item["blocks"] and (claims.exhausted or nodes.exhausted):
+            said, taken = "not known: too many blocks to compare with those of the others", True
         out.append((said, taken))
     return out, not (claims.exhausted or nodes.exhausted)
 
@@ -1390,8 +1417,8 @@ def run_reiserfs_deleted(session, opts, log) -> Result:
                             f"the file has no run")
         result.notes.extend(not_read[:20] + ([f"{len(not_read) - 20} more such note(s)"] if len(not_read) > 20 else []))
         if not compared:
-            result.notes.append("too many blocks to compare every deleted object's with the others': reused_by may be "
-                                "empty where they were reused")
+            result.notes.append("too many blocks to compare every deleted object's with the others': reused_by says "
+                                "which were not, and those have no sha256")
 
     def as_csv(rows, _summary):
         yield _csv_line(REISERFS_DELETED_COLUMNS)
@@ -2504,7 +2531,7 @@ def run_ext_deleted(session, opts, log) -> Result:
             text = (f"overwritten: {again} of {total} blocks held other data since, though none is in use now "
                     f"({whose[0]}, {whose[1]})")
         elif in_use == 0 and rivals and not doubted:
-            text = f"not known to be the file's blocks: the journal gives them and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
+            text = f"{NOT_ITS_BLOCKS}: the journal gives them and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
         elif in_use == 0:
             text = f"recoverable: the journal gives its blocks and none is in use now {WHILE_FREE[:-1]}, {CHANGED_AFTER})"
         elif in_use < total:
@@ -2514,7 +2541,7 @@ def run_ext_deleted(session, opts, log) -> Result:
         else:
             text = f"reallocated: all {total} blocks are in use now"
         if doubted:
-            text = f"not known to be the file's blocks: its list of blocks can be another file's by now ({doubted}); {text}"
+            text = f"{NOT_ITS_BLOCKS}: its list of blocks can be another file's by now ({doubted}); {text}"
         if uncompared:
             text += f"; {uncompared} of its blocks were not compared with those other deleted inodes name (too many)"
         if rivals:
