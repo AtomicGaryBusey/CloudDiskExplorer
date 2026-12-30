@@ -1246,7 +1246,7 @@ def run_hashset(session, opts, log) -> Result:
     opts.deleted: their clusters may have been reused, so their hashes may not be the file's."""
     import re as _re
 
-    from .. import cli as _cli, files, hashset, onlyzeros
+    from .. import cli as _cli, files, hashset, onlyzeros, overlayfs
 
     show = getattr(opts, "show", None) or "matches"
     if show not in HASHSET_SHOW:
@@ -1301,7 +1301,8 @@ def run_hashset(session, opts, log) -> Result:
                     recovery = files.deleted_clusters(session.volume, row)
                     if isinstance(recovery, tuple):
                         item["clusters"], item["clusters_in_use"] = recovery
-                    item["note"] = _hashset_deleted_note(recovery, zeros)
+                    item["note"] = "; ".join(filter(None, [_hashset_deleted_note(recovery, zeros),
+                                                           overlayfs.not_known_said(session.volume, row)])) or None
                     if onlyzeros.all_zeros(zeros, recovery):
                         unproven.add(place)
                 else:

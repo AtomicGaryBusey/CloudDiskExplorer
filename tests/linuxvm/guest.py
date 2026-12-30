@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import random
+import shutil
 import signal
 import stat
 import struct
@@ -922,8 +923,12 @@ def run_recipe(case):
         mount(source, MNT, kind, options)
     mount(source, MNT, kind, options)
     steps(os.fsdecode(MNT), remount)
-    if folder:
-        run(*command, disk, os.fsdecode(MNT))
+    if folder:                          # (into a file: given a device, mkfs.erofs 1.7.1 --chunksize wrote zeros for all contents)
+        run(*command, "/tmp/made.img", os.fsdecode(MNT))
+        with open("/tmp/made.img", "rb") as made, open(disk, "r+b") as device:
+            shutil.copyfileobj(made, device)
+            os.fsync(device.fileno())
+        os.unlink("/tmp/made.img")
     if ending == "cut":
         copy = cut(disk, case["size"], lambda: umount(MNT))
         views(fs, source, copy, out)

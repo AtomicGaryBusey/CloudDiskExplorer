@@ -585,6 +585,7 @@ RECIPES = {
                                    "-n", "size=4096,ftype=1", "-d", "agcount=1", "-l", "size=4m"], overlay),
     "overlay-btrfs": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096"], overlay),
     "overlay-btrfs-holes": ("btrfs", 32, ["mkfs.btrfs", "-q", "-f", "--mixed", "-n", "4096", "-s", "4096", "-O", "^no-holes"], overlay),
+    "overlay-erofs": ("erofs", 1, ["mkfs.erofs", "--quiet", "--chunksize=4096"], overlay),
     "overlay-f2fs": ("f2fs", 48, ["mkfs.f2fs", "-f", "-q", "-O", "extra_attr,inode_crtime"], overlay),
     "ext4": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "inline_data,^metadata_csum,^dir_index,"
                          "^resize_inode", "-J", "size=1", "-N", "400"], ext4),

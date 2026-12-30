@@ -406,7 +406,7 @@ def open_entry(volume: Volume, entry, stream: str = "", attr_type: int | None = 
         unit = _udf_unit(fs, SECTOR) if volume.fs_type == "udf" else getattr(fs, "run_unit", None) or SECTOR
         runs = [(offset // unit, -(-length // unit)) for offset, length in found.runs
                 if offset is not None and offset % unit == 0]
-        if not runs and volume.fs_type in ("btrfs", "f2fs"):
+        if not runs and volume.fs_type in ("btrfs", "f2fs", "erofs"):
             _metadata_only(volume, entry, found.runs)
         # a piece not on a unit's boundary (EROFS's tail packed beside its inode, in a block it shares) is no run in
         # units, but its bytes are on the disk: allocated_bytes counts them as they are (2026-12-03)
@@ -615,8 +615,12 @@ def data_errors_said(volume, entry) -> str:
 
 def damage_passed_said(volume, entry) -> str:
     """What damage a file was read past, in words, for an export's notes, a hash's, stat and cat's line on stderr: its FAT
-    chain's (second_fat), its MFT record's (ntfs_record), or its sectors' (data_errors_said). "" for nothing to say."""
-    return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry))))
+    chain's (second_fat), its MFT record's (ntfs_record), its sectors' (data_errors_said), or its attributes' (overlayfs.not_known_said).
+    "" for nothing to say."""
+    from . import overlayfs
+
+    return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry),
+                                   overlayfs.not_known_said(volume, entry))))
 
 
 def not_checked_said(volume, entry) -> str:

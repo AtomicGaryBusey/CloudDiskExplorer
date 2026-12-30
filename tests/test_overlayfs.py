@@ -16,11 +16,16 @@ from cdexp import cli, files, overlayfs, xattrs
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
-KINDS = ["ext4", "ext3", "xfs", "xfs-v4", "btrfs", "btrfs-holes", "f2fs"]
+KINDS = ["ext4", "ext3", "xfs", "xfs-v4", "btrfs", "btrfs-holes", "f2fs", "erofs"]
 # what Linux copied up without its contents, and what is marked by hand and has nothing
 REFUSED = {f"/upper/{n}" for n in ("mode.txt", "owner.txt", "renamed.txt", "small.txt", "hole.bin")} | {"/hand/user", "/hand/nested"}
 # marked, with a block or contents of their own, or nothing to read
 MARKED_AND_READ = {"/hand/reserved", "/hand/whole", "/hand/tail", "/hand/inline", "/hand/empty"}
+
+
+def refused(kind):
+    """EROFS records no block that is only reserved: there that file has none."""
+    return REFUSED | ({"/hand/reserved"} if kind == "erofs" else set())
 
 
 @pytest.fixture
@@ -44,27 +49,27 @@ def _entries(image):
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_file_that_is_metadata_only_is_not_read_as_zeros(overlay, kind):
     session, rows = _entries(overlay(kind))
-    refused = {}
+    said = {}
     for path, row in rows.items():
         try:
             data = b"".join(files.stream(session.volume, session.disk, row))
         except files.ContentsUnavailable as exc:
-            refused[path] = str(exc)
+            said[path] = str(exc)
             continue
         assert len(data) == row["size"], path
         # zeros only where Linux too reads zeros in this very file, with no mark on it or with blocks reserved for it
         assert any(data) or not data or path in ("/lower/hole.bin", "/hand/plain", "/hand/lookalike", "/hand/reserved"), path
-    assert set(refused) == REFUSED
-    assert "overlayfs marks it as metadata only (trusted.overlay.metacopy)" in refused["/upper/mode.txt"]
-    assert "(user.overlay.metacopy)" in refused["/hand/user"] and "(trusted.overlay.overlay.metacopy)" in refused["/hand/nested"]
-    assert all("in a lower layer" in said for said in refused.values())
+    assert set(said) == refused(kind)
+    assert "overlayfs marks it as metadata only (trusted.overlay.metacopy)" in said["/upper/mode.txt"]
+    assert "(user.overlay.metacopy)" in said["/hand/user"] and "(trusted.overlay.overlay.metacopy)" in said["/hand/nested"]
+    assert all("in a lower layer" in text for text in said.values())
     session.close()
 
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_no_command_gives_zeros_for_one(overlay, kind, tmp_path, capfdbinary):
     image, zeros = overlay(kind), hashlib.sha256(bytes(60_000)).hexdigest()
-    for path in sorted(REFUSED):
+    for path in sorted(refused(kind)):
         with pytest.raises(SystemExit) as ended:
             cli.main(["cat", str(image), path])
         said = capfdbinary.readouterr()
@@ -75,10 +80,10 @@ def test_no_command_gives_zeros_for_one(overlay, kind, tmp_path, capfdbinary):
     assert ended.value.code == 1
     manifest = (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8-sig")
     rows = {r["path"]: r for r in csv.DictReader(manifest.splitlines())}
-    assert {p for p, r in rows.items() if r["notes"].startswith("NOT EXPORTED: its contents are not in it")} == REFUSED
-    for path in REFUSED:
+    assert {p for p, r in rows.items() if r["notes"].startswith("NOT EXPORTED: its contents are not in it")} == refused(kind)
+    for path in refused(kind):
         assert not (rows[path]["sha256"] or rows[path]["md5"] or rows[path]["output"]) and not (tmp_path / "out" / path[1:]).exists()
-    assert MARKED_AND_READ <= {p for p, r in rows.items() if r["sha256"]}
+    assert MARKED_AND_READ - refused(kind) <= {p for p, r in rows.items() if r["sha256"]}
 
     known = tmp_path / "known.txt"
     known.write_text(zeros + "\n")
@@ -88,25 +93,25 @@ def test_no_command_gives_zeros_for_one(overlay, kind, tmp_path, capfdbinary):
     except SystemExit:
         pass
     hashed = {r["path"]: r for r in map(json.loads, capfdbinary.readouterr().out.splitlines())}
-    assert hashed["/hand/whole"]["sha256"] and not any(hashed.get(p, {}).get("sha256") for p in REFUSED)
+    assert hashed["/hand/whole"]["sha256"] and not any(hashed.get(p, {}).get("sha256") for p in refused(kind))
 
     try:
         cli.main(["grep", str(image), "--hex", "00" * 32, "--format", "json"])
     except SystemExit:
         pass
     hits = {json.loads(line)["path"] for line in capfdbinary.readouterr().out.splitlines()}
-    assert "/hand/plain" in hits and not hits & REFUSED
+    assert "/hand/plain" in hits and not hits & refused(kind)
 
     cli.main(["stat", str(image), "/upper/mode.txt"])
     assert b"not known: its contents cannot be read" in capfdbinary.readouterr().out
 
 
-@pytest.mark.parametrize("kind", ["ext4", "xfs", "btrfs", "f2fs"])
+@pytest.mark.parametrize("kind", ["ext4", "xfs", "btrfs", "f2fs", "erofs"])
 def test_the_api_sends_no_zeros_for_one(overlay, server, kind):  # noqa: F811
     server.json("POST", "/api/disks", {"name": "x", "url": str(overlay(kind))}, expect=201)
     label = server.json("GET", "/api/disks/x")["volumes"][0]["label"]
     cli.main(["index", "x", "-v", label])
-    for path in sorted(REFUSED):
+    for path in sorted(refused(kind)):
         response, body = server.request("GET", vol_url("x", label, "download", path=path))
         assert response.status >= 400 and b"metadata only" in body, (path, response.status, body[:200])
     response, body = server.request("GET", vol_url("x", label, "download", path="/hand/tail"))
@@ -169,3 +174,94 @@ def test_whether_a_btrfs_file_has_a_block(items, none):
     inode = types.SimpleNamespace(inum=257, subvolume=types.SimpleNamespace(tree=tree))
     assert btrfs.BtrfsFS.no_block(types.SimpleNamespace(_inodes={1: inode}), 1) is none
     assert btrfs.BtrfsFS.no_block(types.SimpleNamespace(_inodes={}), 1) is False
+
+
+# -- EROFS, and composefs --------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def composefs(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "composefs.img"
+    image.write_bytes(lzma.decompress((FIXTURES / "composefs.img.xz").read_bytes()))
+    return image, json.loads((FIXTURES / "composefs.json").read_text())
+
+
+def test_an_image_of_composefs_gives_no_zeros_for_its_files(composefs, tmp_path):
+    """Linux, where the image is mounted as EROFS, gives zeros for each file whose contents are in the store."""
+    image, linux = composefs
+    elsewhere = {path for path, seen in linux.items() if "trusted.overlay.metacopy" in seen["xattrs"]}
+    assert elsewhere == {"/etc/large.conf", "/usr/lib/library.so", "/usr/lib/twice.so", "/zeros.bin", "/marked"}
+    assert all(linux[path]["zeros"] for path in elsewhere)
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["cp", str(image), "-r", "/", "-o", str(tmp_path / "out")])
+    assert ended.value.code == 1
+    manifest = (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8-sig")
+    rows = {r["path"]: r for r in csv.DictReader(manifest.splitlines())}
+    assert {p for p, r in rows.items() if r["notes"].startswith("NOT EXPORTED: its contents are not in it")} == elsewhere
+    assert {p: r["sha256"] for p, r in rows.items() if r["sha256"]} == \
+        {p: seen["sha256 of its contents"] for p, seen in linux.items() if p not in elsewhere}
+
+
+@pytest.mark.parametrize("layout,places,none", [
+    (4, [None, None], True), (4, [None, 4096], False), (4, [0], False),       # chunks: an address of 0 is one
+    (0, [None], False), (2, [None], False), (1, [None], False)])              # flat, its tail beside the inode, compressed
+def test_whether_an_erofs_file_has_a_block(layout, places, none):
+    from cdexp import erofs
+
+    fs = types.SimpleNamespace(inode=lambda nid: {"nid": nid, "layout": layout},
+                               _pieces=lambda ino: [(i * 4096, 4096, at, None) for i, at in enumerate(places)])
+    assert erofs.ErofsFS.no_block(fs, 36) is none
+
+
+# -- attributes that cannot be read ------------------------------------------------------------------------------------------
+
+def _damaged(image, kind) -> set:
+    """Damages the attributes of files that are metadata only; which files those are."""
+    session, rows = _entries(image)
+    fs, paths = session.volume.fs, {"/upper/mode.txt"}
+    if kind == "erofs":
+        inode = fs.inode(rows["/upper/mode.txt"]["ref"])
+        at, put = inode["xattrs_at"] + 4, b"\xff"            # how many shared attributes it has
+    else:
+        block = fs.get_inode(rows["/upper/mode.txt"]["ref"]).inode.i_file_acl_lo
+        paths = {p for p, r in rows.items() if fs.get_inode(r["ref"]).inode.i_file_acl_lo == block} & REFUSED
+        at, put = block * fs.block_size, bytes(4)             # the block's magic
+    session.close()
+    with open(image, "r+b") as fh:
+        fh.seek(at)
+        fh.write(put)
+    return paths
+
+
+@pytest.mark.parametrize("kind", ["ext4", "erofs"])
+def test_a_file_whose_attributes_cannot_be_read_is_read_and_said(overlay, server, kind, tmp_path, capfdbinary):  # noqa: F811
+    image, said = overlay(kind), b"it has no block, and its attributes could not all be read"
+    paths = _damaged(image, kind)
+    assert "/upper/mode.txt" in paths
+    capfdbinary.readouterr()
+    cli.main(["cat", str(image), "/upper/mode.txt"])
+    got = capfdbinary.readouterr()
+    assert got.out == bytes(60_000) and said in got.err
+    cli.main(["cat", str(image), "/hand/plain"])
+    assert said not in capfdbinary.readouterr().err                        # a hole, and its attributes were read
+    cli.main(["stat", str(image), "/upper/mode.txt"])
+    assert said in capfdbinary.readouterr().out
+
+    with pytest.raises(SystemExit):
+        cli.main(["cp", str(image), "-r", "/upper", "/hand", "-o", str(tmp_path / "out")])
+    manifest = (tmp_path / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8-sig")
+    noted = {r["path"]: r for r in csv.DictReader(manifest.splitlines()) if said.decode() in r["notes"]}
+    assert set(noted) == paths and all(r["sha256"] and not r["not_whole"] for r in noted.values())
+
+    known = tmp_path / "known.txt"
+    known.write_text("0" * 64 + "\n")
+    capfdbinary.readouterr()
+    cli.main(["hashset", str(image), "--known-bad", str(known), "--show", "all", "--format", "json"])
+    rows = [json.loads(line) for line in capfdbinary.readouterr().out.splitlines()]
+    assert {r["path"] for r in rows if said.decode() in (r["note"] or "")} == paths
+
+    server.json("POST", "/api/disks", {"name": "d", "url": str(image)}, expect=201)
+    label = server.json("GET", "/api/disks/d")["volumes"][0]["label"]
+    cli.main(["index", "d", "-v", label])
+    assert said.decode() in server.json("GET", vol_url("d", label, "entry", path="/upper/mode.txt"))["entry_note"]

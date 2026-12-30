@@ -60,7 +60,7 @@ KNOWN: list[Limit] = [
     Limit("cloud-placeholder", "NTFS", "a cloud files placeholder (OneDrive and others) has no contents on the disk",
           "reading it: \"cloud files placeholder: the contents are not on this disk\"",
           "tests/test_limits_reported.py::test_cloud_placeholder_is_refused_not_read_as_zeros", _UNTRACED),
-    Limit("overlay-metadata-only", "ext, XFS, Btrfs, F2FS", "a file of a container's upper layer that overlayfs marks as "
+    Limit("overlay-metadata-only", "ext, XFS, Btrfs, F2FS, EROFS", "a file of a container's upper layer that overlayfs marks as "
           "metadata only (its owner, mode or times were changed, and not its contents) is not read from the lower layer that "
           "has its contents", "reading it: \"its contents are not in it: overlayfs marks it as metadata only\"",
           "tests/test_overlayfs.py::test_a_file_that_is_metadata_only_is_not_read_as_zeros"),

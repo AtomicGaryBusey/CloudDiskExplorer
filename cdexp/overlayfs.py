@@ -5,8 +5,11 @@ its full size and no block, and the attribute `overlay.metacopy` in the namespac
 `userxattr`). Its contents stay in a lower layer. Read as any file with a hole, it gave zeros up to its size, and
 those have a hash too, of contents that never were. So it is refused (files.open_entry).
 
+An image of composefs is an EROFS volume of such files alone: their contents are in a store of files named by their digests.
+
 The attribute alone refuses nothing: anyone who can write to the disk can set it, and it must hide no byte that is there. The file must have
-no block at all, by what its own inode says: none written, none only reserved, and no contents in the inode itself."""
+no block at all, by what its own inode says: none written, none only reserved, and no contents in the inode itself. Where such a file's attributes cannot be read, it is read,
+and that is said beside its hash (not_known_said)."""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ from . import xattrs
 
 EXT4_EXTENTS, EXT4_INLINE_DATA = 0x80000, 0x10000000
 EXTENT_MAGIC = 0xF30A
+UNSURE = "cdexp_unsure_of"      # a volume's own set of the inodes that not_known_said speaks of
 
 
 def _none_ext(node) -> bool:
@@ -41,8 +45,19 @@ def why_not_read(volume, entry, runs, node=None) -> str | None:
             volume.fs.no_block(entry["ref"]))
     if not none:
         return None
-    found, _ = xattrs.of_entry(volume, entry["ref"], xattrs.Pass(volume, xattrs.is_metacopy, values=False))
+    found, problems = xattrs.of_entry(volume, entry["ref"], xattrs.Pass(volume, xattrs.is_metacopy, values=False))
     if not found:
+        if problems:
+            volume.__dict__.setdefault(UNSURE, set()).add(entry["ref"])
         return None
     return (f"its contents are not in it: overlayfs marks it as metadata only ({found[0]['name']}), and no block of the disk is "
             "recorded for it. They are in a lower layer of the overlay, if they are anywhere")
+
+
+def not_known_said(volume, entry) -> str:
+    """Of a file that was opened: that it has no block, and that the attributes which would say why could not all be read. It
+    is read, as a hole is; so its zeros, and their hash, may not be its contents. "" for any other file."""
+    if entry["ref"] is None or entry["ref"] not in getattr(volume, UNSURE, ()):
+        return ""
+    return ("it has no block, and its attributes could not all be read: whether its contents are elsewhere (in a lower layer of an "
+            "overlay) is not known, and it is read as zeros")

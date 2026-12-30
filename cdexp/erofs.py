@@ -253,6 +253,12 @@ class ErofsFS:
             return out
         raise ErofsError(f"inode {ino['nid']} is compressed")
 
+    def no_block(self, nid: int) -> bool:
+        """Whether nothing is recorded for a file's contents: a table of chunks, and none of them with an address. (In
+        every other layout the contents are in blocks or beside the inode.)"""
+        ino = self.inode(nid)
+        return ino["layout"] == CHUNK_BASED and all(at is None for _, _, at, _ in self._pieces(ino))
+
     def _extents(self, ino: dict) -> list[tuple]:
         """(file offset, length, how, where, input bytes, algorithm) of each extent of a compressed file. how:
         "z" (compressed, `where` a volume offset), "plain" or "interlaced" (stored as is, or rotated within its block),

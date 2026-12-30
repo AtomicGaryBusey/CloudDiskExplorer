@@ -2884,11 +2884,17 @@ cdexp find web01 -v 1 "*" --under /home --with acl
 A container's files can be metadata only. Containers write to an upper layer over the layers of their image (overlayfs:
 Docker's `overlay2/ID/diff`, Podman's `overlay/ID/diff`). With overlayfs's option `metacopy`, a change of a file's owner, mode
 or times copies only those up: the file in the upper layer has its full size, no block of the disk, and the attribute
-`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs and F2FS
+`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs, F2FS and EROFS
 `cat`, `cp`, `grep` and every hash refuse such a file and say so (before 2026-12-30 they gave zeros up to its size,
 with no word: check an earlier report with `find --with metacopy`). The attribute alone refuses nothing, as anyone who can write to
-the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before. On EROFS
-such a file is not refused yet, and still reads as zeros.
+the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before.
+
+An image of composefs (Podman and bootable container systems can use it) is an EROFS volume, and all its files of more than 64 bytes
+are metadata only: their contents are in a store of files beside it. `stat` shows which one in `trusted.overlay.redirect`.
+Linux itself gives zeros for them where such an image is mounted alone.
+
+Where a file has no block and its attributes cannot all be read, it is not refused: it reads as zeros, and `cat`, `stat`,
+the manifest's `notes` and a hash's `note` say that whether its contents are elsewhere is not known.
 
 #### UTC offsets of exFAT
 
