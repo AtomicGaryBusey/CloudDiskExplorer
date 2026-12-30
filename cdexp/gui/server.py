@@ -2663,7 +2663,7 @@ def _zone_of(state):
 
 
 def _ticket_route(parts) -> bool:
-    """The two download routes a single-use ticket opens (without the session token)."""
+    """The three download routes a single-use ticket opens (without the session token)."""
     return (len(parts) == 5 and parts[0] == "disks" and parts[2] == "volumes" and parts[4] == "download") or \
         (len(parts) == 3 and parts[0] == "disks" and parts[2] == "raw") or \
         (len(parts) == 4 and parts[0] == "jobs" and parts[2:] == ["result", "download"])

@@ -313,6 +313,11 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
   takes them all, so only the dialog is missing.
 
+## The question before a known-bad file (2026-12-30)
+
+- [ ] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask, and the marks are
+  lost when the GUI is restarted. Decide what an export does with such files: ask once with their number, or name them in the manifest.
+
 ## Platform test coverage
 
 - [x] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not
