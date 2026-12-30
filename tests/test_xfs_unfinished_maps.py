@@ -227,6 +227,9 @@ def test_a_file_that_is_not_sound_is_left_as_it_is():
     assert not with_leaf(0, b"BMA3", v5=False)
     made = Made(_pieces(60), 20)
     assert not sound(made, extents_left=59) and not sound(made, map_blocks_left=2) and sound(made, extents_left=60, map_blocks_left=3)
+    struct.pack_into(">I", made.data, AT + 76, 19)                                  # more in the first leaf: no other is read
+    changes = made.changes()
+    assert not X._Map(changes, INO).sound and changes.map_blocks_left == (1 << 10) - 1
     assert not X._Map(made.changes(), 5000).sound                                    # an inode past the volume
     held = Made(_pieces(6))
     held.data[AT + 79] = 22                                                         # more than an inode has room for

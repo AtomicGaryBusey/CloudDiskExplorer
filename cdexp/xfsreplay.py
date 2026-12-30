@@ -1063,7 +1063,7 @@ class _Map:
             if told > self.room // 16:
                 return False
             self._take(raw[self.start:self.start + told * 16])
-        elif self.form != 3 or not self._walk(raw[self.start:self.start + self.room]):
+        elif self.form != 3 or not self._walk(raw[self.start:self.start + self.room], told):
             return False
         end = 0
         for offset, fsb, blocks, _ in self.records:
@@ -1077,7 +1077,7 @@ class _Map:
         for high, low in struct.iter_unpack(">QQ", raw):
             self.records.append((high >> 9 & MAX_OFFSET - 1, (high & 0x1FF) << 43 | low >> 21, low & MAX_EXTENT, high >> 63))
 
-    def _walk(self, root: bytes) -> bool:
+    def _walk(self, root: bytes, told: int) -> bool:
         """The tree's leaves from the left. A block is met once, one level below the one that names it."""
         block, seen = self.sb.block, set()
         self.root_level, count = struct.unpack_from(">HH", root)
@@ -1109,8 +1109,8 @@ class _Map:
             else:
                 self.leaves.append((at, struct.unpack_from(">Q", raw, self.head)[0] >> 9 & MAX_OFFSET - 1))
                 self._take(raw[self.head:self.head + 16 * count])
-                if self.changes.extents_left < 0:
-                    return False
+                if len(self.records) > told:
+                    return False                        # (the rest is not read)
         return True
 
     def update(self, fsb: int, offset: int, blocks: int, flags: int) -> bool:
