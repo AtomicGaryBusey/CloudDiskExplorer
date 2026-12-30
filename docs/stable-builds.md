@@ -177,6 +177,8 @@ builds and tests among them. It is named the same day for its first repair. CHAN
 - What the log of an XFS volume had begun and not finished is not in its view, and the view says how much that is.
 - **Can affect results:** \* contents that `ext-deleted` recovers can be another file's, with a hash and only the standing words. The journal's block
   bitmaps show some of these, and this build does not compare them. Others nothing on the volume shows.
+- **Can affect results:** \* `ext-deleted` gives a hash, and says `recoverable`, for free blocks that two deleted files name where nothing tells which one had
+  them last. `recovery` has the words "named by another deleted inode too": do not rely on the hash there. Found after this build was named; earlier builds have it.
 - On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
   says whether names are missing at the end of a folder but that this was not compared.
 - In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
