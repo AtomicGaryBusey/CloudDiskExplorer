@@ -1269,6 +1269,22 @@ class BtrfsFS:
             sectors.readers.add(reader)
         return reader
 
+    def no_block(self, ref: int) -> bool:
+        """Whether a file has no block on the disk by its own items: none written, none reserved, and nothing inline."""
+        from dissect.btrfs.c_btrfs import c_btrfs
+
+        inode = self._inodes.get(ref)
+        if inode is None:
+            return False
+        try:
+            for _, data in inode.subvolume.tree.cursor().iter(inode.inum, c_btrfs.BTRFS_EXTENT_DATA_KEY, 0, ignore_offset=True):
+                item = bytes(data[:29])         # its type is at 20, and its place on the disk, 0 for a hole, at 21
+                if len(item) < 29 or item[20] != c_btrfs.BTRFS_FILE_EXTENT_REG or any(item[21:29]):
+                    return False
+        except _READ_ERRORS:
+            return False
+        return True
+
     def _have_checked(self, stream, inode, ref: int) -> _Sectors | None:
         """Have a file's extents read through the checksum tree, unless it was written without checksums."""
         from dissect.btrfs.stream import ExtentStream

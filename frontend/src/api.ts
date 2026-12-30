@@ -572,6 +572,7 @@ export const FIND_FILTERS = [
   "ea",
   "mac-dataless",
   "mac-hidden",
+  "metacopy",
   "mixed-utc-offsets",
   "object-id",
   "odd-short-name",

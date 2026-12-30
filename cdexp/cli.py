@@ -3673,7 +3673,7 @@ WITH_FILTERS = {
 }
 IN_RECORDS = ("compressed-end",)       # ntfsfix.compressed_ends: found in the MFT, not in the index
 IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
-WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES,
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES, "metacopy": IN_INODES,
              **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name",
                               *IN_RECORDS), ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
@@ -8440,8 +8440,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                         "truncated-times: created, modified and accessed at whole seconds or milliseconds, but "
                         "changed not (what SetFileTime-based forgery tools leave, and package extractors too); "
                         "exFAT: mixed-utc-offsets, times recorded at different UTC offsets (or some without one); "
-                        "ext, XFS, Btrfs, F2FS and EROFS: ea, user-ea (a user. attribute) and acl, read from the inodes of what the other "
-                        "filters leave")
+                        "ext, XFS, Btrfs, F2FS and EROFS: ea, user-ea (a user. attribute), acl and metacopy (overlayfs's mark of a "
+                        "file whose contents are in a lower layer), read from the inodes of what the other filters leave")
     p.add_argument("--type-mismatch", action="store_true",
                    help="only files whose contents are not what their extension says (an Office document named .jpg, "
                         "a picture named .txt); reads the first bytes of each candidate")
