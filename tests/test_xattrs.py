@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import fixturecopy
-from cdexp import cli, xattrs
+from cdexp import cli, overlayfs, xattrs
 from cdexp.disk import volumes
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 
@@ -194,7 +194,7 @@ def _xfs_blocks(path, magic, at):
     return [i for i in range(0, len(raw), 4096) if raw[i + at:i + at + len(magic)] == magic]
 
 
-def test_xfs_blocks_that_are_wrong_are_said(image):
+def test_xfs_blocks_that_are_wrong_are_said(image, monkeypatch):
     path = image("xfs5")
     want = LINUX["xfs5"]["/etc/long.txt"]
     ino = _volume(path).fs.get("/etc/long.txt").inum
@@ -209,6 +209,18 @@ def test_xfs_blocks_that_are_wrong_are_said(image):
     found, (problem,) = _read(path, "/etc/long.txt")
     hidden, = set(want) - {a["name"] for a in found}
     assert problem.startswith("1 attribute(s) in attribute block ") and problem.endswith(f"which Linux does not show: {hidden}")
+    # a system that stopped while it set one leaves this for good: no fault to a search for others, or overlayfs.py would
+    # not know such a file with a hole for whole, which Linux reads
+    volume = _volume(path)
+    ref = volume.fs.get("/etc/long.txt").inum
+    assert xattrs.of_entry(volume, ref, xattrs.Pass(volume, xattrs.is_metacopy, values=False)) == ([], [])
+    assert xattrs.of_entry(volume, ref, xattrs.Pass(volume, hidden, values=False)) == ([], [problem])
+    entry = {"ref": ref, "kind": "file", "size": 5}
+    with monkeypatch.context() as patch:
+        patch.setattr(overlayfs, "_none_xfs", lambda node: True)            # as if the file were one hole
+        assert overlayfs.why_not_read(volume, entry, []) is None
+        patch.setattr(xattrs, "is_metacopy", lambda name: name == hidden)       # and the half set one its mark
+        assert overlayfs.why_not_read(volume, entry, []) == overlayfs.NOT_KNOWN
     _patch(path, leaves[0], whole)
     node, = [b for b in _xfs_blocks(path, b"\x3e\xbe", 8) if path.read_bytes()[b + 48:b + 56] == struct.pack(">Q", ino)]
     child, = struct.unpack(">I", path.read_bytes()[node + 68:node + 72])

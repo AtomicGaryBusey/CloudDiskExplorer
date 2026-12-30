@@ -264,6 +264,8 @@ def _xfs(fs, ref: int, out: list, problems: list, many: Pass | None) -> None:
             else:
                 size = len(a["value"])
             out.append({**a, "size": size, "where": place})
+        if many:
+            unfinished = [name for name in unfinished if many.wanted(name)]
         if unfinished:
             problems.append(f"{len(unfinished)} attribute(s) in attribute block {number} marked as not whole, which Linux "
                             "does not show: " + ", ".join(short(n) for n in unfinished[:8]))
