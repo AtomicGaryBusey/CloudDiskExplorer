@@ -303,6 +303,23 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
     assert "known_bad" not in replaced and replaced["known_bad_compared"] == "no"
 
 
+def test_an_index_built_again_while_files_are_hashed_was_not_compared(volume, tmp_path):
+    image, _ = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text("2" * 64 + "  y\n")
+    session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
+    first = session.index.build_id()
+
+    def log(text):
+        if text.startswith("hashing "):         # the files are listed, and none is hashed yet
+            session.index.db.execute("INSERT OR REPLACE INTO meta VALUES ('build_id', 'another')")
+
+    opts = SimpleNamespace(set_files=[("known-bad", str(listed))], sets=[], path=None, deleted=False, max_size=None, show=None)
+    result = ops.run_hashset(session, opts, log)
+    assert session.index.build_id() == "another" != first
+    assert result.summary["known_bad_compared"] == "part" and result.summary["index_build"] == first
+
+
 def test_how_much_was_compared_is_said_of_the_index_that_was_read(server):  # noqa: F811
     app = server.app
     app.note_known_bad("d", "0", [], "all", "one")

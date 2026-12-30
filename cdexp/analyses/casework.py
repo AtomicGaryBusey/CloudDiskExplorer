@@ -1263,6 +1263,7 @@ def run_hashset(session, opts, log) -> Result:
         raise SystemExit("name a hash set: --set NAME (see `cdexp hashsets list`), or --known-good PATH or "
                          "--known-bad PATH")
     max_size = getattr(opts, "max_size", None)
+    build = session.index.build_id()        # before the files are listed: a new index can take its place while they are hashed
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*"), lambda name: True)
     if missing:
         raise SystemExit("; ".join(_ops.not_read_paths(session, missing)))
@@ -1335,11 +1336,12 @@ def run_hashset(session, opts, log) -> Result:
     if not any(s.kind == "known-bad" for s in sets):
         counts["known_bad_compared"] = "no"
     elif opts.path or unproven or any(not h["sha256"] for h in hashed) or session.index.problems() or len(hashed) != \
-            session.index.db.execute("SELECT count(*) FROM entries WHERE kind = 'file' AND (? OR NOT deleted)", (deleted,)).fetchone()[0]:
+            session.index.db.execute("SELECT count(*) FROM entries WHERE kind = 'file' AND (? OR NOT deleted)", (deleted,)).fetchone()[0] \
+            or session.index.build_id() != build:        # (asked last)
         counts["known_bad_compared"] = "part"       # (of files with one path, one is hashed; and what no index lists cannot be)
     else:
         counts["known_bad_compared"] = "all" if deleted else "live"
-    counts["index_build"] = session.index.build_id()
+    counts["index_build"] = build
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():
