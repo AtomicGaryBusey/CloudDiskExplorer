@@ -50,3 +50,27 @@ def test_used_again():
     assert of((1, 0), (2, 0b10), (3, 0), (4, 0b11), (5, 0b11)) == {0: (3, 4), 1: (3, 4)}     # the last time counts
     assert of() == of((1, 0)) == {}
     assert extdeleted.used_again([(3, b"\0\x80"), (1, b"\0\0")]) == {15: (1, 3)}
+
+
+def test_a_block_that_was_not_compared_is_never_called_the_files(volume, monkeypatch):
+    """With room for any number of checks: the contents of another file get no hash, and what was not compared is said."""
+    seen = set()
+    for room in [*range(0, 700, 37), 1000, 2500, 5000, 20000]:
+        monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", room)
+        f60 = next(r for r in _run(volume, "ext-deleted")[0] if r["likely_name"] == "f60")
+        assert not f60["sha256"] and re.search("held other data since|only the first [0-9]+ checked", f60["recovery"]), (room, f60)
+        seen.add(f60["recovery"].split(":")[0])
+    assert {"overwritten", "150 blocks"} <= seen
+
+
+def test_the_work_on_a_groups_bitmaps_is_counted(volume, monkeypatch):
+    """Without room left the bitmaps are not read again and again (a crafted journal can have more groups than are kept)."""
+    made = []
+    whole = extdeleted.used_again
+    monkeypatch.setattr(extdeleted, "used_again", lambda copies: made.append(1) or whole(copies))
+    _run(volume, "ext-deleted")
+    assert made
+    made.clear()
+    monkeypatch.setattr(ops, "MAX_TOTAL_BITMAP_CHECKS", 1)
+    _run(volume, "ext-deleted")
+    assert len(made) <= 1

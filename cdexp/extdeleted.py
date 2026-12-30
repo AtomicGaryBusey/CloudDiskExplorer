@@ -16,6 +16,7 @@ Read from the evidence; nothing here writes. Everything is bounded: groups, inod
 from __future__ import annotations
 
 import stat as statmod
+import re
 import struct
 import types
 
@@ -601,6 +602,9 @@ class Layout:
         return bool(bitmap[bit // 8] >> (bit % 8) & 1) if bit // 8 < len(bitmap) else None
 
 
+NOT_ZERO = re.compile(rb"[^\0]", re.S)
+
+
 def used_again(copies) -> dict[int, tuple[int, int]]:
     """From a group's block bitmaps as the journal logged them, (transaction order, the bitmap), newest first: for each bit
     that was free in one and set in a later one, (the last such one where it was free, the next one, where it is set).
@@ -617,10 +621,11 @@ def used_again(copies) -> dict[int, tuple[int, int]]:
         seen |= new
         if new:
             then = order, after     # one for all of them: there can be a bit for every block of a group
-            for at, byte in enumerate(new.to_bytes(new.bit_length() // 8 + 1, "little")):
+            for found in NOT_ZERO.finditer(new.to_bytes(new.bit_length() // 8 + 1, "little")):
+                byte = found[0][0]
                 while byte:
                     low = byte & -byte
-                    out[at * 8 + low.bit_length() - 1] = then
+                    out[found.start() * 8 + low.bit_length() - 1] = then
                     byte ^= low
         later_used |= bits
         after = order
