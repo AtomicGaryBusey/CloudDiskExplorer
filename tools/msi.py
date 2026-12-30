@@ -28,6 +28,7 @@ NO_MORE_ITEMS = 259
 NO_VERSION = 1006           # ERROR_FILE_INVALID: MsiGetFileVersion's answer for a file with no version
 # Every file's time in the package, and the package's own: a fixed one, not when it was built
 EPOCH = datetime.datetime(2000, 1, 1)
+ICON = "product.ico"        # its key in the Icon table; Windows wants the ending of the kind it is
 OLE_ROOT_TIMES = 100        # a directory entry's two times, in the compound file an .msi is
 PLATFORMS = {"arm64": ("Arm64", 500), "x64": ("x64", 200)}        # the summary's platform, and the oldest installer that knows it
 
@@ -35,6 +36,7 @@ PLATFORMS = {"arm64": ("Arm64", 500), "x64": ("x64", 200)}        # the summary'
 # i4: numbers, v: bytes; a capital letter: may be empty) and how many columns are the key
 TABLES = {
     "Property": (1, "Property s72", "Value l0"),
+    "Icon": (1, "Name s72", "Data v0"),
     "Directory": (1, "Directory s72", "Directory_Parent S72", "DefaultDir l255"),
     "Component": (1, "Component s72", "ComponentId S38", "Directory_ s72", "Attributes i2", "Condition S255", "KeyPath S72"),
     "Feature": (1, "Feature s38", "Feature_Parent S38", "Title L64", "Description L255", "Display I2", "Level i2",
@@ -221,8 +223,8 @@ class Database:
 def _sql(column: str) -> str:
     name, kind = column.split()
     letter, size = kind[0], kind[1:]
-    what = {"s": f"CHAR({size})" if size != "0" else "LONGCHAR", "i": "LONG" if size == "4" else "SHORT"}[
-        "s" if letter in "slSL" else "i"]
+    what = {"s": f"CHAR({size})" if size != "0" else "LONGCHAR", "i": "LONG" if size == "4" else "SHORT", "v": "OBJECT"}[
+        "s" if letter in "slSL" else letter.lower()]
     return f"`{name}` {what}{' NOT NULL' if letter.islower() else ''}{' LOCALIZABLE' if letter in 'lL' else ''}"
 
 
@@ -258,6 +260,7 @@ class Package:
     upgrade_code: str
     on_path: str            # the folder inside it that goes on the user's PATH
     about: str = ""
+    icon: Path | None = None        # an .ico: what Settings > Apps shows beside the name
     properties: dict = field(default_factory=dict)
 
 
@@ -308,7 +311,9 @@ def tables(home: Path, package: Package) -> tuple[dict[str, list[tuple]], list[P
         # builds is kept from the old one, then removed with it, and the new version lacks it
         "REINSTALLMODE": "amus",
         "MSIRMSHUTDOWN": "2",           # never stop a running cdexp (an export, say) to replace its files
-        "ARPNOMODIFY": "1", **({"ARPURLINFOABOUT": package.about} if package.about else {}), **package.properties}.items())
+        "ARPNOMODIFY": "1", **({"ARPURLINFOABOUT": package.about} if package.about else {}),
+        **({"ARPPRODUCTICON": ICON} if package.icon else {}), **package.properties}.items())
+    out["Icon"] = [(ICON, package.icon)] if package.icon else []
     out["Directory"] = [("TARGETDIR", None, "SourceDir"), ("LocalAppDataFolder", "TARGETDIR", "."),
                         ("ProgramsFolder", "LocalAppDataFolder", "Programs")]
     out["Directory"] += [(ids[f], ids[f.parent] if f != home else "ProgramsFolder",
@@ -372,7 +377,8 @@ def write(home: Path, package: Package, out: Path, work: Path) -> Path:
     """The folder `home` as a package at `out`."""
     plain, files = tables(home, package)
     packed = cabinet(home, files, work)
-    contents = hashlib.sha256(json.dumps([plain, package.arch]).encode() + packed.read_bytes()).hexdigest()
+    told = json.dumps([plain, package.arch], default=lambda icon: hashlib.sha256(icon.read_bytes()).hexdigest())
+    contents = hashlib.sha256(told.encode() + packed.read_bytes()).hexdigest()
 
     def code(name: str) -> str:
         return "{" + str(uuid.uuid5(uuid.UUID(package.upgrade_code), f"{contents} {name}")).upper() + "}"

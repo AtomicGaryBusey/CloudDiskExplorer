@@ -46,6 +46,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
+ICON = ROOT / "tools" / "icon"
 PINS = ROOT / "release" / "interpreters.json"
 LICENCES = ROOT / "release" / "licences.json"
 DOWNLOADS = Path.home() / ".local" / "share" / "cdexp-packaging" / "downloads"
@@ -689,12 +690,15 @@ def macos(out: Path, wheel: Path | None, allow_dirty: bool, signing: Signing | N
         run("productbuild", "--synthesize", "--package", component, distribution)
         text = distribution.read_text(encoding="utf-8")
         text = text.replace("</installer-gui-script>", f"    <title>Cloud Disk Explorer {version}</title>\n"
-                            '    <license file="LICENSE" mime-type="text/plain"/>\n</installer-gui-script>')
+                            '    <license file="LICENSE" mime-type="text/plain"/>\n'
+                            + "".join(f'    <{name} file="installer.png" mime-type="image/png" alignment="bottomleft" scaling="none"/>\n'
+                                      for name in ("background", "background-darkAqua")) + "</installer-gui-script>")
         text = re.sub(r'hostArchitectures="[^"]*"', f'hostArchitectures="{arch}"', text)
         distribution.write_text(text, encoding="utf-8")
         resources = work / "resources"
         resources.mkdir()
         shutil.copy2(ROOT / "LICENSE", resources / "LICENSE")
+        shutil.copy2(ICON / "installer.png", resources / "installer.png")
         out.mkdir(parents=True, exist_ok=True)
         name = f"CloudDiskExplorer-{version}-macos-{arch}"
         package = work / f"{name}.pkg" if signing else out / f"{name}-unsigned.pkg"
@@ -823,7 +827,7 @@ def windows(out: Path, wheel: Path | None, allow_dirty: bool, signing: WindowsSi
         name = f"CloudDiskExplorer-{version}-windows-{arch}"
         shown = version if signing else f"{version} (unsigned test build)"      # what Settings > Apps lists, whatever the file is named
         made = msi.write(home, msi.Package("Cloud Disk Explorer", installer_version(version), shown, arch, UPGRADE_CODE, "bin",
-                                           "https://github.com/AtomicGaryBusey/CloudDiskExplorer"),
+                                           "https://github.com/AtomicGaryBusey/CloudDiskExplorer", ICON / "product.ico"),
                          work / f"{name}.msi", work / "msi")
         msi.unpacked(made, work / "again", work / "unpack")
         if tree_digest(work / "again") != tree_digest(home):

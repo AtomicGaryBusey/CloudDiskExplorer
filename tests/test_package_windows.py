@@ -434,6 +434,18 @@ def test_a_package_holds_its_folder_and_is_the_same_each_time(package, msi, tmp_
 
 
 @windows_only
+def test_a_package_has_the_products_icon_for_the_list_of_apps(package, msi, tmp_path):
+    icon = package.ICON / "product.ico"
+    made = msi.write(_home(tmp_path / "home"), _package(msi, icon=icon), tmp_path / "p.msi", tmp_path / "w")
+    bare = msi.write(_home(tmp_path / "home2"), _package(msi), tmp_path / "q.msi", tmp_path / "w2")
+    with msi.Database(made) as db, msi.Database(bare) as other:
+        properties, without = (dict(d.rows("SELECT `Property`, `Value` FROM `Property`")) for d in (db, other))
+        assert properties["ARPPRODUCTICON"] == "product.ico" and db.stream("Icon.product.ico") == icon.read_bytes()
+        assert "ARPPRODUCTICON" not in without and other.rows("SELECT `Name` FROM `Icon`") == []
+        assert properties["ProductCode"] != without["ProductCode"]
+
+
+@windows_only
 def test_a_package_changes_one_users_folder_and_path_and_nothing_else(msi, tmp_path):
     made = msi.write(_home(tmp_path / "home"), _package(msi), tmp_path / "p.msi", tmp_path / "w")
     with msi.Database(made) as db:

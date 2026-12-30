@@ -313,6 +313,13 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
   takes them all, so only the dialog is missing.
 
+## The product's new icon (the owner's, 2026-12-30)
+
+- [x] In the browser's tab and the GUI's title bar; in the window of the macOS installer; in the Windows package, for the row in Settings > Apps.
+- [ ] The look of the two installers, by eye, and Settings > Apps after an installation on Windows.
+- [ ] The two programs in the Windows package (`cdexp.exe`, `CloudDiskExplorer.exe`) have uv's icon, not the product's.
+- The macOS and Linux packages install command-line programs and no app in a folder of apps, so there is no other place for one.
+
 ## Platform test coverage
 
 - [x] tests/test_secreview_cloud.py's planted-link test skips on every win32 (`skipif sys.platform == "win32"`), not
