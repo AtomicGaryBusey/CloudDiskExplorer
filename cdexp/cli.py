@@ -3399,7 +3399,15 @@ def cmd_stat(args):
             fields.append(("hard links", f"{names} names for this {'MFT record' if session.volume.fs_type == 'ntfs' else 'file' if session.volume.fs_type == 'refs' else 'inode'}"))
     if row["kind"] == "file" and row["size"]:   # what the contents are, and whether the extension says so
         kind = files.file_type(session.volume, row)
-        fields.append(("file type", kind["file_type"] or "not recognized"))
+        said = kind["file_type"] or "not recognized"
+        if kind["file_type"] is None:
+            try:
+                files.open_entry(session.volume, row)
+            except files.ContentsUnavailable:
+                said = "not known: its contents cannot be read"
+            except Exception:       # said where they are read
+                pass
+        fields.append(("file type", said))
         if kind["type_mismatch"]:
             fields.append(("type mismatch", kind["type_mismatch"]))
         fields.extend(("shows its folder as", desktopini.said(r)) for r in desktopini.of_entry(session.volume, row))

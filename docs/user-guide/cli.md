@@ -2910,7 +2910,8 @@ in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what 
 folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
 Explorer. Windows uses it only when the folder has the read-only or system attribute.
 
-On APFS and HFS+, `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
+On APFS and HFS+, `owner` gives the numbers of the file's user and group (`uid 501, gid 20`; the first person made on a Mac
+is 501), which [`accounts`](#accounts) names, and `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
 `locked (uchg)`, `locked by the system (schg)`, `append-only`, `restricted (System Integrity Protection)`, `compressed` and others.
 `dataless` means that the file's contents are not on this disk: macOS keeps the name and size of a file that is in iCloud
 only. Where no block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and

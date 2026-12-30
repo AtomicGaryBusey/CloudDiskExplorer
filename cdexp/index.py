@@ -117,7 +117,7 @@ UFS_READER = "2"
 # catalog is said; 4: HFS+'s hard links that macOS before 10.5 and Linux made (they were listed as empty files), and
 # those of folders, as links to where the volume keeps the folder; 5: HFS+ files whose attributes are lost keep their size.
 # 6: the resource fork of a file with a decmpfs attribute that is not marked compressed; an APFS link's size; an HFS+ date of 0 is none;
-# a file's flags
+# a file's flags, its owner and group
 APPLE_READER = "6"
 # ISO 9660, Joliet and Rock Ridge trees indexed by this version of optical.py. 1: files past the end of an image cut
 # short keep their size; 2: volume 0 is the Joliet tree where the Rock Ridge tree has no names of its own;
@@ -2581,8 +2581,11 @@ def _noted(e, volume: Volume) -> str | None:
     extra = {"recovery_note": note} if note else {}
     if getattr(e, "unix", None):        # Rock Ridge (`attributes` has the ISO 9660 flags)
         extra["posix_mode"], extra["uid"], extra["gid"] = e.unix
-    if volume.fs_type in ("hfs", "apfs") and getattr(e, "flags", 0):
-        extra["bsd_flags"] = e.flags
+    if volume.fs_type in ("hfs", "apfs"):
+        if getattr(e, "flags", 0):
+            extra["bsd_flags"] = e.flags
+        if getattr(e, "uid", None) is not None:
+            extra["uid"], extra["gid"] = e.uid, e.gid
     cut = (getattr(e, "info", None) or {}).get("cut") if volume.fs_type == "archive" else None
     if cut:                             # a member the archive ends inside (files.cut_short)
         extra["cut_short"] = cut

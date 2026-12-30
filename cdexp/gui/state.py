@@ -410,7 +410,7 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         cut = cut_short(row)
         if cut:
             out["cut_short"] = cut
-    if fs_type in ("ext", "xfs", "iso9660") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
+    if fs_type in ("ext", "xfs", "hfs", "apfs", "iso9660") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
         from ..cli import _ntfs_extra
 
         ids = _ntfs_extra(row)

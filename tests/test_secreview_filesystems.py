@@ -97,7 +97,7 @@ class _ApfsDir:
 def test_apfs_directory_record_without_an_inode_is_skipped_not_fatal():
     good = SimpleNamespace(name="good.txt", file_id=20, value=SimpleNamespace(date_added=7))
     dangling = SimpleNamespace(name="bad.txt", file_id=125269879, value=SimpleNamespace(date_added=8))
-    times = SimpleNamespace(create_time=1, mod_time=2, change_time=3, access_time=4)   # the inode's own integers
+    times = SimpleNamespace(create_time=1, mod_time=2, change_time=3, access_time=4, owner=501, group=20)   # the inode's own integers
     inodes = {20: SimpleNamespace(mode=stat.S_IFREG | 0o644, size=5, inode=times)}
 
     def inode(ref):
@@ -126,7 +126,7 @@ def test_hfs_unreadable_catalog_record_is_skipped_not_fatal():
             if i == 0:
                 raise OSError("libfshfs: unable to read catalog record")
             return SimpleNamespace(name="ok.txt", file_mode=stat.S_IFREG | 0o644, size=3, identifier=30,
-                                   creation_time=None, modification_time=None, entry_modification_time=None,
+                                   owner_identifier=501, group_identifier=20, creation_time=None, modification_time=None, entry_modification_time=None,
                                    access_time=None, number_of_extents=0, get_link_identifier=lambda: None)
 
     fs = object.__new__(apple.HfsFS)

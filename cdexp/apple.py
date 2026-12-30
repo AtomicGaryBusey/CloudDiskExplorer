@@ -518,6 +518,8 @@ class Entry:
     embedded: bytes | None = None
     streams: list = field(default_factory=list)   # XattrStream: extended attributes and the resource fork
     flags: int = 0                  # as lstat's st_flags (flag_names)
+    uid: int | None = None
+    gid: int | None = None
 
 
 HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
@@ -902,7 +904,7 @@ class HfsFS:
                               f"private folder, which is not found there: what it holds is not known")
                 continue
             for name in ("kind", "size", "ref", "runs", "btime", "mtime", "ctime", "atime", "link", "attributes",
-                         "embedded", "streams", "added", "flags"):
+                         "embedded", "streams", "added", "flags", "uid", "gid"):
                 setattr(entry, name, getattr(target, name))
             left -= len(entry.streams)
             if left < 0:
@@ -922,6 +924,7 @@ class HfsFS:
                       ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
         entry.added = self._finder.get(entry.ref, (b"", None))[1]
         entry.flags = self._flags.get(entry.ref, 0)
+        entry.uid, entry.gid = fe.owner_identifier, fe.group_identifier
         if entry.ref not in self._by_ref:               # (two records of a crafted catalog can have one ID)
             self._no_attributes.pop(entry.ref, None)    # of a try that the source did not answer
         refused = False
@@ -1399,6 +1402,7 @@ class ApfsFS:
         # or moved here. No API sets it, so it keeps the real time when the four above are forged.
         entry.added = _apfs_ns(de.value.date_added) or None
         entry.flags = getattr(node, "bsd_flags", 0)
+        entry.uid, entry.gid = times.owner, times.group
         if kind == "symlink":
             try:   # the target is APFS's own attribute (dissect's readlink reads them all)
                 target = next(x for x in xattrs if x.name == "com.apple.fs.symlink")

@@ -109,7 +109,7 @@ export interface Entry {
   xfs_recovery?: { inode: number | null; inode_low32: number | null; offset_in_directory: number | null; live_namesake: number | null };
   /** UDF: a File Entry read by its byte. */
   udf_recovery?: { entry_offset: number | null; unique_id: number | string | null; contents: string | null };
-  /** ext and XFS, a live entry in a listing: the ids its inode records. */
+  /** ext, XFS, APFS and HFS+, a live entry in a listing: the ids its inode records. */
   unix_owner?: { uid: number; gid: number };
   /** APFS and HFS+: the file's flags as words (feature mac-flags); [] where it has none. */
   mac_flags?: string[];

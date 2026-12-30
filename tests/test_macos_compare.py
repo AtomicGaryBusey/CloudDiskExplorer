@@ -75,6 +75,7 @@ def test_the_flags_of_files_are_read(mac_xattrs, kind, tmp_path):  # noqa: F811
     index.build_index(volume, opened, tmp_path / "index.db", log=lambda *_: None)
     rows = list(index.open_index(tmp_path / "index.db").db.execute("SELECT * FROM entries"))
     said = {r["path"]: entry_json(r, kind)["mac_flags"] for r in rows}
+    assert {entry_json(r, kind)["unix_owner"]["uid"] for r in rows if r["path"] in ("/large.z", "/dl.txt")} == {{"hfs": 501, "apfs": 99}[kind]}
     assert {p for p, flags in said.items() if "compressed" in flags} == {"/large.z", "/small.z"}
     assert said["/dl.txt"] == said["/fake.txt"] == []       # the second has the attribute of a compressed file, and no flag
 
@@ -113,7 +114,7 @@ def test_a_hidden_file_is_found(tmp_path, monkeypatch, capsys, kind):
 
 
 @ON_A_MAC
-def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, monkeypatch):
+def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, monkeypatch, capsys):
     """No program can set the mark, so it is set here as the inode is read. With blocks recorded, the mark refuses nothing."""
     import os
 
@@ -150,3 +151,13 @@ def test_a_file_whose_contents_are_in_the_cloud_is_not_read_as_zeros(tmp_path, m
         with pytest.raises(apple.AppleError, match="not on this disk"):
             session.volume.fs.open(session.volume.fs.entry(session.index.lookup(name)["ref"]))
     assert read("/here.bin") == b"here" * 5000
+
+    from dissect.apfs.objects import fs
+
+    monkeypatch.setattr(fs.INode, "bsd_flags", property(lambda node: apple.SF_DATALESS))
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["stat", str(image), "/cloud.bin"])
+    out = capsys.readouterr().out
+    assert "not known: its contents cannot be read" in out and "not recognized" not in out
+    assert f"uid {os.getuid()}, gid " in out
