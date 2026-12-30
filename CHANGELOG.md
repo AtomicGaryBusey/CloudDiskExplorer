@@ -14,6 +14,11 @@ No folder or file that iCloud itself emptied has been examined: how cdexp tells 
 docs/stable-builds.md lists what else is known of the build that this release was made from.
 
 <!-- commits since cb483b753804a9e2128217c1accd47c9fad03d1f -->
+### tests: a line that asked for a note which the release does not have (2026-12-30, 8340de62)
+A file whose attributes cannot all be read is refused, so the note beside a deleted
+file's hash was left out, and the line that tested it was not. Found by the session on
+Windows x64.
+
 ### xattrs: an XFS attribute left half set is no fault to a search for others (2026-12-30, 788a5cf6)
 A system that stops while it sets an attribute can leave it marked as not whole, for
 good. Linux passes it by. A search for another attribute called the file's attributes
