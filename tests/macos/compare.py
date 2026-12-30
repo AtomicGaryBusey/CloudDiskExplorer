@@ -225,7 +225,7 @@ def _of_macos(difference, session, fs_type: str, entries) -> bool:
     """A difference that the directory entry itself explains, as macOS shows less, or something else, than is in it. Each
     was looked at in the raw entries (2026-12-30)."""
     kind, path = difference[:2]
-    if kind in ("SILENT mode", "NOTE no attributes"):       # DOS attributes, not a mode; FAT's are not in the index (TODO.md)
+    if kind == "SILENT mode":                       # DOS attributes, not a mode
         return True
     stamp = kind.split()[-1]
     if stamp not in ("btime", "mtime", "atime"):

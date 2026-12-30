@@ -87,8 +87,8 @@ EXFAT_READER = "6"
 # the same first cluster (what it held had been left out as a loop); 6: a deleted file whose clusters another deleted
 # entry claims too (`shared_with`); 7: a folder with a damaged part is listed but for that part, and said, and the second
 # FAT is read where the first is damaged; 8: a long name whose 8.3 entry is lost has no made-up size or time, and says so;
-# 9: chains in use that nothing listed names, as exFAT's 6.
-FAT_READER = "9"
+# 9: chains in use that nothing listed names, as exFAT's 6. 10: the attributes (hidden, system, read-only), which were left out.
+FAT_READER = "10"
 # UDF volumes indexed by this version of udf.py. 1: a deleted identifier whose address was cleared, or whose file entry
 # now belongs to another file, is listed by name alone (it had been given that other entry's times).
 # 2: such a name's note (`recovery_note`), pointing to udf-history; 3: names after a damaged identifier, live names whose
@@ -2825,10 +2825,11 @@ class _Repeats:
 class _Facts:
     """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
 
-    __slots__ = ("kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty", "named")
+    __slots__ = ("attributes", "kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty", "named")
 
     def __init__(self, child, kind_of, unix_of, keep: bool):
         asked = _Asked(keep)
+        self.attributes = None
         self.link_error = self.unix_error = self.extra = None
         self.named = ""
         self.empty = asked(child.cdexp_lost, lambda exc: "") if hasattr(child, "cdexp_lost") else ""
@@ -2860,9 +2861,15 @@ class _Facts:
         self.unix = asked(lambda: unix_of(child), bad_inode) if unix_of else None
         self.size = asked(lambda: _safe(lambda: child.size)) if self.kind != "dir" else 0
         fat = _is_fat(child)
+        self.attributes = _fat_attributes(child) if fat else None
         self.times = asked(lambda: (_time(child, "ctime" if fat else "crtime"), _time(child, "mtime"),
                                     None if fat else _time(child, "ctime"), _time(child, "atime"))) or (None,) * 4
         self.lost = asked.lost
+
+
+def _fat_attributes(child) -> int | None:
+    dirent = getattr(child, "dirent", None)
+    return dirent.DIR_Attr if dirent is not None else getattr(child, "attributes", None)      # (fatdeleted.py's)
 
 
 def _kind_of_mode(mode: int) -> str:
@@ -2973,12 +2980,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                 ref, 1 if deleted else 0,
                 *facts.times,
                 None, None, link,
-                *((None, None, None, json.dumps(extra) if extra else None) if deleted else
-                  (None, unix[0] if unix else None, None,
+                *((None, facts.attributes, None, json.dumps(extra) if extra else None) if deleted else
+                  (None, unix[0] if unix else facts.attributes, None,
                    json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
                                **({"recovery_note": note} if note else {}),
                                **({"inode_lost": facts.empty} if facts.empty else {})}))     # (files._lost_inode)
-                  if unix or note else ()),
+                  if unix or note else (None, facts.attributes) if facts.attributes is not None else ()),
             ))
             count += 1
             if kind == "dir" and not facts.empty:

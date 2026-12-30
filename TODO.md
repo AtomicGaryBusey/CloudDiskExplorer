@@ -324,7 +324,7 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
   fork, an HFS+ date of 0 given as 1904, and APFS links of size 0.
 - [x] The same for FAT12, FAT16, FAT32 and exFAT (2026-12-30): contents, names and times agree. It led to `appledouble.py`: the attributes that macOS
   keeps in `._` files, links kept as files (`XSym`), and the characters that macOS writes for those that these file systems refuse.
-- [ ] A FAT entry's attributes (hidden, system, read-only) are not in the index: `stat`, the API and `find` do not give them. exFAT's are.
+- [x] A FAT entry's attributes (hidden, system, read-only) were not in the index: `stat` and the API did not give them (2026-12-30).
 - [ ] A FAT folder's own `.` entry has times too. macOS changes only those when the folder's contents change, and shows them. cdexp shows the ones
   in the parent folder.
 - [ ] The resource fork and attributes in a `._` file as streams that can be read and exported.

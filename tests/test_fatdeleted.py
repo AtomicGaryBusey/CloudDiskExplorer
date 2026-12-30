@@ -1021,3 +1021,26 @@ def test_each_recovered_files_end_is_checked_against_its_type(env, windows, tmp_
                                "last 96 bytes",
                     "?OTES.TXT": "not checked: no end mark is checked for this type"}, ends
     assert "end_check: whether a readable file's bytes" in out.err.decode()
+
+
+def test_the_attributes_of_every_entry(env, windows, capsysbinary):
+    """The API's documents said that a FAT entry has its attributes, and the index left them out (found by the comparison with
+    macOS, 2026-12-30). Here against the byte in each directory entry of a volume that Windows wrote, deleted ones too."""
+    import argparse
+
+    from cdexp.gui.state import entry_json
+
+    image = windows / "winorph.vhd"
+    session = cli.Session(argparse.Namespace(disk=str(image), volume="auto"))
+    seen = {}
+    for row in session.index.db.execute("SELECT * FROM entries WHERE ref IS NOT NULL AND path != '/'"):
+        session.volume.fh.seek(row["ref"])
+        slot = session.volume.fh.read(32)
+        assert row["attributes"] == slot[11], row["path"]
+        seen[row["path"]] = entry_json(row, "fat")["attributes"], row["deleted"]
+    session.close()
+    assert len(seen) > 5 and {deleted for _, deleted in seen.values()} == {0, 1}
+    hidden = [path for path, (words, _) in seen.items() if "hidden" in words and "system" in words]
+    assert hidden, seen
+    cli.main(["stat", str(image), hidden[0]])
+    assert "hidden, system" in _out(capsysbinary)
