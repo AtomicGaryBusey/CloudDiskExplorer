@@ -3,8 +3,8 @@
 Azure VMs carry evidence that on-premises machines don't: traces of the control plane acting on
 the guest. An attacker with Azure permissions (`Microsoft.Compute/virtualMachines/runCommand/action`,
 or extension write) can run code on a VM without network access to it. The guest records this.
-`cdexp collect` gathers these files with the `azure-windows` and `azure-linux` targets. For EC2 and Compute
-Engine, see [AWS and Google Cloud guest artifacts](aws-gcp-artifacts.md).
+`cdexp collect` gathers these files with the `azure-windows` and `azure-linux` targets. For the other clouds, see
+[Guest artifacts](guest-artifacts.md).
 
 ## Windows
 

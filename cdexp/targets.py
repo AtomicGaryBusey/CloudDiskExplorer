@@ -136,7 +136,7 @@ TARGETS: dict[str, dict] = {
         ],
     },
     # The AWS and Google Cloud paths below come from the vendors' documentation and agent source code; each is cited
-    # in docs/forensics/aws-gcp-artifacts.md, which also says which ones were seen on real guests (2026-10-16).
+    # in docs/forensics/aws-artifacts.md and gcp-artifacts.md; guest-artifacts.md says which were seen on real guests (2026-10-16).
     # Paths marked "inferred" follow from the cited code but are not spelled out by the vendor.
     "aws-windows": {
         "description": "AWS guest artifacts on Windows: SSM Agent (Run Command scripts and output, sessions), "

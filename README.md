@@ -327,7 +327,7 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   [amazon-ssm-agent](https://github.com/aws/amazon-ssm-agent), [guest-agent](https://github.com/GoogleCloudPlatform/guest-agent),
   [google-guest-agent](https://github.com/GoogleCloudPlatform/google-guest-agent), [osconfig](https://github.com/GoogleCloudPlatform/osconfig)
   and their other agents are where the `aws-*` and `gcp-*` artifact paths come from; each is cited in
-  [forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md). No code is copied.
+  [forensics/guest-artifacts.md](docs/forensics/guest-artifacts.md). No code is copied.
 - **SEC Consult**, [Pentester's Windows NTFS tricks collection](https://sec-consult.com/blog/detail/pentesters-windows-ntfs-tricks-collection/):
   the NTFS tricks tested in `tests/test_ntfs_tricks.py`.
 - **Thakur Ashutosh**, [Mastering NTFS Forensics: A Comprehensive Guide for Practitioners](https://medium.com/@ashutoshthakurofficial/mastering-ntfs-forensics-a-comprehensive-guide-for-practitioners-1236618f0d49)

@@ -6268,7 +6268,7 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
 | `gcp-linux` | Guest agent configuration and state, accounts it created from `ssh-keys`, `google_sudoers`, OS Login, startup scripts (deleted after they run) and the journal, OS Config, Ops Agent, gcloud credentials |
 
 Run `cdexp collect --list --verbose` for the exact patterns. Where each AWS and Google Cloud path comes from is
-in [AWS and Google Cloud guest artifacts](../forensics/aws-gcp-artifacts.md). Some of these files contain secrets
+in [Guest artifacts](../forensics/guest-artifacts.md). Some of these files contain secrets
 (`shadow`, SSH private keys, `ovf-env.xml`, extension settings, AWS CLI keys, gcloud tokens). Handle the output
 accordingly. Startup scripts on Google Cloud are deleted after they run: add `--deleted` to look for them.
 

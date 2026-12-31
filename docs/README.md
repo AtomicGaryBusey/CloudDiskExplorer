@@ -66,7 +66,9 @@ pages below.
 | [forensics/evidence-handling.md](forensics/evidence-handling.md) | What touches the evidence, and how to explain and defend an acquisition made with Cloud Disk Explorer |
 | [forensics/standards-evaluation-plan.md](forensics/standards-evaluation-plan.md) | Plan (not yet carried out) to evaluate Cloud Disk Explorer against NIST CFTT, SWGDE, ASTM, ISO/IEC and US evidence law (FRE 702, 901, 902(13)/(14)), and the records a practitioner needs |
 | [forensics/azure-artifacts.md](forensics/azure-artifacts.md) | Azure guest artifacts (VM agent, Run Command, extensions, provisioning) and what they reveal |
-| [forensics/aws-gcp-artifacts.md](forensics/aws-gcp-artifacts.md) | AWS and Google Cloud guest artifacts (SSM Agent, EC2Launch, user data, Instance Connect, guest agent, OS Login, startup scripts), with a source for every path |
+| [forensics/guest-artifacts.md](forensics/guest-artifacts.md) | What a cloud records inside a guest: which page to read, and what was seen on real guests |
+| [forensics/aws-artifacts.md](forensics/aws-artifacts.md) | AWS guest artifacts, with the source of each path |
+| [forensics/gcp-artifacts.md](forensics/gcp-artifacts.md) | Google Cloud guest artifacts, with the source of each path |
 | [forensics/ntfs-edge-cases.md](forensics/ntfs-edge-cases.md) | Every NTFS edge case and trap tested (links, the hard-link cap, streams, `$I30` tricks, hostile names, WOF, shadow copies, Storage Spaces) and how Cloud Disk Explorer handles each |
 | [forensics/volume-layer-coverage.md](forensics/volume-layer-coverage.md) | What is read below the file system (partition tables, volume managers, software RAID, Storage Spaces, shadow copies), and what is not |
 | [forensics/storage-spaces-parity.md](forensics/storage-spaces-parity.md) | How a Storage Spaces parity disk is laid out and read, worked out from real images |

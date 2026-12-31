@@ -43,5 +43,5 @@ Data volume or the merged volume, for example `-v "1:apfs0+apfs4"`.
 ## More information
 
 - [collect](cli.md#collect) in the command-line guide
-- [AWS and Google Cloud artifacts](../forensics/aws-gcp-artifacts.md) gives the source of each path in their sets.
+- [Guest artifacts](../forensics/guest-artifacts.md) gives the source of each path in their sets.
 - [Azure artifacts](../forensics/azure-artifacts.md) tells you what the files of the Azure agent show.

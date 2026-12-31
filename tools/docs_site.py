@@ -51,8 +51,10 @@ PAGES = [
     ("docs/user-guide/hashes-and-seals.md", "hashes-and-seals", "Examining evidence", "Hashes and seals"),
     ("docs/user-guide/ntfs-and-refs.md", "ntfs-and-refs", "Examining evidence", "NTFS and ReFS"),
     ("docs/user-guide/mac-evidence.md", "mac-evidence", "Examining evidence", "Evidence on a Mac"),
+    ("docs/forensics/guest-artifacts.md", "forensics/guest-artifacts", "Examining evidence", None),
     ("docs/forensics/azure-artifacts.md", "forensics/azure-artifacts", "Examining evidence", None),
-    ("docs/forensics/aws-gcp-artifacts.md", "forensics/aws-gcp-artifacts", "Examining evidence", None),
+    ("docs/forensics/aws-artifacts.md", "forensics/aws-artifacts", "Examining evidence", None),
+    ("docs/forensics/gcp-artifacts.md", "forensics/gcp-artifacts", "Examining evidence", None),
     ("docs/forensics/ntfs-edge-cases.md", "forensics/ntfs-edge-cases", "Examining evidence", None),
     ("docs/user-guide/live-response.md", "live-response", "Examining evidence", "Live response"),
     ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
@@ -69,7 +71,8 @@ GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
 API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
 # the sidebar's groups at the top; "A > B" is a group in a group, and comes after the pages of A
 # A page with its own pages below it in the menu: it stays a page to open.
-UNDER = {"install": ["install-mac", "install-linux", "install-windows"]}
+UNDER = {"install": ("Install", ["install-mac", "install-linux", "install-windows"]),
+         "forensics/guest-artifacts": ("Guest artifacts", [f"forensics/{n}-artifacts" for n in ("azure", "aws", "gcp")])}
 ORDER = ["Start here", "Cloud disks", "Images and file systems", "Examining evidence", "Graphical interface",
          "Command line", "For defenders", "Reference"]
 
@@ -576,12 +579,12 @@ def sidebar_of(staged) -> list:
                 category(group)["items"].append(
                     {"type": "doc", "id": page, "customProps": {"methods": methods}} if methods else page)
     for category_ in found.values():
-        for parent, below in UNDER.items():
+        for parent, (label, below) in UNDER.items():
             items = category_["items"]
             if parent in items:
                 for page in below:
                     items.remove(page)
-                items[items.index(parent)] = {"type": "category", "label": "Install", "collapsed": False,
+                items[items.index(parent)] = {"type": "category", "label": label, "collapsed": False,
                                               "link": {"type": "doc", "id": parent}, "items": below}
     return top
 
