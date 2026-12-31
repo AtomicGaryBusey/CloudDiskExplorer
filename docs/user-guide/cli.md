@@ -1641,261 +1641,117 @@ Key names are matched without regard to case. Two names that differ only in case
 
 ### find
 
-Find entries whose **name** (not path) matches a pattern, and NTFS alternate data streams whose
-stream name matches it.
+Finds entries by **name** (not by path), and NTFS stream names, with `*` and `?`.
 
 ```
 cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIND ...]
-           [--exclude PATTERN ...] [--with WHAT ...] [--mode BITS] [--utc-offset OFFSET] [--type-mismatch]
+           [--exclude PATTERN ...] [--with WHAT ...] [--mode BITS] [--utc-offset OFFSET] [--type WHAT ...] [--type-mismatch]
            [--created-after TIME] [--created-before TIME] [--modified-after TIME] [--modified-before TIME]
            [--changed-after TIME] [--changed-before TIME] [--allocated] [--shared] [-o FILE]
            DISK PATTERN
 ```
 
-| Option | Keeps |
-|---|---|
-| `--no-deleted` | Entries that are not deleted |
-| `--deleted-only` | Deleted entries only |
-| `--under PATH` | Entries inside the folder `PATH` (ignoring case on NTFS, FAT, exFAT and ReFS) |
-| `--kind KIND` | Entries of this kind: `file`, `dir`, `symlink`, `junction` or `other` (repeatable) |
-| `--exclude PATTERN` | Entries whose whole path does **not** match `PATTERN` (`*` and `?`, repeatable): `--exclude '/.Spotlight-V100*'` |
-| `--type-mismatch` | Only files whose contents are not what their extension says: an Office document named `.jpg` or `.txt`, a picture named `.doc` (see [File types](#file-types)). Reads the first bytes of each file the other filters leave; each line ends with `[contents: TYPE]` |
-| `--type WHAT` | Only files whose **contents** are of this type, whatever their name or extension (repeatable; commas between several, any of which will do): `image`, `audio`, `video`, `archive`, `zip-based` (a ZIP, and every format that is one: Office Open XML, OpenDocument, APK, JAR), `ole` (the OLE2 compound files), `office`, `document`, `executable`, `database`, `capture`, `text`; one format (`jpeg`, `png`, `gif`, `bmp`, `tiff`, `webp`, `heic`, `psd`, `pdf`, `rtf`, `word`, `excel`, `powerpoint`, `zip`, `sqlite`, `pst`, `msg`, `lnk`, `evtx`, `registry`, `apk`, `jar`, `plist`, `xml`); or a type exactly as cdexp names it (`"JPEG image"`). The types are those of [File types](#file-types). See [By type](#find-by-type) below |
-| `--mode BITS` | Unix file systems (ext, XFS, Btrfs, HFS+, APFS and the others that keep a POSIX mode): entries with every one of these mode bits, by word (`setuid`, `setgid`, `sticky`, `world-writable`) or in octal (`4000`, `2000`, `0002`). Also the Rock Ridge tree of an ISO image. Refused on a file system that keeps no mode (NTFS, FAT, exFAT, ...). ext and XFS indexes built before 2026-12-06 kept no mode: they are built again once, on next use |
-| `--utc-offset OFFSET` | exFAT: entries with a time (created, modified or accessed) recorded at this UTC offset: `+04:00`, `-0430`, `UTC-5`, `UTC`; or `none` for a time recorded without one |
-| `--created-after TIME`, `--created-before TIME`, `--modified-after TIME`, `--modified-before TIME`, `--changed-after TIME`, `--changed-before TIME` | Entries created (modified; changed: the inode change time on ext, XFS, HFS+ and APFS, the MFT entry's modified time on NTFS, none on FAT) at or after, or before, an ISO 8601 time (UTC unless it gives an offset: `2012-07-10T16:00Z`); an entry without that time is left out. Applied as the index is read, before any limit. FAT times, and exFAT times recorded without an offset, are the writer's local time and are compared as if UTC (a note says so) |
-| `-o`, `--output FILE` | Write the list to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
-
-#### Find by type
-
-`--type` reads the start of each file the other filters leave (8 KiB; a few sectors more for an OLE2 file), so narrow
-first where the volume is large: the name pattern, `--under`, `--kind`, `--exclude`, the times, `--with`, `--mode` and
-`--utc-offset` are all applied before anything is read. At most 100,000 files are read in one search. A note on stderr
-says how many were read and matched, how many are of no type cdexp knows, how many are empty, how many **could not be
-read** (their type is not known: they are not shown, and are not thereby something else) and how many were not reached.
-A deleted entry that matches is read where its data was, which may be another file's now; the note counts them. With
-`--type-mismatch`, only the files of the type whose extension does not say so. Alternate data streams are not typed
-(`stream contents` are not the file's). A ZIP-based type is told from the names in the file's first 8 KiB, so a
-document whose parts are named later is `zip-based` but not `word`.
-
-```sh
-cdexp find web01 -v 1 "*" --under /Users --type image
-cdexp find web01 -v 1 "*" --type zip-based --type-mismatch
-```
-
-`*` matches any run of characters and `?` matches one character. Other characters are literal.
-Matching ignores case for ASCII letters (SQLite `LIKE`). Quote the pattern so your shell does not
-expand it.
-
-Output, sorted by path: `FLAGS SIZE PATH`, with the same flags as `ls -l`. Deleted entries end with
-`  @N` so you can address them directly. `--allocated` adds `[allocated: SIZE]` to each file: the bytes its data
-runs take on the volume (a sparse file's holes take none, a compressed file's runs are the compressed ones;
-`unknown` for data kept in the file's own record, or a reader that gives no runs). `--shared` adds `[shared: SIZE
-with PATH, ...]` to each file other live files share extents with (APFS clones, reflinks, hard links, cross-linked
-FAT files): the bytes shared, counted once, and up to five of the others (`and N more`); `can be short` when more
-than 100,000 overlapping extents were to be looked at. It needs the volume's extent table, which `owner` builds:
-`find --shared` builds it first when it is not built (once per index; it reads every file's location). These are
-the API's `allocated=1` and `shared=1`. A matching stream is printed as `PATH:STREAM` with the
-stream's size, so `find web01 '*.dll'` also finds a DLL hidden in a directory stream such as
-`/Windows/Tracing:test.dll`.
-
-`--with WHAT` keeps only entries that have the given metadata; repeat it to require several. `truncated-times`
-works on any file system; `mixed-utc-offsets` on exFAT; `ea` on NTFS, ext, XFS, Btrfs, F2FS and EROFS; `user-ea`, `acl` and `metacopy` on the same but NTFS;
-the others on NTFS. Elsewhere they are refused, as an empty list would read as "no file here has one".
-Use the pattern `'*'` to search the whole volume.
-
-| `WHAT` | Entries with | On clean Windows Server 2016, 2019 and 2022 volumes |
-|---|---|---|
-| `ea` | Extended attributes. On ext, XFS, Btrfs, F2FS and EROFS see [below](#find-by-extended-attribute) | Thousands (Windows' own code integrity and kernel caches) |
-| `unusual-ea` | An EA that Windows doesn't write itself (`$KERNEL.*` names count as Windows': only kernel mode can set them) | 0 |
-| `txf` | A `$TXF_DATA` marker (Transactional NTFS) | 10 to 18 (the Credential Vault uses TxF) |
-| `object-id` | An object ID | 6 to 17 |
-| `dir-data` | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never gives a directory one; see [cat](#cat)) | 0 |
-| `recalled` | A deduplicated file written to since it was optimized: the chunk store keeps the ranges written as they were before (see [cat](#cat)) | 0 (no Data Deduplication) |
-| `short-name` | An 8.3 short name | Most entries with long names |
-| `odd-short-name` | A short name not derived from the long name | 0 to 3 (Edge installer renames) |
-| `truncated-times` | `$SI` created, modified and accessed at whole seconds or milliseconds while changed is not: what `SetFileTime`-based timestomping tools leave | 134 to 216, nearly all under `/WindowsAzure` (the guest agent's extracted packages) |
-| `user-ea` | ext, XFS, Btrfs, F2FS and EROFS: an extended attribute whose name begins with `user.` | (not NTFS) |
-| `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
-| `metacopy` | ext, XFS, Btrfs, F2FS and EROFS: overlayfs's mark of a file that is [metadata only](#metadata-only), whether it has contents of its own or not | (not NTFS) |
-| `compressed-end` | A file compressed by NTFS whose contents cdexp gave **wrong before 2026-12-28**: the last part still compressed, so its hash was wrong too. They are read right now. Use it to check an earlier report | not measured |
-| `mac-hidden` | APFS and HFS+: the `hidden` flag, with which the Finder does not show the file | (not NTFS) |
-| `mac-dataless` | APFS and HFS+: the `dataless` flag: the file's contents are in iCloud or another cloud service, and not on this disk | (not NTFS) |
-| `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
-
-`--with compressed-end` reads the MFT records of files whose size, or an alternate data stream's, is a whole number of clusters, and no
-contents. It does not go by the attribute `compressed`, which can be cleared without changing the file ([the fault it is about](../findings/dissect-ntfs-compressed-end.md)). A note on stderr says how many entries were looked at.
-
-```sh
-cdexp find web01 -v 1 "*" --with compressed-end
-```
-
-#### Find by extended attribute
-
-On ext, XFS, Btrfs, F2FS and EROFS, `--with ea`, `--with user-ea`, `--with acl` and `--with metacopy` read the inode of each entry that the other filters leave,
-as it is now, and the block where its attributes are; no value is given. (On Btrfs the volume's folders are
-read first, once.) Each line ends with `[attributes: NAMES]`. On a
-system with SELinux nearly every file has the attribute `security.selinux`, so `ea` lists them all: `user-ea` is what
-programs and people add. At most 256 MiB are read in one search. A note on stderr says how many entries were looked at,
-how many have attributes that **could not be read whole** (they are not shown, and may have what was asked for), and how
-many were not looked at. The end of a small file's contents that ext4 keeps in the inode is not counted as an attribute.
-
-```sh
-cdexp find web01 -v 1 "*" --with user-ea
-cdexp find web01 -v 1 "*" --under /home --with acl
-```
-
-#### Metadata only
-
-A container's files can be metadata only. Containers write to an upper layer over the layers of their image (overlayfs:
-Docker's `overlay2/ID/diff`, Podman's `overlay/ID/diff`). With overlayfs's option `metacopy`, a change of a file's owner, mode
-or times copies only those up: the file in the upper layer has its full size, no block of the disk, and the attribute
-`trusted.overlay.metacopy` (or `user.overlay.metacopy`). Its contents are in a lower layer. On ext, XFS, Btrfs, F2FS and EROFS
-`cat`, `cp`, `grep` and every hash refuse such a file and say so (before 2026-12-30 they gave zeros up to its size,
-with no word: check an earlier report with `find --with metacopy`). The attribute alone refuses nothing, as anyone who can write to
-the disk can set it: a file with any block, written or only reserved, or with contents in its inode, is read as before.
-
-An image of composefs (Podman and bootable container systems can use it) is an EROFS volume, and all its files of more than 64 bytes
-are metadata only: their contents are in a store of files beside it. `stat` shows which one in `trusted.overlay.redirect`.
-Linux itself gives zeros for them where such an image is mounted alone.
-
-Where a file has a size and no block, and its attributes cannot all be read, they can hold that mark: whether its contents are
-elsewhere is not known. Such a file is refused too, and the message says so. No byte of the disk is recorded for it, so nothing is hidden.
-
-#### UTC offsets of exFAT
-
-**exFAT's UTC offsets.** exFAT records, with each time, the UTC offset of the device that wrote it, or no offset.
-`stat` shows it beside each time (`written at UTC-04:00`); a time recorded without one is the writer's local time,
-shown as if it were UTC. macOS writes the offset with its sign inverted (see [timezone](#timezone)), so a Mac at
-UTC-04:00 shows as `UTC+04:00`.
+#### Examples of find
 
 ```sh
 cdexp find web01 "*.evtx"
 cdexp find web01 "ConsoleHost_history.txt"
 ```
 
+```sh
+cdexp find web01 -v 1 "*" --under /Users --type image
+cdexp find web01 -v 1 "*" --type zip-based --type-mismatch
+cdexp find web01 -v 1 "*" --with compressed-end
+```
+
+```sh
+cdexp find web01 -v 1 "*" --with user-ea
+cdexp find web01 -v 1 "*" --under /home --with acl
+```
+
+Quote the pattern, so that the shell does not expand it. ASCII letters match without regard to case. Each line shows flags,
+size, and path; deleted entries end with `@N`.
+
+#### Options of find
+
+| Option | Keeps or does |
+|---|---|
+| `--no-deleted`, `--deleted-only` | Without, or only, deleted entries |
+| `--under PATH` | Only inside this folder |
+| `--exclude PATTERN` | Not paths that match. Can be repeated |
+| `--kind KIND` | `file`, `dir`, `symlink`, `junction`, or `other`. Can be repeated |
+| `--type WHAT` | Files whose contents are of this type, whatever their name. Can be repeated |
+| `--type-mismatch` | Files whose contents do not match their extension. See [File types](#file-types) |
+| `--with WHAT` | Entries with this metadata. Can be repeated |
+| `--mode BITS` | Unix: entries with these mode bits (`setuid`, `setgid`, `sticky`, `world-writable`, or octal) |
+| `--utc-offset OFFSET` | exFAT: times at this UTC offset, or `none` |
+| `--created-after`, `--created-before`, `--modified-after`, `--modified-before`, `--changed-after`, `--changed-before TIME` | By time. UTC unless you give an offset. An entry without the time is left out |
+| `--allocated` | Show the bytes that each file takes on the volume |
+| `--shared` | Show the data that files share. The first use reads where every file is |
+| `-o`, `--output FILE` | Write to a file |
+| `-v`, `--volume LABEL` | The volume |
+
+FAT times, and exFAT times without an offset, are local time, and are compared as if they were UTC. A note says so.
+
+#### Find by type
+
+`--type` reads the start of each file, so narrow the search first. Groups: `image`, `audio`, `video`, `archive`,
+`zip-based`, `ole`, `office`, `document`, `executable`, `database`, `capture`, `text`. A single format also works, for
+example `jpeg`, `pdf`, `word`, `sqlite`, `pst`, `evtx`, `registry`.
+
+At most 100,000 files are read. **A file that could not be read is not shown, and that does not mean that it is another
+type.** The note counts them. A deleted entry is read where its data was, which can now belong to another file. A
+ZIP-based file with its parts named late is `zip-based` but not `word`.
+
+#### What `--with` finds
+
+| `WHAT` | Entries with |
+|---|---|
+| `ea`, `user-ea` | Extended attributes; `user-ea` only the ones named `user.` (not on NTFS) |
+| `unusual-ea` | NTFS: an extended attribute that Windows does not write itself |
+| `acl` | An access list beyond the file mode (not on NTFS) |
+| `metacopy` | A file that is [metadata only](#metadata-only) (not on NTFS) |
+| `txf`, `object-id`, `short-name`, `odd-short-name` | NTFS: transaction mark, object ID, 8.3 name, or a short name that does not come from the long name |
+| `dir-data` | NTFS: a folder with hidden data |
+| `recalled` | NTFS: a deduplicated file that was written since |
+| `truncated-times` | Times in whole seconds or milliseconds: what some timestomping tools leave. Clean Windows volumes have some too |
+| `compressed-end` | NTFS compressed files that cdexp gave **wrong before 2026-12-28**. Use it to check an earlier report |
+| `mac-hidden`, `mac-dataless` | macOS `hidden` or `dataless` flag |
+| `mixed-utc-offsets` | exFAT: times of different offsets |
+
+A `WHAT` that the file system does not keep is refused, so that an empty list never misleads.
+
+#### Find by extended attribute
+
+On ext, XFS, Btrfs, F2FS, and EROFS, `ea`, `user-ea`, `acl`, and `metacopy` read the attributes of each entry. On a system
+with SELinux, almost every file has one, so `user-ea` is the useful one. At most 256 MiB are read. A note counts entries
+whose attributes **could not be read whole**: they are not shown, and can have what you asked for.
+
+#### Metadata only
+
+A container's file can have only metadata: its contents are in a lower layer (overlayfs `metacopy`, or composefs). cdexp
+refuses to read such a file and says so; `stat` shows where it points. **Versions before 2026-12-30 gave zeros for it with
+no word**: check an old report with `find --with metacopy`. A file that has a size and no block, and whose attributes cannot
+be read, is refused too.
+
+#### UTC offsets of exFAT
+
+exFAT stores the UTC offset of the device that wrote each time, or none. `stat` shows it. macOS writes the offset with the
+wrong sign (see [timezone](#timezone)): a Mac at UTC-04:00 shows as `UTC+04:00`.
+
 ### stat
 
-Show every indexed field of one entry.
-
-On ext and XFS, a "not found" for the path of a deleted name that `ls` lists from its folder's directory blocks says
-so: the name has no index entry, so it is not an absence. On ext the message names the inode to open it by (`@N`)
-while that inode is still a deleted one, and otherwise says the inode is another file's now, or free; on
-XFS, `xfs-deleted` reads the old blocks of the inode it named. `cat` and the other file commands say the same.
+Shows everything that cdexp knows about one entry.
 
 ```
 cdexp stat [-v LABEL] DISK PATH
 ```
 
-Output is one `key  value` pair per line: `path`, `kind`, `size`, `ref`, `deleted`, `link` (symbolic
-links only), then whichever timestamps are present (`created`, `modified`, `changed (metadata)`,
-`accessed`, and on NTFS `$FILE_NAME created`, `modified`, `changed` and `accessed`), then one
-`stream :NAME  SIZE` line per NTFS alternate data stream. For a file, `file type` says what its contents are and
-`type mismatch` whether its extension says otherwise (see [File types](#file-types)). For a photo whose EXIF has
-them, `GPS position` gives where it was taken (decimal degrees, with the map datum, altitude and GPS time) and
-`taken (EXIF DateTimeOriginal)` when (see [exif](#exif)). For a `desktop.ini`, `shows its folder as` names each CLSID
-in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what the file tells Explorer to show the
-folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
-Explorer. Windows uses it only when the folder has the read-only or system attribute.
+#### Examples of stat
 
-A folder on APFS can be `dataless` too: macOS lists such a folder of iCloud only when somebody opens it, so on the disk it can hold nothing, or
-a part of its files. An empty listing of it does not show that the folder is empty. `ls` and `stat` of the folder say so, `tree` shows it with
-`(not all on this disk)`, and `info`, the build of the index and an export's manifest say that there are such folders. What the disk does hold of
-the folder is listed and read as usual. To index the volume again does not bring the other files back.
-(Before release 0.1.1, cdexp gave no word of this.) The mark was set in a test image for this: no folder that iCloud itself emptied has been examined.
-
-On APFS and HFS+, `owner` gives the numbers of the file's user and group (`uid 501, gid 20`; the first person made on a Mac
-is 501), which [`accounts`](#accounts) names, and `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
-`locked (uchg)`, `locked by the system (schg)`, `append-only`, `restricted (System Integrity Protection)`, `compressed` and others.
-`dataless` means that the file's contents are not on this disk: macOS keeps the name and size of a file that is in iCloud
-only. Where no block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and
-`find --with mac-dataless` list the files that have them. A file whose name begins with a full stop is hidden too, with no flag.
-
-On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
-`i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows
-it, the octal permissions with setuid, setgid and sticky, and the file type), `links`, and `deleted at` (the inode's
-`i_dtime`, when set). For a deleted entry the inode is read as it is now, which may hold another file since.
-
-On ReFS, `data` says why a file's bytes read as zeros where its data stream says so: every extent sparse or
-unwritten, with no clusters behind its recorded size (a sparse file, or a write the volume never committed: a
-Windows 11 Dev Drive volume detached before a flush kept every file's size and read them as zeros, their text in
-free space), or a valid data length short of the size. A file whose data is allocated whole has no `data` line.
-
-#### File types
-
-Hiding a file under another extension (a Word document named `winter_storm.amr`, a spreadsheet named
-`new_years_day.jpg`) keeps it from a casual look, and the mismatch is itself a finding. Cloud Disk Explorer reads a
-file's first bytes and names the format from its signature (as each format's specification gives it), looking one
-level into containers: a ZIP's first members name an Office Open XML document, workbook or presentation, an
-OpenDocument file, a JAR or an APK; an OLE2 compound file's directory (followed through its FAT and DIFAT) names a
-Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003; an MP4 or QuickTime file that begins with
-`skip`, `free`, `wide`, `pnot` or `uuid` boxes is walked to its `ftyp` box, or in an old QuickTime movie with none, to
-its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text: UTF-8, or
-UTF-16 and UTF-32 with a byte order mark where what follows decodes. The extension is then
-compared with what that format uses: a mismatch is reported only when the extension is one the format table knows
-(`.jpg` holding a Word document, `.txt` holding a presentation), or when there is none and the format has one (a JPEG named `photo`; not a
-program of Linux or a Mac, nor a registry hive); an unfamiliar extension, or contents no signature
-fits, make no claim. `stat`, `find --type-mismatch`, `fat-orphans`, `udf-history` and the GUI API (`file_type`,
-`type_mismatch`) use it. On CFReDS's Data Leakage rm#2 stick all 17 documents in the orphaned tree were named this way:
-OLE2 and Office Open XML files under `.amr`, `.zip`, `.db`, `.7z`, `.jpg`, `.avi`, `.svg`, `.png`, `.one`, `.gif` and `.txt`.
-
-Times are shown to 100 ns, the precision NTFS stores, and marked `(whole second)` or `(whole
-millisecond)` when the digits below are zero. On NTFS, `time pattern` sorts the eight times into the
-notation of Galhuber and Luh (ARES 2021), for example
-`$FN.A = $FN.B = $FN.C = $FN.M = $SI.B < $SI.M = $SI.C < $SI.A`, with `≅` for times less than 2 ms
-apart; compare it with the paper's table of patterns that normal operations leave. When the 8.3
-name's `$FILE_NAME` copy holds other times than the long name's, they are shown as
-`$FILE_NAME (8.3) ...`. See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md)
-for how often each of these occurs on clean Windows volumes. `ref` is the MFT segment or inode number, on exFAT the byte offset of the entry's File directory entry, on FAT that of its 8.3 directory entry.
-
-On NTFS, `stat` also shows metadata that the native NT API sets and Explorer never shows, when
-present:
-
-| Field | Set by | Meaning |
-|---|---|---|
-| `owner`, `group` | `NtSetSecurityObject`, file creation | SIDs from the security descriptor in `$Secure`, with names for well-known SIDs |
-| `8.3 short name` | NTFS, or `SetFileShortName` (`FileShortNameInformation`) | Marked `not derived from the long name` when it doesn't follow Windows' generation rules: left by a rename, or set by hand to hide behind another name |
-| `object id`, `birth volume id`, `birth object id`, `domain id` | Distributed link tracking, `FSCTL_SET_OBJECT_ID` | Version 1 UUIDs show when and on which node (usually a MAC address) they were made; birth IDs survive copies to other machines |
-| `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
-| `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
-
-**`AppleDouble`: what macOS keeps in `._NAME` files.** FAT, exFAT, NTFS and network shares have no place for a Mac file's extended attributes,
-Finder information and resource fork. macOS writes them in a second file, `._NAME`, in the same folder. In a ZIP file that a Mac made, it is in
-`__MACOSX/`. `stat` finds this file and lists what it holds, for example the address that the file was downloaded from. `stat` on the `._` file
-itself lists the same. A `._` file is an ordinary file: anyone can write one, and it stays when the file it is about is deleted elsewhere.
-
-On the same volumes, macOS keeps two more things in another form, and `stat` shows them:
-
-| Line | What it is |
-|---|---|
-| `name on a Mac` | The name as a Mac shows it. These file systems refuse some characters in a name (`" * : < > ? \ \|`, a space or a full stop at the end). macOS writes another character for each, U+F001 to U+F029, and `ls` shows these as `\uf022` |
-| `link kept as a file` | Where a symbolic link leads. macOS keeps it as a file of 1,067 bytes that starts with `XSym`. Linux and Samba do the same on some shares |
-
-On ext2, ext3, ext4, XFS, Btrfs, F2FS and EROFS, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
-does not show, those that only root may list included. Each has its size, where it is kept, and what it says:
-
-| Attribute | Why it matters | Shown as |
-|---|---|---|
-| `security.capability` | The program does what root may, with no setuid bit to be seen: `find --mode setuid` does not find it | As `getcap` writes it: `cap_setuid,cap_net_raw=ep` |
-| `system.posix_acl_access`, `system.posix_acl_default` (ext), `trusted.SGI_ACL_FILE`, `trusted.SGI_ACL_DEFAULT` (XFS) | Users and groups that have rights the mode does not name | As `getfacl` writes it, with numbers: `user:1000:rw-` |
-| `security.selinux` | The file's SELinux label | Its text |
-| `user.*`, `trusted.*` and others | Whatever a program or person put there | The first 48 characters, others than printable ones as dots; the SHA-256 of a value over 4096 bytes |
-
-A `not read` line says what could not be read, or does not fit: a block that is no attribute block, a value that is not
-where its entry says, and on XFS attributes marked as not whole, whose names Linux does not show. At most 4096 attributes
-and 32 MiB of their blocks are read. For a deleted entry the inode is read as it is now.
-
-Two more NTFS fields come from the MFT record itself:
-
-- `sequence`: the record's sequence number. NTFS raises it when it frees a record, so a file
-  reference (segment and sequence) names one file, not whatever uses the record later. For a deleted
-  entry, `stat` says whether the record is free (`the record is free; NTFS raised the sequence number
-  when it was freed`) or already holds another file.
-- `record slack`: the bytes between the record's end-of-attributes marker and its allocated size,
-  when any are not zero, with the readable names in them. NTFS doesn't clear them when a record
-  shrinks, so they keep fragments of earlier attributes: older names, or a directory's index entries
-  from before it grew out of the record. On a clean Windows Server 2019 volume, 9.3% of records have
-  some, nearly all with names. `cat --record-slack` writes the bytes.
+```sh
+cdexp stat web01 -v 1 /Users/alice/Downloads/invoice.pdf
+```
 
 ```
 path                /Users/alice/Downloads/invoice.pdf
@@ -1918,16 +1774,77 @@ attributes           0x20 (archive)
 stream :Zone.Identifier  26
 ```
 
-For a deduplicated file (Windows Data Deduplication), `stat` names the chunk store and counts the chunks
-(`deduplication  97 chunks in chunk store {GUID}`), and for one written to since it was optimized, gives the
-byte ranges written since (`recalled  4096 bytes in 1 range(s), ...: 3145728-3149824`).
+#### What stat shows
 
-`PATH` cannot be a stream; `stat` the file to see its streams. Read raw attributes with `cat`, for
-example `cat DISK 'PATH::$EA'` for the extended attributes as stored.
+Path, kind, size, number (`ref`), whether it is deleted, and every time that the file system records, to 100 ns. NTFS has two
+sets: the normal times and the `$FILE_NAME` times. It also shows streams, the file type, and, for a photo, where and when it was
+taken. For a `desktop.ini`, `shows its folder as` says what the file makes Explorer show the folder as, for example a Recycle
+Bin, which hides its files.
 
-On ReFS, `stat` also shows the file ID as directory:file (`file id 0x702:0x2`; Windows' 128-bit ID has the directory in
-its high 64 bits on ReFS 3.x and in its low 64 bits on 1.x) and, for a file whose
-clusters other files also point at (a block clone, deduplication), `shared clusters N of M`.
+`PATH` cannot be a stream; `stat` the file to see its streams, and `cat 'PATH::$EA'` to read raw attributes.
+
+A deleted name that `ls` lists on ext or XFS can have no index entry. The error says so: the file existed. Use the number
+that it names, or [`xfs-deleted`](#xfs-deleted).
+
+#### Time pattern
+
+On NTFS, `time pattern` sorts the eight times. Compare it with the table of normal patterns of Galhuber and Luh (ARES 2021).
+See [NTFS times on real systems](../findings/ntfs-timestamps-on-real-systems.md) for how often clean volumes show each.
+
+#### NTFS extras
+
+| Field | Meaning |
+|---|---|
+| `owner`, `group` | Who owns the file |
+| `8.3 short name` | A name that does not come from the long name can be left by a rename, or set to hide the file |
+| `object id` and birth IDs | They can show when and on which computer the file was made, and survive copies |
+| `extended attributes` | Name, size, and a preview |
+| `TxF` | The file took part in an NTFS transaction |
+| `sequence` | It changes when a file record is used again |
+| `record slack` | Old data in the file record, such as older names. `cat --record-slack` writes it |
+| `deduplication`, `recalled` | A deduplicated file, and the bytes written since |
+
+#### Mac files
+
+On APFS and HFS+, `owner` shows the user and group numbers (501 is the first person on a Mac), and `flags` shows
+`hidden`, `locked`, `dataless`, and others. **`dataless` means that the contents are not on this disk**, only in iCloud or
+another cloud service; reading it is refused. Anyone can set `hidden`. A name that begins with a full stop is hidden too.
+
+**A dataless folder can be empty or partly empty on the disk. An empty list does not show that it is empty.** Versions
+before 0.1.1 gave no word of this. It is checked only on a test image, not on a folder that iCloud emptied.
+
+#### Mac files on other disks
+
+On FAT, exFAT, NTFS, and network shares, a Mac keeps attributes in a second file, `._NAME` (in a ZIP, under `__MACOSX/`).
+`stat` shows what it holds, for example where a file was downloaded from. **Anyone can write a `._` file**, and it stays when
+the file is deleted elsewhere. `name on a Mac` shows the name as a Mac shows it, and `link kept as a file` where a link
+leads.
+
+#### Linux files
+
+On ext, `stat` shows owner, group, mode, links, and `deleted at`. **For a deleted entry, the inode is read as it is now,
+and can belong to another file.** On ext, XFS, Btrfs, F2FS, and EROFS it also lists extended attributes, also those that
+only root can list:
+
+| Attribute | Why it matters |
+|---|---|
+| `security.capability` | A program can do what root can, with no setuid bit. `find --mode setuid` does not find it |
+| `system.posix_acl_access` and others | Rights that the mode does not show |
+| `security.selinux` | The SELinux label |
+| `user.*`, `trusted.*` | What a program or person put there |
+
+`not read` says what could not be read.
+
+#### ReFS
+
+`data` says why a file reads as zeros. `file id` and `shared clusters` show the ID and data that files share.
+
+#### File types
+
+A file under a wrong extension, such as a document named `winter.amr`, is a finding. cdexp reads the first bytes, looks into
+ZIP and OLE2 containers, and names the format. **A mismatch is reported only for extensions that cdexp knows, or when a file
+has no extension**; no mismatch is not proof that the contents match. `stat`, `find --type-mismatch`, `fat-orphans`, and
+`udf-history` use this.
 
 ### cat
 
