@@ -35,72 +35,46 @@ For the graphical browser, see [gui.md](gui.md). For how Cloud Disk Explorer wor
 
 ## Installation
 
-To install Cloud Disk Explorer, do the steps on the page for your system: [Mac](install-mac.md),
-[Linux](install-linux.md) or [Windows](install-windows.md). [Install](install.md) gives the Python versions and the optional
-parts.
+Do the steps on the page for your system: [Mac](install-mac.md), [Linux](install-linux.md), or
+[Windows](install-windows.md). [Install](install.md) gives the Python versions and the optional parts.
 
-The install adds two commands that do the same thing:
-
-- `CloudDiskExplorer`, the full name. With no arguments it opens the GUI (as `cdexp gui` does), which
-  suits a desktop or Start menu shortcut.
-- `cdexp`, a short alias for typing. This guide uses it in all examples.
-
-Versions before the rename were called `azvhd` and kept their files in `~/.config/azvhd` and
-`~/.cache/azvhd`. On first run, Cloud Disk Explorer moves those folders to the new names below and
-updates saved names that point at SAS files. It never overwrites an existing folder.
+The install adds two commands that do the same thing: `CloudDiskExplorer`, which opens the GUI when you give no
+arguments, and the short `cdexp`, which this guide uses.
 
 The optional parts are:
 
 | Extra | Installs | Needed for |
 |---|---|---|
-| `aws` | boto3 with its CRT (`aws login` credentials) | the `aws` subcommands and `ebs://` sources |
-| `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | LZFSE-compressed DMGs, HFS+ and APFS volumes |
-| `zstd` | `zstandard` | Zstandard archives (`.tar.zst`, `.zst`, Zstandard members of zip and 7z), qcow2's zstd clusters, and F2FS's and EROFS's Zstandard clusters, on Python before 3.14 |
-| `gzip` | `indexed_gzip` | Large `.tar.gz` and `.gz` files (32 MiB and up): their seek points are kept in the cache, so reopening one does not decompress it again |
-| `yara` | `yara-x` (VirusTotal's YARA-X) | `cdexp yara`: YARA rules over a volume's files |
-| `mail` | `libpff-python` (LGPL-3.0, run in a separate process) | Outlook PST and OST stores in `cdexp mail` |
-| `postgres` | `psycopg` (with its bundled libpq where a wheel has one) | hash sets kept in PostgreSQL (`cdexp hashsets`) |
+| `aws` | boto3 | The `aws` commands and `ebs://` disks |
+| `apple` | `lzfse`, `libfshfs-python`, `dissect.apfs` | HFS+, APFS, and some DMGs |
+| `zstd` | `zstandard` | Zstandard data, on Python before 3.14 |
+| `gzip` | `indexed_gzip` | Faster reading of large `.gz` files |
+| `yara` | `yara-x` | [`cdexp yara`](#yara) |
+| `mail` | `libpff-python` | Outlook stores in [`cdexp mail`](#mail) |
+| `postgres` | `psycopg` | Hash sets in PostgreSQL |
 
 ```sh
 pip install -e ".[aws,apple]"
 ```
 
-The `azure` subcommands and `unlock --keyvault` also need the
-[Azure CLI](https://aka.ms/azure-cli) (`az`), signed in with `az login`. The `aws` subcommands use the
-AWS CLI's sign-in (a profile from `aws login`, `aws sso login` or `aws configure`; the AWS CLI itself is
-needed only to sign in). The `gcp` subcommands run the [Google Cloud CLI](https://cloud.google.com/sdk)
-(`gcloud`), signed in with `gcloud auth login`, including its IAP tunnel. No other command uses these
-tools.
+The cloud commands need the sign-in of the cloud's own tools: the [Azure CLI](https://aka.ms/azure-cli) (`az login`), the
+AWS CLI (`aws login`, `aws sso login`, or `aws configure`), or the [Google Cloud CLI](https://cloud.google.com/sdk)
+(`gcloud auth login`).
 
-**On Windows**, output that cdexp writes to a file or a pipe is UTF-8 with LF line ends, the same bytes as an
-`-o FILE` output. Windows PowerShell 5.1 (`powershell.exe`, the default on Windows 11) changes it, however: `>`
-writes what it receives as UTF-16 with a byte-order mark and CRLF line ends. A bodyfile or CSV made that way breaks
-mactime, CSV readers and grep. Worse, it first decodes cdexp's UTF-8 with the console's code page, so **any name
-outside ASCII is corrupted** (`café-日本.txt` became `caf├⌐-µùÑµ£¼.txt` under code page 437), and `| Out-File -Encoding
-utf8` does not repair it. PowerShell 7.4 and later keep the bytes with `>`, but a pipe into a cmdlet (`| Out-File`,
-`| Set-Content`, `| Select-String`) still decodes with the console's code page and corrupts them the same way. So on
-Windows, **write output files with `-o FILE`**, in any shell: every command that writes a listing or a report has it
-(`ls`, `tree`, `find`, `timeline`, `collect`, `owner`, the CSV and JSON outputs), and it writes cdexp's own bytes
-with OUTPUT.provenance.json beside them. `cmd.exe`'s `>` and pipes also pass the bytes through unchanged. (Checked on
-Windows 11 x64, 2026-12-14: cmd's `>`, a pipe and `-o FILE` gave the same bytes, as did PowerShell 7.7.1's `>`.)
+### On Windows
 
-**The examples' shell syntax.** They are written for a POSIX shell (macOS, Linux) and quote with double quotes, which
-PowerShell and `cmd.exe` read the same way. On Windows:
+**Write output files with `-o FILE`.** PowerShell can change what `>` and pipes write, and can damage names that are not
+English (`café` becomes unreadable). `-o FILE` writes the bytes of cdexp unchanged. `cmd.exe` also keeps them.
 
-- **In Git Bash, set `MSYS_NO_PATHCONV=1` first** (`export MSYS_NO_PATHCONV=1`). Git Bash rewrites an argument that
-  starts with `/` into a Windows path, so `cdexp ls web01 /Users` asks for `C:/Program Files/Git/Users` and says it is
-  not found. With the setting, give files of this computer as `C:/...`, not `/c/...`.
-- **Keep the quotes around `@...` in PowerShell** (`"@115912"`, `"@web01.sas"`). Bare, `@disk.sas` is a parse error,
-  and `@115912` or `@at:104861696` is **dropped without a message**: `cp ... /a.txt @115912` then copies `/a.txt`
-  alone and reports success.
-- In `cmd.exe` use double quotes only. It passes single quotes to cdexp as part of the word, so `find web01
-  '*.evtx'` finds nothing, and does not take `#` as the start of a comment: leave the examples' comments off.
-- A name holding `$`, such as `$Recycle.Bin` or `$MFT`, goes in single quotes in a POSIX shell and PowerShell (inside
-  double quotes both replace `$...`), and in double quotes or none in `cmd.exe`.
-- PowerShell has no `< FILE`: write `Get-Content pw.txt | cdexp unlock ... --password-stdin`, or use
-  `--password-file pw.txt`. A line ending in `\` goes on in the next one: PowerShell ends such a line with a
-  backtick, `cmd.exe` with `^`. The programs some examples pipe into (`less`, `plutil`, `mactime`) are not Windows'
-  own, and `rm -r` there is `Remove-Item -Recurse` (PowerShell) or `rmdir /s` (cmd).
+The examples are written for macOS and Linux shells. On Windows:
+
+- **In Git Bash, run `export MSYS_NO_PATHCONV=1` first.** Else Git Bash changes a path such as `/Users` into a Windows
+  path.
+- **Keep the quotes around `@...` in PowerShell** (`"@115912"`). Without them, PowerShell can drop the argument without a
+  message.
+- In `cmd.exe`, use double quotes only, and leave out the `#` comments.
+- Put a name with `$`, such as `$MFT`, in single quotes (PowerShell, Git Bash).
+- PowerShell has no `< FILE`: use `--password-file`. A line that goes on ends with a backtick, not `\`.
 
 ## Command summary
 
@@ -260,6 +234,7 @@ In place of the ID you can give the name, if only one snapshot has it. The memor
 | `lvm:VG/LV` | A Linux LVM volume. A second one of the same name ends in `@pN` |
 | `LABEL@vssN` | A Volume Shadow Copy of an NTFS volume. 1 is the oldest |
 | `LABEL@replayed` | The volume with its journal applied. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed) |
+| `LABEL@txgN` | ZFS: a dataset as it was at an earlier transaction group, **also with files deleted since**. `info` lists the groups that are kept. The older, the more likely its blocks were reused; a block that cannot be read says so |
 | `LABEL:apfsN` | A volume in an APFS container, for example the data volume of a Mac |
 | `LABEL:md` | A Linux RAID1 array, read from this member alone. A member that left the array holds old data |
 | `LABEL:ldmN` | A Windows dynamic volume. For volumes over several disks, use `ldm:DISK1+DISK2`; `info` says which |
@@ -303,7 +278,7 @@ saved with [`unlock`](#unlock). If there are only locked volumes, the command te
 | NTFS, ext2/3/4, XFS, FAT, exFAT, HFS+, APFS, ISO 9660, UDF | |
 | ReFS 3.4 to 3.14, ReFS 1.x | 1.1 and 3.2 are checked on one sample each |
 | Btrfs | All subvolumes. Damaged copies are replaced by good ones; where none is good, cdexp says which files and sectors |
-| ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. Some gang block headers are not checked |
+| ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. The checksums of gang block headers are not checked (the joined data is); a volume with gang blocks says so |
 | ReiserFS 3.6 and 3.5 | 3.5 is checked only on empty volumes and test data |
 | F2FS, EROFS, SquashFS, CramFS | F2FS contents in encrypted folders are shown as stored. EROFS extra devices are not read |
 | JFFS2 | Deleted files can have a name and no contents. A damaged file can read older data or zeros, and cdexp says so |
@@ -333,6 +308,12 @@ Native ZFS encryption is opened with the passphrase or the key file of the datas
 | LVM inside LUKS | Unlock it, then `vg:DISK#VG/LV` |
 | LVM on RAID | `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV` |
 | A ZFS RAID-Z or several vdevs | `zpool:DISK1+DISK2+DISK3`. Disks that are left out are rebuilt from parity where possible |
+
+Two volume groups can have the same name. The name is then refused; use the group's ID: `vg:DISK1+DISK2#VGID/LV`.
+
+A whole disk that is a member of a Linux RAID (metadata 0.90 or 1.0) can start with the **array's** partition table, which
+looks like its own. `info` says so on the first partition. Unless it is a mirror, the partitions hold only a part of their
+data: open `md:DISK1+DISK2+...`.
 
 A disk that was away while a group or pool changed holds old data. One side of a RAID1 or ZFS mirror can be read alone, and
 `info` says which side it is. A volume that was caught halfway, or that needs a disk you did not give, is listed with the
@@ -366,13 +347,15 @@ cdexp add pool "spaces:data1+data2#SqlData"
 cdexp info pool
 ```
 
-`NAME` is the name of the storage space; a wrong one lists the names. cdexp never guesses the layout: if it cannot confirm
-it, the command stops. Simple, mirror, and parity spaces are read, with their write-back caches. A missing member can be
+`NAME` is the name of the storage space; a wrong one lists the names. cdexp never guesses the layout: a space of several columns that it
+cannot confirm stops the command. A space of one column is opened, and `info` says that the layout was not checked
+against a volume inside. A three-way mirror was not tried on a real pool. Simple, mirror, and parity spaces are read, with their write-back caches. A missing member can be
 rebuilt where the layout allows it; `info` says RECONSTRUCTED.
 
 **What can mislead you:**
 
-- The copies of a mirror can differ. `check-disk` marks where; `#NAME,copy=N` reads one copy.
+- The copies of a mirror can differ. `check-disk` marks where; `#NAME,copy=N` reads one copy. In a pool that was imaged
+  during a repair, `info` names the marked copies.
 - Rebuilt data can be wrong in rows that the parity journal marks as written. `info` says how many.
 - A member that missed writes can return old data. `check-disk` compares the stripes and says which disk to read. See
   [Storage Spaces parity](../forensics/storage-spaces-parity.md).
@@ -425,6 +408,8 @@ Audio tracks hold no files. DiscJuggler (CDI) images are not read. A cue sheet w
 DMG, sparse images, sparse bundles (give the folder or its `Info.plist`), and segmented DMGs open with HFS+ and APFS
 inside (needs the `apple` extra). Encrypted images and FileVault volumes need their password first: see [unlock](#unlock).
 
+A `.dmg` with no trailer at its end is most likely cut short; the disk in it cannot be read then.
+
 Extended attributes on HFS+ and APFS are listed as streams, with their macOS names:
 
 ```sh
@@ -448,15 +433,18 @@ An archive opens as one volume, `0`. Every command works on it as on a file syst
 | Format | Read | Not read |
 |---|---|---|
 | zip | Also split, self-extracting, and encrypted with a [password](#unlock). Some methods need bsdtar or 7-Zip | Some older PKWARE encryption, certificates, parts that are missing |
-| tar, also compressed; gz, bz2, xz, zst | All. Zstandard needs Python 3.14 or `pip install -e ".[zstd]"` | |
+| tar, also compressed; gz, bz2, xz, zst | Zstandard needs Python 3.14 or `pip install -e ".[zstd]"` | Zstandard with a dictionary or a window over 128 MiB (`zstd --long=28` and up) |
 | 7z | Also with a password. Some methods need 7-Zip | |
-| cab | All common methods. Quantum is checked on one sample only, and cab has no checksum of its data | Files that continue in a missing cabinet |
+| cab | All common methods. Quantum is checked on one sample only, and cab has no checksum of the unpacked data | Files that continue in a missing cabinet |
 | WIM, ESD | With times, streams, and access lists. Deleted data shows under `[data of no image]` | Chunks over 64 MiB. In a split set, data in another part |
 | RAR 4 and 5 | Also with a password. RAR 7 large dictionaries need `unrar` | Files that continue in a missing volume |
 
 ```sh
 cdexp stat tests/fixtures/archives/solid.7z /docs/notes.txt
 ```
+
+PPMd, Deflate64, and (in 7z) BCJ2 files that are encrypted are not read: extract them with 7-Zip. RAR 1.5 to 2.6
+compression goes to bsdtar or 7-Zip, and is not checked on samples.
 
 `stat` shows what the archive records about a file. [`check-archive`](#check-archive) checks every file against the
 checksums of the archive. An archive that asks for too much memory or has too many entries stops with an error, not a
@@ -500,7 +488,7 @@ cdexp tree game-disk.d64
 
 `info` lists the sectors that the image does not have (they read as zeros), deleted ones, and ones read with errors. A
 file on a sector read with an error says so: its bytes can differ from what was written, and a hash that matches nothing
-can come from that.
+can come from that. A file inside an archive or image on such a floppy does not carry this warning.
 
 ### AFF images
 
@@ -519,7 +507,8 @@ cdexp check-image ipod_nano_virgin.aff   # every page, and MD5, SHA-1, SHA-256 a
 AFF4 disk images, also striped sets and images from before the standard, open as the disk inside. `check-image` checks
 every stored hash and names the ranges that the image marks as unreadable. An AFF4 logical image (files, not a disk)
 opens as one volume; `check-archive` checks its files. A logical image split over several containers is read only from the
-one that you open.
+one that you open. Logical images are checked only on ones that pyaff4 wrote, none from Evimetry. LZ4 data is not checked
+on a real container.
 
 ```sh
 cdexp info Base-Linear.aff4              # the device, the acquisition, each stream's stored hashes
@@ -542,6 +531,9 @@ cdexp unlock evidence.ad1 -v image --password-stdin < pw.txt     # an encrypted 
 cdexp unlock evidence.ad1 -v image --keyfile cert-key.pem        # or by its certificate's private key
 ```
 
+An encrypted AD1 opens with `cdexp unlock DISK -v image`: with the password, or with the certificate's private key
+(`--keyfile`).
+
 Old versions of FTK Imager must be started from a terminal with administrator rights on Windows 11.
 
 ### EnCase images (E01)
@@ -556,8 +548,8 @@ cdexp check-image case.E01              # every chunk, and the MD5 and SHA-1 aga
 ```
 
 Each part that is read is checked. A damaged part is an error, never different bytes. Sectors that the acquisition could
-not read are zeros in the image; `info` counts them and `check-image` lists them. Encrypted E01s of FTK Imager open with
-`cdexp unlock DISK -v image`. Not read: encrypted Ex01, BZip2 compression, and Lx01. Ex01 is checked only on images that
+not read are zeros in the image; `info` counts them and `check-image` lists them. Encrypted E01 and S01 images of FTK Imager open with
+`cdexp unlock DISK -v image`, with the password or the certificate's private key. Not read: encrypted Ex01, BZip2 compression, and Lx01. Ex01 is checked only on images that
 libewf wrote. Times that FTK Imager wrote are UTC; EnCase writes local time.
 
 ### EnCase logical evidence files (L01)
@@ -6033,131 +6025,39 @@ See also [Post-quantum forensics](post-quantum-forensics.md).
 
 ## Version
 
-`cdexp --version` prints the exact build, for example `Cloud Disk Explorer 0.1.0.dev0+g9c8f1be0`: the version, then
-`+g` and the first 8 hex digits of the git commit the code runs from. `.dirty` after it means files the
-repository tracks had changes on top of that commit; `.unknown-tree` means that could not be checked (no `git`
-on the PATH). An installed package names the commit it was built from; one built without a repository (from a
-source archive) shows the plain version. Record it in your case notes with the manifest.
+`cdexp --version` shows the exact version, for example `Cloud Disk Explorer 0.1.0.dev0+g9c8f1be0`: the version, then the
+commit of the code. `.dirty` means that the files were changed after that commit. **Record the version in your case notes.**
 
-The build is also stamped on what Cloud Disk Explorer writes, so an output names the code that made it:
+What cdexp writes also holds the version: the export manifest, custody records, indexes, the audit log, and the file
+`OUTPUT.provenance.json` that is written beside every `-o` output. That file also records the disks that were read, the
+time, the size and SHA-256 of the output, and the versions of the libraries that read the data. Output to the screen has
+none; use `-o` for a file that you cite.
 
-| Output | Where |
-|---|---|
-| `cdexp-manifest.csv` | the `tool_version` column of each row |
-| a file written with `--output` | `OUTPUT.provenance.json` beside it (below) |
-| the index of each volume | its metadata: `tool_version`, and `tool_libraries` (JSON) |
-| `audit.jsonl` of a cloud or remote disk | a first line per session, `"event": "session"` (see [The audit log](#the-audit-log)) |
-| `preserve` custody records | `version` and `libraries` |
-| `cdexp about`, the GUI's `GET /api/info` | the first line; `build` |
-
-`OUTPUT.provenance.json` records the analysis and format, `read_from` (each disk and volume the command read,
-with its file system; a disk given as a URL is written as its host and file name, as in the
-[examination record](#case)), when the file was written (UTC), its size and SHA-256
-(so a later change to the file shows), and the build: `version`, `commit`, `dirty` and `libraries`, the
-installed versions of the parsers cdexp reads data with (the dissect packages and the optional readers). A
-parser is part of the method: a laboratory that validated one build validated those versions too. It is written
-again with the output on each run; for a pipe or device given as `--output`, none is written. Output to stdout
-has none: use `--output` for a file you will cite.
-
-It also has `source_reads`: how the reads of this command went, also when nothing is missing. An open case's record has the
-same for each command, exports included, and the GUI's for each job.
+Its `source_reads` says how the reads went. Check two fields:
 
 | Field | Meaning |
 |---|---|
-| `all_answered` | `true` when the disk's source answered every read, at the first try or a later one, and the volume's index lacked no folder for want of an answer. When `false`, `source_failures` says what is missing. It says nothing of damage on the disk itself |
-| `requests`, `bytes` | The requests that were answered, and the bytes of the disk they brought. 0 for a local image: its reads are not counted |
-| `first`, `last` | When the first and the last of them were answered (UTC) |
-| `failed_tries` | Tries of a request that failed, whether or not a later try was answered |
-| `pages_read_before` | How often a page was given again that this run of cdexp had read before (for a command, normally 0; for a job of the GUI, by an earlier job) |
-| `pages_from_cache` | How often a page came from the cache folder, where another run of cdexp had put it. `audit.jsonl` there has the time of each request |
-| `version` | For a remote source: `strong` (every read is tied to one version by a strong ETag, or it is a snapshot), `weak` or `unversioned` (see `sources_not_strongly_versioned`). With several files, the weakest |
-| `local_files` | How many local image files were compared, by size and time, with what they were when they were opened. 0: none was (a device, or a disk image inside another image) |
-| `changed` | `true` when the source was seen to change after it was opened: a remote file has another version, or a local one another size or time. A warning says so too: what was read can be of two versions. `null` when a local file could not be looked at again. With `weak` or `unversioned`, or `local_files` 0, `false` only means that no change was seen |
+| `all_answered` | `false`: the source did not answer every read, so something can be missing. It says nothing about damage on the disk |
+| `changed` | `true`: the source changed while you read it. `false` does not prove it did not, for a source without a strong version marker |
 
 ## Exit status
 
-| Status | When |
+| Status | Meaning |
 |---|---|
-| `0` | Success. Also when the output pipe is closed early (for example `cdexp cat ... \| head`); an open case's record then has `output_cut`. |
-| `1` | An expected error, reported as a one-line message on stderr, such as `not found: PATH`, `unknown disk ...`, `no volume '9'; available: 0, 1`, `unknown target ...`, a key that does not unlock the volume, or an `azure: ...`, `aws: ...` or `gcp: ...` error from the cloud's tools, or a `DMG: ...`, `E01: ...` or `optical: ...` message about an image that cannot be read. Also `cp` and `collect` when at least one file could not be copied for a reason other than the disk's source (see `3`), and `check-image` when the image does not verify (with `--sample`: when the sample finds damage). |
-| `2` | Invalid command-line arguments (argparse usage error). Also any other error, including network and HTTP errors from the storage service. See below. |
-| `3` | Finished, but incomplete: something of the disk was not read because its source did not answer (a server error or a lost connection after every retry, or a network share that went away). `cp` and `collect` too, when that is the only reason files were not copied. Also when a folder is missing from the volume's index because the source did not answer when it was built: for an analysis, `tree`, `find` and `cp -r` when such a folder lies under what was asked for, for `ls` when it is the folder listed or one above it. Its first note, and the last line on stderr, begin with `INCOMPLETE:` and say what is missing. A command that fails keeps its `1` or `2`. Damage of the disk itself is no such failure: it is said with its place, and the status stays as it is. |
-| `130` | Interrupted with Ctrl+C. |
+| `0` | Success |
+| `1` | An expected error, in one line, for example `not found`, or a file that could not be copied |
+| `2` | Wrong arguments, or another error, also a network or cloud storage error |
+| `3` | **Finished, but something is missing because the source did not answer.** The output says `INCOMPLETE:` and what |
+| `130` | Stopped with Ctrl+C |
 
-A read that fails is tried again, up to 4 times, with waits between the tries. After the first try that fails a line on
-stderr says so, with the longest it can take:
+A read that fails is tried again up to 4 times. **A result marked `INCOMPLETE` is not the whole answer. Run it again.** If
+the source is gone, the command stops and keeps the rows that it found. Damage on the disk itself is not this: it is
+reported with its place and does not change the status.
 
-```
-a request to the disk's source failed (HTTP 503); it is made again, up to 4 times more, for at most about 4 minutes
-```
+If folders were missing when the index was built, every later command says so. Build the index again with
+[`cdexp index`](#index).
 
-A line of the same sort comes at most every 30 seconds. A request for what will be read next is made once, and its line
-says that what needs it asks again. The next line comes before cdexp asks whether the source is still there (below). The
-times are what the timeouts and the waits can add up to: a server that answers with errors at once takes about 40
-seconds. Ctrl+C ends the command.
-
-When the source does not answer, an analysis names the files it could not read:
-
-```
-INCOMPLETE: 2 files were not read because the source did not answer: /Users/x/a.db, /Users/x/b.db. Run it again
-```
-
-Reads that were for no file, but for the file system's own structures, are counted beside the files (`and 2 other
-reads of the disk`). It goes on with the next file as long as the source is there. After each read that failed, cdexp asks the source again
-for a block it gave earlier, past everything it has kept. If that fails too, the source is gone: the analysis stops at
-once, since every read after it would wait out its retries as well, and keeps the rows it found before; the note says
-so, and that what comes after was not looked at. It also stops after 25 files in a row that could not be read though the
-source answers; from the third on, each one is said as it happens (`4 files in a row could not be read; the source
-answers`), so that you can stop it yourself. What an analysis counts in all (its summary) is then left out, never given
-as 0. An analysis that needs what it could not read (a journal, a table of the file system) ends with the source's error and status `2` instead, never
-with "there is none". Where only something about a row could not be looked up (who a user is, whether a package is
-installed now, whether a deleted file's blocks are free), the row stays and that column, its note or a note of the
-analysis says `not read: the disk's source did not answer`; `installed_now` is empty then. With `-o FILE`, `FILE.provenance.json` has the same account as `source_failures`: the number of
-failed `reads`, of `files` not read, the first 100 of their `paths` (the note says when there are more), `index_folders`
-(below), and `stopped` with the reason when the run was ended early (`stopped_reason` has it in one word: `source-gone`
-or `files-in-a-row`; more may come). The text format of a report has the note as well; CSV and JSON have rows only.
-
-`cp`, `collect` and the GUI's export go on past a file that was not read, and stop trying when the source is gone. Each
-file that comes after has its row in the manifest, `NOT EXPORTED: not tried: the disk's source is gone`.
-
-Folders the source did not answer for when the volume's index was built are missing from every later run, though every
-read of that run is answered. Such a run says so and names the command that builds the index again:
-
-```
-INCOMPLETE: 1 folder of the volume was not read when its index was built because the source did not answer, so what it holds is missing here. Build the index again: cdexp index web01 -v 1
-```
-
-Folders that are damaged on the disk are not counted there: building the index again would not bring them back. An index
-built by an earlier version may not tell the two apart. It gives the warning it
-always gave (`N directories could not be read when this index was built`), and the status stays `0`.
-
-A command that fails (`1` or `2`) after a read got no answer has no output that could be incomplete. Its last line says
-instead that the source did not answer, which may be why it failed. An analysis that ended with another error after such a
-read shows the source's error, and its last line gives the other one too (`What then ended it, ...`): it may be for want of
-that read, or be damage of the disk itself.
-
-An unexpected error is printed as one line, followed by a hint:
-
-```
-cdexp: error: RemoteError: HTTP 403 Forbidden from the disk's source (the SAS or signed URL may have expired or been revoked) (https://md-xxxx.blob.storage.azure.net/…/abcd)
-(set CDEXP_DEBUG=1 for details)
-```
-
-A read error's own text says "the disk's source", never its host or file name: the same text reaches results (a
-file an analysis could not read says why in its row, and rows go into reports). Only this line, for the person
-running cdexp, adds the source's scheme, host and file name in parentheses.
-
-The message has every URL query string (SAS token) removed, including the bare `/path?...&sig=...` and
-`?token=` forms that `requests` puts in its messages, and non-printable characters escaped. Expected
-errors (status 1) are scrubbed and escaped the same way, since they can quote names from the evidence or
-a URL (a differencing disk's parent). Cloud Disk Explorer never prints
-a raw Python traceback by default. With `CDEXP_DEBUG` set to any non-empty value, it also prints the
-traceback, with query strings removed in the same way.
-
-Requests to the storage service are tried up to 5 times, with backoff, on network errors and on
-HTTP 429, 500 and 503. Any other HTTP error status (for example 403 or 404) fails at once. A 403
-error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not found)`, and a 412 adds
-`(the blob changed since it was opened: its ETag is no longer the one read first)`.
+Error messages never show the access token of a URL. Set `CDEXP_DEBUG=1` to see more about an unexpected error.
 
 ## Environment variables
 
@@ -6180,190 +6080,44 @@ frontend development server; see `frontend/README.md`.
 
 ## Files, keys and caches
 
-Every `cdexp` command (including `gui`) sets the process umask to 077 before it does anything else.
-So every file and directory Cloud Disk Explorer creates (configuration, caches, indexes, audit logs, saved keys,
-and the files and directories that `cp`, `collect` and GUI exports write) is readable only by you:
-mode 0600 for files and 0700 for directories. Directories that already existed keep their mode.
-
-On Windows a mode means nothing, and a new file would take its folder's access list. There each of these files and
-folders gets an access list of its own, inherited from nothing: full control for you (your account's SID), SYSTEM and
-Administrators, and nobody else. The configuration and cache folders get it once (what is made in them inherits it);
-saved keys, URLs, tokens and custody records are created with it, and are **not saved** where it cannot be set (a FAT or
-exFAT drive): keep `CDEXP_CONFIG` and `CDEXP_CACHE` on NTFS. Exported files get it too; the folder exported into keeps
-its own. The **Mode** column below is macOS's and Linux's. See [platforms.md](../platforms.md).
+cdexp makes its files readable only by you. On Windows it sets the same on the folders, and needs NTFS to save keys and
+URLs. See [platforms](../platforms.md).
 
 ### Configuration (`$CDEXP_CONFIG`)
 
-| Path | Mode | Written by | Content |
-|---|---|---|---|
-| `$CDEXP_CONFIG/` | 0700 when Cloud Disk Explorer creates it | | |
-| `sources.json` | 0600 | `add`, `azure open`, `azure close`, GUI | `{NAME: VALUE}` where `VALUE` is a URL, `@/path/to/url-file`, or a local image path |
-| `sas/NAME` | 0600 (directory 0700) | `azure open`, `azure renew` | One SAS URL |
-| `azure.json` | 0600 | `azure open`, `azure renew`, `azure close` | `{NAME: {"snapshot": ID, "created_by_cdexp": bool, "expires": UNIX_TIME}}` |
-| `aws.json` | 0600 | `aws open`, `aws close` | `{NAME: {"snapshot", "region", "profile", "created_by_cdexp"}}` |
-| `gcp.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup` | `{NAME: {"project", "zone", "snapshot", "vm", "disk", "device", "created_by_cdexp", "started", "expires", "spot"}}`; `"closing": true` from when `gcp close` begins to delete the reader |
-| `gcp-made.json` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | `{"KIND/PROJECT/ZONE/NAME": {"kind", "project", "zone", "name", "id", "at"}}`: Google's number (`id`) of each resource made here, `null` for one asked for and not seen made. The only proof a deletion takes: do not delete this file while a reader is open |
-| `gcp/VM.json` | 0600 (directory 0700) | `gcp open` | `{"project", "zone", "vm", "id", "token", "certificate", "client", "key"}`: Google's number of the reader VM, its random token, the one certificate trusted for it, and this computer's own certificate and private key for that reader; `"key"` says that the reader's own was made on it. Deleted when its reader is closed. (`VM.token`: from an earlier version, whose reader is refused) |
-| `gcp/project-ID.lock` | 0600 | `gcp open`, `gcp close`, `gcp cleanup`, `gcp preserve` | Empty: the lock by which these take turns in a project. Stays; it holds nothing up when no command runs |
-| `case.json` | 0600 | `case open`, `case authority`, `case close` | The open case: `{"dir", "name", "authority"}`; none when no case is open |
-| `seal-key.json` | 0600 | `seal key` | Your seal key pair (ML-DSA-87 and Ed25519), encrypted under your passphrase (scrypt, AES-256-GCM); its public keys in clear. Never replaced |
-| `seal-settings.json` | 0600 | `seal tsa` | The RFC 3161 timestamp service `seal file --timestamp` asks; none unless you name one |
-| `placements.json` | 0600 | `azure open`, `aws open`, `gcp open`, `locate`, `place` | Where each saved name lives, for `sources --tree` and the Explorer tree |
-| `azure-accounts.json` | 0600 | `azure` subcommands, `locate`, `place` | Tenant and subscription names, refreshed whenever `az account list` runs |
-| `keys/<16 hex>.json` | 0600 (directory 0700) | `unlock`, the GUI's **Unlock…** | `{"disk": DESCRIPTION, "binding": HASH, "volumes": {LABEL: KEY}}`. See below. The file name is the first 16 hex digits of the SHA-256 of the `DISK` argument. |
-| `gui/launch-<16 hex>.html` | 0600 (directory 0700) | `gui` | A page that redirects the browser to the session URL. Deleted after 15 seconds and when the server stops. |
+The configuration folder holds your saved disk names and URLs, the SAS URLs of `azure open`, the details of cloud
+snapshots and readers, the open case, your seal key (encrypted), and saved disk keys in `keys/`.
 
-In a key file, `DESCRIPTION` is the saved name (or, for a raw `DISK` argument, the URL without its
-query string, `URL in FILE`, or the image path). It never holds a SAS token. `KEY` is an object
-with one of these fields, plus `detached_header` for a LUKS volume with a detached header:
-
-| Field | Value |
-|---|---|
-| `bek` | BitLocker external key file, as `{"base64": "..."}` |
-| `recovery_password` | BitLocker recovery password, a string |
-| `passphrase` | LUKS passphrase: a string, or `{"base64": "..."}` if it is binary (a passphrase from Key Vault is stored this way) |
-| `keyfile` | LUKS key file, as `{"base64": "..."}` |
-| `detached_header` | `"LABEL:PATH"` of the detached LUKS header on the same disk. A reference: the header itself is not stored. |
-
-Byte values are stored as `{"base64": ...}` so they are read back as bytes. Key files from earlier
-versions, which stored `bek` and `keyfile` as plain base64 strings, are still read.
-
-`binding` is a hash of what the name stood for when the key was saved: the snapshot or blob of an
-`azure open` name, the snapshot of a Google Cloud reader, otherwise the source without its query string.
-If the name now stands for other evidence, the keys are not used, and the next saved key replaces them.
-Key files without `binding` (from earlier versions) are used as before.
-
-`gui` also tightens an existing `gui/` directory to 0700. Back up and protect this directory like
-any other credential store. Anyone who can read it can read the disks while the SAS URLs are valid,
-and can decrypt the volumes whose keys are saved.
+**Protect and back up this folder like a password store.** Who can read it can read your disks while their URLs are valid,
+and can decrypt the volumes whose keys are saved. A saved key is only used while the name still points at the same disk.
+Do not delete `gcp-made.json` while a Google Cloud reader is open: it is what allows cdexp to delete it.
 
 ### Cache (`$CDEXP_CACHE`)
 
-Each remote disk gets a directory named by the first 24 hex digits of a SHA-256 over the URL
-without its credentials, the size, the ETag and the Last-Modified time. SAS, signed-URL and token
-parameters are left out; any other query parameter (`?id=101`) chooses what is read and is kept. A
-renewed SAS for the same snapshot reuses the cache as long as the rest of the URL is unchanged. Every
-range read sends the ETag seen when the disk was opened as `If-Match`: if the blob changes while it is
-read, the read fails with HTTP 412 (`the blob changed since it was opened`) instead of mixing two versions
-in the cache.
+The cache holds the data that was downloaded, the indexes, and the audit log, in one folder for each disk. **It holds names
+and parts of the evidence**: keep it on storage that you control. Several cdexp programs can use it at the same time. A
+new SAS URL for the same snapshot uses the same cache.
 
-**A source without a strong version marker.** That `If-Match` needs a strong ETag, which Azure, AWS, Google Cloud
-and most web servers give (NIST's servers among them). A source that gives none cannot be tied to one version:
+A disk source that changes while you read it stops the read with an error.
 
-| What the server gives | cdexp calls the source | What cdexp does |
-|---|---|---|
-| A strong ETag | (nothing said) | Every read is tied to that version; the cache is kept and used again |
-| A weak ETag (`W/"..."`), or a modified time only | weakly versioned | Each answer's ETag is compared with the first, and the modified time is sent back as `If-Unmodified-Since` and compared: a change the server reports stops the read. A change it does not report is not seen |
-| Neither | unversioned | Nothing shows whether the source changed between reads |
+#### A web source without a version marker
 
-**How such a source is read is the examiner's choice.** Reading evidence live across a network from a server that
-does not version it is unusual practice, and cdexp cannot make it one coherent image:
+Azure, AWS, Google Cloud, and most web servers mark the version of a file. Some servers do not, or only weakly. cdexp then
+says `weakly versioned` or `unversioned`, in `info`, in warnings, and in exports.
 
-| Choice | What happens | Cost |
-|---|---|---|
-| Not reused (the default) | Every read asks the source again. No page is kept in memory or on disk | Slow: each read is a request. A read never returns bytes from before a change, but two reads may be of different versions |
-| Reused | Bytes read earlier in the session are given again without asking | Fast. A change to the source after the first read is not seen |
-
-Reuse is chosen in the GUI's Settings ("Reuse bytes already read from a web source that has no strong version
-marker"), which the commands read too, or for one command with `cdexp --reuse-unversioned COMMAND ...`, or with
-`CDEXP_REUSE_UNVERSIONED=1` (`0` turns the setting off for one command). It applies to a disk when it is opened.
-
-The choice belongs to each opened disk. Two disks of one source can be open at once in the GUI, one opened before
-the setting was changed and one after: each keeps its own way of reading, its own cache folder and its own
-`source.json`, and the GUI's disk details speak of that disk. A manifest's notes and a provenance file speak for
-the whole run: where a source was opened both ways they name both, and say that the output does not record which
-way each of its bytes was read.
-
-What belongs to the session that made it (one command, or one run of the GUI) is removed when the session ends:
-the index, and with reuse the pages. A later session reads the source again and never an earlier session's bytes.
-The record of what was asked stays (`audit.jsonl`, and `source.json`, whose `version` says `weak` or
-`unversioned` and whose `reads_reused` says which choice was in force). A session that is killed (its window
-closed, the machine stopped) cannot remove them itself: while it runs it holds a lock on `session.lock` in its
-cache folder, which the system lets go however the process ends, and the next cdexp process to open a disk with
-that cache removes the pages and index of every folder whose lock nobody holds, keeping the record and adding a
-`pages removed` line to its `audit.jsonl`. A live session's folder is never touched. Folders left by a build
-before 2026-12-05 have no lock and are not removed this way. The source is said to be so, with how it
-was read, wherever its bytes go:
-a `version:` line in `info`, a warning as each command's last message, the `notes` of each row an export writes
-to its manifest, `sources_not_strongly_versioned` in an output's provenance file, and a `source version` line in
-the GUI's disk details. `cdexp --strict-source COMMAND ...` (or `CDEXP_STRICT_SOURCE=1`) refuses such a source
-instead. What this does not do: it cannot show that such a source stayed the same during one session. An index
-is what the source held when it was indexed, and a file system's own structures, once read, stay in memory while
-its volume is open, whichever choice is in force.
-
-Local images get `local-<24 hex>/`, based on the absolute path, size and modification time,
-and hold only indexes. Local split sets are named by each part's absolute path, size, modification time
-and inode.
-
-| File | Content |
+| Choice | Effect |
 |---|---|
-| `source.json` | URL without query string, size, ETag, Last-Modified, blob type |
-| `chunks.bin` | Sparse file laid out like the disk, holding the downloaded 64 KiB pages |
-| `pages-65536.map` | One bit per page: set when the page is in `chunks.bin`; then one per page: set when it was stored as zeros |
-| `pageranges-v2.json` | Written page ranges from Get Page Ranges, as `[start, end)` pairs (page blobs only). Long lists come in parts, and every part is fetched; a `pageranges.json` from an earlier version, which may be cut short, is not used, and the list is fetched again |
-| `volumes.json` | Detected kind per volume label, for example `{"0": "ntfs", "1": "bitlocker:ntfs", "2": "luks:locked", "3": null}` |
-| `audit.jsonl` | One JSON line per HTTP request |
-| `index-LABEL.sqlite` | The volume's index (a label that is not plain letters, digits, `.` and `-` gets `_` for the other characters and a hash: `index-lvm_rootvg_rootlv_<hash>.sqlite`) |
-| `index-LABEL.sqlite.lock` | Held while that index is built, by the one process that builds it. Empty, and it stays |
+| Do not reuse (default) | Every read asks the server again. Slow. Two reads can be of different versions |
+| Reuse | Faster. A change after the first read is not seen |
 
-The cache root also holds `unopened-requests.jsonl` (see [The audit log](#the-audit-log)), and `sessions.lock`: empty, held for an
-instant while a session's folder is made or the folders of ended sessions are looked for.
-
-The cache holds file names, metadata and parts of the evidence. It is private to you (see above),
-but keep it on storage you control.
-
-Other sources:
-
-| Source | Cache directory |
-|---|---|
-| EBS snapshot | `ebs-SNAPSHOT/`, with pages of 512 KiB (one EBS block each) |
-| Google Cloud reader | named by the project and the snapshot's ID, so a new reader for the same snapshot reuses it |
-| `optical:` track of a remote image | `track-N-OFFSET/` inside the data file's cache directory |
-| `optical:` track of a local image | `optical-<24 hex>/` (holds only indexes) |
-| DMG | the image's own cache directory (its compressed chunks are what is fetched) |
-
-Several cdexp processes (a terminal, the GUI, the MCP server) can read one disk through one cache at the same time.
-Builds before 2026-12-22 could not do so safely: one could blank pages another had just cached (easily on macOS,
-rarely on Linux and Windows). Update and
-restart every cdexp process on the computer, then see the [changelog](../../CHANGELOG.md) for which results to check.
-
-A cache from an earlier version (`pages-65536.bitmap`, or v0.1's `chunks.bitmap`) is adopted automatically; its pages
-of zeros are read from the source again.
+Choose reuse in the GUI Settings, or with `cdexp --reuse-unversioned` or `CDEXP_REUSE_UNVERSIONED=1`. `--strict-source`
+refuses such a source. **No choice can show that such a server kept the same data while you read it.** What such a session
+saved is removed when it ends, except the record of what was asked.
 
 ### The audit log
 
-`audit.jsonl` records every HTTP request Cloud Disk Explorer sends for that disk, including retries:
-
-```json
-{"t": 1709634001.53, "method": "GET", "status": 206, "seconds": 0.0841, "range": [1048576, 5242879]}
-{"t": 1709634001.21, "method": "GET", "status": 200, "seconds": 0.12, "x-ms-range": "bytes=0-1073741823"}
-```
-
-| Key | Meaning |
-|---|---|
-| `t` | Unix time the request started |
-| `method` | `HEAD` or `GET`. Cloud Disk Explorer sends no other methods to the blob. |
-| `status` | HTTP status, or `null` if no response was received |
-| `seconds` | Duration |
-| `range` | Inclusive byte range requested, for data reads |
-| `x-ms-range` | The window of a Get Page Ranges request |
-| `redirected_to` | Where the server sent the request on to: each step's scheme, host and file name |
-
-Each time the disk is opened, the first line written names the build that makes the requests after it:
-`{"t": ..., "event": "session", "tool": "Cloud Disk Explorer", "version": "0.1.0.dev0+g9c8f1be0", "commit": "...",
-"dirty": false, "libraries": {...}}`. It has no `method`: it is not a request.
-
-For an EBS snapshot, each line is an EBS direct API call instead:
-`{"t": ..., "method": "get_snapshot_block", "status": "ok", "seconds": 0.21, "block": 12}` (or
-`list_snapshot_blocks`; a failed call has the exception name as `status`). Block tokens are never logged.
-
-The log never contains the URL or SAS token. The cache directory is named after the blob's
-identity, which the first `HEAD` request provides, so requests made before it exists are written
-once it is created. If that first `HEAD` fails (for example HTTP 403 with an expired SAS), there is
-no cache directory: the attempts are appended to `$CDEXP_CACHE/unopened-requests.jsonl` instead,
-with an extra `url` key holding the URL without its query string. Requests that look for the further
-parts of a split set, a cabinet set or an EnCase image's segment files beside a remote source are logged
-the same way, in each part's own log (or `unopened-requests.jsonl` when the part is not there).
+`audit.jsonl` in the folder of a disk records every request that cdexp sends for it, with time, status, and the byte
+range. It never holds a URL token. Requests made before a disk could be opened are in `unopened-requests.jsonl`.
 
 ## Known issues
 
