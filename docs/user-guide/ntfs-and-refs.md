@@ -20,7 +20,7 @@ cdexp also shows data that Windows Explorer does not show:
 
 - extended attributes, decoded. Find them with `find --with unusual-ea`. An export gives them the name `NAME[$EA]`
 - object IDs and birth IDs, owners, 8.3 names that a person set, and TxF markers
-- file slack (`cat --slack`).
+- file slack (`cat --slack`). Read [Slack, free space, and carving](slack-and-free-space.md).
 
 In the graphical interface, the **Properties** pane has the button **Download before recall** for such a file. Read
 [Downloading a file](gui.md#downloading-a-file).

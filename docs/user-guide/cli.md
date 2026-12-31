@@ -3855,6 +3855,8 @@ of the file itself.
 
 ### hashset
 
+To set up a shared set in PostgreSQL with Docker, read [Known-file hash sets](hash-sets.md).
+
 A volume's files hashed (MD5, SHA-1, SHA-256 and SHA-384, read once) and looked up in hash sets. A set is a file on this
 computer, known-good (software's own files, as NIST's NSRL RDS lists them: set aside) or known-bad (flagged). Nothing
 to install or import:
@@ -5778,6 +5780,8 @@ files in `Pictures/Contact` are such copies, made in six seconds on 2021-04-30 f
 and the Data Leakage PC, with 413 and 3,847 image files, none is.
 
 ### carve
+
+For slack, free space and carving together, read [Slack, free space, and carving](slack-and-free-space.md).
 
 Carve pictures (JPEG, PNG, GIF, BMP, TIFF) from a disk, or one volume, with
 [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec), an established carver that NIST CFTT has tested on its graphic

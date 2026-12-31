@@ -58,6 +58,8 @@ SKIP = [
     (r"^cdexp check-image ipod_nano_virgin\.aff", "reads every page of the AFF fixture, 15 s of this test's minute "
                                                    "(test_aff.py checks it)"),
     (r"^v/bin/cdexp validation ", "runs test suites, for many minutes"),
+    (r"postgresql://|--set nsrl ", "needs a PostgreSQL database (test_hashset_pg.py covers it)"),
+    (r"^cdexp carve ", "needs PhotoRec"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 
@@ -82,6 +84,8 @@ ADAPT = [
                              "/Users/alice/Downloads/invoice.pdf": "/names/a:b"}),
     (r"@115912", {"web01": "meta", "1": "0", "@115912": "/invoice.pdf"}),
     (r"^cdexp (index|collect|timeline|volinfo) .*web01", {"1": "0"}),
+    (r"^cdexp cat --slack web01 ", {"web01": "meta", "/Users/alice/report.docx": "/$UpCase"}),
+    (r"web01 /Users/alice$", {"web01": "meta", "/Users/alice": "/$Extend"}),
     (r"^cdexp read web01", {"1": "0", "at:32256": "at:65536"}),
     (r"^cdexp diff web01 ", {"3@vss1": "0@vss1", "3": "0"}),
     (r"^cdexp index-slack web01 /Users", {"/Users": "/"}),
@@ -297,6 +301,7 @@ def desk(tmp_path_factory):
     key = json.loads((FIXTURES / "ad1-sets.json").read_text(encoding="utf-8"))["test_private_key_der_base64"]
     (desk / "cert-key.pem").write_bytes(base64.b64decode(key))
     (desk / "pw.txt").write_text("cdexp-test-only\n", encoding="utf-8")
+    (desk / "known-files.txt").write_text("d41d8cd98f00b204e9800998ecf8427e  empty\n", encoding="utf-8")
     data, entries = test_l01.sample()
     test_l01.write_l01(desk / "phone.L01", data, entries)
     # raw CD images

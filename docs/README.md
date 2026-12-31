@@ -29,6 +29,8 @@ pages below.
 | [user-guide/encrypted-volumes.md](user-guide/encrypted-volumes.md) | How to unlock BitLocker, LUKS, Azure Disk Encryption and FileVault volumes |
 | [user-guide/triage-collections.md](user-guide/triage-collections.md) | The sets of files that `cdexp collect` copies |
 | [user-guide/ntfs-and-refs.md](user-guide/ntfs-and-refs.md) | Streams, shadow copies, changed times, the transaction log and ReFS |
+| [user-guide/hash-sets.md](user-guide/hash-sets.md) | Known-good and known-bad hash sets, and a shared set in PostgreSQL with Docker |
+| [user-guide/slack-and-free-space.md](user-guide/slack-and-free-space.md) | File, record and index slack, free space, and picture carving |
 | [user-guide/mac-evidence.md](user-guide/mac-evidence.md) | The commands that read the logs, privacy settings and history of a Mac |
 | [user-guide/hashes-and-seals.md](user-guide/hashes-and-seals.md) | The hashes that cdexp records, and post-quantum signatures |
 | [user-guide/hostile-evidence.md](user-guide/hostile-evidence.md) | How to work safely with images that can contain an attack |

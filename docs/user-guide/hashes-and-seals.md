@@ -2,6 +2,7 @@
 
 A hash shows that a file did not change. A seal also shows who signed the record of the hashes. For the reasons to use
 post-quantum signatures, read [Post-quantum forensics](post-quantum-forensics.md).
+To find known files by their hashes, read [Known-file hash sets](hash-sets.md).
 
 ## Hashes
 
