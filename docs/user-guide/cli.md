@@ -4739,7 +4739,7 @@ cdexp dedup web01 --extract recovered
 |---|---|
 | `in use` | A file names it |
 | `unused` | No file names it, and the delete log does not list it |
-| In the delete log | No file names it: its file was deleted or rewritten |
+| `deleted` | No file names it, and the delete log lists it: its file was deleted or rewritten |
 
 `recovered` says `yes`, with the SHA-256, or `no:` and why. Each part is checked against its hash. The names of the deleted
 files are usually gone.
