@@ -360,6 +360,8 @@ class ErofsFS:
         if any(self._read(header_at, 8)):
             return False
         total = -(-ino["size"] // self.block_size)
+        if total > MAX_CLUSTERS:                # as in _extents, which refuses it: in a hole, its zeros would have no end
+            return False
         if ino["layout"] == COMPRESSED_FULL:
             at, left = header_at + 16, 8 * total
         else:                               # packs of two clusters in 8 bytes: a header of zeros has no other
