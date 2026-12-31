@@ -355,3 +355,10 @@ def test_the_mcp_guide_is_staged_from_its_own_repository(staged, tmp_path):
     (guide / "tools.md").unlink()
     with pytest.raises(SystemExit, match="tools"):
         site.mcp_pages(tmp_path)
+
+
+def test_the_two_public_sites_link_to_each_other_by_full_address(staged):
+    site, _ = staged
+    text = "[a](/reference/gui-api/disks) [b](/first-steps#x) [c](https://example.org/)"
+    assert site.across(text, "docs") == f"[a]({site.SITES['api']}/reference/gui-api/disks) [b](/first-steps#x) [c](https://example.org/)"
+    assert site.across(text, "api") == f"[a](/reference/gui-api/disks) [b]({site.SITES['docs']}/first-steps#x) [c](https://example.org/)"

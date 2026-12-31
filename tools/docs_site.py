@@ -631,6 +631,33 @@ def mcp_pages(checkout: Path) -> list[tuple[str, str, str | None, str, str]]:
              "(mcp)") for name in MCP_PAGES]
 
 
+# The two public sites: "docs" has all pages but the API's, "api" has only those. A link from one to the other is
+# made a full address.
+SITES = {"docs": "https://docs.clouddiskexplorer.app", "api": "https://api.clouddiskexplorer.app"}
+
+
+def site_of(page: str) -> str:
+    return "api" if page == "reference/gui-api" or page.startswith("reference/gui-api/") else "docs"
+
+
+def across(body: str, mine: str) -> str:
+    """Site paths to pages of the other site become full addresses of that site."""
+    def link(m: re.Match) -> str:
+        theirs = site_of(m.group(1).lstrip("/").partition("#")[0].rstrip("/"))
+        return m.group(0) if theirs == mine else f"]({SITES[theirs]}{m.group(1)})"
+    return re.sub(r"\]\((/[^)\s]*)\)", link, body)
+
+
+API_HOME = """# Cloud Disk Explorer API
+
+The graphical interface of Cloud Disk Explorer uses an HTTP API on your computer. These pages describe it. The API can
+change from one version to the next.
+
+[Read the API reference](/reference/gui-api/). For the guides to the program, go to
+[the documentation](""" + SITES["docs"] + """/).
+"""
+
+
 def front(title: str | None, position: int, endpoint: bool = False) -> str:
     keys = [f"sidebar_position: {position}"]
     if title:
@@ -646,6 +673,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, metavar="DIR", help="the folder to write (default: website/build-input); if it "
                     "has anything in it that is not an earlier stage, nothing is deleted and the script stops")
     ap.add_argument("--mcp", type=Path, metavar="DIR", help="a checkout of the MCP server's repository, for its guide")
+    ap.add_argument("--site", choices=sorted(SITES), help="stage one of the two public sites (default: all pages in one)")
     args = ap.parse_args(argv or [])
     if args.out:
         OUT = args.out.resolve()
@@ -665,6 +693,8 @@ def main(argv: list[str] | None = None) -> int:
                    "(generated)"))
     if args.mcp:
         staged += mcp_pages(args.mcp)
+    if args.site == "api":
+        staged.insert(0, ("index", "API home", "Introduction", API_HOME, "(generated)"))
     where: dict[str, str] = {}
     for page, _, _, _, source in staged:
         where.setdefault(source, page)                    # of a file in CUT, its first page
@@ -682,9 +712,18 @@ def main(argv: list[str] | None = None) -> int:
         target = docs / f"{page}.md"
         target.parent.mkdir(parents=True, exist_ok=True)
         body = rewrite(text, source, page, where, anchor_page, page_top)
+        if args.site:
+            if group != "API home" and site_of(page) != args.site:
+                continue
+            body = across(body, args.site)
         written.append((page, group, title, body, source))
         target.write_text(front(title, n, bool(page_methods(page, text))) + boxes(plain_colons(body)), encoding="utf-8", newline="\n")
-    (OUT / "sidebars.json").write_text(json.dumps(sidebars_of(staged), indent=1), encoding="utf-8", newline="\n")
+    menus = sidebars_of([page for page in staged if page[1] != "API home"])
+    if args.site == "api":
+        menus = {"api": ["index", *menus["api"]]}
+    elif args.site:
+        del menus["api"]
+    (OUT / "sidebars.json").write_text(json.dumps(menus, indent=1), encoding="utf-8", newline="\n")
     static = OUT / "static"
     static.mkdir(parents=True, exist_ok=True)
     index, full = llms(written)
@@ -694,7 +733,7 @@ def main(argv: list[str] | None = None) -> int:
         copy = static / "md" / f"{page}.md"
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text(text.strip() + "\n", encoding="utf-8", newline="\n")
-    print(f"staged {len(staged)} pages in {OUT}")
+    print(f"staged {len(written)} pages in {OUT}")
     return 0
 
 

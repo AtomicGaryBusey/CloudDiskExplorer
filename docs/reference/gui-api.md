@@ -618,10 +618,10 @@ saved disk or URL underneath): closing that image leaves it open. Removing the s
 image opened from it, at any depth, and the response lists them in `closed`. An image opened from a disk added by
 URL keeps that URL redacted in messages for as long as it is open.
 
-Request body: `{"path": "/Users/tracy/VM/VM.vmdk"}`
+Request body: `{"path": "/Users/alice/VM/VM.vmdk"}`
 
 Response `201`: the [disk](#get-apidisksdisk) under its new name, with `"transient": true`:
-`{"name": "inner-3f9a1c0e2b7d", "description": "inner:case#0:/Users/tracy/VM/VM.vmdk", "transient": true,
+`{"name": "inner-3f9a1c0e2b7d", "description": "inner:case#0:/Users/alice/VM/VM.vmdk", "transient": true,
 "volumes": [...]}`. Use that name with every other route. `GET /api/disks` lists such disks with `"transient": true`.
 
 Errors: common volume errors, `404 no_disk` (not a saved disk or an opened image), `409 not_indexed`, `400

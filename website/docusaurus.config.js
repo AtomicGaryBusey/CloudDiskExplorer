@@ -17,6 +17,15 @@ if (!require("fs").existsSync(require("path").join(__dirname, "build-input", "si
   throw new Error("No staged pages: run `python tools/docs_site.py` from the repository first (docs/design/docs-site-plan.md)");
 }
 
+// One of the two public sites, or all pages in one (local). CDEXP_PUBLIC=1 is for the published build alone: it lets
+// search engines index the pages.
+const site = process.env.CDEXP_SITE || "";
+const isPublic = process.env.CDEXP_PUBLIC === "1";
+const address = { docs: "https://docs.clouddiskexplorer.app", api: "https://api.clouddiskexplorer.app" };
+const menus = Object.keys(require("./build-input/sidebars.json"));
+const tab = (sidebarId, label) => (menus.includes(sidebarId) ? [{ type: "docSidebar", sidebarId, label, position: "left" }] : []);
+const otherSite = (name, label) => (site && site !== name ? [{ href: `${address[name]}/`, label, position: "left" }] : []);
+
 /** @type {import('@docusaurus/types').Config} */
 const config = {
   title: "Cloud Disk Explorer",
@@ -24,12 +33,12 @@ const config = {
   favicon: "img/favicon.svg",
   staticDirectories: ["static", "build-input/static"], // llms.txt and llms-full.txt, written by the staging
   clientModules: [require.resolve("./src/phone-menu.js")],
-  url: "http://localhost",
+  url: (isPublic && address[site]) || "http://localhost",
   baseUrl: "/",
   trailingSlash: true, // each page is a folder with index.html: any static server, and an offline copy, serve it as it is
   onBrokenLinks: "throw",
   onBrokenAnchors: "warn",
-  noIndex: true, // not published: no search engine should index a copy that turns up somewhere
+  noIndex: !isPublic, // no search engine should index a local copy or a preview that turns up somewhere
   markdown: { format: "md", mermaid: true, hooks: { onBrokenMarkdownLinks: "throw" } },
   themes: [
     "@docusaurus/theme-mermaid",
@@ -66,9 +75,11 @@ const config = {
         logo: { alt: "", src: "img/icon.svg" },
         items: [
           // on the left: the tabs of the second row (src/theme/Navbar/Content)
-          { type: "docSidebar", sidebarId: "guides", label: "Guides", position: "left" },
-          { type: "docSidebar", sidebarId: "api", label: "API reference", position: "left" },
-          { type: "docSidebar", sidebarId: "releases", label: "Release notes", position: "left" },
+          ...otherSite("docs", "Guides"),
+          ...tab("guides", "Guides"),
+          ...tab("api", "API reference"),
+          ...otherSite("api", "API reference"),
+          ...tab("releases", "Release notes"),
           { href: "https://github.com/AtomicGaryBusey/CloudDiskExplorer", label: "GitHub", position: "right" },
         ],
       },
