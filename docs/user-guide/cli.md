@@ -1704,16 +1704,20 @@ source (a SAS file, an access grant, a reader VM and its token): `azure close NA
 
 ### info
 
-Show the disk layout.
+Shows the layout of a disk or image: its size, its format, and its volumes. Start with this command: it gives the
+volume labels that other commands use.
 
 ```
 cdexp info [-v at:OFFSET[:SIZE]] DISK
 ```
 
-`-v`/`--volume` adds a place the partition table does not list, with the volumes of an APFS container or a ZFS pool
-there (repeatable; see [A file system at an offset](#a-file-system-at-an-offset)).
+#### Examples of info
 
-Example output (stdout):
+```sh
+cdexp info web01
+```
+
+The command shows lines like these:
 
 ```
 source:   https://md-xxxx.blob.storage.azure.net/xxxx/abcd
@@ -1726,30 +1730,37 @@ volumes:
   [1]   126.5G bitlocker (locked) type=0x07 (MBR: NTFS, exFAT or HPFS) @525336576
 ```
 
+#### Options of info
+
+| Option | Meaning |
+|---|---|
+| `DISK` | A saved name, a URL, or the path of an image |
+| `-v`, `--volume at:OFFSET[:SIZE]` | Also show a file system that the partition table does not list. You can use the option more than once. Read [A file system at an offset](#a-file-system-at-an-offset) |
+
+#### What info shows
+
 | Line | Meaning |
 |---|---|
-| `source` | The URL without its query string, or the local path |
-| `size` | Size of the blob or file in bytes, including any VHD footer |
-| `image` | What a container image or an archive says about itself, printed instead of `vhd`: a VHDX, a dynamic or differencing VHD, a DMG, an EnCase image, a floppy container (ImageDisk, Teledisk, MSA), an Amiga or Commodore disk, or an archive (for example `VHD, dynamic, 2.00 GiB, 2048 KiB blocks` or `7z archive`) |
-| (indented, under `image`) | For an EnCase image, what it records about its acquisition, one fact per line (see below) |
-| `vhd` | For a fixed VHD, its footer's disk type and size; for a raw image, `no footer (raw image)` |
-| `written` | Only for Azure page blobs: bytes in written page ranges, and the number of ranges |
-| `cache` | Only for remote disks: the cache directory |
-| `volumes` | One line per volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
-| `note:` (indented, under a volume) | A problem noted when the volume was indexed: something that could not be read or is odd, a volume opened by the copy of its boot sector or superblock (its files can be what was there before a format), or a [journal that was not replayed](#a-journal-that-was-not-replayed). The first 20, then how many more there are. `ls`, `find`, `cp` and `collect` say on stderr how many there are, and an export's manifest has them in its `notes` |
+| `source` | The path of the image, or the URL without its query string |
+| `size` | The size in bytes. For a VHD, this includes the footer |
+| `vhd` | For a fixed VHD: its type and size. For a raw image: `no footer (raw image)` |
+| `image` | In place of `vhd`, for other formats: what the image is, for example `VHD, dynamic, 2.00 GiB` or `7z archive` |
+| `written` | Only for Azure disks: how much of the disk was written |
+| `cache` | Only for remote disks: the folder that keeps the data that cdexp downloaded |
+| `volumes` | One line for each volume: `[LABEL] SIZE KIND DESCRIPTION @OFFSET` |
+| `note:` | A problem with a volume, for example a part that cdexp could not read, or a [journal that was not replayed](#a-journal-that-was-not-replayed) |
 
-`KIND` is the filesystem (for example `ntfs`, `refs 3.4`, `ext`, `xfs`, `fat`, `exfat`, `hfs`, `apfs`,
-`udf`, `iso9660`, or `archive` for an archive or a disk read as a file tree), `-` if none was recognized, or for
-an encrypted volume `bitlocker` or `luks` followed by `(locked)` or `(key saved)`. A Linux Azure
-Disk Encryption OS volume, whose LUKS header is in a file on another volume, shows as
-`luks, header 1:/luks/osluksheader (locked)` (or `(key saved)`). `DESCRIPTION` is the partition
-type (and name, on GPT), `LVM logical volume`, or `whole disk`. `@OFFSET` is the absolute byte
-offset on the disk; LVM volumes other than linear single-segment ones have none. Values above are illustrative.
+`LABEL` is the value that you give to `-v`. `KIND` is the file system, for example `ntfs`, `ext`, `xfs`, or `apfs`.
+`-` shows that cdexp knows no file system there. `@OFFSET` is the position on the disk in bytes.
 
-`(key saved)` means a key is saved for the volume label; `info` does not check that it still
-works. `info` probes every volume. The network statistics line goes to stderr.
+An encrypted volume shows `bitlocker` or `luks`, then one of these:
 
-For an EnCase image, the `image` line is followed by what the image records (values illustrative):
+- `(locked)`: use [`unlock`](#unlock).
+- `(key saved)`: a key is saved. `info` does not test that the key still works.
+
+#### What info shows for an EnCase image
+
+For an EnCase image (E01), `info` also shows what the image says about its acquisition:
 
 ```
 image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case42'; evidence number '7'; examiner 'Contoso IR'; acquired 2026-10-15 09:12:30 UTC)
@@ -1767,17 +1778,12 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
   stored SHA-1:     38113675d5e34de71ab260834409bd7d8deba018
 ```
 
-| Line | Meaning |
-|---|---|
-| `description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time` | The case details the image's header records, those present. For an optical disc, `model`, `serial number` and `device label` are the drive it was read in, not the disc, and are named `reading drive's model`, `reading drive's serial number` and `reading drive's label` (the Data Leakage case's CD-R RM#3: an HL-DT-ST DVD+-RW GT80N). `acquired` and `system time` are shown in UTC when the image stores POSIX times; when it stores a date and time without a zone (EnCase's older `header` section), they are the acquiring computer's local time, and say so; FTK Imager writes UTC there, and an image it wrote says so (see [EnCase images](#encase-images-e01)) |
-| `media` | The media type and its sectors. A value the EWF format's documentation does not name is given as a number and said to be one (the Data Leakage case's USB stick RM#2 records 0x11): whether that device was removable or fixed is then not recorded, and its `model` and `serial number` name it (a SanDisk Cruzer Fit) |
-| `media flags` | An EnCase or FTK Imager image's media flags, as the acquiring tool recorded them: a physical device or a logical one, and a FastBloc or Tableau write blocker used, or none recorded |
-| `segment files` | How many segment files were read |
-| `set GUID` | The GUID every segment of the set carries (FTK Imager writes none) |
-| `stored MD5`, `stored SHA-1` | The hashes computed at acquisition, or `none`. `info` does not check them; [`check-image`](#check-image) does |
-| `not read` | Sectors the acquisition could not read, and in how many ranges (zeros in the image) |
-| `not read at` | Each such range: its sectors and disk bytes (`OFFSET+LENGTH`, for [`owner --disk-offset`](#owner)); the first 20, then how many more ([`check-image`](#check-image) lists them all and names the files there) |
-| `tables` | Chunk tables that failed their checksum; their `table2` copy is used |
+- `acquired` and `system time` can be the local time of the computer that made the image. The line then says so.
+- `model` and `serial number` of an optical disc are those of the drive that read it, and have the label
+  `reading drive's`.
+- `stored MD5` and `stored SHA-1` are the hashes from the acquisition. `info` does not test them. Use
+  [`check-image`](#check-image).
+- `not read` and `not read at` show the sectors that the acquisition could not read. These contain zeros in the image.
 
 ### pageranges
 
@@ -2013,23 +2019,34 @@ You only need `index` to force a rebuild. Other commands build the index on dema
 
 ### ls
 
-List a directory, or show one entry if `PATH` is a file.
+Lists a folder of a volume. If `PATH` is a file, it shows that one file.
 
 ```
 cdexp ls [-v LABEL] [-l] [--times utc|local|both] [--no-deleted] [-o FILE] DISK [PATH]
 ```
 
+#### Examples of ls
+
+```sh
+cdexp ls web01 /
+cdexp ls web01 /Users -l
+cdexp ls web01 /Users -l -o users.txt
+```
+
+#### Options of ls
+
 | Option | Meaning |
 |---|---|
-| `PATH` | Directory or file (default `/`) |
-| `-v`, `--volume LABEL` | Volume (default `auto`) |
-| `-l`, `--long` | Long format |
-| `--times utc\|local\|both` | With `-l`: UTC (the default), the local time of the volume's zone of record (see [`zone`](#zone)), or both; a FAT time with no zone of record is shown as its wall clock, without a `Z` |
-| `--no-deleted` | Hide deleted entries |
-| `-o`, `--output FILE` | Write the listing to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
+| `PATH` | The folder or file (default `/`) |
+| `-v`, `--volume LABEL` | The volume (default `auto`) |
+| `-l`, `--long` | Also show the size and the times |
+| `--times utc\|local\|both` | With `-l`: show times in UTC (the default), in the local time of the volume's [zone](#zone), or both |
+| `--no-deleted` | Do not show deleted entries |
+| `-o`, `--output FILE` | Write the list to a file. cdexp also writes `FILE.provenance.json`, which records how the file was made. On Windows, use this and not `>` in PowerShell, which can damage names |
 
-Directories come first, then other entries, sorted by name without regard to case. The short format
-prints one name per line, with `/` after directories. The long format prints:
+#### What ls shows
+
+Folders come first. Without `-l`, each line is one name, and a `/` follows the name of a folder. With `-l`:
 
 ```
 d        0B  2024-03-01T10:02:11Z  2023-11-20T08:15:00Z  Users
@@ -2040,46 +2057,32 @@ l       11B  2024-03-01T10:02:11Z  -                     link-to-known -> known.
 
 | Column | Meaning |
 |---|---|
-| 1 | Kind: `d` directory, `-` file, `l` symbolic link, `?` other. A following `x` marks a deleted entry. |
-| 2 | Size |
-| 3 | Modified time (`mtime`) |
-| 4 | Created time (`btime`) |
-| 5 | Name; ` -> TARGET` for symbolic links (` -> (its target could not be read)` on ext and XFS where it lies in a damaged part of the disk; `stat` says why); `[+N stream(s): NAMES]` for NTFS alternate data streams; then `[...]` markers for NTFS metadata worth a look: `EA NAMES` (extended attributes that Windows doesn't write itself), `TxF`, `recalled` (a deduplicated file written to since it was optimized: see [cat](#cat)), `8.3 NAME?` (a short name not derived from the long name) |
+| 1 | The kind: `d` folder, `-` file, `l` symbolic link, `?` other. An `x` after it shows a deleted entry |
+| 2 | The size |
+| 3 | The time of the last change to the contents |
+| 4 | The time of creation |
+| 5 | The name. For a link, `->` shows the target |
 
-Names that read like something else are printed in single quotes, as a shell would need them: a
-leading space, or a trailing dot or space (`'...'`, `'. '`, `'b '`, `'file. .'`). Windows strips
-trailing dots and spaces from names, so Explorer and `cmd` can't show or open such entries, and
-`. ` or `.. ` would otherwise look like `.` and `..`. Copy the quoted name as it is into the next
-command.
+A name can have marks after it:
 
-A directory's own alternate data streams are not among its children. When the listed directory has
-streams (the root directory too: `echo x > C:\:hidden.txt`), `ls` names them in a note on stderr.
+| Mark | Meaning |
+|---|---|
+| `[+1 stream: NAME]` | NTFS alternate data streams. Read them with [`cat`](#cat) |
+| `EA NAMES` | Extended attributes that Windows does not usually write |
+| `recalled` | A deduplicated file that changed after its optimization. Read [`cat`](#cat) |
+| `8.3 NAME?` | A short name that does not agree with the long name |
 
-On FAT, the root directory's volume label entry (and any deleted label entries) is not a file and is not listed: a
-note on the root's listing names it, with when it was written; `volinfo` gives the same.
+A name with a space at the start, or a dot or a space at the end, is shown in quotes. Windows cannot show or open such
+a file. Copy the name with its quotes into your next command.
 
-On ext, a deleted file's name is not in the index: ext keeps it only in the slack of its folder's directory blocks,
-where a live entry's record grew over it. `ls` of a live folder reads those blocks (up to 1,024) and lists the deleted
-names left there (up to 4,096), after the indexed entries, marked deleted, each with the inode number it named. While
-that inode is a deleted one, its size, times, owner, mode and a fast symlink's target are given apart, as `inode_fields` (in the API), never as
-the name's own: they are the last file's to hold that number, which may be this name's or a later one's, and the entry
-does not say which. (Of 100 such names on 24 ext2 volumes that Linux wrote and deleted from, 10 were not the last
-file's.) The inode is read as `@N`, which gives its last holder's file; `ext-deleted`'s `likely_name` weighs which name
-that was. When several deleted names of the folder give one inode, or the name's entry gives another file type than the
-inode now holds (a file's name on an inode a directory holds now: a later file of that number), the row has no `ref`
-either, its inode number only in `inode`. A note on stderr
-counts them. `--no-deleted` leaves
-them out. On the OSDFCon 2019 web server, `/tmp` lists 33, among them `man-db.config.WSxDEf`, its inode a root-owned
-18-byte symlink to `(overlay-whiteout)` deleted at 11:05:47Z, beside the overlayfs exploit's `ofs-lib.so`.
+#### Deleted files
 
-On XFS the same holds for a folder kept in blocks (not a short one kept in its inode, which keeps no deleted name):
-the names left in the free regions of its directory blocks are listed after the indexed entries, marked deleted, each
-with the inode number it named (taken from its low 32 bits where freeing the region overwrote the high ones, and
-said). While that inode is free and keeps its extents its times are given as `inode_fields`, as on ext and for the same
-reason; otherwise none are. No size, and nothing
-reads such a name's contents: [`xfs-deleted`](#xfs-deleted) reads a free inode's old blocks while they are free.
-Checked on a test image Linux made: the four names it deleted from a block and a leaf folder, with the inode numbers
-recorded before the deletion.
+`ls` shows deleted entries that it finds. `cp` and `cat` can often read them.
+
+On ext and XFS, a deleted name can stay in the folder, but the file system no longer connects it to its data. `ls`
+shows such a name with the number that it had (`@N`). Another file can use that number now. Thus, cdexp does not give
+the size and times of that number as those of the deleted name. On XFS, use [`xfs-deleted`](#xfs-deleted), and on
+ext, [`ext-deleted`](#ext-deleted), to find the deleted data.
 
 ### tree
 
@@ -3041,7 +3044,8 @@ clusters other files also point at (a block clone, deduplication), `shared clust
 
 ### cat
 
-Write a file's contents, or an NTFS alternate data stream, to stdout.
+Writes the contents of one file to standard output. It can also write other data that belongs to a file. To keep a
+file as evidence, use [`cp`](#cp), which also records hashes.
 
 ```
 cdexp cat [-v LABEL] [--raw | --slack | --record-slack | --before-recall | --ea] DISK PATH
@@ -3049,50 +3053,7 @@ cdexp cat [-v LABEL] [--raw | --slack] DISK PATH:STREAM
 cdexp cat [-v LABEL] [--offset N] [--length N | --tail N] DISK PATH[:STREAM]
 ```
 
-`--offset` and `--length` (decimal, or hex with `0x`), or `--tail`, write only that range of the contents. It is read
-from where it starts, a seek, not by reading the file from its beginning: over the network only the range (and its
-read-ahead) is fetched. Not with `--slack` or `--record-slack`. A range ends where `cat` itself ends, at the end of
-the data as read and not at the recorded size, so ranges joined are the whole file; `--tail` counts back from the
-recorded size.
-
-`--record-slack` writes the slack of the file's MFT record instead (see `stat`).
-
-`--ea NAME` writes the value of one NTFS extended attribute, matched as NTFS matches names (ignoring case), and
-puts its size and SHA-256 on stderr; `cat PATH::$EA` writes the whole raw list. `stat` lists each one with a preview
-and its SHA-256, and the GUI's API gives the value whole, as hex (`value_hex`), up to 4 KiB.
-
-On ext, XFS, Btrfs, F2FS and EROFS, `--ea NAME` writes the value of one extended attribute the same way, by its whole name as `stat` gives it
-(`--ea user.note`, `--ea security.capability`; case counts there). A value that could not be read is an error that says why.
-
-`cat 'DIR::$DATA'` writes a directory's unnamed `$DATA` attribute. NTFS never gives a directory one and
-Windows never shows it, so anything there was most likely written by editing the MFT directly; `stat`, `find --with dir-data`
-and `check-volume` point it out, and `cp`, `collect` and GUI exports copy it as `DIR[$DATA]`.
-
-`--before-recall` writes a deduplicated file as it was before it was last written to. Writing to a deduplicated file
-puts the new bytes in the file's own clusters and leaves the chunk store as it was, so the chunk store still holds the
-earlier contents of the ranges written. `stat` lists those ranges, `find --with recalled` finds such files, and `cp`,
-`collect` and GUI exports copy the earlier version next to the file as `NAME[before-recall]`. Other files are refused:
-an ordinary file has no earlier version, and a deduplicated file not written to since has none either. On Windows Server
-2012 R2, 2016, 2019, 2022 and 2025 test volumes the result matched the hash Windows gave the file before the write
-([findings](../findings/data-deduplication.md#files-written-to-after-optimization)).
-
-`--slack` writes only the file slack: the bytes from the end of the file to the end of its last
-cluster (or of its allocation). Shrinking a file (`SetEndOfFile`, `FileEndOfFileInformation`) or
-writing less than a cluster leaves older data there, which Windows never shows. Stderr says where it
-lies: the file's end, its last sector's end (RAM slack, up to there, is what was written with the
-file's last sector; `check-volume --ram-slack` looks at that part only) and its last cluster's end,
-with the non-zero bytes in each part. The GUI's API gives the same as JSON in the slack download's
-`X-Cdexp-Slack` header (`file_end`, `sector_size`, `sector_end`, `cluster_end`, `slack_bytes`,
-`nonzero_count`, `ram_slack_bytes`, `ram_slack_nonzero`, `read_whole`). Resident, compressed, sparse
-and encrypted streams have no plain slack and are refused.
-
-Like Windows, `cat` returns zeros past an NTFS stream's valid data length (`stat` shows it when it
-is below the size). `--raw` returns the clusters there as stored on disk instead. They often hold
-a deleted file's data. See
-[findings/stale-data-in-preallocated-space.md](../findings/stale-data-in-preallocated-space.md).
-
-The bytes are written unchanged. Redirect them to a file or pipe them to another tool. Directories
-are refused. The network statistics line goes to stderr.
+#### Examples of cat
 
 ```sh
 cdexp cat web01 /Windows/System32/drivers/etc/hosts
@@ -3100,11 +3061,33 @@ cdexp cat web01 "/Users/alice/Downloads/invoice.pdf:Zone.Identifier"
 cdexp cat web01 "@115912" > invoice.pdf
 ```
 
-When some of the bytes written lie on sectors the image's acquisition could not read, stderr says how many and where
-([Sectors nobody read](#the-manifest)): of the range, with `--offset`, `--length` or `--tail`. Not said of `--slack`,
-`--record-slack` and `--ea`.
+The second command reads an alternate data stream. The third reads a file by the number of its entry.
 
-For evidence you intend to keep, use `cp`, which also records hashes.
+#### Options of cat
+
+| Option | What cat writes |
+|---|---|
+| `--offset N` | The contents from byte `N`. `N` can be decimal, or hex with `0x` |
+| `--length N` | At most `N` bytes |
+| `--tail N` | The last `N` bytes |
+| `--slack` | NTFS: only the [file slack](slack-and-free-space.md) |
+| `--record-slack` | NTFS: the slack of the file's MFT record |
+| `--raw` | NTFS: the clusters as they are on the disk. Without this option, the part that the file never wrote reads as zeros, as in Windows. It often contains data of a deleted file |
+| `--ea NAME` | The value of one extended attribute, on NTFS, ext, XFS, Btrfs, F2FS, and EROFS. [`stat`](#stat) lists the names |
+| `--before-recall` | NTFS Data Deduplication: the file as it was before its last change |
+
+With `--offset`, `--length`, or `--tail`, cdexp reads only that range. On a remote disk, it downloads only that part.
+You cannot use these with `--slack` or `--record-slack`.
+
+#### Things to know
+
+- cdexp writes the bytes without changes. Redirect them to a file, or send them to another program.
+- `cat` cannot write a folder. `cat 'PATH::$DATA'` writes data that is hidden in the `$DATA` attribute of a folder. NTFS
+  does not give a folder such data itself, thus examine it.
+- If some of the bytes are on sectors that the acquisition could not read, a message says how many, and where.
+- `--before-recall` works only for a deduplicated file that changed after its optimization.
+- `--slack` does not work for a small file that NTFS keeps in the MFT record, or for a compressed, sparse, or
+  encrypted file.
 
 ### read
 
@@ -8042,51 +8025,57 @@ the measurements behind each rule.
 
 ### timeline
 
-Write a [Sleuth Kit bodyfile](https://wiki.sleuthkit.org/Body-file/) of every indexed
-entry, for `mactime`, Timesketch, or similar tools.
+Writes a timeline of all files on a volume, as a
+[Sleuth Kit body file](https://wiki.sleuthkit.org/Body-file/). Use it with `mactime`, Timesketch, or a similar program.
 
 ```
 cdexp timeline [-v LABEL] [-o OUTPUT] [--no-deleted] [--fractions] [--clock-corrected] DISK
 ```
 
-| Option | Meaning |
-|---|---|
-| `-o`, `--output OUTPUT` | Write to this file instead of stdout |
-| `--no-deleted` | Leave out deleted entries |
-| `--fractions` | Write fractions of a second where a time has them (`1427213267.657431`): NTFS keeps 100 ns, FAT's creation times 10 ms. Without it, whole seconds, as the Sleuth Kit's `fls` writes them; `mactime` 4.x reads both. |
-
-Each line is `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`:
-
-| Field | Value |
-|---|---|
-| `MD5` | Always `0` |
-| `NAME` | The path, with control characters escaped (`\xNN`), then `%` written as `%25` and `\|` as `%7C`: `mactime` splits each line at every `\|` and decodes `%XX` in every field, so it shows `%` and `\|` as they are. Deleted entries end with ` (deleted)`. The same holds for the bodyfiles of `journal`, `logfile`, `mlog` and `index-slack`. |
-| `INODE` | MFT segment or inode number, `0` if none |
-| `MODE` | `d/drwxr-xr-x` (directory), `r/rrwxr-xr-x` (file), `l/lrwxrwxrwx` (symbolic link), `-/----------` (other). These are fixed values, not the real permissions. |
-| `UID`, `GID` | Always `0` |
-| `SIZE` | Indexed size |
-| `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix seconds (with `--fractions`, and a decimal part where there is one), `0` if absent |
-
-For NTFS entries that have `$FILE_NAME` times, a second line follows with ` ($FILE_NAME)` added to
-the name and all four times from `$FILE_NAME`. Indexes built before schema 6 lack `$FILE_NAME`
-accessed and changed; there they are `0`.
+#### Examples of timeline
 
 ```sh
 cdexp timeline web01 -o web01.body
 mactime -b web01.body -d -z UTC > web01-timeline.csv
 ```
 
+#### Options of timeline
 
-`--clock-corrected` (NTFS) corrects the times Windows wrote on a fast clock that a large clock change later set back:
-those from `clock-changes`' `wrong_since` to the change's old time, less the jump. The entry's name says which times
-and by how much (`/a.txt (clock-corrected: crtime -10800 s)`). Every file-system time in the stretch is
-shifted, including a time that came from another machine (an archive extracted, or a copy that keeps its times),
-which was never written on the wrong clock: check such files before relying on their corrected times. Where the log shows the clock ran that stretch again after the
-change (`logged_again`), a time there may have been written either before or after it: it is left as written, and
-the name gives the corrected time as the alternative. A time in a session whose offset is only estimated or measured
-is left as written too, and the name gives the time that offset would make it (`atime not corrected, estimated TIME`). A
-time on a clock a change set forward, or on a clock not known, is left as written and counted in the note. A note lists each stretch and its counts. It rests on the
-inference that each change set the clock right; the bodyfile's times are otherwise as recorded.
+| Option | Meaning |
+|---|---|
+| `-o`, `--output OUTPUT` | Write to this file, and not to standard output |
+| `--no-deleted` | Do not include deleted entries |
+| `--fractions` | Write parts of a second where a time has them |
+| `--clock-corrected` | NTFS: correct times that Windows wrote while its clock was wrong. Read [below](#corrected-times) |
+
+#### What timeline writes
+
+Each line has these fields: `MD5|NAME|INODE|MODE|UID|GID|SIZE|ATIME|MTIME|CTIME|CRTIME`.
+
+| Field | Value |
+|---|---|
+| `NAME` | The path. A deleted entry ends with ` (deleted)`. `%` and `\|` are written as `%25` and `%7C`, and `mactime` shows them correctly |
+| `INODE` | The number of the entry |
+| `MODE` | A fixed value for folders, files, and links. It is not the real permissions |
+| `MD5`, `UID`, `GID` | Always `0` |
+| `SIZE` | The size in bytes |
+| `ATIME`, `MTIME`, `CTIME`, `CRTIME` | Unix time in seconds, or `0` if there is no time |
+
+On NTFS, most files have a second line, with ` ($FILE_NAME)` after the name. It gives the four times that NTFS keeps
+with the file name.
+
+#### Corrected times
+
+Sometimes a Windows clock ran fast, and was later set back. `--clock-corrected` moves the times that Windows wrote
+during that period. Use [`clock-changes`](#clock-changes) to see the periods.
+
+- The name of each corrected entry says which times changed, and by how much, for example
+  `/a.txt (clock-corrected: crtime -10800 s)`.
+- **A time from another computer also moves**, for example from an extracted archive. That time was never wrong. Examine
+  such files before you use their corrected times.
+- cdexp leaves a time unchanged if it cannot know which clock wrote it. The name or a note says so.
+- The correction assumes that each clock change set the clock correctly.
+
 ### diff
 
 Compare the indexes of two volumes and list the files that were added, removed, changed, moved or deleted. Typical
@@ -8322,8 +8311,8 @@ counts, the labels and the filters go to stderr.
 
 ### unlock
 
-Verify a key for a BitLocker or LUKS volume, the password of an archive, the password of an encrypted Apple disk
-image, or the password of an encrypted APFS volume, and save it, so other commands (and the GUI) can read the volume.
+Opens an encrypted volume, archive, or disk image: cdexp tests your key, and saves it. Other commands and the graphical
+interface can then read the data. Only encrypted data is downloaded, and decryption is done on your computer.
 
 ```
 cdexp unlock -v LABEL (--bek FILE | --password-file FILE | --password-stdin
@@ -8335,34 +8324,16 @@ cdexp unlock -v image [--password-file FILE | --password-stdin] DISK
 cdexp unlock -v LABEL [--password-file FILE | --password-stdin | --passphrase PASSWORD] DISK   # an APFS volume
 ```
 
-**A BitLocker recovery password or a LUKS passphrase** is best given with `--password-file FILE` (its first line)
-or `--password-stdin`: given as `--recovery-password` or `--passphrase`, it is on the command line, which other users
-of the machine can read in the process list and which the shell keeps in its history, and `unlock` warns of it.
-A password file may be UTF-8 or UTF-16 (a byte order mark is honoured), so Windows PowerShell's `Out-File` writes one
-it reads. Piped to `--password-stdin`, a password with characters outside ASCII needs UTF-8 on the pipe: Git Bash and
-PowerShell 7 send it, but Windows PowerShell 5.1 turns them into `?` before cdexp sees them, unless
-`$OutputEncoding = [Text.UTF8Encoding]::new($false)` is set first.
+Use [`info`](#info) to find the label of a locked volume.
 
-**A LUKS-encrypted qcow2 image** (qemu's `encrypt.format=luks`) takes its password with `-v image`, as an encrypted
-Apple image does: it is checked by unlocking the LUKS header qemu keeps in the image (the key derivation takes a few
-seconds), saved with mode 0600, and every command then reads the disk, each data cluster decrypted on your machine.
-Without it, or with a wrong one, the image is refused with the reason, never read as ciphertext. The GUI asks for it on
-the disk's page. Checked against qemu-img's own decryption (`tests/fixtures/make-qcow-luks.sh`).
+> [!CAUTION]
+> Do not put a password on the command line. `--recovery-password` and `--passphrase` put it in your shell history, and
+> other users of the computer can see it in the list of processes. Use `--password-file` or `--password-stdin`, or the
+> **Unlock…** dialog of the graphical interface.
 
-**A qcow2 or qcow image in qcow's old AES encryption** (`encrypt.format=aes`, which QEMU deprecated) takes its
-password the same way. That format keeps nothing to check a password against: its key is just the password's first
-16 bytes. So a wrong password is not refused; the disk reads as noise. The disk's description says so, and `unlock`
-says when it finds no file system. Without a password the image is refused. Checked against qemu-img's own
-decryption (`tests/fixtures/make-qcow-aes.sh`).
+#### Examples of unlock
 
-**An encrypted APFS volume** (FileVault: `info` shows `apfs (locked)` and the volume's password hint) opens with its
-password, or its recovery key, read as an archive's is (one per line, tried in order, or at a prompt). It is checked
-against the volume's keybag and saved with mode 0600; every command then reads the volume, decrypting on your machine
-(about 190 MiB/s). Before a keybag is read, its size is checked (at most 16 blocks; macOS writes one), and before a
-password is tried, the PBKDF2 work it asks for: at most 64 unlock records, each asking for 1 to 10 million iterations,
-and 20 million in all (macOS writes about 100,000 to 1,000,000). A damaged keybag is refused with the reason. A volume whose key is
-kept by a Mac's own hardware is refused with the reason. Checked against a volume macOS encrypted
-(`tests/fixtures/make-apfs-encrypted.sh`); the recovery key was not tested.
+A FileVault volume on a Mac disk:
 
 ```sh
 cdexp info mac          # [0:apfs1] 1.2G apfs (locked) APFS volume 'ENC', encrypted (FileVault), password hint '...'
@@ -8370,130 +8341,81 @@ cdexp unlock mac -v 0:apfs1 --password-file mac.pw
 cdexp ls mac -v 0:apfs1 /
 ```
 
-**An encrypted Apple disk image** (a DMG, sparse image or sparse bundle made with `hdiutil create -encryption`,
-AES-128 or AES-256) is unlocked as a whole, before any volume, with the label `image`. The password is read as an
-archive's is (from `FILE`, standard input, or a prompt; never an argument), checked against the image's passphrase
-key entries, and saved with mode 0600. An image encrypted to a certificate (`hdiutil create -certificate`, with or
-without a password) opens instead with the certificate's private key: `--keyfile KEY.pem` (PEM, DER or an
-unprotected .pfx/.p12, RSA, not itself encrypted; the same option opens an AD1, E01 or SMART image FTK Imager
-encrypted to a certificate), checked against the image's certificate key entry (the one naming that key: RSA PKCS#1 v1.5 over
-the same data key a password unwraps) and saved the same way. Every command then decrypts the image as it reads it, and the volumes inside
-can be listed, indexed and read like any other (a BitLocker or LUKS volume inside would be unlocked by its own label
-as usual):
+An encrypted Apple disk image:
 
 ```sh
 cdexp add evidence /cases/42/Laptop.sparsebundle
 cdexp unlock evidence -v image --password-file case42.pw
-# unlocked: Apple sparse bundle, 0.50 GiB, 8 MiB bands, encrypted (AES-256); volumes 0
-# password saved to ~/.config/clouddiskexplorer/keys/....json (mode 0600)
 cdexp ls evidence /
 ```
 
-Only the encrypted image is read; decryption happens on your machine, at about 140 MiB/s. Before a password is tried,
-the header's numbers are checked: version 2, AES, blocks of 512 bytes to 4 KiB (hdiutil writes 512), at most 64 key
-entries, and at most 10
-million PBKDF2 iterations per entry and 20 million for all its passphrase entries together, each tried once (hdiutil
-uses 300,000 to 500,000). Images whose key is wrapped with 3DES (said to be used by older
-macOS versions) and images that open only with a certificate are refused with the reason, as no sample has been seen.
-Each decrypted disk was checked byte for byte against macOS's own reading of the attached image
-(`tests/fixtures/make-dmg-encrypted.sh`).
-
-For an archive (zip encrypted with ZipCrypto or WinZip AES, 7z with AES-256, RAR 3/4 or RAR 5 with AES, file
-lists too), the passwords are read from `FILE` or standard input, one per line and tried in order (members of
-one archive can have different passwords), or one is typed at a prompt; it is never taken
-as an argument, where other users and the shell history would see it. Cloud Disk Explorer checks it by
-decrypting the smallest encrypted member (and its CRC-32, when small enough to read whole), or the encrypted
-file list, then saves it with mode 0600 like the other keys. Every command then reads the encrypted members:
-
-With the test fixture whose file list is encrypted (password `infected`, kept in a 0600 file):
+An archive with a password:
 
 ```sh
-cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-names.7z
+cdexp unlock -v 0 --password-file case42.pw secret.7z
 # password checked: /readme.txt decrypts and matches its CRC-32
 # password saved to ~/.config/clouddiskexplorer/keys/....json (mode 0600)
-cdexp cat tests/fixtures/archives/encrypted-names.7z /readme.txt
+cdexp cat secret.7z /readme.txt
 ```
 
-A compressed RAR member is decrypted and decompressed here. In a solid archive, a member is decoded through the
-members before it, so reading a late member of a large solid archive takes as long as reading those too.
-PKWARE's strong encryption (zip flag bit 6; SecureZIP) is decrypted when it uses AES with a password, including an
-encrypted central directory (whose local headers are masked, so they are not compared with it). Its key
-derivation, which APPNOTE leaves undefined, follows 7-Zip and Microsoft's CryptDeriveKey; it was checked on
-SecureZIP archives (AES-128, -192 and -256, stored and deflated, the file list encrypted). 3DES, RC2 and RC4 and
-certificate-only archives are listed with the reason, not decrypted (no sample to check them on).
+#### Options of unlock
 
-| Option | Applies to | Meaning |
+| Option | For | Meaning |
 |---|---|---|
-| `-v`, `--volume LABEL` | | The encrypted volume, from `info` (required; `auto` is not accepted) |
-| `--bek FILE` | BitLocker | A BitLocker external key file (`.BEK`) |
+| `-v`, `--volume LABEL` | All | The encrypted volume. This option is necessary |
+| `--password-file FILE` | All | A file with the password. For archives and images, it can have more than one password, one on each line. For BitLocker and LUKS, cdexp uses the first line |
+| `--password-stdin` | All | Read the password from standard input |
+| `--bek FILE` | BitLocker | A key file (`.BEK`) |
 | `--recovery-password PASSWORD` | BitLocker | The 48-digit recovery password |
-| `--passphrase PASSPHRASE` | LUKS | A LUKS passphrase |
-| `--keyfile FILE` | LUKS | A LUKS key file |
-| `--keyvault` | both | Fetch the Azure Disk Encryption secret for the snapshot from Key Vault, using `az` |
-| `--snapshot SNAPSHOT` | `--keyvault` | Snapshot name or resource ID. Default: the snapshot recorded by `azure open` for this `DISK` name. |
-| `--vault VAULT` | both | Try every Azure Disk Encryption secret in the Key Vault `VAULT` until one unlocks the volume. For volumes whose snapshot carries no encryption settings. |
-| `--password-file FILE` | archives, `-v image` | The passwords, one per line of `FILE` |
-| `--password-stdin` | archives, `-v image` | The passwords, one per line of standard input. Without either option one password is asked for at a prompt |
-| `--header LABEL:PATH` | LUKS | A detached LUKS header: the file `PATH` on volume `LABEL` of the same disk. Found automatically for Azure Disk Encryption, so you normally leave it out. With `--header`, the volume is treated as LUKS. |
+| `--passphrase PASSPHRASE` | LUKS, APFS | A passphrase |
+| `--keyfile FILE` | LUKS, images | A LUKS key file. With `-v image`, the private key of the certificate of the image |
+| `--keyvault` | Azure | Get the key of Azure Disk Encryption from Key Vault. `az` must be signed in |
+| `--snapshot SNAPSHOT` | With `--keyvault` | The snapshot. The default is the snapshot that `azure open` recorded |
+| `--vault VAULT` | Azure | Try each Azure Disk Encryption secret in this Key Vault |
+| `--header LABEL:PATH` | LUKS | A detached LUKS header in a file on another volume. cdexp finds it automatically for Azure Disk Encryption |
 
-If several key options are given, the first in the order above is used.
+If you give no password option, cdexp asks for the password. If you give more than one key option, the first in the
+list of the command above applies.
 
-What happens:
+A password file can be UTF-8 or UTF-16. In Windows PowerShell 5.1, a password with characters that are not ASCII can
+change on its way to `--password-stdin`. Use `--password-file` there.
 
-1. Cloud Disk Explorer checks that the volume starts with a BitLocker or LUKS header. If it has neither, no
-   recognized filesystem, and no `--header`, Cloud Disk Explorer looks for an Azure Disk Encryption detached
-   header (see [Volume labels](#volume-labels)) and prints
-   `volume LABEL has no LUKS header of its own; using the detached header 1:/luks/osluksheader`.
-   If none is found, it fails with `volume LABEL is not BitLocker or LUKS encrypted`.
-2. It unlocks the volume with the key. With a detached header, the header is read from the other
-   volume and the volume's data is decrypted with it. A wrong key fails with an error and nothing
-   is saved. Before a LUKS key is tried, the header's own numbers are checked, since they come from the
-   evidence and set how much work a try costs: a LUKS2 header of 16 KiB to 4 MiB (a power of two), at
-   most 32 key slots, at most 4 MiB of key material per slot, PBKDF2 at most 2^27 iterations per key
-   slot or digest, Argon2 at most 4 GiB of memory, 4 GiB x 32 passes of memory times passes and 16
-   threads, and all key slots together (with the digest check after each) at most 2^28 PBKDF2
-   iterations and 2 x (4 GiB x 32) of Argon2 work. Anything more is refused with a message naming it.
-   A detached header file larger than 256 MiB is refused.
-3. It detects the filesystem inside and saves the key to `$CDEXP_CONFIG/keys/<hash>.json` with mode
-   0600 (see [Files, keys and caches](#files-keys-and-caches)). For a remote disk it also records
-   the filesystem inside in the disk's `volumes.json`, for example `"luks:ext"` or
-   `"bitlocker:ntfs"`. stderr shows `unlocked luks volume LABEL: ext inside` (or
-   `no recognized filesystem inside`) and the key file path.
+#### What you can unlock
 
-Only ciphertext is downloaded. Decryption happens on your machine. A BitLocker volume keeps its
-offset on the disk, and a LUKS volume's offset is shifted by the LUKS data segment offset, so the
-metadata prefetch described in [The index](#the-index) works on both.
+| Data | How |
+|---|---|
+| A BitLocker volume | A recovery password or a `.BEK` file |
+| A LUKS volume | A passphrase or a key file |
+| A FileVault (APFS) volume | The password or the recovery key. We did not test the recovery key. A key that a Mac keeps in its own hardware cannot be used |
+| An encrypted Apple disk image (DMG, sparse image, sparse bundle) | Use `-v image` |
+| An encrypted qcow2 or qcow image | Use `-v image` |
+| An encrypted zip, 7z, or RAR archive | Use `-v 0` |
 
-A detached header is saved as a reference (`detached_header: "LABEL:PATH"`), not as a copy: the
-header is read from the disk each time the volume is unlocked.
+> [!WARNING]
+> Old qcow images with AES encryption give no way to test a password. A wrong password is accepted, and the disk shows
+> as noise. `unlock` tells you when it finds no file system.
 
-`--keyvault` runs `az snapshot show` to read the snapshot's `encryptionSettingsCollection`, then
-`az keyvault secret show` to read the secret. You need read access to that secret. The secret's
-value is base64. For Windows it decodes to a BitLocker external key (`.BEK`); for Linux it decodes
-to the LUKS passphrase, and the secret has the tags `DiskEncryptionKeyFileName=LinuxPassPhraseFileName`,
-`MachineName` and `DiskEncryptionKeyEncryptionAlgorithm`. Disks that use a key-encryption key (KEK)
-are not supported yet; the command says so and stops.
+#### Azure Disk Encryption
 
-A **data disk added after ADE was enabled** on a Windows VM is BitLocker-encrypted with its own key
-in the same vault, but its snapshot has no encryption settings. `--keyvault` then follows the
-snapshot's source disk to the VM it is attached to, reads the VM's encryption settings, and tries
-the ADE secrets in that vault (secrets tagged with a volume letter first). If the disk is no longer
-attached, give the vault yourself with `--vault NAME`. Only secrets that unlock the volume are
-saved; the others are never written anywhere. See
-[azure/disk-encryption.md](../azure/disk-encryption.md).
+- You must have permission to read the secret in Key Vault.
+- Disks that use a key encryption key (KEK) are not supported.
+- A data disk that was added after encryption was turned on can need `--vault`.
 
-Keys are stored per `DISK` argument: the key file name is a hash of it. Use a saved name. If you
-pass a raw URL instead, a renewed SAS gives a different key file. The file's `disk` field holds the
-saved name, or the URL without its query string; it never holds a SAS token.
+Read [Azure Disk Encryption](../azure/disk-encryption.md).
 
-> [!CAUTION]
-> `--recovery-password` and `--passphrase` put the secret in your shell history and the process
-> list. Prefer `--bek`, `--keyfile` or `--keyvault` where you can, use the GUI's **Unlock…**
-> dialog, or clear your history afterwards.
+#### Where the key is saved
 
-Cloud Disk Explorer includes fixes for two bugs in `dissect.fve`'s handling of BitLocker Encrypt-On-Write
-volumes, which Azure Disk Encryption uses. See `cdexp/fvefix.py` and
-[findings/dissect-fve-eow.md](../findings/dissect-fve-eow.md).
+cdexp saves the key only after it opens the data. The key file is in your configuration folder, and only you can read
+it. The key belongs to the name of the disk that you gave. Use a saved name: a URL with a new signature gives a
+different key file. Read [Files, keys and caches](#files-keys-and-caches).
+
+#### If unlock fails
+
+| Message or problem | What to do |
+|---|---|
+| `volume LABEL is not BitLocker or LUKS encrypted` | Test the label with `info`. For a detached header, use `--header` |
+| The key is wrong | cdexp saves nothing. Try the next key |
+| The image or volume is refused with a reason | cdexp does not support this form, or the header asks for too much work. Some Apple images that use 3DES, and some certificate archives, are not supported |
 
 ### azure tenants
 

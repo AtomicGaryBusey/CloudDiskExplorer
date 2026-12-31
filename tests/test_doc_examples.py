@@ -86,6 +86,7 @@ ADAPT = [
     (r"^cdexp (index|collect|timeline|volinfo) .*web01", {"1": "0"}),
     (r"^cdexp cat --slack web01 ", {"web01": "meta", "/Users/alice/report.docx": "/$UpCase"}),
     (r"web01 /Users/alice$", {"web01": "meta", "/Users/alice": "/$Extend"}),
+    (r" secret\.7z", {"secret.7z": "tests/fixtures/archives/encrypted-names.7z"}),
     (r"^cdexp read web01", {"1": "0", "at:32256": "at:65536"}),
     (r"^cdexp diff web01 ", {"3@vss1": "0@vss1", "3": "0"}),
     (r"^cdexp index-slack web01 /Users", {"/Users": "/"}),
@@ -164,7 +165,7 @@ SHOWN = [
     (CLI, "cdexp check-archive tampered-basic.zip", ["zip archive", "6 checked: 5 ok, 0 bad, 1 warning, 0 unchecked",
                                                      "[warning] /readme.txt: the local header differs from the central "
                                                      "directory: name 'README.TXT'"]),
-    (CLI, "cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-names.7z",
+    (CLI, "cdexp unlock -v 0 --password-file case42.pw secret.7z",
      ["password checked: /readme.txt decrypts and matches its CRC-32", "password saved to "]),     # then how it is private: by platform
     (CLI, "cdexp zone usb01 America/Chicago", ["volume 0: America/Chicago (set by the examiner for the whole disk)"]),
     (CLI, "cdexp stat usb01 /report.doc", ["modified", " local ",
