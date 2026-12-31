@@ -5423,6 +5423,14 @@ received copy elsewhere may tell). `mime_parts` (mbox and `.dbx`) names the type
 containers first: `multipart/mixed; text/plain; application/zip`. A plain `text/plain` had no place for an attachment;
 Thunderbird leaves `text/x-moz-deleted` where it deleted one. Another program may have rewritten a copy with no mark.
 
+**Which text of a message is given** (mbox, `.dbx`, `.eml` and Maildir):
+
+- Every text part, in order. Release 0.1.1 and earlier gave only the first and did not say so: text that goes on after an attachment was not
+  shown. If you read a mailbox with one of those, read it again.
+- Of the forms of one text (`multipart/alternative`), the plain one if there is one.
+- Text before the first part or after the last one, which mail programs do not show. It comes last, under a line that says so, and the `note` gives its
+  length and its beginning. The usual line for old programs ("This is a multi-part message in MIME format.") is left out.
+
 **Eudora** (feature `mail-eudora`) keeps each folder in an mbox of its own (`In.mbx`, `Out.mbx`), which release 0.1.1 and earlier
 read wrongly when it was named.
 

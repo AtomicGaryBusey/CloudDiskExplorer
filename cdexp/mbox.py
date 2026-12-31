@@ -92,6 +92,47 @@ def _parts(msg):
             yield from _parts(sub)
 
 
+# what writers put before the first part for programs older than MIME
+USUAL_OUTSIDE = re.compile(r"(?:This is (?:a|an) (?:cryptographically signed |OpenPGP/MIME signed |S/MIME signed |multi-?part |MIME-encapsulated )?message"
+                           r"(?: in MIME format| \(RFC 4880(?: and 3156)?\))?\.?)?", re.IGNORECASE)
+OUTSIDE = "[text outside the message's parts, which mail programs do not show]"
+
+
+def _attached(part) -> bool:
+    return bool(part.get_filename()) or (part.get("Content-Disposition") or "").lower().startswith("attachment")
+
+
+def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
+    """([("plain" or "html", text)] of the message's parts in order, [text that is outside its parts]). Of the forms of one text
+    (multipart/alternative) one is given, the plain one if there is one; every other text part is. Until 2026-12-31 only
+    the first of a message was, and nothing said that there were more."""
+    outside, left = [], [MAX_PARTS]
+
+    def walk(node):
+        left[0] -= 1
+        kind = node.get_content_type()
+        if left[0] < 0 or kind == "message/rfc822":
+            return []
+        if node.is_multipart():
+            if node.get_content_maintype() == "multipart":
+                outside.extend(text for text in (node.preamble, node.epilogue) if text)
+            found = [walk(sub) for sub in node.get_payload() if hasattr(sub, "get_content_type")]
+            if kind != "multipart/alternative":
+                return [text for texts in found for text in texts]
+            said = [texts for texts in found if any(text.strip() for _, text in texts)]
+            return next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
+        if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
+            outside.append(node.get_payload())
+            return []
+        if node.get_content_maintype() != "text" or kind == "text/x-moz-deleted" or _attached(node):
+            return []
+        return [("html" if kind == "text/html" else "plain", _text(node))]
+
+    texts = walk(msg)
+    told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
+    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text[:200].split()))]
+
+
 def mime_parts(msg, cut_short: bool) -> str:
     """The types of a message's parts in order, containers before what they hold: "multipart/mixed; text/plain;
     application/pdf". An attachment sent leaves its part here, and one Thunderbird deleted its text/x-moz-deleted."""
@@ -135,7 +176,6 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
-    plain = html = None
     attachments = []
     altered = []            # Thunderbird's marks of an attachment deleted or detached from this copy
     # A message longer than MAX_MESSAGE is parsed to there: an attachment in it may be cut, and one with damaged
@@ -151,7 +191,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     for count, part in enumerate(_parts(msg)):
         if count >= MAX_PARTS:
             break
-        forwarded = part is not msg and part.get_content_type() == "message/rfc822"
+        forwarded = part.get_content_type() == "message/rfc822"
         if part.is_multipart() and not forwarded:
             continue
         name = part.get_filename()
@@ -167,7 +207,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         elif external:
             altered.append(f"{name or 'an attachment'} detached by Thunderbird, saved outside the message at "
                            f"{str(external)[:300]}")
-        if name or forwarded or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
+        if forwarded or _attached(part):
             try:
                 if forwarded:           # the forwarded message as it was attached: its bytes, an .eml
                     inner = part.get_payload(0)
@@ -206,12 +246,12 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
                                      + ("; its size and sha256 are of what is there" if digest else ""))
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest, **partial})
-        elif part.get_content_type() == "text/plain" and plain is None:
-            plain = _text(part)
-        elif part.get_content_type() == "text/html" and html is None:
-            html = _text(part)
-    form, body = ("plain", mailstore._lines(plain)) if plain else ("html", mailstore.html_text(html)) if html else \
-        (None, "")
+    texts, outside = _texts(msg)
+    form = next((kind for kind, text in texts if text), None)
+    body = "\n\n".join(text for text in (mailstore._lines(text) if kind == "plain" else mailstore.html_text(text) for kind, text in texts) if text)
+    apart_from = len(body)
+    if outside:
+        form, body = form or "plain", (body + "\n\n" if body else "") + OUTSIDE + "\n" + mailstore._lines("\n\n".join(outside))
     status = msg.get("X-Mozilla-Status")
     try:
         flags = int(str(status).strip(), 16) if status else 0
@@ -223,6 +263,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
+    if outside:
+        notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, given here "
+                     f"after the first {apart_from} of the body, under a line that says so. It begins {outside[0][:100]!r}")
     notes.extend(altered)
     notes.extend(kept[0] if kept else ())
     if unhashed:
@@ -233,7 +276,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         # the message's type says whether it ever had room for an attachment: not of a message cut short, nor of one
         # whose text holds a uuencoded file, the way before MIME
         kinds = {part.get_content_type() for part in itertools.islice(_parts(msg), MAX_PARTS)}
-        structure = None if cut_short or ends_early or lost or UUENCODED.search(plain or "") else \
+        structure = None if cut_short or ends_early or lost or UUENCODED.search(body) else \
             "multipart/mixed" if "multipart/mixed" in kinds else msg.get_content_type()
         said = mailstore.attachment_note(body, len(attachments), structure)
         if said and (ends_early or lost):

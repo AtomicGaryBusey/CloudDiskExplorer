@@ -407,3 +407,40 @@ def test_no_character_set_costs_a_message(charset):
     """Python has codecs that are no character set, and some raise whatever is asked of them: the message was left out."""
     rows, notes = mbox.read(b"From - x\nSubject: a\nContent-Type: text/plain; charset=" + charset.encode() + b"\n\nMeet at nine, by the gate.\n", "f", True)
     assert [r["subject"] for r in rows] == ["a"] and not notes and (charset == "utf-16" or "Meet at nine" in rows[0]["body"])
+
+
+def _part(kind, text):
+    return b"--b\nContent-Type: " + kind + b"\n\n" + text + b"\n"
+
+
+@pytest.mark.parametrize("second", [_part(b"text/plain", b"SECOND"), _part(b"text/html", b"<b>SECOND</b>"), _part(b"text/enriched", b"SECOND"),
+                                    b"--b\nContent-Type: multipart/alternative; boundary=c\n\n--c\n\nSECOND\n--c\nContent-Type: text/html\n\nTHIRD\n--c--\n"])
+def test_every_text_part_of_a_message_is_shown(second):
+    """Only the first was, and nothing said that there were more: text that goes on after an attachment was lost."""
+    data = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n" + _part(b"text/plain", b"first") + _part(b"application/zip; name=a.zip", b"PK") + second + b"--b--\n"
+    (row,), _ = mbox.read(data, "f", True)
+    assert row["body"].split() == ["first", "SECOND"] and [a["name"] for a in row["attachments"]] == ["a.zip"] and row["note"] is None
+
+
+def test_of_the_forms_of_one_text_one_is_shown():
+    for first, second, want in ((b"text/plain", b"text/html", "one"), (b"text/html", b"text/plain", "two")):
+        data = b"From - x\nContent-Type: multipart/alternative; boundary=b\n\n" + _part(first, b"one") + _part(second, b"two") + b"--b--\n"
+        assert mbox.read(data, "f", True)[0][0]["body"].strip() == want
+    data = b"From - x\nContent-Type: multipart/alternative; boundary=b\n\n" + _part(b"text/plain", b" ") + _part(b"text/html", b"two") + b"--b--\n"
+    assert mbox.read(data, "f", True)[0][0]["body"].strip() == "two"
+
+
+def test_text_outside_the_parts_is_shown_and_said():
+    top = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n"
+    (row,), _ = mbox.read(top + b"BEFORE \xc3\xa9\n" + _part(b"text/plain", b"first") + b"--b--\nAFTER\n", "f", True)
+    assert row["body"] == "first\n\n" + mbox.OUTSIDE + "\nBEFORE \u00e9\n\nAFTER" and "13 characters, given here after the first 5" in row["note"]
+    (row,), _ = mbox.read(top + b"SECRET\n", "f", True)
+    assert "SECRET" in row["body"] and "outside its parts" in row["note"] and row["body_format"] == "plain"
+    for usual in b"This is a multi-part message in MIME format.\n", b"This is an OpenPGP/MIME signed message (RFC 4880 and 3156)\n", b"\n":
+        (row,), _ = mbox.read(top + usual + _part(b"text/plain", b"first") + b"--b--\n", "f", True)
+        assert row["body"].strip() == "first" and row["note"] is None
+
+
+def test_a_message_that_is_a_forwarded_message_lists_it():
+    (row,), _ = mbox.read(b"From - x\nContent-Type: message/rfc822\n\nSubject: in\n\nSECRET\n", "f", True)
+    assert [a["name"] for a in row["attachments"]] == ["in.eml"] and row["attachments"][0]["sha256"]
