@@ -12,8 +12,8 @@ Other versions of these systems can operate correctly, but we did not test them.
 
 ## What is necessary
 
-- **Python 3.11 to 3.14.** Python 3.15 is not possible at this time. If you can, use 3.12.12 or newer, or 3.13.6 or newer:
-  these versions read damaged tar archives better.
+- **Python 3.11 to 3.14.** We recommend 3.14, the newest version that operates. Python 3.15 is not possible at this time.
+  If you use an older version, use 3.12.12 or newer, or 3.13.6 or newer: these read damaged tar archives better.
 - **Git,** to get the program. Cloud Disk Explorer is not on PyPI.
 - **Your browser,** for the graphical interface.
 

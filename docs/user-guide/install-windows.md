@@ -13,7 +13,7 @@ On x64, type these commands:
 
 ```powershell
 winget install --id Git.Git
-winget install --id Python.Python.3.13
+winget install --id Python.Python.3.14
 winget install M2Team.NanaZip
 ```
 
@@ -21,7 +21,7 @@ On ARM64, type these commands:
 
 ```powershell
 winget install --id Git.Git
-winget install --id Python.Python.3.13 --architecture arm64
+winget install --id Python.Python.3.14 --architecture arm64
 winget install M2Team.NanaZip
 ```
 
@@ -32,7 +32,7 @@ Then open a new PowerShell window.
 ```powershell
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
 cd CloudDiskExplorer
-py -3.13 -m venv .venv
+py -3.14 -m venv .venv
 .venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
 .venv\Scripts\pip install --no-deps -e .
 ```

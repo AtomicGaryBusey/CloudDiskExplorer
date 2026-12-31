@@ -65,7 +65,7 @@ git pull
 We did not test other distributions. These things are necessary:
 
 - **Python 3.11 to 3.14.** If your distribution has an older Python, [uv](https://docs.astral.sh/uv/) can install a newer
-  one. In step 2, use `uv venv --seed --python 3.13` in place of `python3 -m venv .venv`.
+  one. In step 2, use `uv venv --seed --python 3.14` in place of `python3 -m venv .venv`.
 - **glibc 2.28 or newer.** Alpine Linux uses musl, and the YARA package has no version for musl. Thus, you cannot use the
   lock file there. Read [Optional parts](install.md#optional-parts), and do not select `yara`. We never tested Cloud Disk
   Explorer on Alpine Linux.

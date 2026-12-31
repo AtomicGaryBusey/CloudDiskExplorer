@@ -8,7 +8,7 @@ We test Cloud Disk Explorer on macOS 27 on Apple silicon. For a Mac with an Inte
 Git and Python 3.11 to 3.14 are necessary. With [Homebrew](https://brew.sh), install them with this command:
 
 ```sh
-brew install git python@3.13
+brew install git python@3.14
 ```
 
 If you have a different Python, look at its version with `python3 --version`. The Python that comes with the developer
@@ -19,12 +19,12 @@ tools of Apple can be too old.
 ```sh
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
 cd CloudDiskExplorer
-python3.13 -m venv .venv
+python3.14 -m venv .venv
 .venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock
 .venv/bin/pip install --no-deps -e .
 ```
 
-If your Python has a different version, type its name in place of `python3.13`.
+If your Python has a different version, type its name in place of `python3.14`.
 
 ## 3. Start it
 
