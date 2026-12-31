@@ -605,186 +605,68 @@ A file inside a compressed member is slow to browse. A stored zip (`zip -0`) is 
 
 ### Path syntax
 
-Paths refer to entries in the volume's index. They always use `/` as the separator, on every
-filesystem.
+Paths always use `/`.
 
-| Form | Example | Meaning |
-|---|---|---|
-| `/PATH` | `/Windows/System32/config/SYSTEM` | An absolute path. Leading and trailing slashes are optional (`Windows/System32/` works too). |
-| `@N` | `@115912` | The entry whose MFT segment number (NTFS), inode number (ext, XFS), or directory entry offset (exFAT: the byte offset of its File entry in the volume; FAT: the byte offset of its 8.3 directory entry in the volume, also one the index does not list, such as fat-orphans' `entry_offset`) is `N`. On ext, an inode the index has no entry for (a deleted one, as ext-deleted and `ls` list them) is read where it is in its inode table: `/(inode N)`, deleted, with its owner, times and a fast symlink's target, and a note; a free inode is refused with why. |
-| `@at:OFFSET` | `@at:104861696` | The entry recorded at byte `OFFSET` of the volume. UDF: the (Extended) File Entry there, decoded where it is: an earlier directory version's file, as udf-history names it by `entry_offset` (its path `/(file entry at OFFSET)`, with a note; its name is in udf-history's row); extents not recorded read as zeros. An offset with no File Entry (not a block's start, outside the partitions, a bad checksum or CRC, one of the volume's own) is refused with the reason. FAT and exFAT: the same as `@N`. Other file systems refuse it. The API's `entry`, `ls`, `download-ticket` and `download` take it too |
-| `@N-S` | `@115912-3` | NTFS: the file of MFT segment N with sequence number S, as the change journal and `$LogFile` name files: only while its record still holds it. In use with sequence S, that file; free with S or S+1 (NTFS adds one when it frees a record), that file, deleted, with a note; otherwise refused (`MFT segment N now holds sequence ..., not S`), as the record holds another file now: `journal --ref N-S` lists what the journal kept of it. The API's `ls` and `entry` take it too (`404` when refused) |
-| `PATH:STREAM` | `/Users/alice/Downloads/invoice.pdf:Zone.Identifier` | NTFS and ReFS: the alternate data stream `STREAM` of `PATH`; UDF: its named stream (as Windows writes alternate data streams on UDF 2.01+); HFS+ and APFS: its extended attribute (`setup.pkg:com.apple.quarantine`). `PATH` may also be `@N`. |
-| `PATH::$DATA`, `PATH:STREAM:$DATA` | `/boot.ini::$DATA` | The Windows forms of the same: the main stream, and a named stream. |
-| `PATH:NAME:$TYPE` | `/Windows:$I30:$INDEX_ALLOCATION` | NTFS only, `cat` only: the raw contents of an attribute of type `$TYPE` (for example `$INDEX_ALLOCATION`, `$REPARSE_POINT`, `$LOGGED_UTILITY_STREAM`). `NAME` may be empty (`PATH::$REPARSE_POINT`). Useful for carving INDX slack. |
-| `\xNN`, `\uNNNN`, `\UNNNNNNNN` | `/Docs/report.doc:\x05SummaryInformation` | A character given as 2, 4 or 8 hex digits, in a path or a stream name. Cloud Disk Explorer prints names that contain non-printable characters in this form (see [Output conventions](#output-conventions)), so you can type them back. Some NTFS stream names start with a control character. |
-| `\uD83D`, `\xff` as stored text | `/lone-\uD83DSURRX.txt`, `/bad-\xff\xfe.txt` | Names that are not valid Unicode are kept as this text in the index (see [Output conventions](#output-conventions)). Type them as shown: the literal text is looked up first. |
-| `/$Orphan/...` | `/$Orphan/notes.txt` | NTFS entries whose parent directory no longer exists, or whose parent MFT record was reused. |
+| Form | Meaning |
+|---|---|
+| `/Windows/System32/config/SYSTEM` | A path. The `/` at the start is optional |
+| `@115912` | The entry with this number: MFT record (NTFS), inode (ext, XFS), or directory entry offset (FAT, exFAT) |
+| `@115912-3` | NTFS: the record with this sequence number. If another file has the record now, it is refused |
+| `@at:OFFSET` | UDF, FAT, exFAT: the entry at this byte offset of the volume |
+| `PATH:STREAM` | An alternate data stream (NTFS, ReFS, UDF) or an extended attribute (HFS+, APFS) |
+| `PATH::$REPARSE_POINT` | NTFS, `cat` only: the raw contents of an attribute |
+| `\xNN`, `\uNNNN` | A character as hex digits, as cdexp prints names with characters that do not print |
+| `/$Orphan/...` | NTFS entries whose folder no longer exists |
 
-Things to know about paths:
+```sh
+cdexp stat web01 @0
+```
 
-- **Case.** On NTFS, FAT and exFAT, path lookups ignore case, as Windows does: Cloud Disk Explorer tries an exact
-  match first, then a case-insensitive one (SQLite `NOCASE`, which folds ASCII letters only). On
-  ext and XFS, lookups are case-sensitive. A FAT name with no long name is stored as an upper-case 8.3 name;
-  it appears in upper case (`HELLO.TXT`) unless its entry marks the name or the extension as lower case, as
-  Windows does for `hello.txt`, `README.txt` or `config`. Those appear as Windows shows them. `find` matches
-  ASCII letters without regard to case on every filesystem.
-- **Several entries can share a path.** Examples are a deleted file and the live file that replaced
-  it, or two orphans with the same name. Commands then use the live entry and print a note on
-  stderr that lists the others:
-  `note: 2 entries share this path; using @1234. Others: @5678 (deleted)`. Address the others as
-  `@N`.
-- **The `PATH:STREAM` form is used only when `PATH:STREAM` is not itself an entry** (a POSIX name
-  on NTFS may contain a colon) and the colon is in the last path component. A stream name that
-  itself contains a colon works: each split is tried. If the stream does not exist, the error lists the streams that do.
-- **Escapes.** A path is first looked up exactly as typed. If nothing matches, `\xNN`, `\uNNNN`
-  and `\UNNNNNNNN` escapes in it are decoded and it is looked up again. Escapes in a stream name
-  are always decoded. `@N` also works for any entry with a number.
-- **Hard links** (NTFS names in several directories, ext hard links) appear once per name. On NTFS
-  they all have the same `@N`. HFS+ keeps the file itself in a hidden folder of the root, so it is listed there once
-  more. A folder with several names (Time Machine makes them on HFS+) is listed in `/.HFS+ Private Directory Data\x0d`,
-  and each name is a link to it, with a note: what the folder holds is not listed again under every name.
-- **NTFS DOS (8.3) names** are not indexed separately. Only the Win32 or POSIX names appear.
+- On NTFS, FAT, and exFAT, paths ignore case. On ext and XFS they do not.
+- **Several entries can share a path**, for example a deleted file and the file that replaced it. cdexp uses the live one
+  and names the others in a note. Use `@N` for them.
+- A hard link shows once for each name. NTFS short (8.3) names are not listed separately.
 
 ### The index
 
-File-level commands work from a local SQLite index of the volume. The first command that needs it
-builds it and prints `building index for volume LABEL (FS); this is a one-time cost` on stderr.
-Later commands reuse it without network access for metadata. Only file contents are read from the
-disk.
+Commands that work on files use a local index of the volume. The first one builds it, and says so; later ones use it.
+Only file contents are then read from the disk.
 
-How the index is built depends on the filesystem:
+| File system | Deleted entries in the index |
+|---|---|
+| NTFS, FAT, exFAT, UDF, Commodore disks | Yes |
+| ReFS | Those still in free space of folder pages: see [index-slack on ReFS](#index-slack-on-refs) |
+| ext | No. Use [`ext-deleted`](#ext-deleted) and [`ext-journal`](#ext-journal) |
+| XFS, HFS+, APFS, ISO 9660, archives | No |
 
-| Filesystem | Metadata prefetch | Parser | Deleted entries |
-|---|---|---|---|
-| NTFS | The whole `$MFT`, in one batch of parallel requests (when the volume is contiguous on disk) | Cloud Disk Explorer's own MFT record parser (`cdexp/mftfast.py`) | Yes: MFT records not in use, flagged deleted |
-| ext2/3/4 | Used inode tables, then directory blocks (when contiguous). ext2 and ext3 group descriptors have no unused-inode count, so their whole inode tables are fetched. If the planner fails, the build logs `ext prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.extfs` | No (deleted inodes and what the journal holds: [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal)) |
-| XFS | The inode B+tree of every allocation group, level by level, then the allocated inode chunks, then directory blocks (when contiguous). If the planner fails, the build logs `xfs prefetch stopped early (...); walking directories` and continues without it. | Directory walk with `dissect.xfs` | No |
-| FAT | None | Directory walk with dissect, and Cloud Disk Explorer's own reader of deleted entries (`cdexp/fatdeleted.py`) | Yes: entries marked deleted (0xE5), with the long name rebuilt from its deleted long-name entries, and deleted directories whose first cluster is still free. See [Deleted FAT entries](#deleted-fat-entries). Directories no directory names any more: [`fat-orphans`](#fat-orphans) |
-| ISO 9660, Joliet, Rock Ridge | None (directory records are read when the image is opened) | pycdlib (`cdexp/optical.py`) | No |
-| UDF | None | Cloud Disk Explorer's own reader (`cdexp/udf.py`) | Yes: file identifiers marked deleted. If their file entry is gone, their address was cleared (Windows clears it) or the entry there belongs to another file (its unique ID differs), only the name is listed, with a note saying why (`stat`'s "recovered", the API's `recovery_note`) that points to `udf-history` for its times and other names. Older versions of directories left on write-once and VAT discs: [`udf-history`](#udf-history). |
-| HFS+ | None | libfshfs (`cdexp/apple.py`) | No |
-| APFS | None | dissect.apfs (`cdexp/apple.py`) | No |
-| exFAT | None | Cloud Disk Explorer's own reader (`cdexp/exfat.py`): directory entry sets, FAT chains, valid data length | Yes: deleted entry sets still present in their directory. Contiguous deleted files are read from their old clusters while the allocation bitmap shows them all free; fragmented deleted files can't be, because their FAT chain is no longer reliable. Deleted directories are entered, along their contiguous run or the FAT chain they had, while their clusters are free, and what they hold is listed as deleted. A deleted directory whose first cluster is in use again says so in `stat` and `ls`, with the live directory that starts there now when there is one: moving a folder, to the Recycle Bin too, leaves its old entry deleted, naming the same cluster. A deleted file whose clusters are in use again gets `held now by` in `stat` (FAT too): the live files whose data is there. A live entry's `stat` gives its first cluster (and the volume byte it starts at), whether its clusters are contiguous (NoFatChain) or follow the FAT, and its valid data length when that is shorter than its size. A live directory that lists nothing gets a note in `ls` naming the clusters that were read and the volume offset of the first (`read -v`), so an empty listing is not mistaken for a directory left unread; a live directory with clusters the allocation bitmap marks free gets a note whether it lists anything or not, since the next file written may overwrite it (indexes built before this are rebuilt once). |
-| ReFS | ReFS 3.x: the root page of every directory's table (listed in the object table) in one batch of parallel requests, then their child pages level by level (when contiguous). ReFS 1.x: none | Cloud Disk Explorer's own reader (`cdexp/refs`) | Yes: entries still in the directory pages' node slack (see [index-slack on ReFS](#index-slack-on-refs)) |
-| Archives; Amiga and Commodore disks | None (the archive's file list is read when it is opened) | Cloud Disk Explorer's own readers (`cdexp/archive`) | Commodore disks only: scratched files |
+[`cdexp index`](#index) builds it again. An index is used only if it is complete, has the current schema version (22)
+and matches the disk as it is now. See
+[Files, keys and caches](#files-keys-and-caches) for where it is.
+
+**A damaged or crafted volume does not stop the build.** The build says what it could not read, for example damaged MFT
+records, folders that loop, or names with `/` in them. Files of a lost NTFS folder are under `/$Orphan`. Read these
+warnings: a file that is missing can be in a part that was not read. [`mft-search`](#mft-search) looks for records
+anywhere on a volume.
 
 #### Damaged FAT and exFAT volumes
 
-A damaged part of a FAT or exFAT volume costs what lies in it, and the build says what that was:
-
-- **Boot sector.** When nothing else is recognised, a FAT32 volume opens by the copy in its sector 6, and an exFAT volume
-  by the copy that starts at its sector 12 when that copy's checksum is right. The volume's description says so. FAT12 and
-  FAT16 keep no copy.
-- **FAT.** Where a sector of the first FAT cannot be read, or an entry in it leads nowhere, the second FAT's entry is
-  used. The build counts these. This is not done on FAT32 when mirroring is off. exFAT has one FAT. For a file or folder
-  whose own chain needed the second FAT, `stat` says so, and for a file so do `cat`, an export's `notes`, `hashset`'s `note`,
-  a bookmark's hash and the GUI's viewer.
-- **Folders.** What is in the damaged part is lost and the rest is listed, also after a sector of zeros, where Windows stops.
-  A folder whose cluster chain breaks is listed up to the break. `ls` and the build's warning give the reason, with "in
-  part".
-- **Reads that fail.** At most 16,384 may fail while a volume's folders are read, as a failing disk can take seconds over
-  each. After that a folder is listed up to its first bad place, and its note says that the rest was not looked at.
-- **exFAT checksums.** A live entry set whose checksum is wrong is listed, and its folder's note counts it.
-
-A sector of zeros at the end of a folder looks the same as a folder that ends there, so `ls` and the build do not say it.
-[`check-volume`](#check-volume) shows it when files were lost: their clusters belong to no file (`lost`), and it names the
-folders where the lost names can have been (`folder`).
+A damaged part costs what is in it, and the build says so. A damaged boot sector or FAT is replaced by its copy where
+there is one, and the file says so. A folder can be listed only in part. **A sector of zeros at the end of a folder looks
+like the normal end**, so [`check-volume`](#check-volume) is the command that shows lost files.
 
 #### Deleted FAT entries
 
-Deleting a file on FAT overwrites the first byte of its directory entries with 0xE5 and frees its clusters in the
-FAT; the rest of the entry stays until the slot is reused. The index lists such entries as deleted:
+Deleting a FAT file marks its entry and frees its clusters; the index lists it as deleted.
 
-- **Names.** The long name is rebuilt from the deleted long-name entries before the 8.3 entry when their checksum
-  matches it with the first character the long name itself gives (Windows makes the 8.3 name from the long one);
-  then the 8.3 name's lost first character is restored too. An 8.3-only name keeps a `?` for it (`?HORT.TXT`).
-  `stat` (and the GUI's properties) say where the name came from and how well it checks: a long name that matches
-  only with another first character is shown but flagged as possibly another entry's.
-- **Contents.** The FAT chain is gone, so a deleted file is read as one contiguous run from its first cluster, and
-  only while every cluster of that run is still free; a fragmented file read this way is wrong after its first
-  fragment, which nothing on the volume can show. Files whose clusters are in use again are listed but not read.
-  Free clusters can also hold a later file's data, when that file was deleted too. Where another deleted entry names
-  some of the same clusters, `stat` says `clusters also claimed by` with its path, and `cat`, `cp` and `hashset` say
-  that the bytes may be another file's. Where the later file's own entry is gone, nothing on the volume can show it.
-  In 45 random volumes written by macOS, with many files written over deleted ones, 128 of 1,339 deleted files were
-  read wrong, and this marked 78 of those (and 189 of the 1,211 read right). exFAT entries are marked the same way.
-- **FAT32.** Windows clears the high 16 bits of the first cluster when it deletes a file (checked on Windows 11). On a
-  volume of more than 65535 clusters such a file could start at any of several clusters 65536 apart. When exactly
-  one of them has its whole run free in the FAT and a first cluster that is not all zeros (zeros: never written, on
-  a new disk), the file is read from there, and `stat` says the cluster was inferred and lists the others. That is
-  an inference: a file whose first cluster was zeros, beside another deleted file's bytes, would be placed wrong.
-  Otherwise `stat` lists them, `cat` refuses with their byte offsets, and [`read`](#read) shows what is there. A
-  deleted directory is not affected: its own `.` entry keeps all 32 bits.
-- **Deleted directories** are entered when their first cluster is free and still begins with a `.` entry naming it
-  (only that first cluster: the rest of the chain is gone). Windows leaves the entries inside such a directory
-  unmarked when it deletes a tree; they are listed as deleted, with their first characters.
-- Windows writes a file's data lazily: a file deleted moments after it was written may never have reached the disk,
-  and its clusters then hold whatever was there before.
-
-"Contiguous" means the volume has an absolute offset on the disk: a partition, a linear LVM
-volume in one segment, a BitLocker volume, or a LUKS volume on one of these (its offset is shifted
-by the LUKS data segment offset, because LUKS maps sectors linearly after its header). Other LVM
-layouts are indexed without the prefetch.
-
-The directory walk never enters the same directory inode twice. A crafted image in which a
-directory contains itself or an ancestor is indexed without looping: the walk skips the repeated
-directory, counts it in the index metadata (`directory_loops`), and prints
-`warning: N directory loops skipped (a directory reachable from itself)`. A folder that has two names and is not inside
-itself, as a move leaves it that was cut off half way, is listed under both, and its files under the first only: `warning: N
-folder(s) have a second name`, with up to three of them by both paths (`folders_twice`). Entries without an inode
-number (FAT) are tracked by their first cluster instead, and exFAT directories by theirs.
-
-NTFS details:
-
-- Damaged MFT records are counted, not dropped silently, and cost only themselves. The build prints
-  `warning: N MFT records could not be parsed (segments ...)` and does not fail; `corrupt_records` counts them.
-  A record whose later sectors are torn (the update sequence does not match) or cannot be read, or whose attributes
-  stop short of their end marker, keeps what it held before the damage, for example a file's name; `stat` says so
-  (`note`). One damaged in its first sector is lost, as is one where `$MFT`'s bitmap says a record is and none begins:
-  its file is not listed, and a second warning gives the count and the segments (`lost_records`).
-- What names a lost record as its folder is listed under `/$Orphan/(MFT record N, sequence S)`, so a folder's files stay
-  together; the folder's name and place are not known (`lost_folders`). The root is always record 5, so its files keep
-  their paths when that record is lost. A file in use with no name left is listed as `/$Orphan/(MFT record N)`.
-- The first four records are read from `$MFTMirr` where `$MFT`'s copy is damaged. A volume whose `$Secure` or change
-  journal cannot be looked up is opened without it, and the build says so.
-- An NTFS boot sector with no record in `$MFT` past those `$MFTMirr` has is not opened as a volume, as nothing could be
-  listed. Its description says so. [`mft-search`](#mft-search) looks for records all over such a volume.
-- Entries whose parent no longer exists (deleted, or its record was reused with a new sequence
-  number) are placed under `/$Orphan`.
-- An extension record is merged into its base record only if the base is in use, has the sequence
-  number the extension names and, when its `$ATTRIBUTE_LIST` is resident, lists it.
-
-On every file system:
-
-- A name that holds `/` or NUL (no file system allows them, but a crafted entry can) is stored with
-  them shown as `\x2f` and `\x00`, so it stays one entry in its own directory. Type the escaped form to
-  reach it. The build prints `warning: N names contain '/' or NUL, ...` and counts them
-  (`escaped_names`).
-- An entry whose path would be longer than 32,767 characters (the Windows limit) is listed under
-  `/$Orphan` instead (left out on ISO 9660, UDF, HFS+, APFS and archives), with a warning, and counted
-  (`too_deep`).
-
-The index is stored per disk and volume. For remote disks it is in the disk's cache directory; for
-local images it is in `$CDEXP_CACHE/local-<hash>/`. See [Files, keys and caches](#files-keys-and-caches).
-An index is reused only if it was completed, has the current schema version (22, the `schema` that `cdexp index` prints) and was built for this
-volume label and from the version of the disk's source that is open, so an interrupted build is redone, and indexes made by earlier versions are rebuilt once. An index of
-another type of volume at the same place (a ZIP an earlier version listed in place of the file system) is not used either. To force a rebuild, run [`cdexp index`](#index).
-A rebuild is made beside the index that is there and takes its place when it is finished: until then, and when it fails,
-is cancelled or is killed, the earlier one is what it was.
-When another cdexp is reading the earlier one at that moment (a long analysis, a window), the finished index waits for up to
-60 seconds, says so, and can be cancelled. The earlier one can be read meanwhile. After that the build ends with an error,
-and the earlier index stays. The new one is kept beside it (`NAME.new`): close what reads the earlier one and run
-[`cdexp index`](#index) again, which puts the finished one in its place at once and says when it was built. That is done
-only when it is of this version of the source and of cdexp's index, and nothing is missing from it. A source that has no
-strong version marker can have changed since, so there the new index is lost.
-Two builds of the same volume at once (a command and the window, or two commands) are made one after the other: the second
-says that it waits, can be cancelled, and uses the index the first made if that is whole and of the same version of the
-source. Otherwise it builds its own. Commands that only read an index do not wait.
-
-For performance measurements, see the [research log](../research-log.md). The design of the
-prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), and the MFT parser in
-[design/fast-mft-parser.md](../design/fast-mft-parser.md).
+- **Names.** The first letter of a short name is lost (`?HORT.TXT`), unless the long name gives it. `stat` says where the
+  name came from and how sure it is.
+- **Contents are an assumption.** cdexp reads a deleted file as one piece from its first cluster, only while those
+  clusters are free. **A file that was in pieces reads wrong after the first one**, and free clusters can hold the data of a
+  later deleted file. cdexp marks `clusters also claimed by` where it can; it cannot always tell.
+- **FAT32.** Windows clears a part of the first cluster number on deletion. Where only one place fits, cdexp reads it and
+  says that it is inferred. Else it does not read it, and `stat` lists the places.
+- Deleted folders are entered when their first cluster still holds them.
+- A file deleted right after it was written may never have reached the disk.
 
 ### Output conventions
 
