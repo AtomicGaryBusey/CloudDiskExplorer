@@ -384,54 +384,32 @@ cdexp add pool-c1 "spaces:data1+data2+data3+data4#SqlData,copy=1"
 
 ### Optical disc and Apple disk images
 
-These images read like disks, locally or remotely (a blob SAS URL or any HTTPS server with range
-requests): only the directories and files you open are fetched.
+These images open like disks, also from a URL: only the folders and files that you open are fetched.
 
-**Damaged folders and odd names.** On UDF, JFFS2, ReiserFS, EROFS, F2FS and QNX volumes a damaged folder entry costs only its
-own name, and the notes say what was lost. An entry named `.` or `..` that is not the folder itself or its parent is
-listed as `\x2E` or `\x2E\x2E`, one with no name as `\(empty)`, and a second entry of a name already in the folder is
-listed as well; `stat`'s `note` says so for each. No system writes such names, and most tools pass them by. On F2FS, `stat`'s `note` also says of a name that it can be another folder's, by its hash or
-by the folder that its inode names: a damaged address can lead to another folder's block.
+#### ISO and UDF
 
-**ISO and UDF images.** Each directory tree an image carries is its own volume, because the trees can
-disagree (a file left out of one, or named differently in each):
+A disc can hold more than one folder tree, and the trees can differ. Each is a volume of its own.
 
-| Tree | Read with | Names |
-|---|---|---|
-| UDF (DVD, Blu-ray, Windows install media) | Cloud Disk Explorer's own reader, UDF 1.02-2.60 | Unicode |
-| Rock Ridge (Unix) | pycdlib | POSIX names, bytes not valid UTF-8 shown as `\xNN`; directories mkisofs relocated past ISO 9660's eight levels (into `rr_moved`) listed at their real place, as xorriso and Linux read them; the times, POSIX mode, owner and group that the image records (`mkisofs -r` writes owner 0 for all files) |
-| Joliet (Windows) | pycdlib | UCS-2/UTF-16 |
-| ISO 9660 | pycdlib | upper-case 8.3-style; `;1` versions dropped (`README.;1` shows as `README`), other versions kept (`A;2`) |
-
-A damaged ISO 9660 disc is read as far as it can be. Only the damaged record of a folder is passed over, folders whose record is lost are
-found through the disc's path table (under their ISO 9660 name), and the volume's problems say what was found that way and what can be missing.
+| Tree | Names |
+|---|---|
+| UDF | Unicode |
+| Rock Ridge | Unix names, with owner and mode as recorded |
+| Joliet | Windows names |
+| ISO 9660 | Upper-case short names, without `;1` |
 
 ```sh
 cdexp info winsrv              # [0] udf ... [0:iso9660] iso9660 ...   (a Windows install ISO)
 cdexp ls ubuntu -v iso:joliet /
 ```
 
-A file that runs past the end of the image (a disc copied only in part) keeps the size its record states, is
-counted when the volume is indexed, and is refused when read.
+A damaged disc is read as far as it can be, and the notes say what can be missing. A file that goes past the end of the
+image is refused when read. UDF also covers the recordable and rewritable formats of CD, DVD, and Blu-ray, deleted
+entries, and named streams (read as `PATH:STREAM`).
 
-UDF covers File and Extended File Entries, small files stored inside their entry, fragmented and sparse
-files, deleted file identifiers (listed as deleted), the metadata partition of UDF 2.50+, and the
-virtual (VAT) partition of burned CD-R, DVD-R and BD-R discs, and the sparable partitions of rewritable
-CD-RW and DVD-RW discs (packets the drive moved are read from the spare area). Named streams (UDF 2.00+, which
-Windows writes for alternate data streams) are listed and read as on NTFS (`cat PATH:STREAM`, `NAME[STREAM]` in
-`cp`), on files, directories and the root directory; a stream removed in Windows leaves a deleted identifier,
-which is not listed. A Macintosh resource fork that macOS wrote to UDF (as an extended attribute) is listed as a
-stream named `rsrc` (`cat FILE:rsrc`, `FILE[rsrc]` in `cp`). A UDF volume in a hard disk partition (Windows'
-`format /FS:UDF`, 512-byte blocks) is found like any other. Linux leaves the recorded lengths of a file
-that grew inside its last block short of its size: the rest is read from that block, as Linux reads it, and `stat`
-notes it. A damaged identifier or file entry costs only itself: the
-names after it are listed, a file whose file entry cannot be read is listed by its name alone (`cat` and `cp` say why they
-cannot read it, and never give an empty file), and the notes, `stat`'s `note` and `check-volume` say what was damaged.
+#### Raw CD images
 
-**Raw CD images** hold 2352-byte sectors (sometimes 2448 or 2368, with subchannel data), modes 1 and 2
-form 1. A single data track is recognized from its sector sync patterns, so a `.bin`, `.mdf` or `.img`
-opens on its own, as does a Nero `.nrg`, which carries its track table at its end. For a disc with
-several tracks, give the descriptor too:
+A `.bin`, `.mdf`, `.img`, or `.nrg` with one data track opens on its own. For a disc with several tracks, give the
+descriptor too:
 
 ```sh
 cdexp add game "optical:game.bin+game.cue"          # CDRWIN cue sheet
@@ -440,35 +418,14 @@ cdexp add clone "optical:disc.img+disc.ccd"         # CloneCD
 cdexp add second "optical:disc.mdf+disc.mds#2"      # track 2 instead of the first data track
 ```
 
-Each part is a saved name, URL or path; in Azure, each blob needs its own SAS. A data track in a later
-session (CD-Extra) is read with its addresses counted from the start of the disc, as written: its start
-comes from the MDS or CCD, from an NRG's cue points (a Nero image also opens on its own), or from a cue sheet
-with `REM SESSION` lines and a FILE per session or per track, as redump's dumps have (`optical:DATA.bin+DISC.cue`,
-DATA being the data track's file; the sizes of the files before it are read from the same folder or URL). A
-cue sheet whose sessions share one FILE is refused, since where the gap between them falls is not said. Choosing
-an audio track stops with `optical: track 2 is an audio track: it holds no file system to browse`. Not yet: CDI
-(DiscJuggler). A CDI image is refused by its trailer, `a DiscJuggler CDI image (version 3.5): CDI images are not
-read`, since its raw sectors would otherwise pass for a BIN file's first track.
+Audio tracks hold no files. DiscJuggler (CDI) images are not read. A cue sheet whose sessions share one file is refused.
 
-**DMG (Apple disk images).** The chunk table at the end of the file is read first, then only the chunks a
-read touches are fetched and decompressed (raw, ADC, zlib, bzip2, LZFSE, LZMA; each chunk is capped at
-its declared size). Inside is an ordinary partition map (GPT or Apple Partition Map) with HFS+ (read
-with libfshfs) or APFS (read with dissect.apfs), which need the `apple` extra. A **sparse image** (`.sparseimage`)
-and a **sparse bundle** open the same way; give a bundle as its folder or as the path or URL of its `Info.plist`
-(`https://.../Disk.sparsebundle/Info.plist?SAS`), and its band files are read from `bands/` beside it, a band that
-was never written (missing, or a 404) reading as zeros. A **segmented DMG** (`hdiutil segment`) is opened from its
-first part, `X.dmg`, with `X.002.dmgpart` ... beside it; each part's trailer must name it, in order, with one
-segment ID. Encrypted ones (`hdiutil create -encryption`, AES-128 or AES-256) open once their password is saved with
-`cdexp unlock NAME -v image` (see [unlock](#unlock)). An encrypted APFS volume (FileVault) is listed as `apfs
-(locked)` with its password hint, and opens once `cdexp unlock NAME -v LABEL` has saved its password.
+#### Apple disk images
 
-**Extended attributes** on HFS+ and APFS (files, directories, symlinks and the root directory) are listed and read as
-streams, under the names macOS's `xattr` shows, the resource fork as `com.apple.ResourceFork` (on HFS+ it is a fork
-of its own; macOS lists it the same way), and HFS+'s Finder information (type and creator codes, the invisible flag, a
-label's colour), which its catalog holds, as `com.apple.FinderInfo` where any is set. An HFS+ attribute stored under
-one of these two names, which macOS never does, or a second one of any name, is listed beside the other as
-`NAME\attributes-file`, with a note when the volume is indexed. They show in `ls`, are found by `find` (`find mac '*quarantine*'`), read
-with `cat PATH:NAME`, a name with `:` in it included, and copied by `cp` as `NAME[STREAM]`:
+DMG, sparse images, sparse bundles (give the folder or its `Info.plist`), and segmented DMGs open with HFS+ and APFS
+inside (needs the `apple` extra). Encrypted images and FileVault volumes need their password first: see [unlock](#unlock).
+
+Extended attributes on HFS+ and APFS are listed as streams, with their macOS names:
 
 ```sh
 cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.quarantine
@@ -479,164 +436,60 @@ cdexp cat mac /Users/alice/Downloads/setup.pkg:com.apple.metadata:kMDItemWhereFr
 On HFS+, a date of 0 is given as none: macOS writes 0 where there is no date, and also for the first second of 1970. A
 date before 1970 is given as it is on the disk, where macOS shows 1970.
 
-As macOS does, a compressed file's own attributes are not listed (`com.apple.decmpfs`, and the resource fork holding
-its compressed data: the file reads decompressed), nor are APFS's (`com.apple.fs.symlink`, a symlink's target).
-Compressed means marked so (the `UF_COMPRESSED` flag, read on HFS+ from the catalog): a decmpfs attribute on a file not
-marked compressed hides nothing, and the file reads as its data fork, as on macOS (on HFS+ such a file, which libfshfs
-refuses, is read from its catalog record's extents and the extents overflow file). A resource fork in more than eight
-pieces, which libfshfs reads wrongly from there on (it takes the data fork's overflow extents), is read the same way.
-So is a file whose attributes cannot be read, as where the attributes file is damaged: `stat` says so. A compressed file cannot
-be read then, as the lost attribute says how it is compressed: its contents are refused, and not given as empty.
-The catalog is read once when an HFS+ volume opens (40,831 entries over 200 ms requests: about 0.15 s more, nothing more
-downloaded). A `/` in an attribute's name is shown as `\x2f`, as in file names,
-and a `\` as `\x5c`, so two names never look alike. At most 4,096 attributes are read for one file. `stat` shows the POSIX mode (`mode: -rw-r--r-- (0644)`).
-Checked against what macOS lists on an HFS+ and an APFS volume it wrote (`tests/fixtures/make-mac-xattrs.sh`): every
-name, size and SHA-256. Indexing 40,829 entries over 200 ms requests costs about 0.6 s more on APFS (7.7 s against 7.1 s)
-and 0.1 s on HFS+, with no more downloaded.
+#### Damaged folders and odd names
 
-Volume labels that contain `:` or `/` are fine on the command line. A label of plain letters, digits, `.` and
-`-` names its index file as it is (`index-0.sqlite`); any other label is written with `_` for the other
-characters and a hash of the whole label (for example `index-lvm_rootvg_rootlv_<hash>.sqlite`), so two labels
-never share an index.
+A damaged folder entry usually costs only its own name, and the notes say what was lost. Names that no system writes
+(`.`, `..`, empty, or twice in one folder) are listed with a note in `stat`, because most tools pass them by.
 
 ### Archives
 
-An archive opens as one volume, `0`, holding its file tree; every command works on it as on a file system
-(`ls`, `tree`, `find`, `cat`, `stat`, `cp`, `timeline`, the GUI). Only the archive's file list is read to list it:
-the end of a zip or 7z, the start of a cab, one header per member of a tar or RAR. A stored member is read
-straight from its bytes; a compressed one is decompressed from the start of its stream (a 7z folder, which in
-a solid archive holds many files; the whole tar of a tar.gz).
+An archive opens as one volume, `0`. Every command works on it as on a file system.
 
-| Format | Read here | Through bsdtar or 7-Zip (when installed) | Listed only |
-|---|---|---|---|
-| zip, Zip64, self-extracting, split | stored, deflate, bzip2, LZMA, xz, Zstandard; ZipCrypto, WinZip AES and PKWARE strong encryption with AES (the file list too) with a password ([unlock](#unlock)) | Deflate64, PPMd (not under encryption) | PKWARE strong encryption with 3DES, RC2, RC4 or certificates; members on parts that are not there |
-| tar (ustar, GNU, pax), plain or in gzip, bzip2, xz, Zstandard | everything, sparse members included (Zstandard: with Python 3.14 or the `zstandard` package, `pip install -e ".[zstd]"` in the checkout) | | |
-| .gz, .bz2, .xz, .zst holding one file | everything; concatenated streams | | |
-| 7z, self-extracting, split | LZMA, LZMA2, Deflate, BZip2, Copy, Zstandard; BCJ, ARM, ARM Thumb, PowerPC, SPARC, IA-64, Delta filters; AES-256 with a password ([unlock](#unlock)), the file list too | BCJ2, PPMd, ARM64, RISC-V | |
-| cab, sets | none, MSZIP, LZX, Quantum (with a caution: checked on one 59-byte sample only, and a cabinet has no checksum of decompressed data) | | files continuing in a cabinet that is not there |
-| WIM (`winre.wim`, `install.wim`, what DISM or ImageX captured) | stored, XPRESS, LZX and LZMS data, solid blocks (an `.esd`) too; times, attributes, short names, named streams (`NAME:STREAM`), links; in `stat`, each file's owner, group and access list; several images as folders `1`, `2`, ...; data that no image refers to, as an image's deletion leaves it, under `[data of no image]` by its SHA-1; each image's own list of files as `[lists of files]/N` | | LZMS chunks of more than 64 MiB: refused by name. In an `.esd`, a file costs the decompression of what lies before it in its chunk of up to 64 MiB (about 3 MB a second); `check-archive`, `grep`, `yara`, `hashset`, `find --type`, `exif`, `doc-meta` and `cp -r` read files in the order they lie in, so that no chunk is decompressed again. A split set (`.swm`) is read as one ([Split sets](#split-sets)); of a part by itself, files whose data is in another part are not read |
-| RAR 4, RAR 5, self-extracting, volume sets | stored and compressed members (RAR 5 LZ and filters; RAR 2.9-4.x LZ, PPMd and the standard filters), solid archives in any order; AES (RAR 3/4, RAR 5) with a password, headers too | RAR 7 compression (a dictionary over 4 GiB: bsdtar 3.7.7 and 7-Zip 26.05 refuse it, RARLAB's `unrar` unpacks it and is used when installed, with the memory it may take held to half the machine's; checked on RAR 7.23's own archive); RAR 1.5-2.6 compression, non-standard RarVM filters (handed over; not checked, no samples) | files continuing in a volume that is not there |
-
-A self-extracting 7z or RAR (an archive appended to a Windows or Linux program) is found in the first 4 MiB of
-the program; `info` says how many bytes of program come before it. Only a signature whose header passes its
-CRC counts, since self-extractor programs often contain the signature themselves. `check-archive` reads every
-member and checks it against the archive's CRC-32s and checksums ([check-archive](#check-archive)).
-
-A ZIP is found from its end, so a file near the end of a disk with no partition table looks like a self-extracting
-one. What the disk starts with decides. If that is a volume (a file system, a raw CD image, an encrypted volume, a
-RAID or LVM member, or a damaged file system whose first structure is still there), it is volume `0`, as it would be
-without the ZIP; its description says where the ZIP ends, and the ZIP opens as volume `0:zip`. Without `-v`, commands
-never choose `0:zip`. If nothing cdexp knows comes first, the ZIP is volume `0`. Where another ZIP lies over the disk's
-first bytes, that one is `0:zip` and the ZIP near the end is `0:zip-end`.
-The beginning of a ZIP in the first sectors, without its end, does not hide a file system or partitions either: the
-file system is volume `0` with the ZIP beside it, and partitions that a GPT copy still places are listed as they are.
-On a disk with partitions or optical trees, the `image` line of `info` names the ZIP and the `cdexp read` command that
-copies it out.
-
-`stat` shows what the archive records about a member: compression, packed size, CRC-32, whether it is in a
-solid block, encryption, Unix mode and owner, the system that made it, comments, and notes about its name:
+| Format | Read | Not read |
+|---|---|---|
+| zip | Also split, self-extracting, and encrypted with a [password](#unlock). Some methods need bsdtar or 7-Zip | Some older PKWARE encryption, certificates, parts that are missing |
+| tar, also compressed; gz, bz2, xz, zst | All. Zstandard needs Python 3.14 or `pip install -e ".[zstd]"` | |
+| 7z | Also with a password. Some methods need 7-Zip | |
+| cab | All common methods. Quantum is checked on one sample only, and cab has no checksum of its data | Files that continue in a missing cabinet |
+| WIM, ESD | With times, streams, and access lists. Deleted data shows under `[data of no image]` | Chunks over 64 MiB. In a split set, data in another part |
+| RAR 4 and 5 | Also with a password. RAR 7 large dictionaries need `unrar` | Files that continue in a missing volume |
 
 ```sh
 cdexp stat tests/fixtures/archives/solid.7z /docs/notes.txt
-#   ...
-#   compression  LZMA2:15
-#   packed size  16881
-#   CRC-32       cdf56d07
-#   solid        one of 5 files in a solid block (42825 bytes unpacked)
 ```
 
-Names are kept as stored. A `..` component is shown as `\x2E\x2E` and never climbs out of the tree; a
-leading `/` or drive letter is dropped from the path and shown as a note (`stored with an absolute path`, `stored
-with drive C:`). A drive letter is one followed by a separator (`C:/x`, or `C:\x` in an archive written on Windows):
-`a:b.txt`, a name a Unix tool stored, is listed as it is.
-When the archive stores one path several times, the last copy (the one an extraction keeps) has the name
-and earlier copies are `NAME;1`, `NAME;2`, ... Directories that have no entry of their own are made up from
-the paths below them. Times are what the archive records: the MS-DOS time of zip and cab members has no
-time zone and is shown as UTC; zip's NTFS extra field and pax records give full precision. A zip member's time is
-taken from its NTFS extra field (0x000a), its extended timestamp (0x5455) or Info-ZIP's old Unix field (0x5855), all
-UTC, before its MS-DOS time, which is the writer's local clock: `stat` says which (`times from`), and the archive's
-description counts the members with only an MS-DOS time.
+`stat` shows what the archive records about a file. [`check-archive`](#check-archive) checks every file against the
+checksums of the archive. An archive that asks for too much memory or has too many entries stops with an error, not a
+partial list. See [the security rules](../../SECURITY.md#parser-faults).
 
-A `.gz`, `.bz2`, `.xz` or `.zst` that is cut short (a copy that stopped, an image that ends inside it) is read as far
-as it goes, and marked as cut short, since what is there is not the whole file: its size in the listing is that of
-what is there (`ls -l` adds `[cut short]`, `tree` `(cut short)`), and `stat` has a `cut short` line. `cat` writes what
-there is and ends with an error (with `--offset` and `--length` too, once the range goes past what is there), so a
-hash of its output is not taken for the file's; `cp` and the GUI's export keep the copy, with `CUT SHORT, not the
-whole file` in the manifest's notes beside its size and hashes, and say so in their log and their last lines;
-`hashset`, `bookmark --hash` and the other commands that hash give no hash, and `hashset` names in a note the files it
-could not hash for this; `diff` says `cut short on side A` (or `B`) and compares no contents of such a file;
-`check-archive` calls it `bad`. So with a member of a tar, plain or compressed, that is cut inside it, whose size is
-the one the tar records. A file cut exactly between two joined streams cannot be told from a whole one, by cdexp or by
-gzip.
+#### Names and times
 
-A zip has its list of members (the central directory) at its end, so one that is cut short, or whose end is written
-over, has lost it. Its members are then listed from the local header in front of each one's data, and the volume's
-notes and `check-archive` say so, with what those headers cannot tell: which members were deleted or replaced before (an
-updated zip can still hold their data), attributes (a symbolic link is listed as a file), comments, and the system the
-zip was made on. `stat` has `listed from its local header` on each such member. What is left of the directory is used
-where it is there. The member the zip ends inside is marked `cut short` as above; when its size was only to come behind
-its data (a zip written to a pipe), the size shown is that of what is there. Members inside a zip stored in the cut one
-are not taken for its own; where that cannot be told, `stat` has a `caution`. bsdtar (from a pipe) and 7-Zip list a cut
-zip in the same way, `unzip` refuses it. A damaged record in the directory no longer hides the members after it: the
-listing goes on at the next record, and members the directory does not name any more come from their local headers.
+`..` in a name never leaves the tree. When one path is stored several times, the last copy has the name and earlier ones
+are `NAME;1`, `NAME;2`. Folders without an entry of their own are made from the paths.
 
-A damaged tar is listed as far as it can be. After a header that cannot be read the listing goes on at the next one,
-as GNU tar does ("Skipping to next header"); the volume's notes and `check-archive` say where, and what the damaged
-header's name field holds. Up to 16 MiB of the archive are looked through for such headers. A member found that way,
-rather than where the damaged header says, has a `caution`: it may be from a tar inside that member's contents. Members after the
-archive's end mark (`cat a.tar b.tar`, or data added behind it), which `tar -t` and bsdtar do not show without
-`--ignore-zeros`, are listed with a `caution` and a note of where they start; of two members with one path, the one
-before the mark is the one an extraction gives. A tar hard link stands for the last member of that name before it, or
-holds the contents itself when the archive stored them there; a volume of a multi-volume tar lists the rest of a file
-begun in an earlier one, with the byte it goes on from.
+**Zip and cab times can be local time with no zone, shown as UTC.** A zip can also hold exact UTC times; `stat` says which
+was used.
 
-A Zstandard file made with a dictionary, or with a window of over 128 MiB (`zstd --long=28` and up), is refused with
-that reason. A PPMd or Deflate64 member under encryption (in a 7z, BCJ2 too) is not read: extract it with 7-Zip.
+#### Cut-short and damaged archives
 
-An archive is evidence too, so its own numbers are checked before they are used (the limits are in
-[SECURITY.md](../../SECURITY.md#parser-faults)). An archive past a limit (a 7z header that decodes to more than
-1 GiB, a tar header record over 64 MiB, paths that imply more directories than are listed) stops with an error
-rather than a partial listing. A member read through bsdtar or 7-Zip runs the tool without the terminal, so a
-tool that wants a password fails instead of prompting; the tool is stopped once it writes more than the member's
-size, and what it writes must match the member's CRC-32. A zip member goes to the tool alone, made from its
-central directory entry, and one whose local header disagrees with the central directory about encryption or
-method is not passed at all.
+- A file that is cut short is marked, and what is there is not the whole file. `cp` keeps the copy and says so;
+  `hashset` gives no hash. A file cut exactly between two joined streams cannot be seen.
+- A zip that lost its end is listed from the headers of its files. **Deleted or replaced files can then show**, and
+  comments and links are lost. The notes say so.
+- A damaged tar is read on after the damage. A file found that way, or after the end mark, has a `caution`: it can come
+  from a tar inside another file.
+
+A ZIP near the end of a disk with no partition table is volume `0:zip` when the disk starts with a volume of its own.
 
 ### Floppy images
 
-A raw floppy dump (`.img`, `.ima`, `.vfd`, `.flp`) is read as a whole-disk FAT volume. Three container formats from
-floppy archiving are read as the sectors inside them:
-
-| Format | Read |
-|---|---|
-| ImageDisk (`.imd`, Dave Dunfield) | every sector record: normal, compressed (one byte repeated), deleted data, data error, unavailable; variable sector sizes; cylinder and head maps |
-| Teledisk (`.td0`, Sydex) | raw, repeated-pattern and run-length sectors; "advanced compression" of Teledisk 2.x (LZHUF) and 1.x (its LZW variant), both checked on files Teledisk 2.15 and 1.05 made |
-| Magic Shadow Archiver (`.msa`, Atari ST) | raw and run-length coded tracks; checked against Hatari's hmsa |
-
-An Atari ST disk (`.st`, or inside an `.msa`) is FAT12 with a 68000 boot sector, which FAT readers refuse; cdexp
-reads it, and `info` says whether its boot sector is executable (its words sum to 0x1234: where boot programs, and
-boot-sector viruses, lived).
-
-`info` gives the container's geometry and what imaging recorded about the original disk: sectors not in the
-image (read as zeros), sectors marked deleted, sectors read with data errors, duplicates. A file on sectors that an ImageDisk
-or Teledisk image holds as read with a data error says so, with how many bytes and where: in `stat`, `cat`, an export's
-`notes`, `hashset`'s `note`, a bookmark's hash and the GUI. The sector's checksum was wrong, so its bytes may not be what was
-written, but they are what the drive gave, and the file is hashed. A hash that matches nothing can come from that. A file inside
-an archive or an image on such a floppy does not say it. A DOS 1.x floppy
-(160 KB or 320 KB, also 180 KB and 360 KB) has no BIOS parameter block in its boot sector; its geometry follows
-from its size and the media byte that starts the FAT, and `info` says so.
+Raw floppy dumps (`.img`, `.ima`, `.vfd`, `.flp`) and ImageDisk, Teledisk, and Atari MSA images are read. Amiga (`.adf`,
+`.hdf`) and Commodore (`.d64`, `.d71`, `.d81`) disks are read as file trees. Scratched Commodore files show as deleted.
 
 ```sh
 cdexp info old-backup.td0
 # image:    Teledisk image (format 2.1, advanced compression; 80 cylinders, 2 heads, 9 sectors of 512 bytes)
 ```
-
-Two home computers' disks are read as file trees (volume 0), recognised by their exact sizes and structures:
-
-| Format | Read |
-|---|---|
-| Amiga (`.adf`, 880 KB and 1.76 MB; `.hdf` hard-disk files, bare or with a Rigid Disk Block, each partition a volume) | OFS and FFS (international names, directory cache), directories, files across extension blocks, soft and hard links, protection bits and comments, dates; header checksums checked |
-| Commodore 1541, 1571 and 1581 (`.d64` 35 or 40 tracks, `.d71`, `.d81`; with or without error bytes) | the directory, SEQ, PRG and USR files, disk name and ID; scratched files are listed as deleted and read through their surviving sector chain; sectors the error bytes record as unreadable are counted in `info`. REL files are read as their raw data chain |
 
 ```sh
 cdexp tree game-disk.d64
@@ -645,19 +498,16 @@ cdexp tree game-disk.d64
 # └── README
 ```
 
+`info` lists the sectors that the image does not have (they read as zeros), deleted ones, and ones read with errors. A
+file on a sector read with an error says so: its bytes can differ from what was written, and a hash that matches nothing
+can come from that.
+
 ### AFF images
 
-An AFF image (the Advanced Forensic Format of afflib and `aimage`, AFF1 to AFF3: one `.aff` file) is opened as the
-disk inside it, page by page (16 MiB each, usually), so only the pages a read touches are fetched; a page is stored,
-zlib- or LZMA-compressed, or recorded as all zeros. `info` and the GUI show what the acquisition recorded (device,
-serial number, date, command) and the stored MD5, SHA-1 and SHA-256; `check-image` reads every page and compares
-them. A page the file does not hold reads as zeros and is named. Encrypted AFF files (afflib's AES-256: segments
-named `.../aes256`, as in Digital Corpora's `seed1.aff`) are refused by name. An AFD folder (`disk.afd/`, holding
-`file_000.aff`, `file_001.aff`, ... with the image's pages spread over them) opens as one image, locally or at a URL
-(its files are tried in turn, to the first missing). AFM is not read; AFF4 is (below). An AFF records its acquisition
-time with no zone: written by FTK Imager (its creator `ADI...`), it is the acquiring computer's local time, and is
-shown so (checked on 4.2.2.0 and 8.3.0.27, whose E01s of the same disk hold UTC); from another writer it says no zone is recorded. Checked on Digital Corpora's NPS images: `ntfs1-gen0.aff`, `ntfs1-gen1.aff` and `ipod_nano_virgin.aff` are
-identical byte for byte to the E01 copies beside them, and match their own stored hashes.
+An `.aff` file, or an AFD folder of them, opens as the disk inside it. `info` shows what the acquisition recorded and its
+stored hashes, and `check-image` checks them. **A page that the file does not hold reads as zeros and is named.** Encrypted
+AFF files and AFM are not read. The acquisition time has no zone, unless FTK Imager wrote it: then it is the local time of
+that computer.
 
 ```sh
 cdexp info ipod_nano_virgin.aff          # the device, the acquisition, the stored hashes
@@ -666,61 +516,10 @@ cdexp check-image ipod_nano_virgin.aff   # every page, and MD5, SHA-1, SHA-256 a
 
 ### AFF4 images
 
-An AFF4 container (AFF4 Standard v1.0, as Evimetry and pyaff4 write it: a ZIP holding RDF metadata in
-`information.turtle` and the image's streams) is opened as the disk inside it. The disk is the aff4:Image's data
-stream: a map laying ranges over image streams (chunks stored or compressed with snappy, LZ4, zlib or DEFLATE, in
-bevies of chunks with an index each) and over symbolic streams (zeros, a byte repeated, and `UNKNOWN` or
-`UNREADABLEDATA` for what the acquisition did not or could not read); the disk between ranges is the map's gap
-default. Only the chunks a read touches are fetched. A striped set (`image_1.aff4`, `image_2.aff4`, ...: the map in
-one container, streams in others) opens from any of its files, the others found beside it (for a URL, tried in turn
-to the first missing); a stream no container holds is an error, never zeros. `info` and the GUI show the device
-(make, model, serial, firmware, interface), the acquisition's times, the case details and each stream's stored
-hashes; `check-image` reads every chunk of every stream, compares each stream's stored hashes (MD5, SHA-1, SHA-256,
-SHA-512, BLAKE2b) and names the ranges the map marks unreadable. Where the image was made with AFF4's hash-based
-imaging (every reference image, and Evimetry's), it also checks each chunk against the hashes stored for it (a
-damaged one named), each stream's hash of those block hashes, the map's `mapPointHash`, `mapIdxHash`, `mapPathHash`
-and `mapHash`, the block-map hash built from them (as pyaff4's validator builds it: the block hashes hashes in the
-order MD5, SHA-1, SHA-256, SHA-512, BLAKE2b, then the map's stored point, idx and path hashes), and the image's own
-hash (one container's block-map hash, or over a striped set's in map order; Evimetry 2.x's `blockHashesHash`). All
-of these match on the seven reference images. AFF4
-written before the standard (Evimetry 2.x, the `afflib.org/2009` namespace, usually `.af4`) is read too: its names
-taken as the standard's, the image being its own map, its bevy index of 32-bit offsets, and its symbolic streams'
-spellings.
-
-An encrypted AFF4 container (AFF4 Standard v1.2, as pyaff4 writes it) holds another container, encrypted: its
-`aff4:EncryptedStream` is 512-byte chunks, each AES-XTS encrypted with its number as the tweak. Its password opens it
-as an encrypted Apple disk image's does: `cdexp unlock DISK -v image` (or the GUI's Image password) checks it against
-the container's password key bag (PBKDF2-HMAC-SHA256, then RFC 3394 AES key unwrap) and saves it; without it the
-container is refused, saying so. A certificate key bag (the key encrypted to a certificate's RSA key, OAEP with
-SHA-256 and MGF1-SHA-1) opens with the certificate's private key instead: `cdexp unlock DISK -v image --keyfile
-KEY.pem` (PEM or DER, not itself encrypted: `openssl pkey -in KEY -out PLAIN.pem` decrypts one), or the GUI's
-`keyfile_base64`. The container inside opens as any does (a disk, or a logical image's files). Not read: more than
-10,000,000 PBKDF2 iterations, 8 password key bags or 64 certificate key bags. Checked on containers pyaff4 0.34 wrote (`tests/fixtures/make-aff4-encrypted.py`): one within
-the encrypted stream's first bevy, identical to pyaff4's reading of it, and one past it, identical to what was
-written; pyaff4 0.34 does not read its own stream past the first bevy back.
-
-An AFF4 logical image (AFF4-L: files, not a disk) opens as one volume, its tree the files and folders by their
-recorded names (`aff4:originalFileName`; a Windows path split at its backslashes, its drive letter and a UNC path's
-`\\server\share` kept as notes). Each file's times are its `aff4:lastWritten` (modified), `aff4:lastAccessed`,
-`aff4:recordChanged` (metadata change) and `aff4:birthTime` (created), shown in UTC, with the UTC offsets as recorded
-in `stat` ("times from"). A file's data is a zip member, an image stream, or (a hash-based image, as pyaff4's
-`Container.createURN` writes) a map over blocks each named by its SHA-512 and stored once. `check-archive` compares
-each file with the hashes recorded for it (`aff4:hash`: MD5, SHA-1, SHA-256, SHA-512, BLAKE2b) and each block of a
-hash-based image with the SHA-512 it is named by; a file with neither is `unchecked`. Checked on containers pyaff4
-0.34 wrote (`tests/fixtures/make-aff4-logical.py`), every file identical to pyaff4's reading of it; no logical image
-from Evimetry or another tool has been tried, and a logical image split over several containers is read from the one
-opened only.
-
-Checked on the AFF4 Canonical Reference Images (Evimetry; github.com/aff4/ReferenceImages): `Base-Linear`,
-`Base-Allocated`, `Base-Linear-AllHashes`, `Base-Linear-ReadError`, the striped `Base-Linear_1`/`_2` and the
-pre-standard `Base-Linear.af4` and `Base-Allocated.af4` are
-identical to pyaff4's reading of them (the striped pair to `Base-Linear`), every stored stream hash matches (all five
-algorithms on AllHashes), and `Base-ExabyteSparse` (9 EB) reads as pyaff4 reads it at its start, its data and its end.
-pyaff4 does not read the pre-standard `Base-Linear-ReadError.af4`: it reads as the linear one of the same device but
-for the 2 MiB its map marks unreadable, and its stream's stored hashes match.
-The tests' own containers are pyaff4's (snappy, zlib, stored; `tests/fixtures/make-aff4.py`). LZ4 is checked on no
-real container: the reference images are snappy, and pyaff4 0.34 writes LZ4 chunks with a size prefix it cannot
-read back itself.
+AFF4 disk images, also striped sets and images from before the standard, open as the disk inside. `check-image` checks
+every stored hash and names the ranges that the image marks as unreadable. An AFF4 logical image (files, not a disk)
+opens as one volume; `check-archive` checks its files. A logical image split over several containers is read only from the
+one that you open.
 
 ```sh
 cdexp info Base-Linear.aff4              # the device, the acquisition, each stream's stored hashes
@@ -728,14 +527,13 @@ cdexp check-image Base-Linear.aff4       # every chunk, and each stream's hashes
 cdexp info Base-Linear_2.aff4            # a striped set, from any of its files
 ```
 
+An encrypted AFF4 opens with its password, `cdexp unlock DISK -v image`, or with a certificate's private key,
+`--keyfile KEY.pem`.
+
 ### AD1 images
 
-An AD1 (FTK Imager's logical image: chosen files and folders, "Contents of a Folder" or a custom content image, no
-file system around them) opens as one volume of its files and folders, under the name of the folder imaged (its
-drive letter kept as a note). A set split in fragments (`case.ad1`, `case.ad2`, ...) is found from its first file.
-Times are the image's own (accessed, created, modified, and the MFT change time from an NTFS source), recorded in UTC
-by the FTK Imager versions checked; `stat` shows them as recorded. `check-archive` compares each file with the MD5
-and SHA-1 the image records. AD1 versions 3 (FTK Imager 3) and 4 (FTK Imager 4 and later) are read.
+An AD1 (chosen files and folders from FTK Imager) opens as one volume. A split set is found from its first file.
+`check-archive` compares each file with the hashes that the image records. Versions 3 and 4 are read.
 
 ```sh
 cdexp ls evidence.ad1 /                          # the image's top folders
@@ -744,30 +542,12 @@ cdexp unlock evidence.ad1 -v image --password-stdin < pw.txt     # an encrypted 
 cdexp unlock evidence.ad1 -v image --keyfile cert-key.pem        # or by its certificate's private key
 ```
 
-An AD1 encrypted with FTK Imager's AD encryption (ADCRYPT: AES with a password, or to a certificate's RSA key) opens
-once its password, or the private key of the certificate it was encrypted to, is given with `cdexp unlock DISK -v
-image` (or the GUI's image unlock); a wrong one is refused by the image's own key check. The key file may be PEM, DER
-or an unprotected .pfx/.p12. A damaged or crafted image is refused, never read past its bounds: entry and metadata
-chains that loop, chunk tables that do not fit the file's size, and a chunk that inflates past its size are errors.
-Checked on images FTK Imager 3.1.1.8, 4.2.2.0 and 8.3.0.27 made of a folder of known files, compressed and not,
-split, and encrypted both ways (`tests/fixtures/ad1-sets.tar.xz`).
-
-Old FTK Imager on Windows 11: its AccessData code-signing certificate (2012) has been revoked, so Windows refuses its
-elevation prompt ("An administrator has blocked you from running this app"). Started from an already elevated
-terminal it runs, as there is no prompt to refuse.
+Old versions of FTK Imager must be started from a terminal with administrator rights on Windows 11.
 
 ### EnCase images (E01)
 
-An EnCase image (EWF-E01, the format of EnCase, FTK Imager, linen and libewf's `ewfacquire`) is opened as the disk
-inside it. The image is a set of segment files: `case.E01`, `case.E02`, ..., `case.E99`, then `case.EAA`, ...
-Give the first one; the others are found beside it (in the same folder, or at the same URL with the same SAS
-query), up to the first name that is missing. Each must carry the next segment number and, when the writer
-records one, the set's GUID, and the last must end the set: a missing, extra or foreign segment stops the
-command with the reason (`E01: the last segment given (case.E01) is not the end of the set: segment 2 is
-missing`). At a URL, a segment is missing only when the server answers that it is not there (a 4xx); a probe that
-gets no answer, or a server error after every retry, stops with `whether case.E02 exists could not be checked ...
-try again`, as the set's end is then not known. A split raw image's next part (`.002`, ...) is probed the same way;
-so is an AFF4 set's next volume.
+E01, Ex01, and SMART (S01) images open as the disk inside them. Give the first segment; the others are found beside it.
+**A missing, extra, or foreign segment stops the command with the reason.**
 
 ```sh
 cdexp info case.E01                     # case details, stored hashes; .E02 ... found beside it
@@ -775,43 +555,14 @@ cdexp ls case.E01 -v 1 /Users
 cdexp check-image case.E01              # every chunk, and the MD5 and SHA-1 against the stored ones
 ```
 
-Only the chunks a read touches are fetched (32 KiB of media each, usually). Every chunk is checked as it is
-read: a stored chunk against its Adler-32, a compressed one by zlib's own check. A chunk that fails is an
-error for whatever reads it (`cat` stops, `cp` and `collect` report that file and go on), never different
-bytes. A damaged chunk table is read from its `table2` copy, and `info` says so. Sectors the acquisition
-could not read are zeros in the image; `info` counts them and `check-image` lists them.
-
-An E01 can also be opened inside another source with `inner:` (for example `inner:evidence.zip#/case/case.E01`):
-its other segments are the files `case.E02`, ... in the same folder of the same archive or volume, up to the first
-missing, checked as a set beside it would be. A logical evidence file (`.L01`) opens as its files (see
-[below](#encase-logical-evidence-files-l01)); EWF2's (`.Lx01`) is refused by name (`E01: an EWF2 logical evidence
-file (Lx01): it holds files, not a disk; not supported yet`).
-
-EnCase 7's EWF2 images (`.Ex01`, then `.Ex02` ... `.Ex99`, `.ExAA` ... `.EzZZ`) open the same way. Each segment's
-sections are read from its end back (EWF2 puts each section's descriptor after its data); the case data and device
-information give the case details, sector size and count, and the sector tables each chunk: compressed (zlib, its own
-Adler-32), stored with an Adler-32 after it, or a pattern fill (8 bytes repeated, nothing stored). The stored MD5 and
-SHA-1 are shown and checked by `check-image`, and an error table's ranges are counted as E01's are. Encrypted images
-and BZip2 compression are refused by name. Checked on sets libewf 20260924 wrote (`tests/fixtures/make-ex01.sh`: two
-segment files, 512- and 4096-byte sectors, every chunk kind); no EnCase-written Ex01 has been tried.
-
-SMART images (EWF-S01, `.s01`, as FTK Imager writes them) open the same way: their tables have no checksum after the
-entries, the chunks following in the same section. An E01 or SMART image FTK Imager encrypted (AD encryption: its
-command line's `--outpass` or `--outcert`) opens with its password or the certificate's private key, as an
-[AD1](#ad1-images) does (`cdexp unlock DISK -v image`, the same encryption), split sets included. An E01 header's
-times written by FTK Imager (its `acquired with` is `ADI...`) are UTC, not the acquiring computer's local time as
-EnCase writes them, and are shown so: checked on FTK Imager 3.1.1, 4.2.2.0 and 8.3.0.27, at UTC-7, against their
-own reports;
-another FTK version is shown as UTC too, saying it was not checked. Checked on images FTK Imager 3.1.1 and 4.2.2.0
-made (`tests/fixtures/ftk311.tar.xz`, `ftk422.tar.xz`).
+Each part that is read is checked. A damaged part is an error, never different bytes. Sectors that the acquisition could
+not read are zeros in the image; `info` counts them and `check-image` lists them. Encrypted E01s of FTK Imager open with
+`cdexp unlock DISK -v image`. Not read: encrypted Ex01, BZip2 compression, and Lx01. Ex01 is checked only on images that
+libewf wrote. Times that FTK Imager wrote are UTC; EnCase writes local time.
 
 ### EnCase logical evidence files (L01)
 
-An L01 (EnCase's logical evidence file: the files and folders an examiner chose, not a disk) opens as one volume of
-them. It is an E01-style segment set (`case.L01`, `case.L02`, ..., found beside the first as for an E01), whose
-chunks are checked the same way; its media data is the files' data one after another, and its ltree section (UTF-16
-text, its MD5 checked) says which bytes are which file. The root entry (`LogicalEntries` in EnCase 7) is not listed:
-its children are the volume's top folders.
+An L01 (chosen files and folders, not a disk) opens as one volume. It can be a set of segments, like an E01.
 
 ```sh
 cdexp info phone.L01                             # case details; media size from the ltree
@@ -820,61 +571,29 @@ cdexp stat phone.L01 "/Raw Data/.../com.apple.PowerManagement.plist/com.apple.Po
 cdexp check-archive phone.L01                    # every file against its recorded MD5 and SHA-1; and its SHA-256 and SHA-384
 ```
 
-What is read, per entry: the name, folder or file, the size, where its data is (its extents), the flags (deleted,
-stream, link, sparse, ...: `stat` shows them as `attributes`), the recorded MD5 and SHA-1 (`check-archive` compares
-them; all zeros means not recorded), and the creation, access, modification and entry-change times as POSIX
-seconds, as documented. A sparse entry is one byte repeated to its size, or, when it names a duplicate data offset,
-the bytes there. An entry the L01 marks deleted is listed as deleted. A `/` in a name is shown as `\x2F`. A size
-that does not match the data stored is read up to the shorter and noted in `stat`.
-
-A folder entry can carry data of its own: EnCase 7's phone acquisitions keep a block of EnCase's record properties
-with each parsed record (a plist shown as a folder of its values, a contact, a message). cdexp lists it as a file
-`[folder data]` inside the folder, which `stat` says is not a file of the source (a real child of that name keeps
-it; the extra one is then `[folder data 2]`). libewf's `ewfexport` leaves these out.
-
-EnCase 7's volume section declares 524,160 sectors of 4,096 bytes in any L01, whatever it holds; the size of the data
-is the ltree's own total, and `info` says both. Checked on two L01s EnCase 7.2.4.2 wrote of an iPhone (Digital
-Corpora's 2012 National Gallery DC scenario, `extra/tracy-phone-encase`): every file the same as libewf's
-`ewfexport -f files` writes (9,219 and 13,867 files, sparse and duplicate-data entries among them), every folder
-there, and every recorded MD5 matching (108 and 148). Not checked yet, for want of a sample: the times (that
-acquisition recorded none), an EnCase 5 or 6 L01, an L01 of several segments, and one FTK Imager or another tool
-wrote.
+Deleted entries are listed as deleted. A file named `[folder data]` is data that EnCase kept for a folder, not a file of
+the source. **Not checked on real samples:** the times, EnCase 5 and 6 files, split L01s, and files of other tools.
 
 ### Split sets
 
-Archives and images split into several files are read as one. A set is found from its first part, beside it (in
-the same folder, or at the same URL with the same SAS query), or given as `parts:FIRST+SECOND+...`:
+A set of parts is read as one. It is found from its first part, or given as `parts:FIRST+SECOND`.
 
-| Parts | Made by | Read as |
-|---|---|---|
-| `X.001`, `X.002`, ... | 7-Zip `-v`, `split`, dd/FTK split images | the parts end to end: a 7z, zip, VHD or raw image inside |
-| `X.z01`, `X.z02`, ..., `X.zip` (name `X.zip` or `X.z01`) | Info-ZIP `zip -s`, WinZip | a split zip: its offsets count from the start of the part they name |
-| `X.part1.rar`, `X.part2.rar`, ... | RAR volumes | each volume's headers read in turn; a file split across volumes is one member, its pieces joined (its CRC-32 is in the last piece) |
-| `X.rar`, `X.r00`, `X.r01`, ... | RAR volumes, old naming | as above |
-| `X.swm`, `X2.swm`, `X3.swm`, ... | DISM `/Split-Image` | one Windows image: each part's own table says which data it has. A part is taken when its header has the set's ID and its number; one that is missing is said, and the parts after it are read (of a remote set, only those before it) |
-| `A.cab`, then the cabinets its header names | cabinet sets (`makecab`, installers) | a folder that continues into the next cabinet is joined, a data block split between two cabinets too; each file once |
+| Parts | From |
+|---|---|
+| `X.001`, `X.002` | 7-Zip, `split`, dd, FTK split images |
+| `X.z01`, ..., `X.zip` | Info-ZIP, WinZip |
+| `X.part1.rar` or `X.rar`, `X.r00` | RAR volumes |
+| `X.swm`, `X2.swm` | DISM split images |
+| `A.cab` and the next ones | Cabinet sets |
 
-A local set with a part missing in the middle (`X.003` gone, `X.004` there) is read up to the gap, and `info`'s
-`image` line and a warning say `INCOMPLETE` and which part is missing. When every later part is gone, only the partition table can
-tell: where a partition goes on past the last part that is here, the `image` line says `INCOMPLETE, most likely` and names the next part. Of a single image, `check-disk` says `incomplete:` where a partition or a file system goes on past its end. If the
-missing parts held no partition's end, nothing can tell. This is said of remote sets too.
-
-The last part of a split zip read alone lists every member and reads those stored in it; the others say they
-are on a part that is not there. Compressed RAR members of a volume set are read through bsdtar (given the
-volumes end to end, as libarchive reads sets) or 7-Zip. A cabinet set is found from its first cabinet by the
-names its headers record (renamed cabinets: give them as `parts:`); it stops at a name already in the set and at
-a cabinet whose set ID or number does not follow.
+**A set with a missing part is read as far as possible, and `info` says `INCOMPLETE`.** If the last parts are all missing,
+only a partition that goes past the end can show it (`INCOMPLETE, most likely`); if no partition does, nothing can.
 
 ### A file inside another source
 
-`inner:SOURCE#[VOLUME:]PATH` opens one file of another source as a disk. `SOURCE` is any `DISK` argument;
-`VOLUME` is one of its volumes (`auto`, the largest with a file system, when left out); `PATH` is the file.
-The file is found through that volume's index (built first if needed) and read as `cat` reads it. What it
-holds is then opened like any image: a VHD, VHDX or DMG is unwrapped, an archive is browsed as volume `0`. A VMDK
-descriptor's extents, an E01's other segments and the other parts of a [split set](#split-sets) are found beside it in the same folder of the same volume: a VM's
-disk in a VMFS datastore opens as `inner:DATASTORE#/vm.vmdk`. A snapshot's or differencing disk's parent is found
-the same way, by the file name it gives, beside the child in the same source: an ESXi snapshot in its datastore, a
-differencing VHDX in an archive. Nothing named inside evidence is looked for on this computer.
+`inner:SOURCE#[VOLUME:]PATH` opens a file of another source as a disk, for example a disk image in a zip, or a VM disk in
+a datastore. Parent disks, segments, and split parts are found beside the file, in the same source. Nothing that evidence
+names is looked for on your computer.
 
 ```sh
 cdexp info "inner:evidence.zip#/images/web01.vhdx"         # a VHDX in a zip
@@ -882,9 +601,7 @@ cdexp ls "inner:web01#1:/Users/bob/Downloads/loot.7z" /    # a 7z on volume 1 of
 cdexp add web01-in-zip "inner:https://acct.blob.core.windows.net/case/evidence.zip?sv=...#/images/web01.vhdx"
 ```
 
-A file stored unchanged in the outer source (a stored member, any file of a file system) is read straight
-from its bytes, in batches. Inside a compressed member every read decompresses: a deflated disk image is
-slow to browse (each jump backwards restarts up to 16 MiB back). Stored zips (`zip -0`) are fast.
+A file inside a compressed member is slow to browse. A stored zip (`zip -0`) is fast.
 
 ### Path syntax
 
