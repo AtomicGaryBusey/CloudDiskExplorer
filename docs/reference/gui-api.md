@@ -134,7 +134,7 @@ too large for JavaScript.
 | `kind` | string | `file`, `dir`, `symlink`, or `other` |
 | `size` | integer or null | Size in bytes, as indexed; `0` for folders |
 | `ref` | integer or null | The number that `@N` takes (see [Path syntax](../user-guide/cli.md#path-syntax)): the MFT record (NTFS), the inode (ext, XFS), the position of the folder entry (FAT, exFAT), or only the place in cdexp's list (Btrfs, UDF, ISO 9660, archives). `null` for `/$Orphan`. **It belongs to one volume and one index**: to find the file in another volume, use `path` |
-| `deleted` | boolean | `true` for an NTFS record that is not in use |
+| `deleted` | boolean | `true` for a deleted entry, on any file system. On NTFS, that is a record that is not in use |
 | `link` | string or null | Target of a symbolic link |
 | `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` on other systems |
 | `stream` | string | `find` only: set when a stream name matches (`NAME:STREAM`) |
@@ -150,6 +150,8 @@ too large for JavaScript.
 | `times` | object | `ls`, `find`, `entry`: each of `btime`, `mtime`, `ctime`, `atime` as `utc`, `local`, `basis` (what they rest on), and sometimes `note` or `flag`. `utc` is `null` for a FAT time with no zone of record; `local` is `null` for a UTC time with none. `flag` marks an access or change time earlier than the creation time |
 | `zone` | object | `entry`: the zone of record `{name, source}`, or `null` |
 | `utc_offsets` | object | exFAT: the UTC offset of each time in minutes, such as `{"btime": -240, "mtime": null}`; `null` when none was recorded. Then the time is the local time of the writer, read as UTC. Not on other systems or the root |
+| `writer_offsets` | object | exFAT. **Most programs want this one.** For each time, `offset` (minutes, or `null`) and `basis`: the corrected offset where the wrong sign of macOS was identified, else the recorded one |
+| `writers` | string or null | exFAT: one line that says which kind of system set which time. It is inferred from the offsets |
 | `writer_utc_offsets` | object | exFAT that macOS wrote on: macOS records the offset with the wrong sign. Each time gives the real `offset` and a `basis`: that macOS wrote the entry, or that this is inferred from the volume. In the second case, `times` has a `note` with the other reading |
 
 #### Attributes, owners, and types
@@ -195,14 +197,17 @@ contents.
   With `shared_with`, another deleted entry names some of the same clusters, so the bytes may be its. With `shared_same_time`,
   it may be an earlier name of this file. With `shared_unchecked`, there were too many deleted entries to compare them all, so no
   `shared_with` proves nothing.
+- `fragmented: not read ...` (exFAT): the chain is not trusted after a delete, so nothing is read.
 - `clusters in use again`, `first cluster ambiguous`, `first cluster outside the data area`: the download fails with `502`,
   `read_failed`, and the reason.
 - `empty`, `directory`.
 - exFAT only: `read with no free check: ...` (no allocation bitmap, so the bytes may be another file's now), `not read: ...`, and
-  for folders the number of clusters that were read.
+  for folders the number of clusters that were read, or `first cluster in use again`.
 
 **ext recovery.** `entry` with `path=@N` shows a deleted inode. `ls` of a live folder adds the deleted names that its blocks still
-hold. `ext_recovery` has `inode`, `uid`, `gid`, `mode`, `links`, `dtime`, `block`, `offset_in_block`, and `inode_names`.
+hold. `ext_recovery` has `inode`, `uid`, `gid`, `mode`, `links`, `dtime`, `block`, `offset_in_block`, `inode_names`,
+`inode_fields`, `live_namesake`, and `earlier_files` (text or `null`: `ext-deleted` lists earlier files of this inode, and this name can
+be one of them).
 
 - **The inode shows only its last file.** So the size and times of a deleted name can be another file's. They are in
   `inode_fields`, and the entry's own size, target, and times are `null`.
@@ -311,7 +316,7 @@ A background task: an index build, an export, or an analysis.
 | `cut_short` | array | Up to 100 copies that are not whole, because their archive is cut short |
 | `not_whole` | array | Up to 100 copies that are not the whole files, each with why |
 | `known_bad` | array | Up to 100 copies that a finished `hashset` job matched to a known-bad set. The export does not ask first |
-| `known_bad_compared` | string | How much of the volume was looked up: `no`, `part`, `live` (live files only), or `all`. **`no` means that an empty `known_bad` says nothing.** A new index or a server restart sets it back to `no` |
+| `known_bad_compared` | string | How much of the volume was looked up: `no`, `part`, `live` (live files only), or `all`. **`no` means that an empty `known_bad` says nothing.** A new index or a server restart sets it back to `no`. Alternate data streams are never looked up |
 
 ## Endpoints
 
@@ -980,13 +985,15 @@ printable characters), for a writer who is not the examiner, such as an agent (f
 
 ### GET /api/limits
 
-The known limits of this version, as `cdexp limits --format json` gives them: `build`, `known`, `unassessed`, `not_reported`,
+The known limits of this version, as `cdexp limits --format json` gives them: `build`, `known` (each with `id`,
+`area`, `limit`, `reported`, `test`, `since`), `unassessed`, `not_reported`,
 and with `caps=1`, `caps` (feature `limits`).
 
 ### GET /api/validation
 
 Each function's requirements and the tests that check them, as `cdexp validation --format json` gives them: `build`,
-`functions`, and `not_covered` (functions with no report, and why). The API does not run the tests (feature `validation`).
+`functions` (each with `id`, `name`, `commands`, `scope`, `not_validated`, `datasets`, `requirements`, `characteristics`,
+`limits`), and `not_covered` (functions with no report, and why). The API does not run the tests (feature `validation`).
 
 ### GET /api/disks
 
@@ -1031,7 +1038,8 @@ disk lasts until the server stops or you remove it. Use this for a URL from a pa
 - The response is the [disk](#get-apidisksdisk), with `"transient": true`.
 - `409 name_taken` if a saved disk has the name; `409 busy` above 32 such disks. A disk that cannot be opened is not kept.
 - Its keys are never saved.
-- The URL is removed from every response and log while it is open. The description shows its scheme, host, and path.
+- The URL is removed from every response and log while it is open. For a disk from a URL, the description is
+  `URL (its host and path are not shown)`. A local path is shown.
   Downloaded data is cached as for any disk.
 
 ### GET /api/disks/{disk}
@@ -1040,7 +1048,7 @@ Opens the disk, if it is not open, and returns its layout. The first call reads 
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `refresh` | `0` | `1`: read the source again, reopen the disk if it changed, and list the volumes again. Use it after `azure renew`, `add`, or `unlock` |
+| `refresh` | `0` | `1`: read the source again, reopen the disk if it changed (not while an index or export job runs on it), and list the volumes again. Use it after `azure renew`, `add`, or `unlock` |
 
 While a read waits for the disk's source to return, the response has `source_waiting` and `retry_after`, and reads nothing: you
 get the cached layout, or `layout_skipped: true` and no `volumes` (feature `disk-source-waiting`).
@@ -1069,7 +1077,8 @@ get the cached layout, or `layout_skipped: true` and no `volumes` (feature `disk
 | `evidence` | What the image records: for an EnCase image, a list of `{"key", "value"}` (case details, stored hashes, sectors that could not be read, and so on). A web source with no strong version marker has a `source version` entry: its bytes cannot be tied to one version |
 | `vhd` | `{type, size}` of the VHD footer, or `null` |
 | `written_bytes`, `page_ranges` | Azure page blobs and EBS snapshots; else `null` |
-| `partition_table` | The table as written (feature `partition-table`): `scheme` (`mbr`, `gpt`, or `null`), `entries`, and `notes`. The volume list says what cdexp found; this says what the table says |
+| `partition_table` | The table as written (feature `partition-table`): `scheme` (`mbr`, `gpt`, or `null`), `entries`, and `notes`. The volume list says what cdexp found; this says what the table says. **An entry with `likely_boot_code: true` is probably boot code and not a partition** |
+| `source_changed` | The source changed since the disk was opened: see [source](#get-apidisksdisksource). Absent when there is `source_waiting` |
 
 Each entry of `volumes`:
 
@@ -1088,7 +1097,7 @@ Each entry of `volumes`:
 | `journal_not_replayed` | ext, XFS, Btrfs: `true`, **files can be missing** ([more](../user-guide/cli.md#a-journal-that-was-not-replayed)); `false`, none; `null`, not known |
 | `never_read_bytes` | Bytes on sectors that could not be read, so **files can be missing**; `null` for an old index: build it again (feature `index-never-read`) |
 | `problem_count`, `problems` | Problems found when indexing (the first 20) |
-| `replayed` | On `LABEL@replayed` (feature `replayed-view`): `of`, `note` (say it with everything you read from this view), `transactions`, `blocks`, `different_in_place`, and others by file system. `updates_left_out` above 0: the view is not yet what Linux would show |
+| `replayed` | On `LABEL@replayed` (feature `replayed-view`): `of`, `note` (say it with everything you read from this view), `transactions`, `blocks`, `different_in_place`, `orphans_not_finished`; ext: `fast_commits_replayed`, `fast_commits_left_out`; XFS: `updates_left_out`, `updates_finished`, `intents_not_finished`; Btrfs: `logged_files_and_folders`, `logged_subvolumes`. `updates_left_out` above 0: the view is not yet what Linux would show |
 | `not_replayed` | The journal holds changes and there is no replayed view: why |
 
 Errors: `404 no_disk`, `423 image_locked` (an encrypted image: see [`unlock-image`](#post-apidisksdiskunlock-image)),
@@ -1230,6 +1239,7 @@ past them has `X-Cdexp-Indexed`, `X-Cdexp-Slack-Names`, and `X-Cdexp-Slack-State
   number (feature `slack-name-404`).
 - `X-Cdexp-Note` (percent-encoded): why a folder lists nothing or only in part, such as a deleted folder whose clusters are in use
   again, or a UDF folder whose entry is gone (see the `udf-history` analysis).
+- A live exFAT folder that lists nothing has a note that says if it is empty, not empty, or not known.
 
 Errors: common volume errors, `409 not_indexed`, `404 not_found`, `400 bad_request`.
 
@@ -1270,7 +1280,7 @@ Query: `root`, optional.
 | Field | Meaning |
 |---|---|
 | `root`, `chosen` | The folder; `chosen`: diff picked a folder other than `/` itself, such as the one Time Machine backup |
-| `files`, `bytes` | Live files under it and their sizes. **This is not the space they take on disk** |
+| `files`, `bytes` | Live files under it and their sizes. A file with hard links counts once for each name. **This is not the space they take on disk** |
 | `largest` | The 5 largest live files (feature `diff-root-largest`) |
 | `deleted_files`, `deleted_bytes` | Deleted entries under it; their contents are often not all there (feature `diff-root-deleted`) |
 | `unread_dirs`, `unread_dirs_unnamed` | Folders that could not be indexed. **When not 0, the totals leave out what they hold** (feature `diff-root-unread`) |
@@ -1399,7 +1409,8 @@ A volume with `/etc/passwd` or `/etc/shadow` adds a finding with `"system": "lin
 - **`membership_incomplete`** marks a rule whose list of users was too long to read whole. Accounts in the rest do not show it.
 - Log lines about an account are in `log_lines` (feature `linux-account-logs`): `file`, `line`, `time`, `time_local`,
   `year_from`, `program`, `action`, `basis`, and what the line names. `log_lines_left_out` counts those after 50. The finding has
-  `account_logs`: `files`, `first`, `last`, `log_only`, `without_creation_line`, `notes`. **A link to a line is not proof.**
+  `account_logs`: `files`, `first`, `last`, `log_only`, `without_creation_line`, `notes`. A user can have
+  `log_note`. **A link to a line is not proof.**
 
 For what each field means, see [Linux accounts](../user-guide/cli.md#linux-accounts).
 
