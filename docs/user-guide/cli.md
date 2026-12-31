@@ -5424,7 +5424,8 @@ in it. With no PATH, every one on the volume is read, live and deleted. A PATH c
   written: it is listed too.
 - When the name gives a size (`,S=`) and fewer bytes are there, `cut_short` says so.
 - Files compressed with gzip or bzip2 are read. Those that Dovecot compressed with zstd or LZ4, or encrypted, are not: a note
-  counts them. So does one for each file that does not begin as a message, and for each that could not be read.
+  counts them. Notes also count the files that do not begin as a message, and those that could not be read.
+- A file in such a folder that is itself an mbox gives its first message, with a `note`. Give its path to read all of them.
 - At most 2 GiB of one store is read, and 200,000 files. After 2 GiB, the first 64 KiB of each message are still read, and
   `cut_short` says so.
 

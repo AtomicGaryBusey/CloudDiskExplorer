@@ -184,3 +184,39 @@ def test_one_message_too_large_says_how_large_it_is(tmp_path, monkeypatch):
     ((row,), _) = mail(session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/5": data}))
     assert f"{len(data)} bytes: only the first 5000 parsed" in row["note"] and "From line" not in row["note"]
     assert "only the first 5000 of its" in row["cut_short"]
+
+
+def test_a_store_that_lies_in_a_maildirs_folder_is_read_as_the_store_it_is(tmp_path, monkeypatch):
+    """A folder's name is anyone's to choose: `cur` and `new` made beside an mbox must not hide what is in it."""
+    both = b"".join(b"From x Tue Jun 19 21:39:00 2012\n" + text(s) + b"\n" for s in ("first", "second"))
+    session = session_of(tmp_path, monkeypatch, {"/m/new/": b"", "/m/cur/archive": both, "/m/cur/1": text("a message"), "/m/cur/old.pst": b"!BDN no more of it"})
+    assert sorted(r["subject"] for r in mail(session, ["/m/cur/archive"])[0]) == ["first", "second"]
+    rows, result = mail(session)
+    assert sorted(r["subject"] for r in rows) == ["a message", "first"]
+    assert any((r["note"] or "").startswith("the file holds more than this message: it is an mbox") for r in rows)
+    for path in (None, ["/m"], ["/m/cur/old.pst"]):
+        assert "/m/cur/old.pst" in str(mail(session, path)[1].summary["store_numbers"]) + str(mail(session, path)[1].summary["per_store"]), path
+
+
+def test_a_maildir_of_a_shadow_copy_that_cannot_be_read_ends_no_run(tmp_path, monkeypatch):
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/1": OSError("a lost sector"), "/a.mbox": b"From x\n" + text("other")})
+    session.label = "1@vss1"
+    session.volume = types.SimpleNamespace(label="1@vss1", fs_type="ntfs")
+    rows, result = mail(session)
+    assert [r["subject"] for r in rows] == ["other"] and result.summary["stores_not_read"] == 1
+
+
+def test_files_that_fail_after_much_was_read_count_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(maildir, "MAX_BYTES", 100_000)
+    monkeypatch.setattr(maildir, "HEADERS", 2_000)
+    read = [0]
+
+    def stream(_volume, _disk, row, *args, **kwargs):
+        for _ in range(60):
+            read[0] += 1000
+            yield b"Subject: x\n\n".ljust(1000)
+        raise OSError("a lost sector")
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", **{f"{BOX}/cur/{n}": b"" for n in range(50)}})
+    monkeypatch.setattr(files, "stream", stream)
+    _, result = mail(session)
+    assert read[0] <= 100_000 + 60_000 + 50 * 3_000

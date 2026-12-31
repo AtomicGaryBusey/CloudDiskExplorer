@@ -324,10 +324,10 @@ def run_mail(session, opts, log) -> Result:
             if begins:
                 found.setdefault((row["path"], row["deleted"]), row)
     # a Maildir is a store by its folder; a message of one, named as PATH, is read as one and not as a store
-    boxes = maildir.asked(index, folders, [path for path, _ in found] if opts.path else [])
-    if opts.path:
-        parts = {part for inside, _ in boxes.values() for each in inside.values() for part in each}
-        found = {key: row for key, row in found.items() if key[0].rsplit("/", 1)[0] not in parts}
+    inside = {key for key, row in found.items() if key[0].rsplit("/", 2)[-2] in maildir.PARTS and not maildir.is_store(session, row)} if opts.path else set()
+    boxes = maildir.asked(index, folders, [path for path, _ in inside])
+    parts = {part for held, _ in boxes.values() for each in held.values() for part in each}
+    found = {key: row for key, row in found.items() if key not in inside or key[0].rsplit("/", 1)[0] not in parts}
     found.update({(store, 0): box for store, box in boxes.items()})
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
@@ -379,7 +379,7 @@ def run_mail(session, opts, log) -> Result:
                 # damaged file (the cdexp MCP server's round r1109: libpff's "unsupported index node type: 0x00")
                 from ..vssexclude import removed_from_snapshot
 
-                why = removed_from_snapshot(session, row)
+                why = None if isinstance(row, tuple) else removed_from_snapshot(session, row)      # of a file, not a Maildir
                 problems.append(f"{cli._printable(path)}: not read: " + (
                     f"{why} (the reader said: {cli._printable(failed_because(exc))})" if why else
                     cli._printable(failed_because(exc))))

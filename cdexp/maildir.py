@@ -8,6 +8,7 @@ from __future__ import annotations
 import bz2
 import re
 import zlib
+from itertools import islice
 
 from . import cli, files, mbox
 from .unread import failed_because
@@ -69,6 +70,17 @@ def asked(index, folders: list | None, named: list) -> dict[str, tuple[dict, set
     return out
 
 
+def is_store(session, row) -> bool:
+    """Whether a file in a Maildir's folder is a store of its own (an mbox, .pst, .ost or .dbx), and no message."""
+    from . import dbx
+
+    try:
+        begins = _first(files.stream(session.volume, session.disk, row), 1 << 16, [0])[0]
+    except Exception:           # why it cannot be read is said where the message is read
+        return False
+    return begins.startswith((b"From ", b"!BDN", dbx.MAGIC))
+
+
 def said_by_name(name: str) -> dict:
     """What a message's file name says: `at` (nanoseconds since 1970), `size`, `flags` (None with no `:2,`)."""
     info, when = INFO.search(name), WHEN.match(name)
@@ -84,13 +96,14 @@ def _folder_name(store: str, box: str) -> str:
     return "INBOX" if box == store else box.rsplit("/", 1)[1][1:].replace(".", "/")
 
 
-def _first(chunks, limit: int) -> tuple[bytes, bool]:
-    """(at most `limit` bytes of a file, whether there are more)."""
+def _first(chunks, limit: int, used: list) -> tuple[bytes, bool]:
+    """(at most `limit` bytes of a file, whether there are more). What is read is added to `used`, though the rest cannot be."""
     held, size = [], 0
     try:
         for chunk in chunks:
             held.append(chunk)
             size += len(chunk)
+            used[0] += len(chunk)
             if size > limit:
                 break
     finally:
@@ -118,18 +131,19 @@ def _unpacked(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
         f"only the first {len(data)} bytes of its compressed data are read" if more else "its compressed data ends early")
 
 
-def _message(session, row, store: str, folder: str, limit: int, bodies: bool) -> tuple[dict | None, str | None, int]:
-    """(the message's row, or None and why it is none, the bytes read for it)."""
-    data, more = _first(files.stream(session.volume, session.disk, row), limit)
-    used, whole, lost = len(data), max(row["size"] or 0, len(data)), None
+def _message(session, row, store: str, folder: str, limit: int, bodies: bool, used: list) -> tuple[dict | None, str | None]:
+    """(the message's row, or None and why it is none); the bytes read for it are added to `used`, whatever comes of them."""
+    data, more = _first(files.stream(session.volume, session.disk, row), limit, used)
+    whole, lost = max(row["size"] or 0, len(data)), None
     if data.startswith((b"\x1f\x8b", b"BZh")):
         data, lost = _unpacked(data, more, limit)
-        used, whole = used + len(data), len(data)
+        used[0] += len(data)
+        whole = len(data)
     elif more and limit < mbox.MAX_MESSAGE:
         lost = f"only the first {limit} of its {whole} bytes are read, as its store holds more than {MAX_BYTES} before it"
     if not STARTS.match(data):
         return None, next((what for mark, what in PACKED if data.startswith(mark)),
-                          "empty" if not whole else "does not begin as a message"), used
+                          "empty" if not whole else "does not begin as a message")
     said = said_by_name(row["name"])
     notes = []
     if said["size"] is not None and said["size"] != whole and lost is None:
@@ -151,14 +165,16 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool) ->
         notes.insert(0, "in tmp: it was being written, and was not put in new or cur")
     # the file system's own time of the file, which Dovecot gives as the time received; FAT keeps no zone
     changed = row["mtime"] if getattr(session.volume, "fs_type", None) not in ("fat", "exfat") else None
+    if data.startswith(b"From ") and next(islice(mbox.FROM_LINE.finditer(data), 1, None), None):
+        notes.insert(0, "the file holds more than this message: it is an mbox, read whole when its path is given")
     found.update(delivered=said["at"], modified=changed, file_deleted=bool(row["deleted"]),
                  note="; ".join(filter(None, [*notes, found["note"]])) or None)
-    return found, None, used
+    return found, None
 
 
 def read(session, store: str, folders: dict, only: set | None = None, bodies: bool = False, log=lambda _: None) -> tuple[list, list]:
     """The messages of a store (stores()), live ones first, and notes. `only`: what was asked for of it (asked())."""
-    items, notes, left, failed, others = [], [], MAX_BYTES, [], {}
+    items, notes, used, failed, others = [], [], [0], [], {}
     parts = {part: _folder_name(store, box) for box, inside in folders.items() for part in inside}
     rows = []
     for part in parts:
@@ -175,11 +191,11 @@ def read(session, store: str, folders: dict, only: set | None = None, bodies: bo
             log(f"{cli._printable(store)}: {number} of {len(rows)} messages")
         name = cli._printable(row["path"][len(store.rstrip("/")) + 1:])
         try:
-            found, why, used = _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(left, HEADERS)), bodies)
+            found, why = _message(session, row, store, parts[row["parent_path"]],
+                                  min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used)
         except Exception as exc:            # one file: the others are read
             failed.append(f"{name}: {cli._printable(failed_because(exc))}")
             continue
-        left -= used
         if found is None:
             others.setdefault(why, []).append(name)
         else:
