@@ -943,6 +943,13 @@ name the zone without the registry. `cdexp timezone` reads it, and `cdexp reg` r
   flushes hives for a snapshot), and a raw read of a mounted VHD a few seconds after writing showed neither the log
   entries nor the new files' MFT records. The tests use a small hive writer (tests/hivewriter.py), checked by regipy,
   and the real images above.
+- **Compared with Windows itself (2026-12-31, Windows 11 x64).** What the note above calls hard can be done from inside Windows:
+  write to a hive, call RegFlushKey, then read the clusters of the hive and its logs from the raw volume, by the runs that
+  FSCTL_GET_RETRIEVAL_POINTERS gives. Those are the files as a power cut would leave them. RegFlushKey writes to the system: use
+  it on a test machine only, never on evidence. In 12 such states cdexp gave what Windows gave: keys, times, classes, value names,
+  types and data. Nine hives that the system used were equal too: 434,233 keys and 820,601 values. Not shown: whether Windows can
+  leave its newest changes only in log entries that do not follow the hive's sequence number, which cdexp reports and does not
+  apply.
 - **exFAT records a UTC offset per timestamp.** On the NGDC 2012 "Tracy external" drive (Washington DC, July 2012)
   383 timestamps carry +04:00, 47 carry -04:00 and 5 carry +07:00. An exFAT image made on this Mac (macOS 27.0.1, at
   UTC-07:00) explains it: macOS wrote offset byte 0x9C (+07:00) and a local time of UTC+7, so UTC comes out right but
