@@ -4478,53 +4478,55 @@ sync program looks the same.
 
 ### carve
 
-For slack, free space and carving together, read [Slack, free space, and carving](slack-and-free-space.md).
-
-Carve pictures (JPEG, PNG, GIF, BMP, TIFF) from a disk, or one volume, with
-[PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec), an established carver that NIST CFTT has tested on its graphic
-file carving images. PhotoRec is installed apart (it comes with TestDisk: `brew install testdisk` on macOS, the
-`testdisk` package on Linux, the TestDisk download on Windows); cdexp does no carving of its own.
+Recovers pictures (JPEG, PNG, GIF, BMP, TIFF) from a disk or a volume by their content, with PhotoRec. For slack, free
+space, and carving together, read [Slack, free space, and carving](slack-and-free-space.md).
 
 ```
-cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--free-only] [--format csv|json] [-o FILE]
+cdexp carve DISK [-v LABEL] --out DIR [--types jpg,png,gif,bmp,tif] [--photorec PATH] [--free-only]
+            [--format csv|json] [-o FILE]
 ```
 
-`--free-only` (with `-v`) carves only the volume's free space, as its file system says, on ext,
-NTFS, FAT and exFAT, as [`free-search`](#free-search) reads it (another file system is refused). PhotoRec is given the volume with only
-the free runs copied and the allocated space as zeros, at the same offsets, so a carved file's runs are the volume's
-as they are; one that ran on into allocated space has zeros there, not the allocated file's bytes (a note says so;
-`summary.free_bytes` and `free_runs`).
+PhotoRec is a separate program. Install TestDisk, which includes it: on Windows, download it from
+[cgsecurity.org](https://www.cgsecurity.org/wiki/PhotoRec); on macOS, `brew install testdisk`; on Linux, the `testdisk`
+package.
 
-cdexp gives PhotoRec the bytes as cdexp reads them: a plain local raw image whole as it is, anything else (a VHD, an
-E01, a cloud disk, a volume) first copied to a raw file (sparse: blocks the image never stored are not written). PhotoRec
-works in a private staging folder cdexp makes in its cache (`carve-staging`), never in `DIR`: the copy, PhotoRec's log
-and what it carves stay there, each carved file is hashed there and then copied into `DIR` (through the held folder
-when one is held) and checked against that hash, and the staging folder is removed, or what of it could not be removed is said. The staging folder
-and each job's own are checked private first (yours alone; never a link), and the carve is refused where they cannot
-be made so. A carve needs its free space known and room for the copy and 1 GiB before anything is written. While
-PhotoRec runs, the space left is looked at every 5 seconds and PhotoRec stopped when under 1 GiB, the carve said
-incomplete, with nothing copied out: a check made at intervals, not a hard limit, so a fast writer, or another
-program writing to the same disk, can go below 1 GiB between two looks. Before the copy-out, the output folder must
-have room for every carved file and 1 GiB. A carved file whose copy fails is removed, so every file in `DIR` has its
-manifest row. PhotoRec runs with no prompts (`/cmd`), with only the types asked
-enabled; a cancel stops it. Each carved file is in `DIR/carved.N`, with a row in `DIR/cdexp-manifest.csv` (command `carve`, path `carved:NAME`, its MD5,
-SHA-1 and SHA-256, and in its notes the PhotoRec version and the disk bytes it came from), so `case report` lists it
-as an export. One row per carved file on stdout: `file`, `type`, `size`, `sha256`, `md5`, `sha1`, `disk_runs` and
-`volume_runs` (`OFFSET+LENGTH;...`: the file's own bytes on the disk and in the volume, read from PhotoRec's
-`report.xml`), `thumbnail` (a JPEG's embedded thumbnail PhotoRec wrote beside it: it has no runs of its own) and
-`output` (in a folder held open, which only the GUI's API can ask for: the names below that folder).
+#### Examples of carve
 
-What PhotoRec finds is its own work, and its limits are its own (`cdexp limits`): a file that does not start on a
-512-byte sector boundary is not found, fragments out of order or braided with another file's are joined wrongly or
-not at all, and a TIFF, which has no end marker, may carry the bytes after it. On NIST's eight graphic carving
-images, PhotoRec 7.2 gave what NIST published for 7.0-WIP on the contiguous, braided and shifted images; the
-`carving` validation report has the details.
+```sh
+cdexp carve web01 --out carved
+cdexp carve web01 -v 1 --free-only --out carved
+```
+
+#### Options of carve
+
+| Option | Meaning |
+|---|---|
+| `--out DIR` | The folder for the recovered files. It is necessary |
+| `--types` | The picture types to recover |
+| `--free-only` | With `-v`: only the free space of the volume (ext, NTFS, FAT, exFAT) |
+| `--photorec PATH` | The PhotoRec program, if cdexp does not find it |
+| `--format csv\|json`, `-o`, `--output FILE` | The format of the list, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What you get
+
+Each recovered file is in `DIR`. The list `DIR/cdexp-manifest.csv` gives its MD5, SHA-1, and SHA-256, and where on the
+disk it came from. [`case report`](#case) lists these files as exports.
+
+#### Disk space
+
+Except for a plain local raw image, cdexp first copies the data to a temporary file. **You need free space for that copy
+and 1 GiB more.** When less than 1 GiB remains, cdexp stops PhotoRec and says that the result is incomplete.
+
+#### Limits of carving
+
+A file that does not start on a sector boundary is not found. A file in pieces can be joined wrongly, or not at all. A
+TIFF can carry extra bytes after it. A recovered file is not proof that the file was ever saved on that volume as it is.
 
 ### zipscan
 
-List the ZIP records in a file, or in bytes of the disk, found by their signatures rather than from the archive's
-end: for carved or damaged archives, and ZIPs inside other files (OOXML documents, JAR and APK files, a ZIP in a disk
-image).
+Lists the ZIP records in a file, or in the bytes of a disk, by their signatures. Use it for damaged or carved archives,
+and for ZIP data inside other files.
 
 ```
 cdexp zipscan [-v LABEL] [--format csv|json] [-o FILE] DISK PATH [--offset N] [--length N]
@@ -4532,274 +4534,185 @@ cdexp zipscan [-v LABEL] [--format csv|json] [-o FILE] DISK --offset N [--length
 cdexp zipscan [--format csv|json] [-o FILE] DISK --disk-offset N [--length N]
 ```
 
-PATH is a file of the volume; `--offset` starts that many bytes into it and `--length` scans that many (decimal, or
-hex with `0x`). Without PATH, `--disk-offset` scans the disk's own bytes from that offset (as `read` and `owner
---disk-offset` address them), and `-v` is not needed; `--offset` without PATH scans the volume's bytes from that
-offset (as `fat-orphans` and the other volume tools give them), on a volume that lies in one piece on the disk, up to its
-end: the rows' offsets are still the disk's, and a note gives the volume's start to subtract. At most 256 MiB are
-scanned. When the range is longer, the first
-progress line says so before anything is read, and a note and the summary's `next_offset` give where to scan from
-next: 136 KiB before the scan's end, the most a record can be, so one lying across the end is whole in the next scan
-(records in that overlap are given by both).
+#### Examples of zipscan
 
-Python's `zipfile` needs the end of central directory record (EOCD), so it cannot list an archive whose end is
-missing, and a parser that sizes each member from its local header stops at the first streamed member. `zipscan`
-finds every `PK` signature in the bytes and decodes each record on its own (APPNOTE 6.3.10):
+```
+cdexp zipscan web01 --disk-offset 0 --length 0x100000
+cdexp zipscan web01 --disk-offset 0x100000 --length 0x100000
+```
 
-- local file headers: version, flags, method, the DOS date and time, CRC-32, sizes, name, and the extra fields Zip64
-  (sizes), NTFS (0x000a: modified, accessed, created) and the Unix extended timestamp (0x5455);
-- data descriptors, when flag bit 3 says the sizes follow the data: the data ends at the next signature, a
-  descriptor's own (`PK 07 08`) or the next record's with an unsigned descriptor before it, and the note says the end
-  was found that way;
-- central directory entries: the local header offset, external attributes and comment;
-- the EOCD, the Zip64 EOCD and its locator, one row each (`eocd`, `zip64-eocd`, `zip64-locator`), with the entry
-  count and where the central directory is.
+#### Options of zipscan
 
-Each central entry is paired with its local header: at the archive's start (from an EOCD: where the central
-directory begins less its recorded offset, so a ZIP embedded in other bytes pairs too) plus the entry's offset, or by
-name when no EOCD gives one. The two copies are written together, so when they disagree in name, method, CRC, sizes,
-DOS time or the encrypted flag, `mismatch` says how: evidence of editing, of a different version of the member, or
-of damage.
+| Option | Meaning |
+|---|---|
+| `PATH` | A file of the volume |
+| `--offset N` | Start here: in the file, or in the volume without `PATH`. Decimal, or hex with `0x` |
+| `--disk-offset N` | Start at this offset of the disk |
+| `--length N` | Read this many bytes. At most 256 MiB in one run; a note says where to continue |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-One row per member: `offset` (of the local header, or of the central entry when there is no local one; in the file,
-or the disk with `--disk-offset`), `record` (`local`, `central` or `both`), `name` (UTF-8 when flag bit 11 is set,
-otherwise code page 437), `method`, `flags`, `encrypted` (flag bit 0; the note names WinZip AES and strong
-encryption), `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (**as written: local, in no stated zone, not
-UTC**), `mtime`, `atime`, `ctime` (from the NTFS or Unix extra field, UTC), `data_offset` (where the member's data
-starts), `central_offset`, `external_attributes`, `comment`, `mismatch` and `note`.
+#### What zipscan shows
 
-**What each offset is counted from.** `offset_base` says it for `offset`, `data_offset` and `central_offset`: `file`
-(with a PATH: the file's first byte, not the `--offset` the scan began at) or `disk` (the disk's first byte, with
-`--disk-offset` or with `--offset` and no PATH). A scan of the volume's bytes (`--offset`, no PATH) gives the same
-places from the volume's start too, in `volume_offset`, `volume_data_offset` and `volume_central_offset` (empty
-otherwise). A position a note names (a data descriptor's) is counted as the row's offsets are; `cd_offset` in an end
-record's note and a central entry's local header offset are from the archive's start, and say so. The summary has
-`offsets_from` and, when the scan was cut, `next_offset_from`; for a volume scan `next_offset` is the disk's (give it to
-`--disk-offset`) and `next_volume_offset` is the one `--offset` takes (feature `zipscan-offset-base`).
+One row for each member: offset, name, method, sizes, CRC, encryption, and times. `offset_base` says what the offsets
+count from.
 
-An end record's `implausible` says why it is not confirmed to be one: a Zip64 locator of disk N of 0 disks, or of a
-disk past the count, or one whose Zip64 EOCD offset would put the archive's start before byte 0 of the file or disk;
-or an EOCD whose central directory would, with no central directory entry found where it says its directory is.
-Random bytes hold `PK 05 06` or `PK 06 07` about once in 4 GiB each, so a scan of a disk finds such rows. A locator
-that a Zip64 EOCD ends at is taken as real whatever its numbers say, and so is an EOCD with a central directory
-entry before it: the tail of an archive whose start is not in the bytes scanned, and a split archive's last part,
-are real end records. One without is `not confirmed`, which is not a verdict that it is false. The summary counts
-them (`end_records_implausible`). `implausible` is empty for members.
+**`dos_time` is local time with no time zone.** It is not UTC.
 
-Nothing is trusted: the EOCD's entry count never drives a loop, every length is checked against the bytes there are,
-and at most 500,000 signatures and 100,000 records are looked at. A crafted or damaged archive gives notes, never an
-error. Member data is not decompressed or checked against its CRC.
+The column `mismatch` shows when the two records of a member disagree. This can show editing, another version, or damage.
+The column `implausible` marks an end record that is not confirmed. That is not a proof that it is false.
+
+cdexp does not decompress the members and does not check their CRC.
+
 ### prefetch
 
-List what Windows Prefetch files say about the programs that ran: the executable, how many times, when last, and the
-volumes and files it loaded.
+Shows what Windows Prefetch files say about programs that ran: how many times, when last, and which files and volumes
+they used.
 
 ```
-cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...] [--list [--run-counts]] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp prefetch [-v LABEL] [--files] [--name GLOB ...] [--files-matching GLOB ...] [--list [--run-counts]]
+               [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected` (the last run, corrected) and `clock_note` (each run time Windows wrote
-on a wrong clock that a large clock change later set right, with its correction), as `timeline --clock-corrected`
-does; `last_run` and `run_times` keep what the file recorded. It reads `clock-changes` first. Not with `--list`.
-A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
-and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
+#### Examples of prefetch
 
-Each PATH is a `.pf` file on the volume, or a folder for every `.pf` file under it (any case, live files only); the
-default is `/Windows/Prefetch`. `--name` (repeatable, any case) keeps only executables whose name matches, picked by
-the files' own names (`NAME.EXE-HASH.pf`) before any is read: on a volume of 232 Prefetch files read over HTTPS,
-`--name 'eraser*'` reads one. `--files-matching` (repeatable, any case) keeps only prefetch files that loaded a file whose path matches, those files in a `files_matching` column, and the summary's `without_a_match` counts the rest. The paths begin with a device (`\VOLUME{...}`, `\DEVICE\HARDDISKVOLUMEn` on XP), never a drive letter, so begin a pattern with `*`: on the Hacking Case, `--files-matching '*\MIRC*'` shows NOTEPAD.EXE opening mIRC's `CHANNELS.TXT`. `--list` reads none: one row per prefetch file with `executable` and `prefetch_hash`
-(the two parts of its name), `file`, `size`, and `file_created` and `file_modified`, the `.pf` file's own times,
-which Windows sets when the program is first run and when it is last run (as a rule: a copied or restored file's
-are the copy's). Use it to see which programs have a prefetch file and to choose `--name` patterns. `--list --run-counts` also reads each file for
-`run_count` and `last_run` (UTC), the rows staying a list's (a file not read gets null and its reason in `note`). Every format version is read: 17 (Windows XP, 2003), 23 (Vista, 7), 26 (8, 8.1), 30
-(Windows 10, both layouts of its header) and 31 (Windows 11), and the files Windows 10 and later compress (`MAM`,
-XPRESS Huffman). One row per file: `executable` (as the file names it, at most 29 characters), `executable_path`
-(its full path as recorded among the files it loaded, `\DEVICE\HARDDISKVOLUME1\...` or `\VOLUME{...}\...`; null,
-with a note, when it is not among them), `executable_volume` (the device it starts with), `executable_volume_serial`
-(that device's serial from the file's own `volumes`, to match it to a volume) and `executable_relative` (the path
-within that volume), `executable_on_this_volume` (whether that serial is this volume's: true, false, or empty when
-either is unknown) and `executable_path_here` (the executable's path on this volume as the index has it, when it is
-there; a filter on the `\VOLUME{...}` text matches nothing across files, its first half differing), `executable_candidates_here` (when the file holds no path for its program: up to 5 files
-of its name on this volume, live or deleted, as candidates, not its path; a program can be missing from its own list
-while on the volume, as WHOIS.EXE, LSASS.EXE and SVCHOST.EXE are on the Hacking Case, so where it ran from is not
-inferred), `prefetch_hash` (as in the file name), `version`, `run_count`, `last_run` and `run_times` (UTC; one time to Windows 7, up to eight from
-Windows 8 on, most recent first), `volumes` (each volume's `serial`, as `dir` shows it, `created` and
-`device_path`; one the file gives no usable creation time also a `note`: match its serial against `usb`'s and
-`lnk`'s), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same
-executable name read here did; null when there is no other), `files` (with `--files`: the files the program loaded in its first ten seconds, at most 1024;
-empty otherwise, as the lists make rows long) and `files_total` (how many),
-`file` (the `.pf` file), `compressed`, and `note` (what could not be read). In CSV, the lists are compact JSON. A file
-that cannot be read is named in the notes.
+```sh
+cdexp prefetch web01 -o prefetch.csv
+cdexp prefetch web01 --name "cmd*" --files
+```
 
-Rows of one executable differ by `prefetch_hash` and `file`: Windows keeps one prefetch file per path, and for
-programs that host others, such as `rundll32.exe`, one per command line. `loaded_only_here` then names what each
-run was for. On the Hacking Case its 15 RUNDLL32.EXE files share one path, and `loaded_only_here` gives `DESK.CPL`,
-`NCPA.CPL`, `NEWDEV.DLL`, Windows Media Player's files, and `APPWIZ.CPL` with `123WASP.EXE` and `ANONYMIZER
-WEBSITE.LNK`. Every file is read before the first row is given, to compare them; a cancelled GUI job keeps the rows
-read so far.
+#### Options of prefetch
 
-The parser is ported from dissect.target's (Fox-IT, AGPL-3.0) and checked against libscca's documentation of the
-format, which corrects it in places: version 17's run count and last run time are read from where Windows writes
-them, version 26 is added, and the later Windows 10 layout's run count is read from its own place.
+| Option | Meaning |
+|---|---|
+| `PATH` | Prefetch files or folders. Default: `/Windows/Prefetch`, live files only |
+| `--files` | Also the files that each program used in its first ten seconds |
+| `--name GLOB` | Only programs with this name. It reads fewer files. Can be repeated |
+| `--files-matching GLOB` | Only programs that used a file that matches. Can be repeated |
+| `--list` | Only list the prefetch files, with the times of each file |
+| `--run-counts` | With `--list`: also run count and last run |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock. Not with `--list` |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Verified on the 81 version 17 files of NIST's Hacking Case (Windows XP): Cain, Ethereal, NetStumbler, Look@LAN,
-mIRC and their installers, with run counts that match UserAssist's; and on the 232 compressed version 30 files
-of the Africa DFIR CTF 2021 Windows 10 image (212-byte layout), where every file's run times number its run count (up
-to eight), the Tor Browser installer among them, and files of more than 64 KiB decompress whole.
+#### What prefetch shows
+
+Program name and path, run count, last run, and earlier run times (UTC; one time up to Windows 7, up to eight later),
+the volumes by serial number, and the prefetch file.
+
+When a program name is not in its own list of files, cdexp does not guess its path.
+
+**Some computers do not keep Prefetch**, for example Windows Server. The lack of a file does not mean that a program did
+not run.
 
 ### execution
 
-List the program execution evidence in the registry: UserAssist, the Shimcache, Amcache, and BAM/DAM.
+Lists the signs of program use in the registry: UserAssist, Shimcache, Amcache, and BAM/DAM.
 
 ```
-cdexp execution [-v LABEL] [--clock-corrected] [--source userassist|shimcache|amcache|bam ...] [--format csv|json] [-o FILE] DISK
+cdexp execution [-v LABEL] [--clock-corrected] [--source userassist|shimcache|amcache|bam ...] [--format csv|json]
+                [-o FILE] DISK
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `time`. A Shimcache time is the file's last modified time, which a file copied here can have from another computer. It reads `clock-changes` first.
+#### Examples of execution
 
-`--source` can be given more than once; the default is all four. Hives are read with their transaction logs
-replayed. One row per entry: `source`, `path`, `time` and `time_is` (what the time is), `run_count`, `focus_count`
-and `focus_time_ms`, `position`, `sha1`, `size`, `link_date`, `user`, `artifact` (the hive), `key` and `note`.
+```sh
+cdexp execution web01 -o execution.csv
+cdexp execution web01 --source userassist
+```
 
-- **UserAssist** (every `NTUSER.DAT`, `Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist\{GUID}\Count`):
-  what Explorer started for that user, the name decoded from ROT13; `time` is the last run. Windows 2000 to 2003
-  store the count plus 5 (`run_count` is the count less 5, and the note gives the stored count; one stored under 5 gives no run count, its value in the note: on the Hacking Case's XP hive 70 of 122 are, mostly 2,
-  and what they count is not established); Windows 7 and later also keep the
-  focus count and time. `user` is the profile folder. Programs started another way (a command line, a service) are
-  not recorded here.
-- **Shimcache** (`AppCompatCache` in the SYSTEM hive's current control set; `AppCompatibility` on XP): the files
-  Windows checked for compatibility, in the cache's order (`position` 0 is the most recent); `time` is the file's
-  last-modified time, not when it ran, and an entry does not prove it ran. Windows XP (32-bit), Vista and 2003, 7
-  (32- and 64-bit), 8.0, 8.1, 10 and 11 are read; `note` names the format, and a CRC32 mismatch.
-- **Amcache** (`Amcache.hve`, Windows 8 on and 7 with updates): `Root\InventoryApplicationFile` and the older
-  `Root\File` keys: the path, the SHA-1 of the file's first 31,457,280 bytes (its leading `0000` removed), the size,
-  the PE link date, and `time` the key's last write. With no `Amcache.hve` on the volume (usual on Windows 7 and
-  earlier) a note says so, and names Windows 7's `RecentFileCache.bcf` when it is there.
-- **RecentFileCache.bcf** (Windows 7's `Windows\AppCompat\Programs`): the programs the Application Experience
-  service saw start since its last inventory run, which empties the list, in the file's order (`position`). The
-  entries carry no time: `time` is the cache file's own last write, and `time_is` says so. A file whose first bytes
-  are not the cache's, an impossible length or an entry cut off is said, never read past. On the Data Leakage PC it
-  lists 21 programs, CCleaner's two among them, which no Uninstall key names any more. `launched` counts it among
-  each program's `sources`.
-- **BAM and DAM** (the Background and Desktop Activity Moderators, in the SYSTEM hive's current control set:
-  `Services\bam\State\UserSettings\SID`, or `Services\bam\UserSettings\SID` on Windows 10 1709 to 1803, and the same
-  under `dam`): each program's last run, per user. `path` is the program as Windows names it, a device path
-  (`\Device\HarddiskVolume4\Windows\explorer.exe`, its volume as Windows numbered it, not a drive letter) or a
-  packaged app's ID (`note` says "a packaged app"); `user` is the account's SID (`cdexp accounts` names local ones);
-  `time` is the last run. Windows 10 1709 and later keep them (the VM checked held entries over a year old). DAM keeps entries
-  only on Modern Standby devices; `note` marks them.
+#### Options of execution
 
-The Shimcache parser is ported from dissect.target's, with Windows XP, 7 32-bit and 8.0 added. Verified on NIST's
-Hacking Case: Mr. Evil's UserAssist (122 entries, among them Cain, Ethereal, NetStumbler, Look@LAN, WinPcap and mIRC,
-with run counts that match the prefetch files) and its XP Shimcache (74 entries, Ethereal and Cain at positions 4 and
-5); and on the Africa DFIR CTF 2021 Windows 10 image: UserAssist version 5, a Windows 10 Shimcache of 532 entries
-(the Tor Browser installer, bettercap) and 287 Amcache files with their SHA-1. BAM was checked on a Windows 11 (build
-26200) VM: its SYSTEM hive, copied with its logs, gave the same 61 entries (paths and packaged apps, three accounts) as
-Windows' own registry API, at the same times except five programs that ran again between the two reads. DAM was not
-seen on a machine here (none is Modern Standby); it is read the same way.
+| Option | Meaning |
+|---|---|
+| `--source` | Only this source. Can be repeated. Default: all four |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What each source shows
+
+**The sources prove different things.** Read the column `time_is`.
+
+| Source | What an entry means |
+|---|---|
+| UserAssist | The user started it through Explorer. A count and the last run |
+| Shimcache | Windows checked the file. The time is when the file was changed, **not** when it ran. An entry does not prove a run |
+| Amcache | Windows recorded the file, with its SHA-1 of the first part of the file |
+| RecentFileCache (Windows 7) | Programs seen since the last inventory. No time per entry |
+| BAM, DAM | The last run of each program, for each user |
+
+Programs that were started another way, such as from a command line, are not in UserAssist.
 
 ### launched
+
+One row for each program that Windows recorded as run, from Prefetch, UserAssist, BAM, Shimcache, Amcache, and jump
+lists.
 
 ```
 cdexp launched [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `last_run`, `bam_last` and `prefetch_first`. The times in `per_path` and `note` are as recorded. It reads `clock-changes` first.
+#### Examples of launched
 
-Every program Windows recorded as run, one row each, put together from `prefetch --list --run-counts`, `execution`
-(UserAssist, BAM, the Shimcache, Amcache) and `jumplists`. Executables are joined by file name, upper-cased and cut at
-29 characters as Prefetch cuts it, so programs of one name in different folders are one row (`paths` lists up to 8).
-Such a row's counts are its folders' sum: `folders` counts the folders a name was seen in, `per_path` gives each
-path's own sources and runs, and a note and the summary's `joined_folders` name every row that joins more than one.
-Columns: `program`, `ran` (`yes` where Prefetch, UserAssist or BAM records a run, or a jump list shows the program
-opened files; `no run recorded` where only the Shimcache or Amcache has it: a file Windows saw, which is not a
-run, and none of the others records one),
-`last_run` and `last_run_from` (the latest of Prefetch's last run, UserAssist's and BAM's), `prefetch_runs` (summed over
-its prefetch files), `prefetch_files`, `prefetch_first` (the earliest prefetch file's creation: as a rule the first run
-Prefetch kept; Windows writes the file about 10 s after the program starts, so for a program run once it is later than
-`last_run`, which a note counts and which is the time of the run; the row's `note` gives the seconds and what is known: that
-delay; for more than 60 s, a clock set in between, by the event logs' own record of it, or a file last written before
-it was created, whose creation is then no time of a run; or that why is not known), `userassist_runs`, `bam_last`, `users`, `shimcache` and `amcache` (entries), `jump_list`, `sources` and
-`paths`, and `uninstall_entry` and `uninstall_match`: the installed programs (Uninstall keys) whose InstallLocation
-holds its path (with no InstallLocation, as on most of Windows XP's, the folder a file of its UninstallString or
-DisplayIcon is in, said as an inference: `PROGRA~1` is read as Program Files), the most specific first, the drives compared where both are known (a path in BAM's device form
-matches, said as volume not checked); an InstallLocation counts only where one program can own it (one level below
-Program Files, Program Files (x86) or a profile's AppData\Local\Programs, or two below a drive's root outside the
-system's folders), as anyone can write it; else, by name, an entry whose first word is the file name's (an
-inference); none where no Uninstall key does: a program run with none was removed after, is portable, or keeps no
-folder there. A jump list names its
-program by an AppID: where cdexp computed that AppID from an executable's path, the jump
-list joins that executable's row (`jump_list`); the others are rows of their own, named as `jumplists` names them. Rows
-come latest run first. Times are UTC. A program run and since cleared from all of them leaves no row.
+```sh
+cdexp launched web01 -o programs.csv
+```
 
-On the CFReDS Data Leakage PC (Windows 7): 173 rows, among them `Eraser.exe` (Prefetch: 2 runs, the last at
-2015-03-25T15:13:30Z), the Eraser installer, `CCleaner64.exe` (with its jump list, and no Uninstall entry: run,
-then removed) and `CCleaner.exe` (`no run recorded`).
+#### Options of launched
 
-Columns not named above: `note`.
+| Option | Meaning |
+|---|---|
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What launched shows
+
+| Column | Meaning |
+|---|---|
+| `program`, `paths` | The program. **Programs with the same name in different folders are one row**; `per_path` has each one |
+| `ran` | `yes`, or `no run recorded`. The second means that only Shimcache or Amcache has it, and Windows only saw the file |
+| `last_run`, `last_run_from` | The latest run, and where it comes from |
+| `prefetch_runs`, `userassist_runs` | The counts |
+| `uninstall_entry` | The installed program that it belongs to, when one can be found. It can be an inference |
+
+Times are UTC. A program that was cleared from all these records leaves no row.
 
 ### owner
 
-Say which file's data is at a byte offset: the reverse of [`read`](#read), for an offset found by a search, a carving
-tool, `check-disk` or a hex view.
+Says which file has the data at a byte offset. It is the reverse of [`read`](#read), for an offset from a search, a
+carving tool, or `check-disk`.
 
 ```
 cdexp owner [-v LABEL] [--disk-offset | --cluster] [--format csv|json] [-o FILE] DISK OFFSET [OFFSET ...]
 ```
 
-A long clause that at least three rows' notes share is said once: the first of those rows has it whole, followed
-by its number `[N]`; the later ones say `(same as [N] above: its first words …)`, keeping what is their own (a block
-number, the nearest descriptor), and the notes list `[N] in K rows' notes: TEXT`, the whole clause. On rm#3, 16
-offsets gave 16 notes that repeated the same two sentences.
+#### Examples of owner
 
-When more than one live entry's data covers an offset, each still has its row, and the note names them (`shared:
-this byte is in the data of more than one live entry (...)`): names of one file (hard links), clones that share
-blocks, or cross-linked files.
+```
+cdexp owner web01 0x3E8000
+```
 
-Offsets are the volume's (as `read -v` takes them), or with `--disk-offset` the disk's; decimal, or hex with `0x`.
-On FAT and exFAT, `--cluster` takes cluster numbers instead (as `fat-orphans` and `exfat-deleted` give them, and the
-`cluster` column then repeats them): each is placed at the start of that cluster, which [`volinfo`](#volinfo)'s
-`data_area_offset` or `cluster_heap_offset` also gives. For
-each offset, one row per file whose data covers it: `path`, `stream` (an NTFS alternate data stream, or `$I30` for a
-directory's index), `deleted`, `offset_in_file` and the `extent` (`OFFSET+LENGTH` in the volume) it falls in. A byte
-of the `$MFT` also gives `mft_record` and `mft_record_is`, the entry that record holds (a resident file's data is
-there). When no file covers the offset, `note` says what the space is where cdexp can tell: on FAT and exFAT the
-cluster and whether it is free, or that the offset is before the data area (boot sector, FATs, root directory).
+#### Options of owner
 
-On UDF an entry's own structures are owners too, named in `stream`: `(file entry)` (the block of its File Entry),
-`(stream directory)`, `(extended attribute file)` (where a resource fork is kept), and each named stream with its
-`NAME (file entry)`; a directory's data is its file identifiers. Space no entry covers is named from the volume's
-layout: the system area (the first 32 KiB), the volume recognition sequence, the anchor, the main and reserve volume
-descriptor sequences, the integrity sequence, the file set descriptor and its system stream directory, the space
-bitmap, the metadata partition's files (UDF 2.50), a sparing table or a packet the drive moved, or the Virtual
-Allocation Table; within a descriptor sequence, the descriptor there is named by its tag (`the volume descriptor
-sequence: the partition descriptor (tag 5, sector 33)`). A partition block is free or in use by the partition's space
-bitmap; a write-once disc (a VAT) keeps none, so a recorded block no current entry has is said to be an earlier
-version of a file or directory, which [`udf-history`](#udf-history) lists, and where it holds a descriptor, that is
-named (an earlier session's Virtual Allocation Table file entry: the Data Leakage CD keeps eight). A block that
-holds no descriptor and that no entry owns says which descriptors lie nearest before and after it, within 16
-sectors each way (`nearest descriptors: a file set descriptor (tag 256, sector 289) 2 sectors before`), as a hint to
-what it belonged to, not a proof.
+| Option | Meaning |
+|---|---|
+| `OFFSET` | Offsets in the volume. Decimal, or hex with `0x` |
+| `--disk-offset` | The offsets are those of the disk |
+| `--cluster` | FAT and exFAT: the numbers are cluster numbers |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-When the disk image records that its acquisition could not read the bytes at an offset (an E01's error2 ranges, an
-AFF file's missing pages, an AFF4 map's `aff4:UnreadableData`), the note starts by saying so: `in a range not read
-(read error): the acquisition could not read disk sector 321, so the image's bytes here are not the disk's`, whether
-or not a file's data is there. On the Data Leakage case's RM#3 E01, its 16 unread sectors are named this way.
+#### What owner shows
 
-Deleted entries are listed too, beside the live file that now has their clusters when there is one. A deleted FAT or
-exFAT file whose clusters are in use again is placed as its directory entry gives it (`claimed`: its first cluster
-and size, contiguous, since deleting it freed its FAT chain), so such an offset names both the deleted file and the
-live one. NTFS locations are read from each MFT record's own data runs; other file systems' from the extents cdexp
-reads the files through. Files whose location cannot be read (kept inside their metadata, or damaged) are counted in
-the note, not guessed.
+For each offset: the file, its stream, if it is deleted, the offset in the file, and the part of the volume. More than
+one row means that files share the data, for example hard links. When no file has the offset, the `note` says what is
+there, if cdexp can tell. It says first when the image could not read that place.
 
-The first lookup reads where every file's data is (one pass over the index; on NTFS, every MFT record) and keeps the
-table beside the index, so later lookups are immediate; indexing the volume again builds it again.
+A deleted file whose space another file now has shows both.
 
-Columns not named above: `offset` (the offset asked for) and `disk_offset` (the same offset on the disk).
+The first look takes a while, because cdexp reads where the data of every file is. It keeps this beside the index.
 
 ### cp
 
