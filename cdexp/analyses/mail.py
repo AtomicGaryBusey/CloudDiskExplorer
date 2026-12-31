@@ -273,16 +273,24 @@ def _number_ranges(numbers: list[int]) -> str:
     return ", ".join(out)
 
 
+def _user_of(path: str) -> str | None:
+    """Whose store it is, by where it is: a profile folder of Windows or macOS, a home of Linux, a mailbox in /var/mail."""
+    from .. import shortcuts
+
+    found = re.match(r"/(?:home|(?:var/)?(?:spool/)?mail)/([^/]+)/|/(root)/", path + "/")
+    return shortcuts.user_of(path) or (found[1] or found[2] if found else None)
+
+
 def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
-    folders (dbx.py), and mbox files such as
-    Thunderbird's folders (mbox.py), each named, or under each folder named, or with none every one the index has,
+    folders (dbx.py), mbox files such as
+    Thunderbird's folders (mbox.py), and Maildir folders, a file for each message (maildir.py), each named, or under each folder named, or with none every one the index has,
     live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, one whose name or
     folder says so and that begins as one (MBOX_NAMED), or any file
     named that starts with a "From " line."""
     import re as _re
 
-    from .. import dbx, files, mailstore, mbox, pstcarve, shortcuts
+    from .. import dbx, files, maildir, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
     # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
@@ -315,6 +323,12 @@ def run_mail(session, opts, log) -> Result:
                 begins = True
             if begins:
                 found.setdefault((row["path"], row["deleted"]), row)
+    # a Maildir is a store by its folder; a message of one, named as PATH, is read as one and not as a store
+    boxes = maildir.asked(index, folders, [path for path, _ in found] if opts.path else [])
+    if opts.path:
+        parts = {part for inside, _ in boxes.values() for each in inside.values() for part in each}
+        found = {key: row for key, row in found.items() if key[0].rsplit("/", 1)[0] not in parts}
+    found.update({(store, 0): box for store, box in boxes.items()})
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
@@ -338,11 +352,14 @@ def run_mail(session, opts, log) -> Result:
             bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
             is_outlook = False
             try:
-                data = _ops._read_capped(session, row, mailstore.MAX_STORE)
-                if not data:
+                box = row if isinstance(row, tuple) else None          # a Maildir: its folders, and what was asked for
+                data = b"" if box else _ops._read_capped(session, row, mailstore.MAX_STORE)
+                if not data and not box:
                     empty.append(path)      # an empty mbox: a folder with nothing in it
                     continue
-                if mbox.is_mbox(data):
+                if box:
+                    items, notes = maildir.read(session, path, *box, bodies, log)
+                elif mbox.is_mbox(data):
                     items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
                 elif data.startswith(dbx.MAGIC):
                     items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
@@ -432,8 +449,8 @@ def run_mail(session, opts, log) -> Result:
                 attachments = m.get("attachments") or []
                 # the store's number, as summary.per_store's `index` and a message's N#IDENTIFIER give it (the MCP
                 # server's round r1218: rows matched to per_store by their whole path only)
-                yield {"store": path, "store_index": number, "user": shortcuts.user_of(path),
-                       "deleted": bool(deleted),
+                yield {"store": path, "store_index": number, "user": _user_of(path),
+                       "deleted": bool(deleted or m.get("file_deleted")),
                        "folder": m.get("folder"), "orphan": m.get("orphan"),
                        # why it is an orphan, in each store's terms (the MCP server's round r1217)
                        "orphan_basis": m.get("orphan_basis") if m.get("orphan") else None,
@@ -521,27 +538,6 @@ def run_mail(session, opts, log) -> Result:
                                         f"file(s){f' ({gone} deleted)' if gone else ''}, in {cli._printable(', '.join(folders[:3]))}"
                                         + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
                                         + ": mail does not parse them")
-            # Maildir (Dovecot, Postfix, KMail, mutt): a file for each message in the `cur` and `new` of a folder that has both
-            mail_dirs = [r["folder"] for r in index.db.execute(
-                # by the index of names without case, which the first is found by at once: 11 s for a join of the two
-                "SELECT DISTINCT a.parent_path AS folder FROM entries a WHERE a.name = 'cur' COLLATE NOCASE AND a.name = 'cur' "
-                "AND a.kind = 'dir' AND EXISTS (SELECT 1 FROM entries b WHERE b.parent_path = a.parent_path AND b.name = 'new' "
-                "AND b.kind = 'dir') LIMIT 100001")]
-            per_box, gone = {}, 0
-            for box in mail_dirs:
-                at = (box or "/").rstrip("/")
-                count = index.db.execute("SELECT count(*) AS n, sum(deleted != 0) AS gone FROM entries WHERE kind = 'file' AND parent_path IN (?, ?)",
-                                         (f"{at}/cur", f"{at}/new")).fetchone()
-                if count["n"]:
-                    per_box[at or "/"] = count["n"]
-                    gone += count["gone"]
-            if per_box:
-                what = "Maildir (a file for each message, in cur and new)"
-                unread_clients[what] = sum(per_box.values())
-                result.notes.append(f"not read: {what}, {unread_clients[what]} file(s){f' ({gone} deleted)' if gone else ''}, in "
-                                    f"{cli._printable(', '.join(list(per_box)[:3]))}"
-                                    + (f" and {len(per_box) - 3} other folder(s)" if len(per_box) > 3 else "")
-                                    + ": mail does not parse them")
             # Forté Agent (news and mail; the Hacking Case laptop's newsreader): AGENT.INI with GROUPS.DAT in its Data
             # folder, and numbered .DAT and .IDX files there (the MCP server's eval round r1104: two runs saw it in
             # the files, and clients_not_read said nothing)

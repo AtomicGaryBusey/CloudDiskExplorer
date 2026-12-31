@@ -123,12 +123,14 @@ UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
 
 
 def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None,
-            lost: str | None = None, everywhere: bool = False) -> dict:
+            lost: str | None = None, everywhere: bool = False, envelope: bool = True) -> dict:
     """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
     length): at most the "From " line and MAX_MESSAGE bytes after it are given. `lost`: why the store no longer has all
-    of the message, in words (dbx.py), which are missing at its end, or `everywhere` in it."""
+    of the message, in words (dbx.py), which are missing at its end, or `everywhere` in it.
+    `envelope`: whether it begins with that line (a message in a file of its own does not)."""
     cut = raw.find(b"\n", 0, MAX_ENVELOPE)       # the "From " line: the envelope sender and the time it arrived
-    head, rest = (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
+    head, rest = (b"", raw) if not envelope else (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
+    parsed = (len(head) + 1 if envelope else 0) + MAX_MESSAGE         # how far into it
     msg = email.message_from_bytes(rest[:MAX_MESSAGE], policy=email.policy.compat32)
     headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
@@ -139,7 +141,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     # A message longer than MAX_MESSAGE is parsed to there: an attachment in it may be cut, and one with damaged
     # encoding decodes to other bytes than were sent. Neither gets a hash, which would match nothing and look like
     # the file's (the adversarial review of 2026-11-12)
-    cut_short = (size if size is not None else len(raw)) > len(head) + 1 + MAX_MESSAGE
+    cut_short = (size if size is not None else len(raw)) > parsed
     unhashed = []
     ends_early, last = _cut_at(msg)
     if lost and not everywhere and not msg.is_multipart():
@@ -236,11 +238,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             notes.append(said + ("; the profile's global-messages-db.sqlite (messagesText_content, attachmentNames) "
                                  "lists the attachment names Thunderbird indexed for a message" if status else ""))
     whole = size if size is not None else len(raw)
-    if whole > len(head) + 1 + MAX_MESSAGE:
-        notes.append(f"{whole} bytes: only the first {MAX_MESSAGE} after its From line parsed")
+    if whole > parsed:
+        notes.append(f"{whole} bytes: only the first {MAX_MESSAGE}{' after its From line' if envelope else ''} parsed")
     if lost:
         not_whole.insert(0, f"the message: {'not whole' if everywhere else 'cut short'}: {lost}")
-    elif whole > len(head) + 1 + MAX_MESSAGE:
+    elif whole > parsed:
         not_whole = [f"the message: not whole here: only the first {MAX_MESSAGE} of its {whole} bytes are read, and none "
                      f"of its attachments is hashed"]
     elif ends_early:

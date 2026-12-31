@@ -360,8 +360,10 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 ## Mail that is not read, and not said (2026-12-30)
 
 - [x] mbox files with no Thunderbird index beside them, by name or in `/var/mail`: read since 2026-12-30.
-- [x] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail): `mail` names the folders and counts the files since 2026-12-30.
-- [ ] Read Maildir, and Eudora's `.mbx`, which is an mbox with an index of its own.
+- [x] (done 2026-12-31) `mail` reads Maildir (Dovecot, Postfix, KMail). Checked on folders that Python's `mailbox` writes; not yet on Dovecot's own.
+- [ ] Maildir messages that Dovecot compressed with zstd or LZ4 (a note counts them), and its keywords' names (`dovecot-keywords`).
+- [ ] Read `.eml` and Apple Mail's `.emlx`: a file for each message too, so `cdexp/maildir.py`'s reading does for them.
+- [ ] Read Eudora's `.mbx`, which is an mbox with an index of its own.
 
 ## Containers: what is not read (2026-12-31)
 

@@ -1,0 +1,193 @@
+"""Maildir: mail kept as a file for each message, as Dovecot, Postfix, Courier, KMail and mutt do. A mail folder is a folder
+with a `cur` and a `new` in it, and a `tmp` for what is being written; the folders below the inbox are its `.NAME` (Maildir++).
+A message's file name says when it was put there (seconds since 1970 first), often its size (`,S=`), and after `:2,` what was
+done with it. Everything here is the writer's own text: a name can say anything, and a file can be anything."""
+
+from __future__ import annotations
+
+import bz2
+import re
+import zlib
+
+from . import cli, files, mbox
+from .unread import failed_because
+
+PARTS = ("cur", "new", "tmp")
+MAX_BYTES = 2 << 30             # bytes of one store's messages read; after them, HEADERS of each
+HEADERS = 64 << 10
+MAX_BOXES = 100_000
+# what follows the name proper: ":2," and letters, with what stands for the colon where a file system or a program refuses it
+INFO = re.compile("[:;!\uf022\uf03a]2,([A-Za-z]{0,60})$")
+WHEN = re.compile(r"([0-9]{9,10})\.")
+MICROSECONDS = re.compile(r"\.[^.]{0,40}?M([0-9]{1,6})(?=[A-Z.]|$)")
+SIZE = re.compile(r",S=([0-9]{1,15})(?=[,:;!\uf022\uf03a]|$)")
+FLAGS = {"S": "read", "R": "answered", "P": "passed on", "F": "flagged", "D": "a draft", "T": "marked deleted"}
+STARTS = re.compile(rb"(?:From [^\r\n]{0,1000}\r?\n)?[!-9;-~]{1,200}[ \t]*:")         # a header line, or mbox's line and then one
+PACKED = ((b"(\xb5\x2f\xfd", "compressed with zstd"), (b"Dovecot-LZ4", "compressed with LZ4"),
+          (b"CRYPTED\x03\x07", "encrypted by Dovecot (mail_crypt)"), (b"\xfd7zXZ\0", "compressed with xz"))
+
+
+def boxes(index) -> list[str]:
+    """Every folder with both a `cur` and a `new` folder in it, live or deleted."""
+    return [r["folder"] or "/" for r in index.db.execute(
+        # by the index of names without case, which the first is found by at once: 11 s for a join of the two
+        "SELECT DISTINCT a.parent_path AS folder FROM entries a WHERE a.name = 'cur' COLLATE NOCASE AND a.name = 'cur' "
+        "AND a.kind = 'dir' AND EXISTS (SELECT 1 FROM entries b WHERE b.parent_path = a.parent_path AND b.name = 'new' "
+        f"AND b.kind = 'dir') LIMIT {MAX_BOXES + 1}")]
+
+
+def stores(index, paths: list | None = None) -> dict[str, dict[str, list]]:
+    """{store: {mail folder: its `cur`, `new` and `tmp`}}: the folders below an inbox (`.Sent` beside its `cur`) are of its
+    store. `paths`: only what is at or under one of these."""
+    if paths is not None and not paths:
+        return {}
+    every, out = set(boxes(index)), {}
+    named = [p.rstrip("/") or "/" for p in paths or ()]
+    for box in sorted(every):
+        parent, _, name = box.rpartition("/")
+        store = (parent or "/") if name.startswith(".") and (parent or "/") in every else box
+        at = box.rstrip("/")
+        inside = [part for part in PARTS if paths is None or any(
+            f"{at}/{part}" == p or f"{at}/{part}/".startswith(p.rstrip("/") + "/") for p in named)]
+        if inside:
+            out.setdefault(store, {})[box] = [f"{at}/{part}" for part in inside]
+    return out
+
+
+def asked(index, folders: list | None, named: list) -> dict[str, tuple[dict, set | None]]:
+    """{store: (its mail folders, what was asked for of them, or None for all)} for `mail` to read: `folders` None for every store
+    there is, else those at or under these; and the store of each file `named` that is a message of one. What was asked for:
+    paths of files, and of the `cur`, `new` and `tmp` that are read whole."""
+    out = {store: (inside, None) for store, inside in stores(index, folders).items()}
+    whole = {part for inside, _ in out.values() for parts in inside.values() for part in parts}
+    alone = {p for p in named if (at := p.rsplit("/", 1)[0]).rsplit("/", 1)[-1] in PARTS and at not in whole}
+    if alone:
+        for store, inside in stores(index, [p.rsplit("/", 1)[0] for p in alone]).items():
+            before = out.get(store, ({}, None))[0]
+            inside = {box: [*before.get(box, ()), *inside.get(box, ())] for box in {**before, **inside}}
+            out[store] = inside, alone | {part for parts in before.values() for part in parts}
+    return out
+
+
+def said_by_name(name: str) -> dict:
+    """What a message's file name says: `at` (nanoseconds since 1970), `size`, `flags` (None with no `:2,`)."""
+    info, when = INFO.search(name), WHEN.match(name)
+    at = int(when[1]) * 10**9 if when else None
+    if when and (more := MICROSECONDS.match(name, when.end() - 1)):
+        at += int(more[1]) * 1000
+    size = SIZE.search(name)
+    return {"at": at, "size": int(size[1]) if size else None, "flags": info[1] if info else None}
+
+
+def _folder_name(store: str, box: str) -> str:
+    """How mail programs show it: INBOX, or `.Work.2024` as Work/2024."""
+    return "INBOX" if box == store else box.rsplit("/", 1)[1][1:].replace(".", "/")
+
+
+def _first(chunks, limit: int) -> tuple[bytes, bool]:
+    """(at most `limit` bytes of a file, whether there are more)."""
+    held, size = [], 0
+    try:
+        for chunk in chunks:
+            held.append(chunk)
+            size += len(chunk)
+            if size > limit:
+                break
+    finally:
+        chunks.close()
+    return b"".join(held)[:limit], size > limit
+
+
+def _unpacked(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
+    """A gzip or bzip2 file's contents, at most `limit` bytes, and why they are not all of it."""
+    engine = zlib.decompressobj(31) if data.startswith(b"\x1f\x8b") else bz2.BZ2Decompressor()
+    out, broken = bytearray(), False
+    for at in range(0, len(data), 1 << 16):
+        try:
+            out += engine.decompress(data[at:at + (1 << 16)], limit + 1 - len(out))
+        except (zlib.error, OSError, ValueError):
+            broken = True
+            break
+        if len(out) > limit or engine.eof:
+            break
+    if len(out) > limit:
+        return bytes(out[:limit]), f"only the first {limit} of its bytes are read"
+    if broken:
+        return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+    return bytes(out), None if engine.eof else (
+        f"only the first {len(data)} bytes of its compressed data are read" if more else "its compressed data ends early")
+
+
+def _message(session, row, store: str, folder: str, limit: int, bodies: bool) -> tuple[dict | None, str | None, int]:
+    """(the message's row, or None and why it is none, the bytes read for it)."""
+    data, more = _first(files.stream(session.volume, session.disk, row), limit)
+    used, whole, lost = len(data), max(row["size"] or 0, len(data)), None
+    if data.startswith((b"\x1f\x8b", b"BZh")):
+        data, lost = _unpacked(data, more, limit)
+        used, whole = used + len(data), len(data)
+    elif more and limit < mbox.MAX_MESSAGE:
+        lost = f"only the first {limit} of its {whole} bytes are read, as its store holds more than {MAX_BYTES} before it"
+    if not STARTS.match(data):
+        return None, next((what for mark, what in PACKED if data.startswith(mark)),
+                          "empty" if not whole else "does not begin as a message"), used
+    said = said_by_name(row["name"])
+    notes = []
+    if said["size"] is not None and said["size"] != whole and lost is None:
+        if whole < said["size"]:
+            lost = f"{whole} bytes are here, and its file name says {said['size']}"
+        else:
+            notes.append(f"{whole} bytes, and its file name says {said['size']}: changed since, or the name is wrong")
+    found = mbox.message(data, folder, row["path"][len(store.rstrip("/")) + 1:], 0, bodies, size=whole, lost=lost,
+                         envelope=data.startswith(b"From "))
+    if said["flags"] is not None:
+        words = [FLAGS[letter] for letter in dict.fromkeys(said["flags"]) if letter in FLAGS]
+        notes.insert(0, ", ".join(([] if "S" in said["flags"] else ["not read"]) + words) + f" (its file name: 2,{said['flags']})")
+        if "T" in said["flags"]:
+            found.update(orphan=True, orphan_basis="marked deleted (the T of its file name), not yet removed")
+    part = row["path"].rsplit("/", 2)[1]
+    if part == "new":
+        notes.insert(0, "in new: no mail program has taken it from there")
+    elif part == "tmp":
+        notes.insert(0, "in tmp: it was being written, and was not put in new or cur")
+    # the file system's own time of the file, which Dovecot gives as the time received; FAT keeps no zone
+    changed = row["mtime"] if getattr(session.volume, "fs_type", None) not in ("fat", "exfat") else None
+    found.update(delivered=said["at"], modified=changed, file_deleted=bool(row["deleted"]),
+                 note="; ".join(filter(None, [*notes, found["note"]])) or None)
+    return found, None, used
+
+
+def read(session, store: str, folders: dict, only: set | None = None, bodies: bool = False, log=lambda _: None) -> tuple[list, list]:
+    """The messages of a store (stores()), live ones first, and notes. `only`: what was asked for of it (asked())."""
+    items, notes, left, failed, others = [], [], MAX_BYTES, [], {}
+    parts = {part: _folder_name(store, box) for box, inside in folders.items() for part in inside}
+    rows = []
+    for part in parts:
+        rows += session.index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND parent_path = ? ORDER BY deleted, path LIMIT ?",
+                                         (part, mbox.MAX_MESSAGES + 1 - len(rows))).fetchall()
+        if len(rows) > mbox.MAX_MESSAGES:
+            notes.append(f"more than {mbox.MAX_MESSAGES} files: the rest are not listed")
+            break
+    rows = sorted(rows[:mbox.MAX_MESSAGES], key=lambda r: (bool(r["deleted"]), r["path"]))
+    for number, row in enumerate(rows, 1):
+        if only is not None and row["path"] not in only and row["parent_path"] not in only:
+            continue
+        if not number % 1000:
+            log(f"{cli._printable(store)}: {number} of {len(rows)} messages")
+        name = cli._printable(row["path"][len(store.rstrip("/")) + 1:])
+        try:
+            found, why, used = _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(left, HEADERS)), bodies)
+        except Exception as exc:            # one file: the others are read
+            failed.append(f"{name}: {cli._printable(failed_because(exc))}")
+            continue
+        left -= used
+        if found is None:
+            others.setdefault(why, []).append(name)
+        else:
+            items.append(found)
+    if failed and not items:
+        raise ValueError(f"none of its {len(failed)} message(s) could be read: {failed[0]}")
+    if failed:
+        notes.append(f"{len(failed)} message(s) not read: " + "; ".join(failed[:5]) + (f"; and {len(failed) - 5} more" if len(failed) > 5 else ""))
+    for why, names in others.items():
+        notes.append(f"{len(names)} file(s) not listed ({why}): " + ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else ""))
+    return items, notes

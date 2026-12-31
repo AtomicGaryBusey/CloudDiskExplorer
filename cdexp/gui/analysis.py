@@ -276,14 +276,17 @@ def _regex_allowed(pattern: str) -> None:
         raise ValueError(why)
 
 
+MAX_IDENTIFIER = 800        # a Maildir message's is its path in the store: a folder's name and a file's, 255 characters each
+
+
 def _message_ok(value: str) -> bool:
-    """A mail `message` option: an identifier of up to 64 characters, or STORE#IDENTIFIER, its store a path of up to
+    """A mail `message` option: an identifier, or STORE#IDENTIFIER, its store a path of up to
     4,096 (the MCP server's round r1215: a STORE#IDENTIFIER, keyed on the store's full path, was refused by a 64-character
     cap on the whole value)."""
     store, sep, identifier = value.rpartition("#")
     if not sep:
-        return len(value) <= 64
-    return 0 < len(store) <= 4096 and 0 < len(identifier) <= 64
+        return len(value) <= MAX_IDENTIFIER
+    return 0 < len(store) <= 4096 and 0 < len(identifier) <= MAX_IDENTIFIER
 
 
 def progress_of(message: str) -> float | None:
@@ -747,7 +750,7 @@ class Analyses:
                 if message is not None and (not isinstance(message, list) or len(message) > 1000 or not all(
                         isinstance(m, (str, int)) and not isinstance(m, bool) and _message_ok(str(m)) for m in message)):
                     raise ApiError(400, "message must be an identifier or a list of them (as rows give "
-                                        "`identifier`), each up to 64 characters, or STORE#IDENTIFIER with the "
+                                        f"`identifier`), each up to {MAX_IDENTIFIER} characters, or STORE#IDENTIFIER with the "
                                         "store's path (up to 4,096 characters)", "bad_request")
                 opts["message"] = [str(m) for m in message] if message else None
             if kind == "doc-meta":

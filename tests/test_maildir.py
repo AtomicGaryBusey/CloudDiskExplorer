@@ -1,0 +1,186 @@
+"""Maildir (cdexp/maildir.py, in `cdexp mail`). The folders are written by Python's own mailbox module, which keeps to the
+format's description; names as Dovecot writes them are made here."""
+
+import bz2
+import gzip
+import mailbox
+import types
+
+import pytest
+
+from cdexp import files, maildir, ops
+from cdexp.gui.server import FEATURES
+from cdexp.index import Index
+
+TEXT = b"From: Ann <ann@x.example>\nTo: bob@x.example\nSubject: %s\nDate: Tue, 19 Jun 2012 14:39:34 -0700\nMessage-ID: <%s@x>\n\nThe keys are under the mat.\n"
+PARTED = (b"From: Ann <ann@x.example>\nSubject: parts\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=\"b1\"\n\n--b1\n"
+          b"Content-Type: text/plain\n\nSee it.\n--b1\nContent-Type: application/zip; name=\"a.zip\"\nContent-Disposition: attachment; "
+          b"filename=\"a.zip\"\nContent-Transfer-Encoding: base64\n\nAAECAw==\n--b1--\n")
+BOX = "/home/ann/Maildir"
+
+
+def text(subject: str) -> bytes:
+    return TEXT % (subject.encode(), subject.encode())
+
+
+def session_of(tmp_path, monkeypatch, contents: dict, deleted=()):
+    """An index with these files; one whose contents are an exception cannot be read, and a folder is a name that ends in /."""
+    rows, folders = [("/", None, "", "dir", 0, 5, 0)], set()
+    for path, data in contents.items():
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts) + path.endswith("/")):
+            folder = "/" + "/".join(parts[:n])
+            if folder not in folders:
+                folders.add(folder)
+                rows.append((folder, folder.rsplit("/", 1)[0] or "/", parts[n - 1], "dir", 0, 10 + len(rows), 0))
+        if not path.endswith("/"):
+            rows.append((path, path.rsplit("/", 1)[0] or "/", parts[-1], "file", len(data) if isinstance(data, bytes) else 9, 5000 + len(rows),
+                         int(path in deleted)))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+
+    def stream(_volume, _disk, row, *args, **kwargs):
+        data = contents[row["path"]]
+        if isinstance(data, Exception):
+            raise data
+        yield from (data[at:at + 1000] for at in range(0, len(data), 1000))
+    monkeypatch.setattr(files, "stream", stream)
+    return types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
+
+
+def mail(session, path=None, **more):
+    result = ops.run_mail(session, types.SimpleNamespace(path=path, **more), lambda m: None)
+    return list(result.rows), result
+
+
+def test_what_pythons_mailbox_writes_is_read(tmp_path, monkeypatch):
+    box = mailbox.Maildir(tmp_path / "Maildir")
+    for subject, flags, where in (("read", "S", "cur"), ("answered", "RS", "cur"), ("thrown away", "ST", "cur"), ("just in", "", "new")):
+        message = mailbox.MaildirMessage(text(subject))
+        message.set_subdir(where)
+        message.set_flags(flags)
+        box.add(message)
+    sent = mailbox.MaildirMessage(text("sent"))
+    box.add_folder("Work.Sent").add(sent)
+    contents = {f"{BOX}/{p.relative_to(tmp_path / 'Maildir').as_posix()}" + "/" * p.is_dir(): b"" if p.is_dir() else p.read_bytes()
+                for p in (tmp_path / "Maildir").rglob("*")}
+    rows, result = mail(session_of(tmp_path, monkeypatch, contents))
+    assert {(r["subject"], r["folder"], r["orphan"]) for r in rows} == {
+        ("read", "INBOX", False), ("answered", "INBOX", False), ("thrown away", "INBOX", True), ("just in", "INBOX", False),
+        ("sent", "Work/Sent", False)}
+    row = {r["subject"]: r for r in rows}
+    assert row["read"]["note"].startswith("read (its file name: 2,S)") and row["answered"]["note"].startswith("answered, read (its file name: 2,RS)")
+    assert row["thrown away"]["orphan_basis"] == "marked deleted (the T of its file name), not yet removed"
+    assert row["just in"]["note"].startswith("in new: no mail program has taken it from there")
+    assert {(r["store"], r["user"], r["from"], r["date"]) for r in rows} == {(BOX, "ann", "Ann <ann@x.example>", "2012-06-19T21:39:34Z")}
+    import time
+    year = time.gmtime().tm_year
+    assert all(r["delivered"][:4] in (str(year), str(year - 1), str(year + 1)) for r in rows)
+    # one store for the inbox and the folders below it: whose mail it is, its Sent folder says
+    (store,) = result.summary["per_store"]
+    assert (store["store"], store["messages"], store["folders"], store["owner"]) == (BOX, 5, 2, "ann@x.example")
+    assert result.summary["clients_not_read"] == {} and "mail-maildir" in FEATURES
+
+
+def test_the_name_says_when_and_how_long():
+    at = 1340141974 * 10**9
+    for name, said in (("1340141974.M20046P2137.mx,S=2123,W=2160:2,RS", (at + 20046000, 2123, "RS")),
+                       ("1340141974.2137_1.mx", (at, None, None)), ("1340141974.V801I4M7.mx:2,", (at + 7000, None, "")),
+                       ("1340141974.M5P1.mx,S=9;2,S", (at + 5000, 9, "S")), ("1340141974.M5P1.mx\uf0222,Fab", (at + 5000, None, "Fab")),
+                       ("letter", (None, None, None)), ("1.a:2,S", (None, None, "S"))):
+        found = maildir.said_by_name(name)
+        assert (found["at"], found["size"], found["flags"]) == said, name
+
+
+def test_a_cut_a_packed_and_a_strange_file(tmp_path, monkeypatch):
+    whole = text("whole")
+    session = session_of(tmp_path, monkeypatch, {
+        f"{BOX}/new/": b"", f"{BOX}/tmp/1340141974.a": text("in tmp"),
+        f"{BOX}/cur/1340141974.a,S={len(whole)}:2,S": whole,
+        f"{BOX}/cur/1340141974.b,S={len(PARTED)}:2,": PARTED[:-20],
+        f"{BOX}/cur/1340141974.c,S=5:2,": text("longer"),
+        f"{BOX}/cur/1340141974.d,S={len(text('gz'))}:2,": gzip.compress(text("gz")),
+        f"{BOX}/cur/1340141974.e:2,": bz2.compress(text("bz")),
+        f"{BOX}/cur/1340141974.f:2,": gzip.compress(PARTED)[:-60],
+        f"{BOX}/cur/1340141974.g:2,": b"(\xb5\x2f\xfd1234", f"{BOX}/cur/1340141974.h:2,": b"CRYPTED\x03\x07\x02",
+        f"{BOX}/cur/notes": b"buy milk\n", f"{BOX}/cur/none": b"", f"{BOX}/cur/lost": OSError("a lost sector"),
+        f"{BOX}/cur/gone": text("gone")}, deleted=(f"{BOX}/cur/gone",))
+    rows, result = mail(session)
+    row = {r["identifier"].split("/")[1].split(",")[0].split(":")[0]: r for r in rows if r["identifier"].startswith("cur/")}
+    assert set(row) == {*(f"1340141974.{c}" for c in "abcdef"), "gone"}
+    assert row["1340141974.a"]["cut_short"] is None and row["1340141974.a"]["delivered"].startswith("2012-06-19T21:39:34")
+    assert row["1340141974.b"]["cut_short"].startswith(f"the message: cut short: {len(PARTED) - 20} bytes are here, and its file name says {len(PARTED)}")
+    assert row["1340141974.c"]["cut_short"] is None and "and its file name says 5: changed since" in row["1340141974.c"]["note"]
+    assert [row[f"1340141974.{c}"]["subject"] for c in "de"] == ["gz", "bz"] and row["1340141974.d"]["cut_short"] is None
+    assert row["1340141974.f"]["subject"] == "parts" and "its compressed data ends early" in row["1340141974.f"]["cut_short"]
+    assert row["gone"]["deleted"] is True and row["1340141974.a"]["deleted"] is False
+    (tmp,) = [r for r in rows if r["identifier"].startswith("tmp/")]
+    assert tmp["note"].startswith("in tmp: it was being written")
+    for said in ("1 message(s) not read: cur/lost: ", "(compressed with zstd): cur/1340141974.g", "(encrypted by Dovecot (mail_crypt)): cur/1340141974.h",
+                 "(does not begin as a message): cur/notes", "(empty): cur/none"):
+        assert any(said in note for note in result.notes), (said, result.notes)
+
+
+def test_what_is_asked_for_is_what_is_read(tmp_path, monkeypatch):
+    contents = {f"{BOX}/{name}": text(name) for name in ("cur/1:2,S", "cur/2:2,S", "new/3", ".Old/cur/4:2,", ".Old/new/5")}
+    session = session_of(tmp_path, monkeypatch, {**contents, "/mail/bob/cur/6:2,": text("bob"), "/mail/bob/new/": b"", "/src/cur/7": text("no Maildir")})
+
+    def subjects(*path, **more):
+        return sorted(r["subject"] for r in mail(session, list(path) or None, **more)[0])
+    assert subjects() == [".Old/cur/4:2,", ".Old/new/5", "bob", "cur/1:2,S", "cur/2:2,S", "new/3"]
+    assert subjects(BOX) == [".Old/cur/4:2,", ".Old/new/5", "cur/1:2,S", "cur/2:2,S", "new/3"]
+    assert subjects(f"{BOX}/.Old") == [".Old/cur/4:2,", ".Old/new/5"] and subjects(f"{BOX}/new") == ["new/3"]
+    assert subjects(f"{BOX}/cur/2:2,S") == ["cur/2:2,S"]
+    assert subjects(f"{BOX}/new", f"{BOX}/cur/2:2,S") == ["cur/2:2,S", "new/3"]           # a folder of the store, and one file of another
+    assert subjects(f"{BOX}/cur", f"{BOX}/cur/2:2,S") == ["cur/1:2,S", "cur/2:2,S"]
+    rows, _ = mail(session, message=[f"{BOX}#cur/1:2,S"])
+    assert [r["body"] for r in rows] == ["The keys are under the mat."]
+
+
+def test_a_message_can_be_asked_for_by_its_name_which_is_long():
+    from cdexp.gui.analysis import _message_ok
+
+    name = f".{'w' * 200}/cur/1340141974.M20046P2137V000000000000FD00I0000000000A1B2C3_0.mail.x.example,S=2123,W=2160:2,RS"
+    assert _message_ok(name) and _message_ok(f"{BOX}#{name}") and not _message_ok("x" * 801)
+
+
+def test_whose_a_store_is():
+    from cdexp.analyses.mail import _user_of
+
+    assert [_user_of(p) for p in ("/home/ann", "/home/ann/Maildir", "/var/mail/bob", "/var/spool/mail/bob", "/spool/mail/bob", "/root/Maildir",
+                                  "/Users/cy/Old.mbox/mbox", "/srv/home/ann", "/rooted/x")] == ["ann", "ann", "bob", "bob", "bob", "root", "cy", None, None]
+
+
+def test_a_store_of_which_nothing_can_be_read_is_not_an_empty_one(tmp_path, monkeypatch):
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/1": OSError("a lost sector"), "/mail/bob/cur/": b"", "/mail/bob/new/": b""})
+    rows, result = mail(session)
+    assert rows == [] and result.summary["stores_not_read"] == 1 and result.summary["empty_stores"] == 1
+    assert any(n.startswith("1 of 2 mail store(s) not read") for n in result.notes)
+
+
+@pytest.mark.parametrize("pack", [gzip.compress, bz2.compress])
+def test_files_made_to_be_large_fill_no_memory_and_hide_no_other(tmp_path, monkeypatch, pack):
+    """What is read of a store in all is bounded, and past that the start of every message still is."""
+    monkeypatch.setattr(maildir, "MAX_BYTES", 100_000)
+    monkeypatch.setattr(maildir, "HEADERS", 2_000)
+    monkeypatch.setattr(maildir.mbox, "MAX_MESSAGE", 50_000)
+    bomb = pack(text("bomb") + b"\0" * 5_000_000)
+    contents = {f"{BOX}/new/": b"", **{f"{BOX}/cur/{n}": bomb for n in range(4)}, f"{BOX}/cur/5": text("large") + b"y" * 60_000, f"{BOX}/cur/6": text("last")}
+    read = []
+    real = maildir.mbox.message
+    monkeypatch.setattr(maildir.mbox, "message", lambda raw, *a, **k: read.append(len(raw)) or real(raw, *a, **k))
+    rows, _ = mail(session_of(tmp_path, monkeypatch, contents))
+    assert [r["subject"] for r in rows] == ["bomb"] * 4 + ["large", "last"]
+    assert max(read) <= 50_000 and sum(read) <= 100_000 + 50_000 + 5 * 2_000
+    assert all("of its" in r["cut_short"] for r in rows[:5]) and rows[5]["cut_short"] is None
+    assert "only the first 2000 of its" in rows[4]["cut_short"]
+
+
+def test_one_message_too_large_says_how_large_it_is(tmp_path, monkeypatch):
+    monkeypatch.setattr(maildir.mbox, "MAX_MESSAGE", 5_000)
+    data = text("large") + b"y" * 60_000
+    ((row,), _) = mail(session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/5": data}))
+    assert f"{len(data)} bytes: only the first 5000 parsed" in row["note"] and "From line" not in row["note"]
+    assert "only the first 5000 of its" in row["cut_short"]

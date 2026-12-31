@@ -5387,8 +5387,8 @@ header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 
 ### mail
 
-List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`) and mbox files
-(Thunderbird's folders).
+List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`), mbox files
+(Thunderbird's folders), and Maildir folders (Dovecot, Postfix, KMail).
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -5409,6 +5409,24 @@ was not stripped by Thunderbird's own commands, so it was saved without one (whe
 received copy elsewhere may tell). `mime_parts` (mbox and `.dbx`) names the types of the parts this copy has, in order,
 containers first: `multipart/mixed; text/plain; application/zip`. A plain `text/plain` had no place for an attachment;
 Thunderbird leaves `text/x-moz-deleted` where it deleted one. Another program may have rewritten a copy with no mark.
+
+**Maildir** (feature `mail-maildir`) keeps each message in a file of its own. A mail folder is a folder with a `cur` and a `new`
+in it. With no PATH, every one on the volume is read, live and deleted. A PATH can be the Maildir, one folder of it, or one message.
+
+- The store is the inbox's folder. The folders below it (`.Sent`, `.Work.2024`) belong to the same store: `folder` gives `INBOX`,
+  `Sent`, `Work/2024`. KMail's folders have no inbox above them, so each is a store.
+- `identifier` is the path of the message's file in the store. `deleted` is of that file.
+- `delivered` is the time in the file's name: when the file was put there, by a delivery or by a mail program that copied it.
+  `modified` is the file's own time, which Dovecot shows as the time received; it is empty on FAT and exFAT, which keep no zone.
+  **The name is text that anyone with the files can change.**
+- `note` gives what the name says was done with the message: read, answered, passed on, flagged, a draft, or marked deleted. A
+  message marked deleted has `orphan` true. In `new`, no mail program has taken the message yet. In `tmp`, it was still being
+  written: it is listed too.
+- When the name gives a size (`,S=`) and fewer bytes are there, `cut_short` says so.
+- Files compressed with gzip or bzip2 are read. Those that Dovecot compressed with zstd or LZ4, or encrypted, are not: a note
+  counts them. So does one for each file that does not begin as a message, and for each that could not be read.
+- At most 2 GiB of one store is read, and 200,000 files. After 2 GiB, the first 64 KiB of each message are still read, and
+  `cut_short` says so.
 
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
 and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message
@@ -5528,8 +5546,7 @@ and no message in its stores came from it (feature `mail-owner-oe-accounts`). It
 sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
 `.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
-`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, the files of Maildir folders (those with both a `cur` and a `new` in them, as Dovecot and KMail keep
-mail), and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
+`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
 counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
 messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
 time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.

@@ -8560,14 +8560,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("mail", cmd_mail, "mail stores: Outlook's .pst and .ost (libpff, in a separate process), "
-                                       "Outlook Express's .dbx folders and mbox files (Thunderbird's): one row per "
+                                       "Outlook Express's .dbx folders, mbox files (Thunderbird's) and Maildir folders: one row per "
                                        "message, with its folder, subject, sender, From/To/Cc, recipients, times "
                                        "and attachments, and the deleted messages each format still holds")
-    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost or .dbx file or an mbox file, or a folder "
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost or .dbx file, an mbox file, a Maildir, or a folder "
                                                            "for every one under it (default: every .pst, .ost and "
                                                            ".dbx the index has, every mbox beside a "
-                                                           "Thunderbird .msf, and every NAME.mbox and "
-                                                           "/var/mail file that begins as one)")
+                                                           "Thunderbird .msf, every NAME.mbox and "
+                                                           "/var/mail file that begins as one, and every Maildir)")
     p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
                                                          "its plain, HTML or RTF body; up to 1 MiB of text each)")
     p.add_argument("--message", action="append", metavar="IDENTIFIER",

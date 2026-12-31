@@ -157,29 +157,20 @@ def test_mailboxes_with_no_index_of_thunderbird_are_read(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("deleted", [0, 1])
-def test_a_maildir_is_named_with_its_number_of_files(tmp_path, deleted):
-    """Dovecot's and KMail's mail was not read, and nothing said that it was there."""
+def test_mail_that_is_not_read_is_named_with_its_number_of_files(tmp_path, deleted):
     ix = Index(tmp_path / "i")
     ix._reset()
-    rows = [("/", None, "", "dir", 0, 5, 0)]
-    for box, names in (("/home/ann/Maildir", ("cur/1.a:2,S", "cur/2.a:2,", "new/3.a", "tmp/4.a")),
-                       ("/home/bob/Maildir", ("cur/", "new/")), ("/src/project", ("cur/readme", "old/x"))):
-        rows.append((box, box.rsplit("/", 1)[0], box.rsplit("/", 1)[1], "dir", 0, 10 + len(rows), 0))
-        for sub in dict.fromkeys(n.split("/")[0] for n in names):
-            rows.append((f"{box}/{sub}", box, sub, "dir", 0, 10 + len(rows), 0))
-        rows += [(f"{box}/{n}", f"{box}/{n.split('/')[0]}", n.split("/")[1], "file", 9, 100 + len(rows), 0)
-                 for n in names if not n.endswith("/")]
-    if deleted:
-        rows.append(("/home/ann/Maildir/cur/4.a", "/home/ann/Maildir/cur", "4.a", "file", 9, 900, 1))
+    rows = [("/", None, "", "dir", 0, 5, 0), ("/m", "/", "m", "dir", 0, 6, 0)]
+    rows += [(f"/m/{n}.eml", "/m", f"{n}.eml", "file", 9, 100 + n, int(n == 3)) for n in range(3 + deleted)]
     ix._insert(rows)
     ix._finish({})
     session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
     result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
     assert list(result.rows) == []
-    assert result.summary["clients_not_read"] == {"Maildir (a file for each message, in cur and new)": 3 + deleted}
+    what = "Windows Live Mail, Windows Mail or loose messages (.eml)"
+    assert result.summary["clients_not_read"] == {what: 3 + deleted}
     (note,) = [n for n in result.notes if n.startswith("not read: ")]
-    assert note == ("not read: Maildir (a file for each message, in cur and new), " + ("4 file(s) (1 deleted)" if deleted else "3 file(s)") + ", in /home/ann/Maildir: "
-                    "mail does not parse them")
+    assert note == f"not read: {what}, " + ("4 file(s) (1 deleted)" if deleted else "3 file(s)") + ", in /m: mail does not parse them"
 
 
 def test_a_huge_message_is_parsed_only_up_to_the_cap(monkeypatch):
@@ -297,7 +288,7 @@ def test_the_api_takes_message_and_refuses_what_is_not_an_identifier():
     # cap on the whole value (USB r1 #46). The identifier keeps its cap; the store gets a path's
     store = "/Users/someone/AppData/Local/Microsoft/Outlook/" + "deep/" * 20 + "archive.pst"
     assert analysis.Analyses._options("mail", {"message": f"{store}#2097188"}).message == [f"{store}#2097188"]
-    for bad in (True, {"a": 1}, ["x" * 65], [None], list(range(1001)), [f"{store}#" + "1" * 65], ["#7"],
+    for bad in (True, {"a": 1}, ["x" * 801], [None], list(range(1001)), [f"{store}#" + "1" * 801], ["#7"],
                 [f"{store}#"], ["/" + "a" * 4096 + "#7"]):
         with pytest.raises(ApiError, match="message must be an identifier"):
             analysis.Analyses._options("mail", {"message": bad})
