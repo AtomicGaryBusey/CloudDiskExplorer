@@ -4010,6 +4010,9 @@ allocated again`). The row keeps its hashes, but they are those of so many zeros
 the other recoveries of deleted files use the same words. Nothing is said of a live file, or of a deleted one that is
 empty or kept in its MFT record, nor of the part of a file past its valid data length.
 
+A file that has no hash is in no set, and that says nothing about it. The notes count these files by the reason: not read, cut short with
+their archive, partly on sectors that the acquisition could not read, or over `--max-size`.
+
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
 file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
 needs both to agree). A row whose MD5 or SHA-1 equals the file's while another of its hashes differs is another

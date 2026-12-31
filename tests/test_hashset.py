@@ -71,6 +71,43 @@ def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_prope
     assert [r["path"] for r in only] == ["/ea.txt", "/owned.txt"]
 
 
+def test_the_summary_counts_the_files_with_no_hash_by_why(volume, tmp_path, monkeypatch):
+    """No match of a file that was not hashed is no answer (2026-12-30): counted, and with the hashed ones they are all."""
+    from cdexp import files
+
+    image, _ = volume
+    known = tmp_path / "none.sha256"
+    known.write_text("1" * 64 + "  x\n")
+    real, why = files.stream, {"/ea.txt": files.CutShort("its archive ends"), "/owned.txt": files.NeverRead("1 sector"),
+                               "/objid.txt": OSError(5, "bad")}
+
+    def stream(volume, disk, row, *rest, **more):
+        if row["path"] in why:
+            raise why[row["path"]]
+        return real(volume, disk, row, *rest, **more)
+
+    def summary(**options):
+        session = cli.Session(SimpleNamespace(disk=str(image), volume="auto"))
+        try:
+            result = ops.run_hashset(session, SimpleNamespace(path=None, set_files=[("known-bad", str(known))], **options), lambda text: None)
+            list(result.rows)
+            return dict(result.summary), result.notes
+        finally:
+            session.close()
+
+    keys = ("not_read", "cut_short", "never_read", "over_max_size")
+    whole, notes = summary()
+    assert [whole[k] for k in keys] == [0, 0, 0, 0] and whole["hashed"] == whole["files"]
+    assert not any("max-size" in n for n in notes)
+    small, notes = summary(max_size=0)
+    assert small["over_max_size"] > 1 and small["hashed"] + small["over_max_size"] == small["files"] == whole["files"]
+    assert f"{small['over_max_size']} file(s) not hashed, so in no set: each is over --max-size 0" in notes
+    monkeypatch.setattr(files, "stream", stream)
+    some, notes = summary()
+    assert [some[k] for k in keys] == [1, 1, 1, 0] and some["hashed"] + 3 == some["files"] == whole["files"]
+    assert sum(n.startswith("1 file(s) not ") for n in notes) == 3
+
+
 def test_a_file_in_both_kinds_is_known_bad_and_big_files_can_be_skipped(volume, tmp_path, capsysbinary):
     image, contents = volume
     digest = hashlib.sha256(contents["ea.txt"]).hexdigest()
