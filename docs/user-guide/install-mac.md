@@ -1,6 +1,6 @@
 # Install on Mac
 
-We test Cloud Disk Explorer on macOS 27 on Apple silicon. For a Mac with an Intel processor, read
+We test Cloud Disk Explorer on macOS 27 ARM64 (Apple silicon). For a Mac with an Intel processor, read
 [Intel Macs](#intel-macs) first.
 
 ## 1. Get the tools

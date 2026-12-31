@@ -4,7 +4,7 @@ Select your system. Each page has all the steps, from the necessary tools to the
 
 | System | Page | What we tested |
 |---|---|---|
-| Mac | [Install on Mac](install-mac.md) | macOS 27 on Apple silicon |
+| Mac | [Install on Mac](install-mac.md) | macOS 27 ARM64 (Apple silicon) |
 | Linux | [Install on Linux](install-linux.md) | Ubuntu 24.04 on ARM64 and x64 |
 | Windows | [Install on Windows](install-windows.md) | Windows 11 on x64 and ARM64 |
 
