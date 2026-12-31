@@ -483,14 +483,17 @@ def test_base64_with_other_lines_loses_neither():
     for data in code, code + b"list footer here\n", code.replace(b"\n", b"\n\n"), code.rstrip(b"=\n"), code[:40] + b"\n" + code[40:]:
         body = _whole(head, data)["body"]
         assert body.startswith("The gate at nine, caf\u00e9, and bring the keys") and ("footer" in body) == (b"footer" in data)
-    assert _whole(head, b"SGk=\n")["body"].strip() == "Hi"
+    assert _whole(head, b"SGk=\n")["body"].strip() == "Hi" and _whole(head, b"SGk=\nSECRET\nU0VD\n")["body"].split() == ["Hi", "SECRET", "U0VD"]
     for words in b"meet\nat\nSECRET\n", b"SECRETED\n", b"SECRE\n", b"see SGk= there\n":
         assert _whole(head, words)["body"].split() == words.decode().split()
 
 
 def test_text_around_uuencoded_lines_is_given():
     body = _whole(b"Content-Transfer-Encoding: x-uuencode", b"BEFORE\nbegin 644 a\n#86)C\n`\nend\nAFTER\n")["body"]
-    assert body.split() == ["abc", "BEFORE", "AFTER"]
+    assert body.split()[0] == "abc" and "BEFORE" in body and "AFTER" in body
+    body = _whole(b"Content-Transfer-Encoding: x-uuencode", b"begin with SECRET\nbegin 644 a\n#86)C\n`\nend\n")["body"]
+    assert body.split()[0] == "abc" and "begin with SECRET" in body
+    assert _whole(b"Content-Transfer-Encoding: x-uuencode", b"no lines of it\n")["body"].strip() == "no lines of it"
 
 
 def test_text_outside_the_parts_has_a_place_however_long_the_body_is(monkeypatch):

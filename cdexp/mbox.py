@@ -79,6 +79,7 @@ def _unbased(stored: str, charset: str) -> bytes:
     words decode to noise."""
     lines = stored.splitlines()
     end = next((at for at, line in enumerate(lines) if line.strip() and BASE64_LINE.fullmatch(line.strip()) is None), len(lines))
+    end = next((at + 1 for at, line in enumerate(lines[:end]) if "=" in line), end)          # nothing after the padding is decoded
     coded = [line.strip() for line in lines[:end] if line.strip()]
     whole, kept = "".join(coded), stored.encode("utf-8", "surrogateescape")
     if not whole or len(whole.rstrip("=")) % 4 == 1:
@@ -110,22 +111,14 @@ def _text(part) -> str:
             payload = _unbased(stored, charset)
         else:
             payload = part.get_payload(decode=True) or b""
-            if stored is not None and "uue" in how:         # what stands before and after the encoded lines is not decoded
-                payload += b"\n" + "\n".join(_around(stored.splitlines())).encode("utf-8", "surrogateescape")
+            if stored is not None and "uue" in how and payload != stored.encode("utf-8", "surrogateescape"):
+                payload += b"\n" + stored.encode("utf-8", "surrogateescape")          # what the decoder leaves out is in it
     except Exception:
         return ""
     try:
         return payload.decode(charset, "replace")
     except (LookupError, ValueError):           # no codec of that name, or one that takes no such bytes whatever is asked (idna)
         return payload.decode("cp1252", "replace")
-
-
-def _around(lines: list[str]) -> list[str]:
-    first = next((at for at, line in enumerate(lines) if line.startswith("begin ")), None)
-    if first is None:
-        return []
-    last = next((at for at in range(first, len(lines)) if lines[at].strip() == "end"), len(lines))
-    return lines[:first] + lines[last + 1:]
 
 
 def _parts(msg):
