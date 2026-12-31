@@ -67,6 +67,7 @@ SKIP = [
     (r"^cdexp dedup ", "no Data Deduplication volume among the fixtures"),
     (r"^cdexp (reiserfs-deleted|f2fs-deleted) ", "no saved ReiserFS or F2FS disk among the fixtures"),
     (r"^cdexp udf-history ", "no saved UDF disc among the fixtures"),
+    (r"^cdexp (xfs-deleted|xfs-log|mlog) ", "no saved XFS or ReFS disk among the fixtures"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 

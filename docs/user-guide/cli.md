@@ -5314,8 +5314,7 @@ For clusters that are still marked used, see [`check-volume`](#check-volume).
 
 ### yara
 
-Scan a volume's files with YARA rules, in one job. Needs `pip install -e ".[yara]"` in the checkout (YARA-X,
-VirusTotal's YARA engine, BSD-3-Clause).
+Scans the files of a volume with YARA rules.
 
 ```
 cdexp yara [-v LABEL] --rules PATH... [--name GLOB] [--under FOLDER] [--exclude GLOB]...
@@ -5323,37 +5322,32 @@ cdexp yara [-v LABEL] --rules PATH... [--name GLOB] [--under FOLDER] [--exclude 
            [--format csv|json] [-o FILE] DISK
 ```
 
-`--rules` names a rule file, or a folder whose `.yar`, `.yara`, `.rule` and `.rules` files are all read (repeat it
-for more). Each file is its own namespace, so two files may hold rules of the same name; `include` works, relative
-to the including file. The files scanned are those the index selects, as for `grep`: `--name`, `--under`,
-`--exclude`, and `--deleted` (a deleted file is scanned where its contents can still be read).
+YARA is an optional part. In a source folder of cdexp, install it with `pip install -e ".[yara]"`.
 
-Each file is read whole, as the file system gives it, and scanned once, so a rule's condition sees all of it
-(`filesize`, `uint16(0)`, the `pe`, `elf`, `macho`, `dotnet`, `hash` and `math` modules). Files over `--max-size`
-(256 MiB unless given) are not scanned, and are counted; a file whose scan runs past `--timeout` (60 s) is noted.
-The external variables classic rule sets use are set for each file: `filename`, `filepath` (its path on the
-volume), `extension` (lower case, without the dot) and `filetype` (always empty).
-
-One row per rule that matched a file: `path`, `rule`, `namespace` (the rule file), `tags`, `meta` (as JSON),
-`count` (its strings' matches), `matches` (`PATTERN@OFFSET+LENGTH` and up to 32 bytes of each, the first 20; other
-bytes as `\xNN`), `matches_json`, `size`, `deleted`, `sha256` (of the bytes scanned) and `ref`. A string is
-counted up to 1,000 matches per file.
-
-YARA-X runs nearly all YARA rules; the few it does not accept are refused when the rules are compiled, with the line
-and the reason (VirusTotal's documentation lists the differences). Checked against classic YARA 4.2.3 on an ext4
-image of 941 files (ELF binaries and libraries, two Windows PE files, documents, made-up files): the same 1,356
-rule matches, counts and offsets, over text, `nocase`, `wide`, `xor`, `base64`, hex strings with jumps and
-alternatives, regular expressions, counts and offsets, and the `pe`, `elf`, `hash` and `math` modules.
-
-In the GUI (Analyze > Any volume > YARA scan) and over the API the rules are text: typed, or loaded from a file in
-the browser. `include` is refused there, as an API client never names a file on this computer, and one request
-holds at most 1 MiB of rules; for larger sets, use the command line.
+#### Examples of yara
 
 ```sh
 cdexp yara webserver --rules ~/rules/ --under /var/www --exclude "*/node_modules/*"
 ```
 
-Columns not named above: `note`.
+#### Options of yara
+
+| Option | Meaning |
+|---|---|
+| `--rules PATH` | A rule file or folder. Can be repeated |
+| `--name GLOB`, `--under FOLDER`, `--exclude GLOB` | Which files to scan |
+| `--deleted` | `include`, `exclude`, or `only` deleted files |
+| `--max-size BYTES` | Do not scan larger files (default 256 MiB); they are counted |
+| `--max-bytes BYTES` | Stop after this much data |
+| `--timeout SECONDS` | Stop the scan of one file after this time (default 60) |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What yara shows
+
+One row for each rule that matched a file: path, rule, matches with their offsets, size, whether it is deleted, and SHA-256.
+
+A few YARA rules are not accepted by the engine, and cdexp says which and why. In the GUI, `include` is not available.
 
 ### grep
 
@@ -5414,566 +5408,264 @@ searched tells you nothing about that file.**
 
 ### nonzero-map
 
-A map of a volume's non-zero ranges: where anything is written at all. For a volume with no file system, a wiped
-one, or space no file system accounts for. It reads the whole volume (from `--start`), so over a network it takes as
-long as downloading it would; it needs no index.
+Shows where a volume holds data that is not zero. Use it for a volume with no file system, or a wiped one.
 
 ```
 cdexp nonzero-map [-v LABEL] [--start N] [--min-run N] [--granularity N] [--max-runs N] [--live] [--format csv|json]
                   [-o FILE] DISK
 ```
 
-The volume is read in blocks of `--granularity` bytes (a power of two from 512 to 1 MiB, default 4096): a block is
-non-zero when any byte of it is. Non-zero blocks are joined into a run across zero gaps shorter than `--min-run`
-(default 1 MiB), and a run is listed when it spans at least `--min-run`: `offset`, `length` and `end` in bytes of the
-volume, and `disk_offset` (the same place on the disk, as `read` and `zipscan --disk-offset` take it; empty for a
-volume that is not one range of the disk, such as an LVM volume). A run can hold zeros: the gaps it was joined
-across. Shorter runs are counted, not listed (`small_runs`, `small_bytes` in the summary: a stray sector, a backup
-boot sector), so a volume of mostly zeros gives a short map that says what it left out. At most `--max-runs` runs
-(default 1000) are given; the scan stops there, and the summary's `next_offset` and a note give the `--start` to go
-on from. Numbers are decimal, or hex with `0x`. `-v at:OFFSET` maps a range the partition table does not list.
+It reads the whole volume, so on a disk in the cloud it takes as long as a download of the disk.
 
-Each run's `first_bytes_type` is what its first bytes match among the formats `file-types` knows (a signature, or
-`text`), empty when none: what begins there, not what the whole run is. Zero sectors at a run's start are skipped
-and the match says where it is (`PNG image (at +3584)`). With `--live`, `not_live_first_bytes` does the same for each
-of a run's first 16 not-live ranges that match one, as `OFFSET+LENGTH: TYPE` joined by `;`. On the Data Leakage PC,
-two of the first 30 runs begin with a Windows executable; file system structures match none.
+#### Examples of nonzero-map
 
-`--live` adds `live_bytes` to each run: how much of it lies in the extents of live files, and of folders' own
-blocks on NTFS, UDF, ext, XFS, FAT and exFAT (FAT12 and FAT16's root its fixed region; elsewhere a folder's blocks
-count as in no live file; a file's blocks count whole, its slack included; an APFS or HFS+ folder has no blocks of its
-own, its entries being records in the file system's tree,
-and a file's blocks are those of its file extent records, a compressed file's those of its resource fork; on a file
-system whose reader gives no file's place on the volume it is not given, and a note says so) (not deleted,
-by the volume's index, which it then needs; the extent table is the `owner` command's), and `not_live`, the
-run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;` (the first 256; `not_live_ranges`
-counts them all). The summary's `live_bytes`
-and `not_live_bytes` total them. What is in no live file is not all remnants: the file system's own structures that
-are not files, deleted files' data and the zero gaps a run joins across are in it
-too; `owner` says what holds a given offset.
+```sh
+cdexp nonzero-map web01
+```
 
-The summary also gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`,
-`nonzero_blocks`, `bytes_read` (what was read: past `scanned_to` when the run limit ended the scan) and
-`bytes_not_stored`: what was not read because the image never stored it, by its own block map (a VHD or VHDX
-block never written) or as holes of a sparse local file (macOS and Linux; Windows has no way to ask). Those bytes
-read as zeros, so the map is the same as with them read. A zero block says only that its bytes are zero: an
-unwritten block, a wiped one and a file's own zeros read alike.
+#### Options of nonzero-map
+
+| Option | Meaning |
+|---|---|
+| `--start N` | Begin at this offset |
+| `--min-run N` | The shortest run to list, and the longest zero gap inside a run (default 1 MiB) |
+| `--granularity N` | The block size for the test (default 4096) |
+| `--max-runs N` | Stop after this many runs (default 1000). A note says where to continue |
+| `--live` | Also say how much of each run is in files that exist |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What nonzero-map shows
+
+One row for each run: offset, length, place on the disk, and what the first bytes look like. Short runs are counted, not
+listed. A zero block says only that its bytes are zero: an empty block, a wiped block, and a file of zeros look the same.
+
+With `--live`, bytes that are not in a file are not always old data: the structures of the file system are not files. Use
+[`owner`](#owner) to ask about one place.
 
 ### mft-search
 
-NTFS: the MFT records (`FILE`) that lie anywhere on a volume. For a volume whose `$MFT` is lost: neither copy of the record
-that says where it is can be used, so no command lists a file, while pieces of the table can still be there. And for what
-is left of an older `$MFT`, from before a format, on a volume that opens. It reads the whole volume, but for what its image
-never stored: from a remote disk that is as much as downloading it (it says how much before it starts). It needs no index.
+NTFS: finds file records anywhere on a volume. Use it when the file table is lost, or to find what is left from before a
+format.
 
 ```
 cdexp mft-search [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-The volume can be any: one that opens, one whose partition is listed without a file system, or `-v at:OFFSET`. A record is
-looked for at every multiple of 512 bytes: it begins with `FILE`, says it is 1, 2 or 4 KiB long, and each of its sectors ends
-in its update sequence number. One that is torn, overwritten or partly in a place that cannot be read is not listed; the
-summary counts those (`not_intact`, `in_unread`) and gives the first places. On a volume that opens, the records of its own
-`$MFT` are not listed again (`live_records` counts them).
+It reads the whole volume, and says how much before it starts.
 
-One row for each record, in the order of their places:
+#### Examples of mft-search
 
-| Column | What it holds |
-|---|---|
-| `offset`, `disk_offset`, `record_size` | Where the record lies, in bytes of the volume and of the disk (empty where the volume is not one range of the disk) |
-| `piece` | The piece of a table it is in: records that follow each other with numbers that rise as their places do |
-| `place` | On a volume that opens: `$MFTMirr`, `$LogFile`, `clusters in use` or `free clusters` ([`owner`](#owner) names the file). On another: `$MFTMirr` by the boot sector, or `$LogFile` where its own record was found. Empty: not known |
-| `record`, `sequence`, `state`, `kind`, `base_record` | The record's own number (not in one written before Windows XP: none is made up), its sequence number, `in use` or `not in use`, and `file`, `dir` or `extension` (a part of the record `base_record`, as RECORD-SEQUENCE). `in use` says what the record said when it was last written, not that the file is there now |
-| `name`, `path`, `path_whole`, `path_note`, `other_paths`, `short_name` | Its name, and its path as far as the records found give it (below); other hard links' paths; the 8.3 name |
-| `size`, `data`, `clusters`, `runs` | The size of its main data, and where it is: `in the record`, or `in runs`, as LCN+COUNT and as BYTE+LENGTH of the volume, joined by `;` in the file's order. A part that was never written is `hole+LENGTH` |
-| `streams` | Its alternate data streams, with their sizes |
-| `created` to `accessed`, `fn_created` to `fn_accessed` | The times of `$STANDARD_INFORMATION` and of the name's `$FILE_NAME`, in UTC |
-| `lsn`, `copies`, `by_lsn` | Its `$LogFile` sequence number; how many records with its number were found; and whether its sequence number is the `highest` of theirs, `lower`, or the `same` in all. The highest is the newest among the records of one file system: a format starts the numbers again |
-| `note` | What is odd: a damaged record, clusters of another size than the volume's, runs that do not lie in the volume, compressed or encrypted data, a link's target |
+```sh
+cdexp mft-search web01 -o records.csv
+```
 
-**Paths.** A record names its folder by record number and sequence number, and every format starts sequence numbers at 1
-again, so the two alone do not tell a table's folder from another one's. A path goes on only where more fits:
+#### What mft-search shows
 
-- The folder's record is looked for in the place that the record's own piece gives it. If it has another sequence number
-  there, the folder was deleted or its record used again, and the path stops.
-- If no record was found in that place, one in another piece is taken, but only if it can be of the same table: the pieces have
-  no record number in common, or the other one has this very file too (the same number, sequence number, name and creation
-  time: a copy of the table, as shadow copies keep), both records were last changed in the time of the same format (the creation times of the
-  system files' records), and all the copies that fit give the same name and folder. `path_note` then says that a folder was found in another piece.
-  That it is of the same table is likely, not proved.
-- A folder made after the record was last changed is not taken. A format writes its new `$MFT` over the first records of the
-  old one, so that the records of both lie in one row. A clock that was set back stops a path this way too, and so can a
-  program that set the file's times back, as Windows' own setup does. The time a record was last changed is therefore the latest of
-  what `$STANDARD_INFORMATION` and its names' `$FILE_NAME` say. And the path goes on, with `path_note` saying that the folder is
-  likely, if only one format was found, its system files are in the same piece, and at the record's place or behind it in that piece
-  is one of a file made since that format: a table is written in the order of its numbers.
+One row for each record: place, record number, state, name, path, size, streams, and times.
 
-**Files with more than one record.** Where a file's attributes do not fit in its record, others continue it, and
-`$ATTRIBUTE_LIST` names them. The names and the main data's size and first runs are taken from those that were found and that
-name the file by number and sequence number; `note` says from which record. Such records have their own rows too (`extension`).
-If the one with the long name was not found, `name` and the path have the short (8.3) one, and `note` and `path_note` say so. If
-the one with the main data was not found, `size` and `data` are empty and `note` says so. A deleted file's are not put together:
-its records no longer name each other by their present sequence numbers.
+A path that begins with `/` is whole. Other paths begin with the record that is missing, and `path_note` says why. **A path
+through a folder from another part of the disk is likely, not proven**; `path_note` says so.
 
-A path that reaches the root begins with `/`. Any other begins with the record that is missing, `(MFT record 40, sequence
-2)/notes.txt`, and `path_note` says why. `path_whole` tells the two apart.
-
-**Pieces.** The summary counts them and has the 100 largest (`largest_pieces`): where each begins and ends, its first and
-last record number, how many records it has, and `in_runs_of`: the records found (in use) whose data runs hold its first
-record. That is how a table inside a file shows, such as a disk image's, and the pieces of a table whose own record 0 was
-found. Where no such record was found, that a piece is not in a file's data is not known. `formats` has the times the
-records of system files were made, where they are more than an hour apart: more than one means more than one format, or
-another volume's records.
-
-**The files' contents** are not exported. `runs` says where they were: [`read`](#read) gives a run's bytes, with `-v`, the run's
-BYTE and its LENGTH, and the last run is longer than the file's end (`size`). What lies there now may be another file's.
-The bytes of a run are the volume's only if the cluster size is right: it is the record's own where the record tells it, else the
-boot sector's, and the note says so. Contents `in the record` are in its bytes at `offset`, but for the last two bytes of each 512,
-which NTFS keeps in the update sequence array.
-
-While it runs, the records found are in a private folder in the cache (`mft-search/cdexp-mft-*`), which has names from the
-evidence in it. It is removed at the end, after a cancel too. A search that is killed leaves it, and the next one, of any
-disk, removes it once it is a minute old. On a file system without locks it cannot tell, and leaves the folder there: remove it by hand.
-
-What it does not find: records in what BitLocker or another layer encrypts (unlock the volume first), records inside
-compressed files or archives, and a record that does not begin at a sector of the volume.
+It does not export file data. `runs` says where the data was; read it with [`read`](#read). Those bytes can now belong to
+another file. It does not find records inside encrypted or compressed data.
 
 ### free-search
 
-Search a volume's free space only, where a deleted file's data stays until it is written over: on ext what the block
-bitmaps mark free, on NTFS `$Bitmap`, on exFAT the allocation bitmap, on FAT the file allocation table.
+Searches only the free space of a volume, where the data of a deleted file stays until new data is written there. It works
+on ext, NTFS, FAT, and exFAT.
 
 ```
 cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [--format csv|json] [-o FILE] DISK
 ```
 
-`--text` is searched as UTF-8 and as UTF-16LE (repeatable); `-i` matches ASCII letters in any case; `--hex` gives
-bytes. One row per hit: `offset` (the volume's), `disk_offset` (where the volume lies in one piece), `block` (the
-block's or cluster's number), `pattern`, `encoding`, and `context`, the bytes around it as text with the hit in brackets. A string that runs from one
-free block into the next is found; one that continues into a block in use is found where it starts. At most 10,000
-hits; `--max-bytes` searches only the first N bytes of free space. Free space is read 64 MiB at a time, and after
-each the progress line says how much of it is read, at what speed, and about how long the rest will take at that
-speed (`read 128 of 2048 MiB of free space (35.2 MiB/s, about 55 s left)`): a first estimate comes after the first
-64 MiB. In the GUI and its API a cancelled search keeps the hits found before the cancel, said to be partial.
-ext2, ext3 and ext4: a block group whose bitmap
-was never written (BLOCK_UNINIT) is free but for its own bitmaps and inode table.
-FAT: a cluster whose table entry was overwritten with a value no FAT holds is searched too, and a note counts them.
-exFAT: a volume whose bitmap cannot be read is refused, as what is free is not known. Another file system is refused.
+#### Examples of free-search
 
-The free space is read in 64 MiB windows, each fetched in parallel, and its size is logged before the search
-starts. Blocks the image never stored (a VHD, VHDX, qcow2 or VMDK block never written, a hole of a sparse local file where the
-platform says which: not on Windows) are zeros, and are not read unless a `--hex` pattern can match zeros alone;
-the bytes on each side of them are, as far as a match and its context reach, so the hits are the same. A note says
-how much was left out (a 300 MB sparse ext image: 8.5 s to 0.25 s). Over the network what costs is what is stored: in an E01, a never-written chunk is stored in a few bytes. A
-hit says only that the bytes are in free space: `ext-deleted` names deleted files and the blocks they had, and
-`owner` says what holds an offset now.
+```sh
+cdexp free-search web01 --text "password" -i
+```
 
-On the OSDFCon 2019 webserver, read from archive.org (an E01): its 30.5 GB root volume has 28.9 GB free in 3,959
-runs, and the E01 stores those 925,961 chunks in 293 MiB (902,441 of them in 128 bytes or less: never written).
-`free-search --text vulnosadmin` searched all of it in 798 s (36 MiB/s; the first 512 MiB, where most of the old data
-is, at about 1.7 MiB/s) and found 301 hits, among them older copies of `/etc/passwd` and `/etc/gshadow`; the cache
-grew by 655 MB.
+#### Options of free-search
+
+| Option | Meaning |
+|---|---|
+| `--text TEXT` | Text to find, as UTF-8 and UTF-16. Can be repeated |
+| `--hex HEX` | Bytes to find. Can be repeated |
+| `-i` | Upper and lower case are the same (ASCII letters) |
+| `--max-bytes N` | Search only this many bytes of free space |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What free-search shows
+
+Offset, block, the pattern, and the text around it. At most 10,000 hits. A large disk in the cloud takes some minutes, and
+cdexp shows the progress.
+
+A hit says only that the bytes are in free space. [`owner`](#owner) says what has that place now.
 
 ### xfs-deleted
 
-XFS: deleted files, from what XFS leaves of them. No file is extracted.
+XFS: lists deleted files from what XFS leaves of them. It does not extract files.
 
 ```
 cdexp xfs-deleted [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
-When Linux deletes a file on XFS it frees the inode and clears its mode, size and extent count, but leaves its
-times and the bytes of its extent list: where its data was. `xfs-deleted` reads every free inode of every
-allocation group's inode B+tree and lists those that still hold extent records: `inode`, `deleted` (the change time:
-XFS records no deletion time, and this is the last change it recorded, near the removal of the last name or
-the inode's free; which of them is not checked), `modified`, `accessed`, `created`, `blocks`, `size_up_to` (the size itself
-is gone: this is its blocks'), `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`: read one with `cdexp read` or
-`export_range`), and `blocks_state`, from the free space B+tree and the log, in `xfs-log`'s words: `free now (they may
-still have been overwritten while free, and the file may have been changed after this copy)` (here the copy is the list of
-extents), `free now, but used again later in the log (as metadata: ...)`, `used again
-later in the log (inode N, generation G)` (free now, but another file had them since), `partly free` or `reused`. The first two can end with `by their own headers, 1 of 3 blocks is an extended
-attribute's value of inode N: used again since, or the file's own data made to look so`: that is only what the blocks
-say of themselves. For the first two, `file_type` and `blocks_sha256` (of whole blocks; the file's own hash needs its size) are
-of what the blocks hold now, which may not be the file's, unless `--no-hash`. What such a hash
-proves is under [`xfs-log`](#xfs-log). Where blocks lie past the end of the volume (an image cut short), `note` (in
-`xfs-log`, `blocks_state`) says `not whole` and how many bytes are given as zeros. `note` says when the freed inode was modified after the log's last copy of the file.
+#### Examples of xfs-deleted
 
-`names` comes from the log, where it still has the file's name, and from the entries XFS leaves in block, leaf and node
-directories: a freed entry keeps its name and the low 32 bits of its inode number (the whole number when it is inside a
-larger freed region), but nothing of which file had the number then. So `generation` (the file's, as `xfs-log` gives it:
-XFS adds one each time it frees an inode) tells the files of one number apart, and the log says which had the name. A
-name the log has for another file of that number is on a row of its own, whose `note` says so; one the log has for no
-file has `(a freed entry: perhaps an earlier file with this number)` after it. A short-form directory (inside its inode)
-is compacted when an entry goes, so those names are only in the log. A deleted name whose inode was used again is listed
-on its own row. A name from the log has its folder's path at the time; one only left in a folder has the folder's path now.
+```
+cdexp xfs-deleted nas -v 1
+```
 
-What is left depends on the inode having been written in place with its extents before it was freed: a file that
-lived a while (past a log checkpoint, a remount) keeps them; one made and deleted within moments may only be in the
-log, which `xfs-log` reads. Checked on images made in a Linux container (`tests/fixtures/make-xfs-deleted.sh`):
-every deleted file that outlived a remount was found, with the extents `xfs_bmap` gave before the deletion and its
-data's SHA-256 as before; the names deleted from block and leaf directories came back with their inode numbers; a
-file made and deleted within one mount left nothing.
+`--no-hash` does not compute SHA-256.
 
-The list left in the inode is the one last written in place. It can be older than the file's last changes, or
-an earlier file's that had the inode number, when the file was made and deleted between two writes of its inode. So
-each is checked against the log (`xfs-log`), and `note` says when the file's last size there is more than the extents
-reach. Where the log still holds a later list for the same file, `extents` is that
-one, and `note` says so; where the log no longer holds the file, `note` says that the list could not be checked. On
-a volume copied or cut off while mounted, `note` says when the log, not replayed yet, has a later file with the inode
-number: the row is then of a file before that one. In 60 random file systems
-made and deleted from by Linux 6.8 (`tests/linuxvm`), 5 of 89 deleted files whose blocks were called free had another file's data
-before this check; after it, none without a note.
+#### What xfs-deleted shows
 
-Two deleted files can name the same blocks: the second got them after the first was deleted, and then was deleted too. Where
-the log no longer holds the second, only its freed inode shows this. So the deleted files are compared with each other. The
-one deleted first has the `blocks_state` `not known to be the file's blocks: they are free now, and inode N, a file deleted
-TIME, names some of them too`, with no `file_type` and no hash; where both were deleted at the same time, or a time is not
-known, each can have it. The order is that of `deleted`, so a clock that was set back can turn it round. Past a limit of
-comparisons `blocks_state` says that the blocks `were not compared with those that other deleted files name (too many)`,
-also with no hash.
+File number, times, the place of the data, and names that are left in folders or in the log. The size is lost.
+`blocks_state` says if the blocks are free or used again. Read the data with [`read`](#read).
 
-**A hash here can still be another file's.** Where the inode of the second file is in use again too, and the log no longer
-holds that file, nothing in these rows shows it. On 60 volumes that Linux 6.8 wrote, small and with a small log that had been
-written round, each sector of a file saying whose it is, 113 of 488 hashes were of other data before this comparison, and
-57 of 425 after it. On 60 volumes whose log still held all of the work, none of 92 was, before or after. So look at `note`: it says
-where the log does not hold the file's list of extents. All of the 57 had that note.
+**A hash here can be of another file.** XFS can give the same blocks to a new file, and leave no sign of it. Read the
+`note` of each row, and [What a deleted file's hash proves](#what-a-deleted-files-hash-proves). XFS records no time of
+deletion: `deleted` is the last change that it recorded. Files that lived only a short time can be only in the log: use
+[`xfs-log`](#xfs-log).
 
 ### xfs-log
 
-XFS: the log (journal) as a history of metadata changes. No file is extracted.
+XFS: shows the log as a history of changes to files and folders. It does not extract files.
 
 ```
 cdexp xfs-log [-v LABEL] [--no-hash] [--log-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-XFS writes each metadata change to its log before it writes it in place, and the log is a ring: a record stays until
-the ring comes round and overwrites it, long after the volume stopped needing it. `xfs-log` reads every record of
-the ring, those before the tail too, and lists its items oldest first. One row per item:
+#### Examples of xfs-log
 
-- `inode`: an inode as it was logged: `kind` (`free` once it was freed), `mode`, `size`, `links`, `generation`, the
-  four times, `extents` (`FILE_BLOCK+COUNT@VOLUME_BYTE`, `unwritten` for preallocated ones), a symbolic link's
-  target in `link`, a short-form directory's `entries`, `attributes` (extended attributes, `NAMESPACE.NAME=VALUE`, a
-  value as text or `0x` and its hex; all of them, uncut, in `attributes_json`), and `names`, from the directory entries in the log that point at this inode and
-  generation. A folder's path goes with its generation too: a deleted folder whose inode number another folder has
-  now is named from its own entries in the log, not given the new folder's path. A name's path is its folder's at the
-  last moment the log shows the file still had that name, and `directory` is the folder's at the time of the row: a
-  folder renamed since has another path now. Where the log does not say what a folder was called then, the path has
-  `(directory inode N, now PATH: where it was then is not known)` in its place. A name the log does not tie to this very file has `(a freed entry: perhaps an earlier file with
-  this number)` after it: the entry was of a file deleted or renamed by then, and the inode number may have been
-  another file's before. `inode_now` compares the copy with the inode on the volume: `in use, the same file`, `in use by
-  another file (generation N: PATH)` (the live file that holds the number now, from the volume's index), `free`, or `no inode there on the volume (its chunk not written in place)`.
-  A file of many extents keeps them in a B+tree, whose root is in the inode and whose other blocks are logged on
-  their own: they are read from the log's copies as they were by that inode copy's transaction, and from the volume
-  only where the log holds none (and only a block with the B+tree magic, the right level and, on v5, this inode as
-  its owner). `extents_from` says which. A deleted file's B+tree blocks may never have been written in place, or may
-  hold a later file's tree. Attributes kept in blocks of their own are read the same way (`attributes_from`): every
-  leaf, with its local values and the remote values' blocks.
-- `directory block`: the directory entries found in the logged parts of a directory block, as
-  `name -> inode`; a freed entry is marked, and most keep only the low 32 bits of the inode number (`(freed: low 32
-  bits)`). One inside a larger free region is marked `(freed)`: it has its whole number, and looks live by itself.
-- `extents freed`: an extent free intent, the blocks a transaction was about to free.
+```
+cdexp xfs-log nas -v 1
+```
 
-For an inode copy of a file no longer there, `blocks_state` says whether its blocks are `free now (they may still have
-been overwritten while free, and the file may have been changed after this copy)` (the free space B+tree), `free now, but used
-again since: 1 of 3 blocks is an extended attribute's value of inode N`, `free now, but used again later in the log (as metadata:
-...)`, or `used again later in the log (inode N, generation G)` by another file. The second is what a version 5 volume's block
-says itself: one of an attribute's value, a link's target, a folder or a list of extents has a header with the volume's UUID,
-its own place and its inode, and the first two of these never go through the log. Such a row has no hash. `; modified again
-after this copy: TIME in the freed inode` follows where the log's freed copy of the inode has a later time than this
-one. For the first and the third, `sha256` is of
-what the blocks hold now, to the copy's size, unless `--no-hash`: the file's own bytes only if nothing else was written
-there, which is less likely where they were metadata since (that may never have been written in place). Blocks another
-file had since, or has now, get no hash. The log does not show every such use:
-a file made and deleted between two commits leaves nothing in it. A copy is the file as it was then, so a file changed
-just before it was deleted can have had more, or other, data than its last copy says. With those limits, a file made
-and deleted before its inode was ever written in place, which `xfs-deleted` cannot find, comes back with its name,
-size, times and data.
+#### Options of xfs-log
 
-`lsn` is the log's order (`CYCLE:BLOCK`); `state` is `committed` or `not committed`, with `checksum wrong` when a
-record's CRC32C does not match. A transaction whose first record was overwritten is skipped: where its items begin is
-not known. When the log does not end with an unmount record, the committed transactions from its tail on are `in the
-active log: replayed on the next mount`: the volume may not hold them yet, so the log is newer than the volume there, and
-[`LABEL@replayed`](#a-volume-with-its-journal-replayed) is the volume with them. One not committed there is `in the active
-log: not replayed`. An
-external log (`mkfs.xfs -l logdev=`, mounted with `-o logdev=`) is read from the volume of the same disk that
-`--log-volume LABEL` names: the device has no superblock, so each record is checked to name this file system's
-UUID. Attribute forks whose extents are a B+tree are read as data forks are (on a version 4 volume's 256-byte
-inodes, three attribute blocks are enough). Quota items, and quota and realtime blocks, are not read; a note counts
-any in the log. Version 4 volumes (`mkfs.xfs -m crc=0`, as
-RHEL 7 and older made them) are read as version 5 ones are.
+| Option | Meaning |
+|---|---|
+| `--no-hash` | Do not compute SHA-256 |
+| `--log-volume LABEL` | The volume that holds the log, when the log is on another device |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What xfs-log shows
+
+Entries, oldest first: files with their mode, size, times, data places, and names; folder entries; and blocks that were
+freed. `inode_now` says what has the number now. The log is a ring: old records are overwritten.
+
+A volume that was cut off while mounted has changes in its log that are not on the disk. Open it as
+[`LABEL@replayed`](#a-volume-with-its-journal-replayed) to see them.
 
 #### What a deleted file's hash proves
 
-The `sha256` of a deleted file (here, in `xfs-deleted` and in [`ext-deleted`](#ext-deleted)) is of what its blocks hold now.
-One that is a known file's shows that they hold that file's contents. One that matches nothing does not show that the
-deleted file was unknown: the bytes may be another file's, or of an earlier state.
-
-On 200 XFS volumes made for this by Linux (`tests/linuxvm`: small, with much writing and deleting, so not a rate for real
-disks), 4,355 contents had only the words "free now". 114 were not the file's last: 98 were another file's bytes, mostly from
-files made and deleted between two commits, which the log never held; 16 were an earlier state of the file, changed again in
-the commit that deleted it. 20 of the 98 now say so by their blocks' own headers. The log had no sign of the others.
-
-Checked against `xfs_logprint` on logs Linux wrote in a container (`tests/fixtures/make-xfs-log.sh`): every
-transaction, item and inode core, and the records before the tail; and on a busy volume whose log had wrapped
-(research log 86). B+tree extent lists and attributes (`tests/fixtures/make-xfs-log-forks.sh`): each fork read as the
-kind `xfs_logprint` labels it; one- and two-level trees (230 and 11,990 extents) read as `xfs_bmap` gave them before
-deletion, the two-level tree's node block only in the log; the deleted files' SHA-256 as before; every attribute as
-`getfattr` gave it, in the inode and in attribute blocks. A version 4 volume and an external log on a second
-partition, with 400 attributes in an attribute fork B+tree (`tests/fixtures/make-xfs-log-older.sh`): the same
-checks, against `xfs_logprint -l` for the external log. On the version 4 log, `xfs_logprint` 6.1 prints some
-inode cores with 64-bit extent counters, which version 2 inodes do not have (a directory with 2^48 extents): those
-copies are taken as their bytes say.
-
-Columns not named above: `entries_json` (a short-form directory's entries, as JSON).
+The `sha256` of a deleted file (here, in [`xfs-deleted`](#xfs-deleted), and in [`ext-deleted`](#ext-deleted)) is of what
+its blocks hold **now**. A hash of a known file shows that the blocks hold that file. A hash that matches nothing does not
+show that the deleted file was unknown: the bytes can be of another file or of an earlier state. In tests, some blocks that
+were called free held another file's data, and no log entry showed it.
 
 ### ext-deleted
 
-ext2, ext3 and ext4: list deleted inodes, and what the journal still holds about each.
+ext2, ext3, and ext4: lists deleted files, with what the journal still knows about each.
 
 ```
 cdexp ext-deleted [-v LABEL] [--no-hash] [--after TIME] [--before TIME] [--name GLOB ...] [--journal-volume LABEL]
-                  [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
+                  [--uid N ...] [--exclude GLOB ...] [--no-earlier-files] [--format csv|json] [-o FILE] DISK
 ```
 
-A row is one file that held an inode number. The journal holds many copies of one inode, and a number is used again
-for new files: the copies of one file (the same generation, the number ext4 gives an inode each time it is used for a
-new file; the same creation time and type) are one row, which counts them in `file_copies`, while `journal_copies`
-counts the copies of the number, whichever file's. `file_key` names the file, to group rows by (across `--name` or
-`--uid` runs of one disk): `INODE-GENERATION`, or `INODE-GENERATION-N` (N counts in journal order) where that would name
-two files or the generation is 0, `file_key_note` then saying what it cannot tell. Generation 0 (images written by
-`mke2fs -d`, `debugfs` and some tools) and ext3, which records no creation time, leave less to tell files apart by: a
-copy that is alive after one that was deleted starts another file, but two files that had the number one after another
-with no deleted copy between them can be taken for one. An inode's last file comes first, then the earlier ones the
-journal still has a copy of (`earlier_file` says so). The summary's `rows` and `files` (distinct `file_key`s, the same:
-one row a file) stand beside `inode_numbers`, the numbers they had. In the API: feature `ext-deleted-file-key`.
-
-`--exclude GLOB` (repeatable) leaves out a deleted inode whose folder (`parent_dir`) or likely path matches, any
-case, with its earlier files, before any of its data is read: a service's churn, as PostgreSQL's
-`/var/lib/postgresql/*/main/pg_stat_tmp*` on the OSDFCon web server, where 15,835 rows were mostly that. A note counts
-them (`summary.excluded`). Each inode's row counts the earlier files of its number in `earlier_files_count`;
-`--no-earlier-files` leaves those rows out (up to 16 an inode), said in a note. In the API: `exclude` (a glob or a
-list) and `earlier_files: false` (feature `ext-deleted-exclude`).
-
-`summary.deleted_again` lists each path more than one of the rows had (`path`, `files`, `uids`, and `listed`: each
-one's `inode`, `created`, `deleted` and whether `data_runs` gives its data), most files first, up to 200 paths and the
-newest 20 files of each; `deleted_again_paths` counts them all. A program that saves by renaming a new file over the old
-deletes the old one, so these are as a rule replacements. On the OSDFCon web server there are six, among them
-`/etc/passwd`, `/etc/group` and `/etc/gshadow`, replaced on 2019-10-05 between 11:06 and 11:10. A file with no name left
-is not counted. Feature `ext-deleted-again`.
-
-`--uid N` (repeatable) keeps only inodes whose owner is N, before any of their data is read: the web server's
-`www-data` (33) without PostgreSQL's churn. A note counts those left out (`summary.other_owner`). In the API: `uid`
-(a uid or a list; feature `ext-deleted-uid`).
-
-`deleted` holds a time or nothing. A file deleted while still open is put on the orphan list, where the inode's
-deletion-time field links to the next orphan's inode instead: then `deleted` is empty and `orphan_next_inode` holds
-that inode number.
-
-`--journal-volume LABEL` names the volume of the same disk that holds an external journal (`mke2fs -O journal_dev`),
-checked by its UUID, as for [`ext-journal`](#ext-journal).
-
-Linux sets a deleted file's modification time as it frees its blocks, so what the inode holds is mostly the deletion's.
-`modified` is then the file's own, from the journal's last copy of the inode before it, or empty where the journal has
-none; `modified_from` says which, and is empty where `modified` is the inode's. `changed` is always the inode's.
-
-`ext-deleted` reads every block group's inode table (skipping groups whose inodes were never used, and the never-used
-tail of each table where the volume records it) and lists each inode with a mode and either a deletion time
-(`i_dtime`) or no links. Each row has the inode number, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, the
-times (`deleted`, `modified`, `changed`, `accessed`, `created`; UTC, with nanoseconds where the inode has the extra
-fields), `inode_in_use` (the inode bitmap), and `extents_zeroed`. A small file with inline data keeps it in the inode:
-`inline_data` gives it (as text, or `hex:` when it is not ASCII), with its `file_type` and `sha256`. A deleted
-symlink's target is `link_target`: a fast symlink's from the inode (or the journal's copy of it), a longer one's from
-its block where the journal gives that back and no block is in use again; one with neither says "no target left". On
-the OSDFCon 2019 webserver, 2,165 of its 2,739 deleted symlinks name their targets. A file deleted while
-still open goes on the orphan list, which links its inodes through `i_dtime`: its `deleted` says so and names the
-next orphan's inode instead of a time.
-
-ext4 zeroes a deleted file's extent tree and its size, so the inode alone does not say where the data was. The
-journal may: `ext-deleted` then reads the journal (see [`ext-journal`](#ext-journal)) for copies of the inode's
-inode-table block and for directory blocks naming it (at most 256 copies and 256 logged entries an inode are read; `names` and `names_now` list at most
-16 names, always the likely one; a note names any
-inode cut short, and `summary.inodes_cut_short` counts them). `journal_copies` counts the copies, `names` gives every name a
-logged directory block holds for the inode (with the directory block, `live` or `slack`, the sequences, and when those copies were committed: the first and last), joined with ` | `. A name can hold ` | ` and parentheses, so
-it could pass for another entry there: `names_json` gives the same names as a JSON list of objects (`name`,
-`dir_block`, `state`, `sequences`, `likely`), one per name whatever it holds. An inode
-number is reused, so a busy one (in `/tmp`) collects the names of several files that held it in turn: they are
-listed in journal order. The name live in the last directory copy committed before the inode's deletion time is
-marked `[likely its name when deleted]` and given in `likely_name`, but only from a copy committed after the inode's file was made, where the inode records when (a name live before then is an earlier file's of the same inode number: on the OSDFCon 2019 webserver, read 2026-11-04, 58 inodes had been named that way, their names last seen live 18 s to 4 days before their files were made; inode 1177364's `37292.c` became `sh-thd-2797907191`). `likely_seen` gives when the likely name was seen: its copies' first and last commits, beside the inode's own times. The journal's copies of other files that held the same inode number (another generation, or another creation time) are rows of their own after the inode's (up to 16 each), `earlier_file` saying so: each with its own times, size and data (from its latest intact copy; not hashed or typed) and the name live in a copy committed while it held the inode (`likely_basis` `live-while-held`), from its making to its deletion or the next file's making. On the OSDFCon webserver, 284 such files, 104 named: inode 1177364 held `37292.c` from 11:02:18 to 11:23:47, before `sh-thd-2797907191`. More than 16 earlier files of one number: the newest by the journal's order are listed, and a note and `summary.earlier_files_omitted` count the rest. `names_now` (a JSON list of paths) gives the deleted entries left in the slack of the live directories' blocks, on the volume now, that name the inode: such an entry keeps no time, so it may be an earlier file's of the same number, and it does not set `likely_name`; on the OSDFCon webserver it names 10,495 deleted inodes, 10,399 of them with no likely name from the journal. A file made and removed between two commits is
-never live in a copy: its name is in a directory's slack only. When that is the only name ever heard for the inode,
-and every copy holding it was committed after the deletion (a deleted entry appears once a file is unlinked; one
-already deleted before was an earlier file's), it is given as `likely_name` too; an earlier file of the same inode
-could still have had it. `likely_from` says which: `live in the last directory copy before its deletion`, or `the
-only name heard ...`. Otherwise the inode's creation time decides: its times are its last file's, so a name already
-in a copy committed before that file was made is an earlier file's of the same inode number, and the one name first
-seen after it was made is its own (`the only name first seen after this inode's file was made`). When every name
-heard is older, none is given, and `likely_from` says so. Then `earlier_name` gives the earlier file's name, the
-one before this inode's file: live in the last journal copy before this file was made (`earlier_name_basis`
-`live-before-reuse`), or with none live, the deleted entry first seen latest before then
-(`latest-deleted-entry-before-reuse`), with `earlier_name_seen` its time. On the OSDFCon 2019 webserver, inodes
-1177372 and 1177379 (gcc's temporaries) give `ofs-lib.c` and `ofs-lib.so`, the exploit's files, deleted at 11:04:43. Where the journal heard no name at all and one deleted
-entry in a live directory's slack names the inode (`names_now`, as `ls` shows it), that name is given, with
-`likely_basis` `only-name-in-slack-now` and `parent_dir` its directory: such an entry keeps no time, so an earlier
-file of the same inode number could have had it. A row with `names_now` says so in `names_now_basis`. `--name GLOB` (repeatable, any case) keeps only the inodes one of
-whose names (`likely_name`, `names`, `names_now`) matches; the scan is the same. For example: on the OSDFCon 2019 webserver, `ofs-lib.c` and
-`ofs-lib.so` (the exploit's) are in `names` of inodes that gcc's temporaries reused a minute later. There this names
-90 files by the only-name rule (dpkg's `.dpkg-tmp` files, PHP's session files) and 9 by the creation time (gcc's and
-MySQL's temporaries): 1,898 of the 1,913 inodes with a name heard; the other 15 say why not. Whenever names are heard and none is given, `likely_from` says why, starting `none:` (with no creation time, as on ext3, it says that too). `likely_basis` gives the rule as a code, strongest first: `live-before-deletion`, `only-name-after-creation`, `only-name-after-deletion` (an earlier file of the same inode could have had that name), or empty when none is given. `names` keeps the first 16 names heard, and always the likely one. `file_type` and `type_mismatch` judge the data against `likely_name`, or the first name heard when there is none. `--after` (inclusive) and `--before` (exclusive) keep inodes by their deletion time, before any of
-their data is read; inodes on the orphan list (no deletion time) are left out then, and a note counts what was.
-`parent_dir` is the
-folder the likely name (or, without one, every name) was in: the directory the journal's copy of that block names
-by its `.` entry, else the live directory whose extents hold the block now. A directory deleted since is named from
-the journal's `..` entries and the names it had (on the OSDFCon 2019 webserver, 1,374 of 1,799 likely names get one,
-many in `/tmp/update-extraction-2fab6b0a/...`, unpacked and removed); a part it cannot place is
-`(deleted directory, inode N)`. The
-latest copy from an intact transaction that is the same file (the same `i_generation` and type) and still has
-extents gives `earlier_size`, `earlier_extents` (`LOGICAL:BLOCK+COUNT`, `u` for uninitialized) and `earlier_from`
-(sequence and commit time): the file as of that copy. A change made after it and written in one transaction with the
-deletion leaves no copy, and nothing on the volume shows it: on 572 random ext3 and ext4 volumes that Linux wrote,
-48 of the rows gave a size the file had had shortly before. `recovery` then checks those blocks against the block bitmap: `recoverable` when none is
-in use now, `partly reallocated` or `reallocated` otherwise. A block that is free now can have held another
-file's data since: where the journal shows that, `recovery` says `overwritten`, how many blocks and whose they were. The journal's copies of the
-block bitmaps show it too, without a name (`another file's, as the journal's block bitmaps show`). A file that got blocks and lost them within one
-transaction is in neither, and nothing on the volume tells of it. Where it shows them as
-metadata only since, `recovery` says `free now, but used again later in the journal (as metadata: ...)`.
-Where deleted inodes still have their lists of blocks (ext2 as older Linux wrote it), the blocks are also compared with those that other
-deleted files name, themselves or through a list of blocks (an indirect block) that is free now. Where a file's own list of
-blocks is in use again, or another deleted file names it, `recovery` begins `not known to be the file's blocks`, and no hash is given. The same is
-so where another deleted file names some of its blocks, and no time tells which file had them last.
-A file whose last list of blocks is lost can still have an earlier one: `recovery` then begins `an older state of the
-file`, with the size the later copy of its inode gives. With data=journal (or `chattr +j`), the data of a file deleted
-soon after it was written is only in the journal: `data_runs` then point at the journal's copies of those blocks, and
-`recovery` counts them. Where all of a file's data reads as zeros, `recovery` begins `only zeros` and names
-[what can have caused it](#deleted-files-that-read-as-zeros). A recoverable file gets `data_runs` (volume byte
-`OFFSET+LENGTH`, as `udf-history` and `fat-orphans` give them, for [`read`](#read)), `file_type`, `type_mismatch` and
-`sha256` (`--no-hash` skips reading the data). `sha256` is of what the blocks hold now, with `recovery` saying what is
-known of them; it is not given where another file had any of them since, or any is in use now (`data_runs` still are),
-unless the journal holds that block's data. Data held in an inode gets `data_runs` too: the ranges of the inode
-(or of the journal's copy of it) that hold it, unless that journal is on another volume. When some of the blocks are
-in use now, `held_now_by` names the live file or folder that holds the first of them: what is read there is that
-file's data. It is empty when the volume is not indexed, or no indexed file holds the block (feature
-`ext-deleted-holder`). Nothing is extracted. An inode whose extents were not zeroed (debugfs
-`rm` leaves them, and so did older Linux on ext2) is checked the same way from the inode itself. Two such inodes can name
-the same blocks: the file deleted first is then `overwritten`, with the other inode's number and deletion time, and where the
-times do not tell which file had the blocks last, both rows say so. Blocks in use now are hashed for one kind of file only:
-one deleted while open (on the orphan list, its inode in use too), where the volume's index shows that no live file has any of
-them (every live file's and folder's place must be known) and no other deleted inode names them. Where that cannot be shown, `recovery` says `not hashed`. Only blocks named in the inode itself are compared,
-not those named through an indirect block or a node of an extent tree.
-
-The limits are real ones. The journal is a ring of a few thousand blocks (128 MiB on most volumes), and holds only
-the last transactions: on a busy system the deletion is often all that is left, and the copy before it was
-overwritten long ago. A block is free once the file is deleted, and can be reused at once, so `recoverable` means
-"not allocated now", not "unchanged": the `sha256` is of what is there now. A deleted name lingers in a directory
-block's slack only until an entry is written over it. A journal on another device is read only when its volume is
-named with `--journal-volume`; otherwise a note gives its UUID.
+#### Examples of ext-deleted
 
 ```sh
 cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root
 cdexp ext-deleted webserver -v lvm:VulnOSv2-vg/root --format json -o deleted.jsonl
 ```
 
-Columns not named above: `unread_bytes` (how many of the file's bytes are not read: no block address for them).
+#### Options of ext-deleted
+
+| Option | Meaning |
+|---|---|
+| `--after TIME`, `--before TIME` | Only files deleted in this time window |
+| `--name GLOB` | Only files that had this name. Can be repeated |
+| `--uid N` | Only files of this owner. Can be repeated |
+| `--exclude GLOB` | Leave out files in matching folders. Can be repeated |
+| `--no-earlier-files` | Leave out earlier files that had the same number |
+| `--journal-volume LABEL` | The volume that holds an external journal |
+| `--no-hash` | Do not read the data for SHA-256 |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What ext-deleted shows
+
+One row for each file: number, names, times, size, owner, and where the data was. **Nothing is extracted.**
+
+| Column | Meaning |
+|---|---|
+| `likely_name`, `likely_from` | The probable name, and why. Numbers are used again, so other names can also appear |
+| `earlier_size`, `earlier_extents` | What the journal kept from before the deletion |
+| `recovery` | What is known about the data: free, used again, overwritten, or only zeros ([why](#deleted-files-that-read-as-zeros)) |
+| `data_runs`, `sha256` | Where to read it with [`read`](#read), and the hash |
+
+#### Read this before you trust a file
+
+**"Recoverable" means that the blocks are free now, not that they did not change.** See
+[What a deleted file's hash proves](#what-a-deleted-files-hash-proves). The journal is small and keeps only the latest
+changes, so on a busy system the earlier copy is often gone.
 
 ### ext-journal
 
-ext3 and ext4: list the jbd2 journal's transactions and the file-system blocks each one logged.
+ext3 and ext4: lists the transactions of the journal and the blocks that each one changed.
 
 ```
 cdexp ext-journal [-v LABEL] [--journal-volume LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-Every block of the journal is read for a jbd2 header, and the blocks are grouped into transactions by sequence
-number, oldest first (counted from the log's start, so a sequence that wrapped past 2^32 still sorts after those
-before it). One row per logged block: `sequence`, `committed` (the commit block's time, UTC), `state`,
-`journal_block`, `block` (the file-system block) and `block_type`, told from the group descriptors and the block's
-contents: `superblock`, `group descriptors`, `block bitmap`, `inode bitmap`, `inode table`, `directory`,
-`extent tree block`, `xattr block`, or `other (data, indirect block or unrecognised)`.
-
-- An `inode table` row gives the `inodes` the block holds and, in `changes`, every field of each inode that differs
-  between the journal's copy and the volume now: `size 5120 -> 0; links 1 -> 0; dtime - -> 2019-10-...; extents
-  0:34816+2 -> none`. That is how a deleted file's earlier size, times and blocks come back.
-- A `directory` row lists its `entries` as `name -> inode (state)`: `live, still` (in the block now too),
-  `live then, gone now`, or `deleted (in slack)` (an entry left in the slack of the entry before it, where a deleted
-  name stays until it is overwritten). `entries_changed` keeps only those that are not `live, still`: what that
-  copy of the block held differently from the volume now.
-- `changes` and `entries` are joined with ` | `, which a name can hold; `changes_json` (`[{"inode", "generation", "changes": [...]}]`: the generation is the copy's, so which file of that
-  number it is)
-  and `entries_json` (`[{"name", "inode", "state"}]`) give the same as JSON lists, one item each whatever a name holds.
-- Revoke records (`revoked`: earlier copies of that block are not replayed) are parsed too, which dissect.extfs skips.
-- Volumes with `meta_bg` (as resize2fs leaves a volume grown past its reserved descriptor blocks) are read with each metadata group's own descriptors, which dissect.extfs does not find (`cdexp/extfix.py`): every command, not only these.
-- Directories are read block by block by our own code (`cdexp/extfix.py`), with folders and files kept in their own inode (`inline_data`). A damaged block costs only what it held, and the folder is named among those not read whole.
-  A file or folder whose inode holds only zeros, or whose group of inodes has a descriptor of zeros, is listed by its name and type with a note, and is among the
-  index's problems. Its size, times and contents are not known, so `cat`, `cp` and the hashes refuse it.
-- An external journal (on another device: `mke2fs -O journal_dev`, the volume holding only its UUID) is read from the volume of the same disk named with `--journal-volume LABEL` (API `journal_volume`), on `ext-deleted` and `ext-journal`, after checking that its UUID is the one the file system names. Its jbd2 superblock is in the block after its own ext superblock, and its block numbers are the device's, as the kernel reads them. Without the option, a note says the journal is on another device and gives its UUID.
-
-`state` is `intact` when the commit block was found and no other transaction's block lies between the descriptor and
-the commit; otherwise `incomplete or partly overwritten`, and `ext-deleted` does not use its copies. When the volume
-was not unmounted cleanly, the transactions from the log's start on are `in the log: replayed on the next mount`:
-their blocks may not all have been written to the volume yet, and where one was not, its copy is newer than the
-volume and `changes` read the other way round. Checksums are not verified.
-
-The journal is a ring: it keeps only the last transactions (a few minutes to days of metadata changes, depending on
-the load), and with the default `data=ordered` it logs metadata only, never file contents.
+#### Examples of ext-journal
 
 ```sh
 cdexp ext-journal webserver -v lvm:VulnOSv2-vg/root
 ```
 
+`--journal-volume LABEL` names the volume of an external journal.
+
+#### What ext-journal shows
+
+Order number, commit time, the block, and its type. For a table of files, `changes` shows the old values that differ from
+now. For a folder, the names, also deleted ones.
+
+`state` says whether a transaction is complete. Checksums are not checked. The journal keeps only the latest transactions,
+and usually no file contents.
+
 ### mlog
 
-ReFS 3.x only. List ReFS's metadata log (MLog) as a timeline of name operations: creates, renames, moves,
-hard links and deletes (`cdexp/refs/mlog.py`). ReFS 1.x has no metadata log (a 1.2 volume's blocks are all
-accounted for without one); on 1.x, `mlog` says so, and `journal` reads the change journal.
+ReFS 3 only. Lists the metadata log of ReFS as a time line of names: files made, renamed, moved, linked, and deleted.
 
 ```
 cdexp mlog [-v LABEL] [--format csv|json|bodyfile] [-o FILE] DISK
 ```
 
-ReFS logs every metadata change as redo operations (insert, delete and update a row; destroy a table;
-re-key a table). `mlog` decodes them and groups each transaction into what happened: a name inserted is a
-create (or a hard link, when the file already had a name); a name removed with the file's own table destroyed
-is a delete (a directory: its name removed and not given back); a name removed and inserted again, or a table
-re-keyed under a new name, is a rename (same directory) or a move. The log is on by default (the change
-journal is not), so it can show what the journal cannot; it is circular, so it holds the most recent
-operations only.
+On ReFS 1, use [`journal`](#journal).
 
-The log's pages are found by reading the whole volume, in 4 MiB pieces. A piece the image never stored (a VHD
-or VHDX block never written, a hole of a sparse local file) reads as zeros and holds no page, so it is not
-read: the empty 50 GiB Dev Drive fixture stores 303 MiB.
+#### Examples of mlog
 
-| Column | Meaning |
-|---|---|
-| `lsn` | the log sequence number of the transaction (the order of events) |
-| `action` | `create`, `hard link`, `rename`, `move`, `delete`, or `name removed` (a name gone with no sign of what happened to the file) |
-| `path`, `old_path` | the name, and for a rename, move or hard link the old (or first) name |
-| `file`, `kind` | the file ID (`0xDIRECTORY:0xFILE`) when the record carries it, and file or dir |
-| `size` | ReFS 3.14 and later: a file's latest size the log records (a row update of its data stream) |
-| `created` ... `accessed` | the times in the logged record, when it carries them (creates, moves) |
-| `opcodes` | the redo operations in the transaction |
-| `in_checkpoint` | `no` when the transaction was logged after the checkpoint the volume is read from |
+```
+cdexp mlog dev -v 1
+```
 
-**Changes only in the log.** ReFS writes a checkpoint now and then; between checkpoints, changes are in the
-log only, and Windows replays them when it next mounts the volume. A volume taken while in use, or detached
-without a final checkpoint, can have its newest changes in the log alone: the tree Cloud Disk Explorer (or
-any reader that does not replay the log) shows does not have them. `mlog` marks those transactions
-`in_checkpoint = no` and says how many there are. Example: a Dev Drive in a VHDX, detached right after a
-file was written, browsed as an empty volume while `mlog` listed the file's create and its size, 22 bytes
-(`tests/test_refs_efs.py`). The log holds such a file's name, times and size, not its data: that file's 22 bytes
-are in no logged entry, nor in any cluster the entries name, so a log-only file's contents cannot be recovered
-from the log.
+#### What mlog shows
 
-The index lists those names too, under `/$LogOnly`, at the paths the log gives them once its creates, renames,
-moves and deletes are applied in order, with the times and (3.14) size it logs: `ls`, `find`, `timeline` and the
-GUI show them; reading one says it is only in the metadata log and the log holds no data. On the Dev Drive above:
-`/$LogOnly/dev.txt` (22 bytes) and `/$LogOnly/System Volume Information/WPSettings.dat`. A volume with a root folder
-of that name keeps it, and the log's names go under `/$LogOnly (2)` beside it.
+Order number, action, path and old path, file or folder, size, and the times of the record. The log keeps only the most
+recent operations. It reads the whole volume.
 
-On the three ReFS 3.x test volumes (Windows Server 2019, 2022 and 2025), every create the change journal recorded,
-every delete, rename and move Windows made, and the hard link are in the timeline; it also has the creations
-from before the journal was turned on (`System Volume Information`, ReFS's metadata files).
+**Some changes are only in the log.** A volume that was copied while in use can have its newest files in the log only, with
+`in_checkpoint` `no`. They show in the index under `/$LogOnly`. The log holds their names, times, and sizes, **not their
+contents**.
 
 ### index-slack
 
-Recover entries for deleted, renamed and moved files from the slack of directory indexes.
+Recovers the entries of deleted, renamed, and moved files from unused space in folder indexes.
 
 ```
 cdexp index-slack [-v LABEL] [--all] [--old-pages] [--extract DIR] [--format csv|json|bodyfile] [-o FILE]
@@ -5982,86 +5674,42 @@ cdexp index-slack [-v LABEL] [--all] [--old-pages] [--extract DIR] [--format csv
 
 On ReFS, see [On ReFS](#index-slack-on-refs) below.
 
-A directory's `$I30` index is a B-tree of 4 KiB INDX blocks of entries, each holding a copy of the
-file's `$FILE_NAME` attribute: name, parent, four times, sizes and flags. When an entry is removed,
-NTFS moves the entries after it down and lowers the block's used length; the bytes past the new end
-keep the old entries until something overwrites them, and blocks the index no longer uses keep all
-theirs. `index-slack` scans `PATH` and every directory below it (default `/`) and reports what it
-finds there.
-
-Each entry gets a status from the file's MFT record now:
-
-| Status | Meaning |
-|---|---|
-| `deleted` | The file's MFT record is free |
-| `deleted, record reused` | The record now holds another file (its sequence number moved on) |
-| `not known (the file's record was not read)` | The disk's source did not give the file's MFT record: whether it is deleted, renamed or moved is not known. A directory whose index was not given is named in a note |
-| `renamed or moved` | The same file exists under another name or in another directory; `now` gives its path |
-| `deleted or renamed (file reference overwritten)` | The entry's header is gone (removing entries moves the end-of-block entry over the first stale one), so the file can't be identified, and the directory has no entry with that name now |
-| `earlier entry, name still in use` | As above, but the directory has an entry with that name: a stale copy whose times changed, or a file deleted and made again under that name. Shown with `--all` |
-| `stale copy`, `stale copy (times since changed)` | A copy of an entry the directory still has, with the same or with earlier times. Shown with `--all` |
-
-CSV columns: `path`, `status`, `now`, `file` (segment-sequence, when known), the four `$FILE_NAME`
-times (`created`, `modified`, `changed`, `accessed`), `size`, `allocated`, `namespace` (`WIN32`,
-`DOS`, `WIN32_AND_DOS` or `POSIX`), `directory_ref`, and where the entry was found (`vcn`, `offset`,
-`free_block`, and `copies` for an entry found more than once). `bodyfile` uses the `$FILE_NAME` times.
-
-On a clean Windows Server 2019 system volume, the 30,321 directories held 67,547 entries in slack,
-and 215 were shown by default. Every long name among those created while the change journal reached
-back (41) was confirmed deleted or renamed at that path by the journal. 8.3 names (`DOS`) are not in
-the journal; they are the short names of the same files. A scan of a whole system volume reads the
-same `$I30` blocks as `check-times`: about 110 s from outside Azure.
+#### Examples of index-slack
 
 ```sh
 cdexp index-slack web01 /Users -o slack.csv
 cdexp index-slack web01 --format bodyfile >> timeline.body
 ```
 
+#### Options of index-slack
+
+| Option | Meaning |
+|---|---|
+| `PATH` | The folder to search, with all below it (default `/`) |
+| `--all` | Also entries that are copies of entries that still exist |
+| `--old-pages` | ReFS: also search old pages. **It reads the whole volume** |
+| `--extract DIR` | ReFS: save recovered files, with a list `cdexp-recovered.csv` |
+| `--format csv\|json\|bodyfile`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What the statuses mean
+
+| Status | Meaning |
+|---|---|
+| `deleted` | The record of the file is free |
+| `deleted, record reused` | The record has another file now |
+| `renamed or moved` | The file exists under another name or folder |
+| `deleted or renamed (file reference overwritten)` | cdexp cannot say which |
+| `stale copy` | An older copy of an entry that still exists |
+| `not known` | The record of the file could not be read |
+
+An entry has the names, times, and size of then. It does not have the contents.
+
 #### index-slack on ReFS
 
-A ReFS directory is a B+ tree of pages. Two places keep entries that are gone from it
-(`cdexp/refs/history.py`):
-
-- **Node slack** (always read): a directory page keeps rows that are no longer in its key index, also past
-  its data-area end, which deleting the last rows moves back over them. Windows
-  truncates a file before deleting it, so the copy left there usually has the name, times and size but not
-  where the data was; small files whose data is inline in the record come back whole. On ReFS 1.x the
-  truncation leaves the data's runs in the slack of the record's data attribute, and the directory entry keeps
-  the size: the file is rebuilt from those (`data_runs` says `rebuilt from slack`) when the runs start at the
-  file's first block, follow one another without a gap, and cover the size with no run to spare. This brought
-  back every deleted file on the Server 2012 R2 test volume and `DeletedFile.txt` on both of Nordvik et al.'s
-  ReFS 1.2 images from node slack alone.
-- **Old pages** (`--old-pages`; **reads every cluster of the volume**): ReFS writes a changed page to a new
-  place and leaves the old one until the space is reused. Old copies of directory tables still hold files as
-  they were before the deletion, with their extents, and the contents of deleted directories. On the four test
-  volumes (ReFS 1.2 from Windows Server 2012 R2, with 64 KiB clusters; ReFS 3.4, 3.7 and 3.14 from Server 2019,
-  2022 and 2025) this recovered every deleted file byte for byte. On a 64 KiB-cluster Server 2025 volume that is
-  not among the test fixtures, two files did not come back: their old page had been reused. A page that looks
-  like a directory table but lies inside a live file's data is that file's content, not an old copy: it is
-  skipped, and a note gives the count.
-
-| Column | Meaning |
-|---|---|
-| `status` | `deleted` (the file ID has no live name), `renamed`, `moved` (with its current path in `now`), or `stale copy` (with `--all`) |
-| `file` | the file ID (`0xDIRECTORY:0xFILE`) |
-| `source` | `node slack` or `old page` |
-| `page_cluster`, `page_clock` | where the copy was found (physical cluster in the volume) and the clock it was written at; of several copies, the newest that still has the file's data is shown |
-| `copies` | how many copies of this name and file ID were found |
-| `recovered`, `sha256` | for deleted files: whether the data could be read back, and its SHA-256. A copy whose size or runs do not fit in the volume is listed, not recovered |
-| `data_runs` | for recovered files: `record` (the copy says where the data is), `rebuilt from slack` (ReFS 1.x: the runs from the slack of the truncated data attribute, the size from the directory entry) or `rebuilt from the record's extents` (ReFS 3.x: the stream truncated to 0 bytes, its extents still in the record, the size from the directory entry) |
-
-`--extract DIR` writes the recovered deleted files under `DIR` (at their old paths, with the same safe names as
-`cp`, never over an existing file) with a manifest, `cdexp-recovered.csv`. If that name is taken (by an earlier
-run, or by a recovered file of that name), the manifest is `cdexp-recovered-2.csv`, `-3`, and so on. A
-recovered file's clusters may have been reused since it was deleted, so check its hash against another record
-of the file before relying on it.
-
-The index (`ls`, the GUI) lists the deleted entries found in node slack, struck through; `cat` reads one when
-its record still holds the data, or the data was rebuilt (`stat` then shows a `data` line saying so): Windows
-truncates a file before deleting it, on ReFS 1.x and on 3.x (seen on 3.14), so a deleted record's data stream says
-0 bytes; on 1.x the runs are rebuilt from the slack of the data attribute, on 3.x from the extents the record still
-holds, the size in both from the directory entry,
-and otherwise says that `index-slack --old-pages` may find an older copy.
+ReFS keeps deleted entries in the unused space of a folder page, and, with `--old-pages`, in old pages. Small files often
+come back whole. **The space of a recovered file can have been used again**: compare its hash with another record of the file
+before you rely on it.
 
 ### check-disk
 
