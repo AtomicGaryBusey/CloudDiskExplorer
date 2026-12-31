@@ -8567,10 +8567,17 @@ The data that cdexp downloaded and the list of files stay. To remove them, delet
 
 ### aws accounts
 
-Show the account and the identity you are signed in as.
+Shows the account and the identity that you are signed in as.
 
 ```
 cdexp aws accounts [--profile PROFILE] [--region REGION]
+```
+
+#### Examples of aws accounts
+
+```sh
+cdexp aws accounts
+cdexp aws accounts --profile case42
 ```
 
 ```
@@ -8578,21 +8585,23 @@ account 111122223333  region eu-west-1  profile case42
 signed in as arn:aws:sts::111122223333:assumed-role/Investigator/analyst
 ```
 
-`aws accounts`, `aws disks` and `aws open` take `--profile` (default: `$AWS_PROFILE`, else boto3's default
-chain) and `--region` (default: the profile's); `aws preserve` and `aws close` use the profile and region saved with the name. Credentials stay with the AWS CLI: Cloud Disk Explorer never stores
-them. Errors are reported as `aws: ...`, for example a hint to run `aws login --profile PROFILE` when
-there are no credentials.
+`--profile` is by default `$AWS_PROFILE`, or else the usual chain of the AWS tools. `--region` is by default the region
+of the profile. `aws disks` and `aws open` take the same two options. cdexp never stores your AWS credentials. If there
+are none, sign in with `aws login --profile PROFILE`.
 
 ### aws disks
 
-List the region's EBS volumes and the account's own snapshots, with the instance each volume is attached
-to (and each snapshot's source volume and its instance). Snapshots another account shared with this one are
-listed after them, marked `shared-by=ACCOUNT`. Public snapshots are not listed. `aws open` takes a shared
-snapshot by its ID only, never by a Name tag (its owner chose that), says who shared it, and records the
-owner beside the account it is read through.
+Lists the EBS volumes of a region and your own snapshots, with the instance of each volume. Snapshots that another
+account shared with you come after them, with `shared-by=ACCOUNT`. Public snapshots are not listed.
 
 ```
 cdexp aws disks [--profile PROFILE] [--region REGION]
+```
+
+#### Examples of aws disks
+
+```sh
+cdexp aws disks --region eu-west-1
 ```
 
 ```
@@ -8603,98 +8612,69 @@ snapshot snap-0a1b2c3d4e5f60718   app01-root-case42               30G completed 
 # BitLocker or LUKS set up inside the guest is separate, and AWS does not list it: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
 ```
 
-`encrypted` is EBS encryption at rest, with a KMS key. The two lines under the list are printed when anything in it
-is encrypted. An encrypted snapshot that another account shared also has a `!` line: its key has to be shared
-too. `aws open` names the key (its ARN) before it reads anything. Nothing here asks KMS, so no extra permission is
-needed, and whether the key is AWS's or a customer's is not said.
+`encrypted` means encryption at rest with a KMS key. The list does not say if you can use the key. A shared, encrypted
+snapshot also has a line with `!`: its owner must share the key too. Encryption inside the guest system, such as
+BitLocker, is separate: after you open the disk, [`info`](#info) shows it.
+
+Open a shared snapshot by its ID, not by its `Name` tag: its owner chose that name.
 
 ### aws open
 
-Save an EBS snapshot under a name. It is read through the
-[EBS direct APIs](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-accessing-snapshot.html):
-`ListSnapshotBlocks` names the 512 KiB blocks that hold data (blocks never written are not fetched) and
-`GetSnapshotBlock` reads one, with its SHA-256 checked: a block that comes with no SHA-256, a declared length that is not the bytes received, or less than a whole block is refused (an error), never padded or cached.
+Saves an EBS snapshot under a name, so other commands can read it. cdexp reads only the blocks that hold data, and
+checks the SHA-256 of each block.
 
 ```
 cdexp aws open --name NAME [--snapshot] [--profile PROFILE] [--region REGION] TARGET
 ```
 
+#### Examples of aws open
+
+```sh
+cdexp aws open snap-0a1b2c3d4e5f60718 --name web01
+cdexp aws open vol-0c3d5e7f9a1b2c4d6 --snapshot --name web01
+```
+
+#### Options of aws open
+
 | Option | Meaning |
 |---|---|
 | `TARGET` | A snapshot or volume ID, or its `Name` tag |
-| `--name NAME` | The short name to use with other commands (required; an existing name is refused) |
-| `--snapshot` | Required when `TARGET` is a volume: snapshot it first |
+| `--name NAME` | The name that you give to other commands. It is necessary, and must not be in use |
+| `--snapshot` | For a volume: make a snapshot first. It is necessary for a volume |
+| `--profile`, `--region` | As in [`aws accounts`](#aws-accounts) |
 
-A volume is never read directly: without `--snapshot` the command stops without changing anything. With
-it, Cloud Disk Explorer creates a snapshot tagged `CreatedBy=CloudDiskExplorer`, waits until it is
-complete, and then until the EBS direct APIs see it (they lag EC2 by a minute or two). A snapshot must be
-`completed` to be opened. The source is saved as `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, its
-details in `$CDEXP_CONFIG/aws.json`, and where it lives (account, region, instance) for the Explorer
-tree. Writes to AWS: the snapshot (only with `--snapshot`).
+#### What changes in AWS
 
-The caller needs `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock` (plus EC2 describe rights to
-list, `ec2:CreateSnapshot` to snapshot, and KMS decrypt rights for encrypted snapshots).
+cdexp never reads a volume directly. For a volume without `--snapshot`, it stops and changes nothing. With
+`--snapshot`, it makes a snapshot tagged `CreatedBy=CloudDiskExplorer`, and waits until it can read it. That can take a
+few minutes.
 
-When EBS says it could not use the snapshot's KMS key, `aws open` (or the first command that reads the snapshot, if
-EBS lists its blocks and refuses only their contents) stops and gives the two ways on:
+#### Permissions
 
-- the key's owner lets this sign-in decrypt with it (`kms:Decrypt`), and the key is enabled;
-- a sign-in that can use the present key opens the snapshot, copies it under a key you can use with
-  [`aws preserve NAME --kms-key KEY`](#aws-preserve), and shares the copy if it is in another account. Making the copy
-  needs the present key too, so a sign-in the key refuses cannot make it.
+You need `ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock`, permission to describe EC2 resources,
+`ec2:CreateSnapshot` to make a snapshot, and permission to decrypt with the KMS key for an encrypted snapshot.
+
+#### If the KMS key cannot be used
+
+cdexp stops. Then:
+
+- The owner of the key lets your sign-in decrypt with it (`kms:Decrypt`), and the key is enabled.
+- Or a sign-in that can use the key opens the snapshot, copies it under a key that you can use with
+  [`aws preserve NAME --kms-key KEY`](#aws-preserve), and shares the copy if it is in another account.
 
 ### aws preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
-
-Copy an EBS snapshot, inside your AWS account, as evidence. Then check the copy, optionally lock it, and
-record what was done.
+Copies an EBS snapshot inside your AWS account, as evidence. Then it checks the copy, can lock it, and records what was
+done. The data does not pass through your computer, and the source does not change.
 
 ```
 cdexp aws preserve [--to-region REGION] [--kms-key KEY] [--lock-days N] [--sha256] [--compare] [--resume]
                    [--custody-dir DIR] [--seal [--timestamp]] [--passphrase-stdin] NAME
 ```
 
-NAME is a snapshot opened with `aws open`; the command uses the profile and region saved with it. EBS
-copies the snapshot with
-[CopySnapshot](https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CopySnapshot.html): the data
-goes from AWS to AWS and does not come through your computer. The copy is made in the same account. Copying
-to another account is not supported yet (it needs a second account to test).
+`NAME` is a snapshot that `aws open` opened. A copy to another account is not supported yet.
 
-| Option | Meaning |
-|---|---|
-| `--to-region REGION` | Make the copy in this region (default: the snapshot's own) |
-| `--kms-key KEY` | Encrypt the copy with this KMS key (key ID, ARN or alias) |
-| `--lock-days N` | Once the copy verifies, lock it in [governance mode](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-snapshot-lock.html) for N days (1 to 36500) |
-| `--sha256` | Also calculate the SHA-256 of the whole copy, and its SHA-384 from the same read (both in the custody record; the `cdexp-sha256` tag holds the SHA-256). This reads its written blocks; blocks the snapshot does not list are hashed as zeros without a request |
-| `--compare` | Also calculate the SHA-256 and SHA-384 of the source, and require both to match (reads both) |
-| `--resume` | Wait for, and verify, the copy that an earlier run started (found by its `cdexp-copy-of` tag), if the command was interrupted. Needs `--compare`: a tag can be set by anyone allowed to tag snapshots, and AWS records no source on a copy, so only reading both sides shows the copy is the source's |
-| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
-
-The copy is tagged `CreatedBy=CloudDiskExplorer-preserve` (not `CreatedBy=CloudDiskExplorer`, so
-`aws close --delete-snapshot` never deletes it), `cdexp-copy-of` (the source snapshot ID), `cdexp-source`
-(NAME), `cdexp-preserved` (the start time), `Name`, and, with `--sha256`, `cdexp-sha256`. If the source
-already has such a copy in the destination region, the command stops, unless `--resume` is given.
-
-The command waits until the copy is `completed`, and then until the EBS direct APIs see it. The checks,
-always, read through the EBS direct APIs:
-
-- The copy and the source have the same size.
-- The copy lists the same written blocks as the source.
-- Sampled ranges have the same SHA-256 in both: the first and last MiB and up to 16 written ranges, picked
-  with a random seed drawn for this run. The seed and the offsets are in the custody record.
-- Cloud Disk Explorer finds the same partitions and file systems in both.
-
-If a check fails, the command stops with an error, and does not lock the copy.
-
-The lock is an EBS snapshot lock in governance mode: users with the IAM permission can still remove it or
-shorten it. Cloud Disk Explorer never sets compliance mode, which nobody can undo after its cooling-off
-period. Set it yourself when you are ready.
-
-The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in identity
-(its ARN), this computer's name, the start and end times, the source (account, region, snapshot ID, volume,
-size, encryption, start time), the destination (region, snapshot ID, encryption and KMS key), the check
-results, the hashes and the lock. It is saved with mode 0600 on this computer only; it is not uploaded.
+#### Examples of aws preserve
 
 ```
 $ cdexp aws preserve web01 --to-region eu-central-1 --sha256 --lock-days 365
@@ -8703,28 +8683,64 @@ sha256    5d1f0c...e94b
 custody   /home/analyst/.config/clouddiskexplorer/custody/aws_eu-central-1_snap-0fedcba9876543210.custody.json
 ```
 
-Access: besides what `aws open` needs (`ebs:ListSnapshotBlocks` and `ebs:GetSnapshotBlock`, here on the
-source and the copy), the caller needs `ec2:CopySnapshot`, `ec2:CreateTags`, `ec2:DescribeSnapshots`, KMS
-rights for an encrypted source or `--kms-key`, and `ec2:LockSnapshot` for `--lock-days`.
+#### Options of aws preserve
 
-Writes to AWS: the copy, its tags, and the lock (with `--lock-days`). The copy is stored, and billed, like
-any snapshot. The source does not change.
+| Option | Meaning |
+|---|---|
+| `--to-region REGION` | The region of the copy (default: the region of the snapshot) |
+| `--kms-key KEY` | Encrypt the copy with this key (ID, ARN, or alias) |
+| `--lock-days N` | After the checks, lock the copy in governance mode for N days (1 to 36500) |
+| `--sha256` | Also compute SHA-256 and SHA-384 of the copy. This reads its written blocks |
+| `--compare` | Also compute them for the source, and require them to agree |
+| `--resume` | Continue a copy that was interrupted. It needs `--compare` |
+| `--custody-dir DIR` | Where to save the custody record (default: `custody/` in your configuration folder) |
+| `--seal` | [Seal](#seal) the custody record. cdexp asks for the passphrase |
+| `--passphrase-stdin` | Read the passphrase from standard input |
+| `--timestamp` | With `--seal`, add a trusted timestamp from the service that `seal tsa` named |
+
+#### What cdexp checks
+
+- The copy and the source have the same size and the same written blocks.
+- Random samples of the data have the same hashes in both.
+- cdexp finds the same partitions and file systems in both.
+
+**Samples show only that the sampled parts agree.** For the whole disk, use `--sha256` or `--compare`. If a check fails,
+cdexp stops, and does not lock the copy.
+
+The lock is in governance mode: users with the permission can still remove it. cdexp never uses compliance mode, which
+nobody can undo. Set it yourself when you are ready.
+
+#### The custody record
+
+The record is a JSON file with the tool version, the command, your identity, your computer's name, the times, the
+source, the destination, the checks, the hashes, and the lock. It stays on your computer. It is not uploaded.
+
+#### Permissions and cost
+
+You need the permissions of `aws open`, for both snapshots, and also `ec2:CopySnapshot`, `ec2:CreateTags`,
+`ec2:DescribeSnapshots`, rights for the KMS keys, and `ec2:LockSnapshot` for `--lock-days`. AWS charges for the copy.
 
 ### aws close
 
-Forget a name opened with `aws open`, and optionally delete the snapshot.
+Removes a name that `aws open` made, and optionally deletes the snapshot.
 
 ```
 cdexp aws close [--delete-snapshot] NAME
 ```
 
-`--delete-snapshot` is allowed only for a snapshot Cloud Disk Explorer created; the snapshot's
-`CreatedBy=CloudDiskExplorer` tag is checked again before deleting. Nothing is revoked: no access was
-granted. The local cache and index are kept.
+#### Examples of aws close
+
+```sh
+cdexp aws close web01
+cdexp aws close web01 --delete-snapshot
+```
+
+`--delete-snapshot` works only for a snapshot that cdexp made. It checks the tag `CreatedBy=CloudDiskExplorer` again
+before it deletes. A copy that `aws preserve` made is never deleted. The data that cdexp downloaded stays.
 
 ### gcp projects
 
-List the projects `gcloud` can see: ID, name and number.
+Lists the projects that `gcloud` can see: ID, name, and number.
 
 ```
 cdexp gcp projects
@@ -8732,156 +8748,110 @@ cdexp gcp projects
 
 ### gcp disks
 
-List a project's persistent disks and snapshots, with the VM each disk is attached to. Reader disks made
-by `gcp open` are left out.
+Lists the disks and snapshots of a project, with the virtual machine of each disk. It does not list the disks that
+`gcp open` made.
 
 ```
 cdexp gcp disks [--project PROJECT]
 ```
 
-`--project` defaults to gcloud's (`gcloud config set project ID`).
+#### Examples of gcp disks
 
-A disk or snapshot encrypted with a customer's own key has a line under it, starting with `!`, that says what reading
-it takes:
+```sh
+cdexp gcp disks --project my-project
+```
 
-- **customer-supplied (CSEK)**: Google keeps only the key's SHA-256, and `gcp open` cannot give it the key, so it
-  cannot be opened;
-- **customer-managed (CMEK)**: the Cloud KMS key's name. It opens only if the key is enabled and Compute Engine's
-  service agent (or the service account set for the key) may decrypt with it, which the listing does not say;
-- a customer's key of a kind Google's answer does not name, or a snapshot that names no key although its source disk
-  had one: whether it opens is not known.
+`--project` is by default the project of `gcloud` (`gcloud config set project ID`).
 
-No line means Google's own keys, which it undoes as the disk is read. BitLocker or LUKS inside the guest is separate
-and not listed: once open, `cdexp info` shows it and `cdexp unlock` takes its key.
+A line with `!` below a disk tells you about your own encryption key:
+
+| Line | Meaning |
+|---|---|
+| customer-supplied (CSEK) | `gcp open` cannot open it: Google does not keep the key |
+| customer-managed (CMEK) | It opens only if the key is enabled and Compute Engine can use it |
+| A key of an unknown kind | It is not known whether it opens |
+
+No line means a key of Google, which Google removes as the disk is read. Encryption inside the guest system is separate:
+after you open the disk, [`info`](#info) shows it.
 
 ### gcp open
 
-Google Cloud has no API that reads snapshot data. `gcp open` therefore creates a **reader VM**: an
-e2-small VM (no external IP, no service account) with a disk made from the snapshot attached
-**read-only**, serving the raw disk by range reads to clients that prove they hold a random token. Cloud
-Disk Explorer reaches it through an IAP TCP tunnel (`gcloud compute start-iap-tunnel`), on a firewall rule
-that admits only IAP's address range to the reader's port; the reader also drops connections from any other
-address. The VM parses nothing on the disk.
+Saves a disk or snapshot of Google Cloud under a name. Google has no way to read a snapshot directly, so cdexp makes a
+small virtual machine, the **reader**, in your project. The reader attaches a copy of the disk read-only, and cdexp
+reads it through a protected tunnel.
 
 ```
 cdexp gcp open --name NAME [--snapshot] [--project PROJECT] [--zone ZONE] [--hours HOURS] [--spot]
                [--new-reader] TARGET
 ```
 
+#### Examples of gcp open
+
+```sh
+cdexp gcp open my-snapshot --name web01
+cdexp gcp open my-disk --snapshot --name web01
+```
+
+#### Options of gcp open
+
 | Option | Meaning |
 |---|---|
 | `TARGET` | A snapshot or disk name |
-| `--name NAME` | The short name to use with other commands (required) |
-| `--snapshot` | Required when `TARGET` is a disk: snapshot it first (labelled `created-by=clouddiskexplorer`) |
-| `--zone ZONE` | Zone for the reader (default: the source disk's) |
-| `--hours HOURS` | Google deletes a new reader VM after this many hours (default 8; 0.17 to 168) |
-| `--spot` | Use a Spot VM: 60-91% cheaper, but Google may reclaim (delete) it at any time |
-| `--new-reader` | Start a new reader even if one this machine started is running in the zone |
+| `--name NAME` | The name that you give to other commands. It is necessary |
+| `--snapshot` | For a disk: make a snapshot first. It is necessary for a disk |
+| `--project PROJECT` | The project (default: the project of `gcloud`) |
+| `--zone ZONE` | The zone of the reader (default: the zone of the source disk) |
+| `--hours HOURS` | Google deletes a new reader after this time (default 8; 0.17 to 168) |
+| `--spot` | Use a cheaper Spot VM. Google can remove it at any time |
+| `--new-reader` | Make a new reader, also when one already runs in the zone |
 
-A disk or snapshot encrypted with a customer-supplied key (CSEK) is refused before anything is created: Google
-does not keep the key, and there is no option to give it. Someone who has the key can make a disk from it, and a
-snapshot of that disk under Google's keys or a Cloud KMS key, to open instead. With a Cloud KMS key (CMEK) the command
-warns, names the key and goes on; if Compute Engine's service agent may not decrypt with it, Google refuses to make the
-disk. Opening under a CMEK has not been tested.
+A new reader is ready in about a minute. A reader that already runs and has the same settings is reused.
 
-A new reader serves in about a minute. If a reader this machine started is already running in the zone
-(same Spot setting, at least 10 minutes left), the snapshot is attached to it as another read-only disk
-instead (about 30 seconds), once it has shown again that it is the one made here; if it does not, a new reader is started, with a warning. The reader's token and certificate, and this computer's own key for that reader, are kept in `$CDEXP_CONFIG/gcp/VM.json` (mode 0600), and the token
-reaches the VM through its instance metadata. It never travels with a request: each request carries an HMAC
-made with it, and each answer must carry the reader's HMAC over the request and the bytes sent, so nothing
-else that listens on the tunnel's local port can learn the token or pass off its own bytes as the disk.
-What passes through the tunnel is also encrypted from this computer to the reader (TLS 1.3). The reader makes its own
-private key, which never leaves the VM, and a certificate, the only one trusted for it. A program that holds the tunnel's
-local port cannot read what passes. Anyone who may read the VM's metadata in the project can have the token, but
-the reader answers only the computer that made it: the key for that never leaves it. So a reader cannot be read from another
-computer. Readers started by earlier versions of Cloud Disk Explorer do not encrypt, do not check this, have a key that can be read in the project, or start with the evidence attached, and are refused:
-`gcp close` them and `gcp open` again. The local cache follows the snapshot, so opening it again
-through another reader reuses it.
+#### What it costs, and what to clean up
 
-The certificate is read through Google's API, as a guest attribute of the VM. The account needs the permission
-`compute.instances.getGuestAttributes` (it is in Compute Instance Admin (v1)). If an organization policy turns guest
-attributes off, or no certificate comes within 5 minutes, `gcp open` stops, says so, and deletes the VM and the disk that it
-made. This has been tested on Google Cloud (2026-12-26), with guest attributes turned off on the VM and not by a policy.
+**The reader and its disk cost money while they exist.** [`gcp close`](#gcp-close) deletes them. At the time limit,
+Google deletes the virtual machine, but its disk stays and is still billed. Use `gcp close` or
+[`gcp cleanup --yes`](#gcp-cleanup).
 
-The VM starts without the evidence: the disk made from the snapshot is attached when the certificate has come. Do not restart a
-reader. Its key is in its memory only, so what it serves after a restart is refused: `gcp close` it and `gcp open` again.
+#### What changes in your project
 
-**Several at once.** `gcp open`, `gcp close` and `gcp cleanup --yes` take turns in a project, whether they run in
-terminals or in the GUI: a reader is never deleted while another command attaches a disk to it. One that has to
-wait says so every 10 seconds, and gives up after 30 minutes with no reader changed; Ctrl-C ends the wait. If the
-other command is killed, the wait ends by itself. Taking the snapshot (`--snapshot`) and waiting for a reader to
-boot are not part of a turn, and other projects do not wait. This works between commands that share one
-`$CDEXP_CONFIG` on one computer: two computers that open and close readers in the same project at the same
-moment do not see each other.
+With `--snapshot`, a snapshot. Also the reader disk, the reader, and the firewall rule `cdexp-allow-iap-to-reader`,
+which lets only Google's tunnel reach the reader. If a rule of that name exists that cdexp did not make, `gcp open`
+stops.
 
-**Costs.** The VM and its disk cost money while they run. `gcp close` deletes them. As a backstop,
-Google deletes the reader VM at its time limit (`--hours`), even if Cloud Disk Explorer is not running;
-the disk made from the snapshot then **stays** (Google auto-deletes only disks attached read-write) and
-is still billed until `gcp close` or [`gcp cleanup --yes`](#gcp-cleanup). `gcp open` warns about such
-leftover disks. Throughput through the tunnel was about 7 MiB/s from a home connection, which was the
-connection's own speed.
+#### How the reader is protected
 
-Writes to the project: the snapshot (only with `--snapshot`), the reader disk, the VM, and the firewall
-rule `cdexp-allow-iap-to-reader` (deleted with the last reader). A rule of that name that Cloud Disk Explorer
-did not make, or that allows more than IAP's range to tcp:8443 on VMs tagged `cdexp-reader`, stops `gcp open`
-with a message; check it, and delete it to let Cloud Disk Explorer make its own. A rule this computer did not make
-(see [`gcp cleanup`](#gcp-cleanup)) is never deleted.
+The reader has no external IP address and no service account, and reads nothing on the disk itself. Only the computer
+that made it can read from it, and the data in the tunnel is encrypted. Do not restart a reader: close it and open the
+disk again. A reader from an earlier version of cdexp is refused: close it and open it again.
+
+#### Encryption with your own keys
+
+`gcp open` refuses a disk with a customer-supplied key (CSEK) before it makes anything. With a Cloud KMS key (CMEK) it
+warns, and continues. A disk with such a key has not been tested.
+
+#### If something goes wrong
+
+- You need permission to use IAP tunnels, to make virtual machines and disks, and
+  `compute.instances.getGuestAttributes`. If your organization turns guest attributes off, `gcp open` stops, and deletes
+  what it made.
+- Two computers that open and close readers in one project at the same moment do not see each other. Use one computer at
+  a time.
 
 ### gcp preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
-
-Make a snapshot of a saved snapshot in an evidence project. Then check it and record what was done.
+Makes a copy of a snapshot in a project that you keep for evidence. Then it checks the copy and records what was done.
 
 ```
 cdexp gcp preserve --to-project PROJECT [--snapshot-name NAME] [--storage-location LOCATION] [--sha256]
                    [--compare] [--resume] [--custody-dir DIR] [--seal [--timestamp]] [--passphrase-stdin] NAME
 ```
 
-NAME is a snapshot opened with `gcp open`. Google Cloud has no snapshot-to-snapshot copy, so Cloud Disk
-Explorer makes one in three steps, all inside Google Cloud:
+`NAME` is a snapshot that `gcp open` opened. Google has no copy from snapshot to snapshot, so cdexp makes a temporary
+disk in the evidence project, snapshots it, and deletes the disk. If the deletion fails, cdexp tells you: delete it
+yourself.
 
-1. A temporary disk is created from the source snapshot in the evidence project, in the reader's zone
-   (labelled `created-by=clouddiskexplorer` and `cdexp-role=preserve-temp`).
-2. That disk is snapshotted as the copy.
-3. The temporary disk is deleted. If the deletion fails, the command says so: delete the disk yourself.
-
-| Option | Meaning |
-|---|---|
-| `--to-project PROJECT` | The evidence project to make the copy in (required) |
-| `--snapshot-name NAME` | The copy's name (default: `cdexp-preserved-SNAPSHOT-TIME`). An existing snapshot is never overwritten |
-| `--storage-location LOCATION` | Where Google stores the copy: a region or multi-region, for example `us` (default: Google's choice) |
-| `--sha256` | Also read the copy through a reader VM and calculate its SHA-256, and its SHA-384 from the same read (both in the custody record; the labels hold the SHA-256; costs VM time; the reader is closed afterwards) |
-| `--compare` | Also read the source, through NAME's reader, and require sampled ranges, volumes and the two hashes to match |
-| `--resume` | Verify a copy that an earlier run made (the same `--snapshot-name`), if the command was interrupted. Needs `--compare`: the temporary disk, Google's record of where the copy came from, is gone, and labels can be set by anyone allowed to, so only reading both sides shows the copy is the source's |
-| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
-
-The copy is labelled `created-by=clouddiskexplorer-preserve` (not `created-by=clouddiskexplorer`, so
-`gcp close --delete-snapshot` never deletes it), `cdexp-copy-of` (the source snapshot), `cdexp-source`
-(NAME), `cdexp-preserved` (the start time), and, when hashed, `cdexp-sha256-1` and `cdexp-sha256-2` (the
-two halves of the SHA-256: a label value holds at most 63 characters).
-
-The checks, always:
-
-- Google reports the copy as `READY`, with the same size as the source.
-- Google's own records show where the copy came from: the temporary disk was made from the source
-  snapshot's ID, and the copy from the temporary disk's ID.
-
-With `--resume`, the temporary disk is gone, so there is no provenance to check, and `--compare` is required.
-Without `--resume`, these checks do not read the content. With `--sha256`, the copy is opened through a reader VM (as
-`gcp open` does: a reader this machine started in the same project and zone is reused), hashed, and
-closed. With `--compare`, the source is read too, through NAME's reader, which must still be running (and NAME
-must still be saved as that reader's source, not re-added for another); the copy and the source must then have the same sampled ranges, the same partitions and file systems, and the
-same SHA-256. The samples are picked with a random seed drawn for the run, as in `azure preserve`; the seed and
-the offsets are in the custody record. If a check fails, the command stops with an error.
-
-Google Cloud has no snapshot lock. Protect the copy with the evidence project's IAM, for example by
-letting few people delete snapshots there.
-
-The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in `gcloud`
-account, this computer's name, the start and end times, the source (project, snapshot, ID, size, source
-disk), the destination (the temporary disk and the copy as Google describes them), the check results and
-the hashes. It is saved with mode 0600 on this computer only; it is not uploaded.
+#### Examples of gcp preserve
 
 ```
 $ cdexp gcp preserve web01 --to-project contoso-evidence --snapshot-name case42-web01 --compare
@@ -8890,70 +8860,77 @@ sha256    5d1f0c...e94b
 custody   /home/analyst/.config/clouddiskexplorer/custody/gcp_contoso-evidence_case42-web01.custody.json
 ```
 
-Access: your `gcloud` sign-in needs to use the source snapshot, and to create and delete disks and create
-and label snapshots in the evidence project. `--sha256` and `--compare` also need what `gcp open` needs in
-the evidence project.
+#### Options of gcp preserve
 
-Writes to Google Cloud: in the evidence project, the temporary disk (deleted) and the copy with its labels.
-With `--sha256` or `--compare`, also a reader VM, its disk and the firewall rule
-`cdexp-allow-iap-to-reader`, removed afterwards as `gcp close` does. The copy is stored, and billed, in the
-evidence project. The source does not change.
+| Option | Meaning |
+|---|---|
+| `--to-project PROJECT` | The evidence project. It is necessary |
+| `--snapshot-name NAME` | The name of the copy (default: `cdexp-preserved-SNAPSHOT-TIME`). cdexp never overwrites a snapshot |
+| `--storage-location LOCATION` | Where Google stores the copy, for example `us` |
+| `--sha256` | Also read the copy and compute SHA-256 and SHA-384. This uses a reader, which costs money |
+| `--compare` | Also read the source, and require samples, partitions, and hashes to agree. The reader of `NAME` must run |
+| `--resume` | Check a copy that an earlier run made with the same `--snapshot-name`. It needs `--compare` |
+| `--custody-dir DIR` | Where to save the custody record |
+| `--seal` | [Seal](#seal) the custody record. cdexp asks for the passphrase |
+| `--passphrase-stdin` | Read the passphrase from standard input |
+| `--timestamp` | With `--seal`, add a trusted timestamp from the service that `seal tsa` named |
+
+#### What cdexp checks
+
+Google says that the copy is ready and has the same size. Google's records show that the copy came from the source
+snapshot. **Without `--sha256` or `--compare`, cdexp does not read the contents.** If a check fails, cdexp stops.
+
+Google Cloud has no lock for snapshots. Protect the copy with the permissions of the evidence project.
+
+The custody record is a JSON file with the tool version, the command, your account, your computer's name, the times,
+the source, the destination, the checks, and the hashes. It stays on your computer.
+
+#### Permissions and cost
+
+You need permission to use the source snapshot, and to make and delete disks and make snapshots in the evidence project.
+`--sha256` and `--compare` also need the permissions of `gcp open` there. Google charges for the copy.
 
 ### gcp close
 
-Delete the reader VM and its disk (or, when other names share the reader, detach and delete only this
-name's disk), and optionally the snapshot.
+Deletes the reader and its disk, and optionally the snapshot. If other names use the same reader, only the disk of this
+name is removed.
 
 ```
 cdexp gcp close [--delete-snapshot] NAME
 ```
 
-`--delete-snapshot` is allowed only for a snapshot Cloud Disk Explorer took; its label is checked before
-deleting. Anything not labelled `created-by=clouddiskexplorer` is never deleted. The firewall rule goes
-with the last reader. The local cache and index are kept.
+#### Examples of gcp close
 
-If `gcp close` fails or is stopped while it deletes the reader, run it again. Until then `gcp open` starts a new
-reader rather than share one that may be about to go.
+```sh
+cdexp gcp close web01
+cdexp gcp close web01 --delete-snapshot
+```
+
+`--delete-snapshot` works only for a snapshot that cdexp made. cdexp never deletes what it did not make. The firewall
+rule goes with the last reader. If `gcp close` fails or is stopped, run it again.
 
 ### gcp cleanup
 
-List reader disks that no VM uses: left when Google deleted their reader at its time limit, or reclaimed
-a Spot reader.
+Lists reader disks that no virtual machine uses. They stay when Google deletes a reader at its time limit, or removes a
+Spot VM.
 
 ```
 cdexp gcp cleanup [--project PROJECT] [--yes]
 ```
 
-Without `--yes` it only lists them. With `--yes` it deletes those this computer made (they are copies made from
-snapshots; the snapshots stay), forgets the names that read them, and deletes the firewall rule it made when no reader
-is left.
+#### Examples of gcp cleanup
 
-Labels do not decide this, since anyone who may edit the project can write them. When Cloud Disk Explorer makes a
-resource it keeps Google's own number of it in `gcp-made.json`, and every deletion (here, in `gcp close` and in
-`gcp preserve`) first compares that number with the one of the resource there now. A disk with the reader's labels and
-no matching record is listed apart, with the reason, and never deleted: another computer or an earlier version made it,
-or somebody else did. If it is yours to delete, use `gcloud compute disks delete`. The same holds when `gcp-made.json`
-is lost or damaged.
+```sh
+cdexp gcp cleanup
+cdexp gcp cleanup --yes
+```
 
-The number is the one in Google's own record of the operation that made the resource (`gcloud compute operations list`), not
-that of what has the name afterwards. When Google lists no such operation, or more than one for the name, the resource is
-not kept as this computer's: a warning says so and gives the command that deletes it. The account needs to be allowed
-to list operations (`compute.zoneOperations.list`, `compute.globalOperations.list`). Google's reference says that the
-operation of a snapshot can name the disk it is taken from; if it does, `gcp close --delete-snapshot` refuses and gives the
-command. On Google Cloud (2026-12-26) the numbers were found and `gcp close --delete-snapshot` deleted a snapshot made by `gcp open`; the
-refusals have been tested with a stand-in only.
+Without `--yes`, cdexp only lists the disks. With `--yes`, it deletes those that this computer made, removes the names
+that read them, and removes its firewall rule when no reader remains. The snapshots stay.
 
-Before anything is read, `gcp open` checks by those numbers that the reader and its disk are the ones made here. Google must also
-say that the disk was made from the snapshot asked for, that only this reader uses it and has it read-only, and that no VM had it
-before. A snapshot made with `--snapshot` must be of the very disk asked for, and its name must not have been made twice. When Google lists no operation that made the snapshot,
-this cannot tell it from another of the same disk that somebody put in its place moments later, so it stops, reads nothing and leaves the
-snapshot. Look at the snapshot's disk and time, and if they are right open it by its name (`gcp open SNAPSHOT`): that it is the right one is then
-your statement, and its number is kept from there on. If the other checks fail, or if no number of the reader or its disk
-could be kept, it stops and deletes what it can show it made. Someone
-who may edit the project can still put another disk in the reader after that check.
-
-The number is compared just before the deletion, which Google takes by name: someone who may delete and make resources in the project, and puts
-another of the same name there between those two calls, has that one deleted.
+cdexp keeps a record of what it made, and deletes only that. A disk with the labels of a reader, but no record, is listed
+apart and not deleted. To delete it, use `gcloud compute disks delete`. The same applies when `gcp-made.json` in your
+configuration folder is lost.
 
 ### gui
 
