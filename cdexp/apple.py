@@ -525,9 +525,6 @@ class Entry:
 HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
 
 
-HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
-
-
 def _ns(value) -> int | None:
     """An HFS+ catalog date in nanoseconds; None for 0, with which macOS says that there is none (it shows such a date as
     1970, and writes 0 for that very second)."""

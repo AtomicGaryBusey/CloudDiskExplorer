@@ -511,13 +511,14 @@ def run_mail(session, opts, log) -> Result:
         if not opts.path:           # the whole volume searched: say what other mail programs left, which is not read
             for what, patterns in UNREAD_MAIL:
                 where = " OR ".join("name LIKE ?" for _ in patterns)
-                hits = [r["path"] for r in index.db.execute(
-                    f"SELECT path FROM entries WHERE kind = 'file' AND ({where}) LIMIT 100001", patterns)]
+                found_there = list(index.db.execute(
+                    f"SELECT path, deleted FROM entries WHERE kind = 'file' AND ({where}) LIMIT 100001", patterns))
+                hits, gone = [r["path"] for r in found_there], sum(1 for r in found_there if r["deleted"])
                 if hits:
                     unread_clients[what] = len(hits)
                     folders = list(dict.fromkeys(h.rsplit("/", 1)[0] or "/" for h in hits))
                     result.notes.append(f"not read: {what}, {len(hits) if len(hits) <= 100000 else 'more than 100000'} "
-                                        f"file(s), in {cli._printable(', '.join(folders[:3]))}"
+                                        f"file(s){f' ({gone} deleted)' if gone else ''}, in {cli._printable(', '.join(folders[:3]))}"
                                         + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
                                         + ": mail does not parse them")
             # Maildir (Dovecot, Postfix, KMail, mutt): a file for each message in the `cur` and `new` of a folder that has both
@@ -526,17 +527,18 @@ def run_mail(session, opts, log) -> Result:
                 "SELECT DISTINCT a.parent_path AS folder FROM entries a WHERE a.name = 'cur' COLLATE NOCASE AND a.name = 'cur' "
                 "AND a.kind = 'dir' AND EXISTS (SELECT 1 FROM entries b WHERE b.parent_path = a.parent_path AND b.name = 'new' "
                 "AND b.kind = 'dir') LIMIT 100001")]
-            per_box = {}
+            per_box, gone = {}, 0
             for box in mail_dirs:
                 at = (box or "/").rstrip("/")
-                count = index.db.execute("SELECT count(*) AS n FROM entries WHERE kind = 'file' AND parent_path IN (?, ?)",
-                                         (f"{at}/cur", f"{at}/new")).fetchone()["n"]
-                if count:
-                    per_box[at or "/"] = count
+                count = index.db.execute("SELECT count(*) AS n, sum(deleted != 0) AS gone FROM entries WHERE kind = 'file' AND parent_path IN (?, ?)",
+                                         (f"{at}/cur", f"{at}/new")).fetchone()
+                if count["n"]:
+                    per_box[at or "/"] = count["n"]
+                    gone += count["gone"]
             if per_box:
                 what = "Maildir (a file for each message, in cur and new)"
                 unread_clients[what] = sum(per_box.values())
-                result.notes.append(f"not read: {what}, {unread_clients[what]} file(s), in "
+                result.notes.append(f"not read: {what}, {unread_clients[what]} file(s){f' ({gone} deleted)' if gone else ''}, in "
                                     f"{cli._printable(', '.join(list(per_box)[:3]))}"
                                     + (f" and {len(per_box) - 3} other folder(s)" if len(per_box) > 3 else "")
                                     + ": mail does not parse them")

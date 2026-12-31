@@ -114,7 +114,32 @@ def test_parts_that_overlap_and_values_made_to_be_large(tmp_path, monkeypatch, c
     assert "no meaning" in out and quarantine.WHERE_FROMS in out
 
 
+def test_values_over_one_another_and_a_list_cut_short_are_said():
+    """The engineering review of 7dfe68fe: two attributes over the file's own first bytes, and a name cut in its middle, were given with no word."""
+    assert not list(appledouble.parse(made(HELD, fork=b"r" * 300)).problems)
+    raw = bytearray(made({"a": b"1" * 26, "b": b"2" * 26}))
+    second = 0x78 + 16
+    for at in (0x78, second):
+        struct.pack_into(">II", raw, at, 0, 26)
+    double = appledouble.parse(bytes(raw))
+    assert [a.name for a in double.attributes] == ["a", "b"] and any(p.startswith("2 of its values lie over another") for p in double.problems)
+    raw = bytearray(made({"a": b"1", "b": b"2"}))
+    raw[second + 10] = 200
+    double = appledouble.parse(bytes(raw))
+    assert [a.name for a in double.attributes] == ["a"] and "the list of its attributes is cut short" in double.problems
+    raw = made({"a": b"1", "b": b"2"}, fork=b"r" * 400)
+    place = next(i for i in range(26, 62, 12) if struct.unpack_from(">I", raw, i)[0] == 9)
+    start = struct.unpack_from(">I", raw, place + 4)[0]
+    short = bytearray(raw)
+    struct.pack_into(">I", short, place + 8, second - start)         # the part ends before the second entry
+    double = appledouble.parse(bytes(short))
+    assert "b" not in [a.name for a in double.attributes] and "the list of its attributes is cut short" in double.problems
+
+
 def test_whose_it_is():
+    for folder in ("/__MACOSX_backup", "/__MACOSX.old", "/a/__MACOSX"):
+        assert appledouble.belongs_to(folder + "/._b") == folder + "/b"
+    assert appledouble.belongs_to("/__MACOSX/._b") == "/b"
     assert appledouble.belongs_to("/a/._b") == "/a/b" and appledouble.belongs_to("/__MACOSX/a/._b") == "/a/b"
     assert appledouble.paths_for("/a/b") == ["/a/._b", "/__MACOSX/a/._b"] and appledouble.paths_for("/b") == ["/._b", "/__MACOSX/._b"]
     assert not appledouble.is_double("/a/._") and appledouble.is_double("/a/._b")

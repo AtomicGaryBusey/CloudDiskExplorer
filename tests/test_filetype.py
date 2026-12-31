@@ -340,6 +340,13 @@ def test_text_with_a_byte_order_mark_is_text(text):
         assert _described("/a.jpg", data)[1] == "the extension .jpg does not fit the contents: text"
 
 
+def test_a_byte_order_mark_with_no_character_after_it_is_no_text():
+    """The engineering review of 7dfe68fe: nothing was decoded, and nothing is no text."""
+    for data in (b"\xff\xfe", b"\xff\xfeA", b"\xff\xfe\x00\x00", b"\xfe\xff", b"\x00\x00\xfe\xff"):
+        assert not filetype.textual(data)
+    assert filetype.textual(b"\x00\x00\xfe\xff" + "text".encode("utf-32-be")) and filetype.textual("text".encode("utf-32"))
+
+
 def test_utf16_text_that_ends_with_a_nul_is_text():
     assert _described("/a.txt", ("\ufeff" + "a line\r\n" * 30 + "\x00").encode("utf-16-le")) == ("text", None)
     assert _described("/a.txt", "\ufeffshort\x00".encode("utf-16-le")) == ("text", None)

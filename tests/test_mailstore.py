@@ -325,7 +325,8 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
 
     def execute(query, *params):
         patterns = params[0] if params else ()
-        return [{"path": f} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
+        return [{"path": f, "deleted": f == gone} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
+    gone = next(f for f in files if f.lower().endswith(".eml"))
     index = types.SimpleNamespace(db=types.SimpleNamespace(execute=execute))
     result = ops.run_mail(types.SimpleNamespace(index=index, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
@@ -338,7 +339,7 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
         "Outlook/archive.pst" in text
     assert result.summary["clients_not_read"] == {"Windows Live Mail, Windows Mail or loose messages (.eml)": 2,
                                                   "Apple Mail (.emlx)": 1}
-    assert "not read: Windows Live Mail, Windows Mail or loose messages (.eml), 2 file(s), in /Users/u/AppData/Local/" \
+    assert "not read: Windows Live Mail, Windows Mail or loose messages (.eml), 2 file(s) (1 deleted), in /Users/u/AppData/Local/" \
         "Microsoft/Windows Live Mail/Inbox: mail does not parse them" in text
 
 
