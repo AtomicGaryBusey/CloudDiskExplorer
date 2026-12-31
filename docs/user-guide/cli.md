@@ -451,7 +451,16 @@ six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragment
 back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
 6.12 read back, every file identical; not read: extra devices (a file using one says so). mkfs.erofs 1.7.1 can leave a compressed
 file's whole index as zeros with blocks of 512 bytes (`-b 512`): what is read of such a file is the volume's first blocks, not
-what it held. `stat`, `cat`, an export's `notes`, `hashset`'s `note` and the GUI say so. JFFS2 and CramFS, the flash
+what it held. `stat`, `cat`, an export's `notes`, `hashset`'s `note` and the GUI say so.
+
+**A compressed EROFS file can be wrong as mkfs.erofs wrote it, and cdexp cannot tell.** Nothing in such an image marks the file, its
+own fsck.erofs can call the image clean, and other readers give wrong bytes too, most often the same ones. So a hash that differs from the
+original file's does not by itself show a change made later. Measured on random small images that fsck.erofs called clean, against the
+source files, by the tool's own `--extract`: mkfs.erofs 1.7.1 wrote 868 of 20,952 files wrong (4.1 %), with and without its options
+ztailpacking, fragments and dedupe; 1.8.10 wrote 336 of 126,434 wrong (0.27 %), all in images made with ztailpacking. cdexp gave the right
+bytes of every file that fsck.erofs did. Real images may have more such files or fewer.
+
+JFFS2 and CramFS, the flash
 file systems of older embedded devices, are read by cdexp's own readers, in either byte order (a JFFS2 NAND
 dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-off read gives it, is found and read
 without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved
