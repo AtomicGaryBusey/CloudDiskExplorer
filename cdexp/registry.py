@@ -53,6 +53,7 @@ class Replay:
     sequence: tuple[int, int] = (0, 0)       # the hive's sequence numbers after replay
     notes: list[str] = field(default_factory=list)
     out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
+    held: tuple[int, int] | None = None      # first and last of the entries that do not follow, when the hive has all they hold
     warnings: list[str] = field(default_factory=list)    # the notes on what is lost or taken on trust: also in `notes`
 
     def warn(self, text: str) -> None:
@@ -175,7 +176,13 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
     elif old:
         report.format = "old"
         report.notes.append("the hive's last write finished; its log was not needed")
-    if report.dirty and not report.applied:
+    if report.dirty and not report.applied and report.held:
+        first, last = report.held
+        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), but the hive already has all that "
+                    f"its logs' entries {first} to {last} hold. The logs do not have "
+                    + (f"entry {seq2}" if first == seq2 + 1 else f"entries {seq2} to {first - 1}") +
+                    ": whether those changes are in the hive is not known")
+    elif report.dirty and not report.applied:
         report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
                     f"applied here completes it: its newest changes are missing, and it can be inconsistent")
     return data, report
@@ -227,7 +234,9 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
         report.sequence = (expected - 1, expected - 1)
         del hive[BASE_BLOCK + entries[expected - 1][1]:]
     later = sorted(seq for seq in entries if seq > expected)
-    if later and not report.applied:
+    if later and not report.applied and report.dirty and _adds_nothing(primary, entries, later):
+        report.held = (later[0], later[-1])
+    elif later and not report.applied:
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
                             f"rewritten the hive since (applying them anyway can roll it back; `reg "
@@ -238,6 +247,23 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
     return hive, report
+
+
+def _adds_nothing(primary: bytes, entries: dict, order: list[int]) -> bool:
+    """Whether these entries, all there from the first to the last, applied in turn would leave the hive's bins as they are.
+    Bytes after the bins are nothing of the hive's: a hive that shrank keeps its old ones there."""
+    bins_size = entries[order[-1]][1]
+    if order[-1] - order[0] != len(order) - 1 or struct.unpack_from("<I", primary, 40)[0] != bins_size or len(primary) < BASE_BLOCK + bins_size:
+        return False
+    bins = bytearray(primary[BASE_BLOCK:BASE_BLOCK + bins_size])
+    for sequence in order:
+        _seq, size, pages = entries[sequence]
+        for offset, data in pages:
+            if offset + len(data) > size:
+                return False
+            data = data[:max(bins_size - offset, 0)]
+            bins[offset:offset + len(data)] = data
+    return bins == memoryview(primary)[BASE_BLOCK:BASE_BLOCK + bins_size]
 
 
 def _hvle_entries(log: bytes, hive_size: int, report: Replay):

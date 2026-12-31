@@ -2223,7 +2223,8 @@ so the newest data can be only in a log. cdexp replays the logs in memory (the e
 
 A note says when Windows would do otherwise as it loads the hive (checked on Windows 11): a hive whose sequence numbers
 match is loaded without its logs, though cdexp applies the entries that follow it; one whose numbers differ is loaded
-with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted, and a hive whose
+with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted. Where the hive
+already has all that such entries hold, the note says so, and which entries the logs do not have. A hive whose
 base block is damaged is read with the copy its log starts with, as Windows does: the note names the hive that copy is
 of, since nothing left in the hive can tie the log to it. Every analysis that reads the hive gives these notes on
 damage, not only `reg`.

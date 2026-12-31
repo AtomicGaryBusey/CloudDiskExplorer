@@ -151,6 +151,34 @@ def test_new_format_logs_are_replayed_in_sequence_with_hashes_checked():
     assert report.applied == 0 and not report.out_of_sequence
 
 
+def test_a_dirty_hive_that_has_all_its_logs_hold_is_not_said_to_lack_it():
+    """A new hive of Windows 11 had sequence numbers 2 and 1 and the entries 2 to 5, all of them in the hive. The warning
+    said that its newest changes were missing; the entry 1 that is not in the logs is all that is not known."""
+    primary = hw.hive(_system(XP_CENTRAL), 2, 1)
+    newer, page, data = _dirty(primary, "Central Standard".encode("utf-16-le"), "Eastern Standard".encode("utf-16-le"))
+    size, same = len(newer), (0, primary[4096:4608])
+    older = (page * 512, data)
+    now = (page * 512, primary[4096 + page * 512:4096 + (page + 1) * 512])
+
+    def said(*entries, hive=primary, first=2, sizes=size):
+        _, report = registry.open_hive(hive, [hw.new_log(first, list(entries), sizes)])
+        assert report.dirty and not report.applied and len(report.warnings) == 1
+        return report.warnings[0], report.notes
+
+    text, notes = said([same], [older], [now])                   # changed and changed back: the last one counts
+    assert "already has all that its logs' entries 2 to 4 hold" in text and "do not have entry 1:" in text and "missing" not in text
+    assert not any("do not follow" in n for n in notes)
+    assert "entries 1 to 3: whether" in said([same], first=4)[0]
+    for entries in ([same], [now], [older]), ([older],):         # something in them is not in the hive
+        text, notes = said(*entries)
+        assert "newest changes are missing" in text and any("do not follow" in n for n in notes)
+    # an entry made when the hive was larger, and what the file still has after its bins
+    log = hw.new_log(2, [[same, (size, b"x" * 512)]], size + 4096) + hw.new_log(3, [[same]], size)[512:]
+    _, report = registry.open_hive(primary + bytes(4096), [log])
+    assert "entries 2 to 3 hold" in report.warnings[0]
+    assert "newest changes are missing" in said([same], sizes=size - 4096)[0]       # the hive's size would change
+
+
 def test_old_format_log_is_used_only_when_a_write_did_not_finish():
     primary = hw.hive(_system(XP_CENTRAL), 180, 180)
     newer, page, data = _dirty(primary, "Central Standard".encode("utf-16-le"), "Eastern Standard".encode("utf-16-le"))
