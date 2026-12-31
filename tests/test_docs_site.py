@@ -337,3 +337,21 @@ def test_the_guides_are_for_people_who_use_cdexp(staged):
     found = [f"{p.relative_to(docs).as_posix()}: {m.group()}" for p in pages
              if (m := inside.search(p.read_text(encoding="utf-8")))]
     assert len(pages) > 50 and not found
+
+
+def test_the_mcp_guide_is_staged_from_its_own_repository(staged, tmp_path):
+    import json
+
+    site, _ = staged
+    guide = tmp_path / "docs" / "guide"
+    guide.mkdir(parents=True)
+    for name in site.MCP_PAGES:
+        (guide / f"{name}.md").write_text(f"# {name}\n\n[a](tools.md) [b](README.md) [c](../stable-builds.md#x)\n",
+                                          encoding="utf-8")
+    pages = {page: text for page, _, _, text, _ in site.mcp_pages(tmp_path)}
+    assert pages["mcp/setup"].endswith(f"[a](/mcp/tools) [b](/mcp) [c]({site.MCP_REPOSITORY}/blob/main/docs/stable-builds.md#x)\n")
+    menus = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))
+    assert not [i for i in menus["guides"] if isinstance(i, dict) and not i["items"]]
+    (guide / "tools.md").unlink()
+    with pytest.raises(SystemExit, match="tools"):
+        site.mcp_pages(tmp_path)

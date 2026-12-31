@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import posixpath
 import re
 import shutil
 import sys
@@ -75,7 +76,7 @@ API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> a
 UNDER = {"install": ("Install", ["install-mac", "install-linux", "install-windows"]),
          "forensics/guest-artifacts": ("Guest artifacts", [f"forensics/{n}-artifacts" for n in ("azure", "aws", "gcp")])}
 ORDER = ["Start here", "Cloud disks", "Images and file systems", "Examining evidence", "Graphical interface",
-         "Command line", "For defenders", "Reference"]
+         "Command line", "AI agents (MCP)", "For defenders", "Reference"]
 
 # The one table of command groups: each command's page is in exactly one, in the sidebar and on "All commands".
 # A command with commands of its own (azure, aws, gcp) is named once. Staging stops at a command in no group.
@@ -587,7 +588,7 @@ def sidebar_of(staged) -> list:
                     items.remove(page)
                 items[items.index(parent)] = {"type": "category", "label": label, "collapsed": False,
                                               "link": {"type": "doc", "id": parent}, "items": below}
-    return top
+    return [item for item in top if not isinstance(item, dict) or item["items"]]     # no --mcp: no empty category
 
 
 def sidebars_of(staged) -> dict[str, list]:
@@ -600,6 +601,34 @@ def sidebars_of(staged) -> dict[str, list]:
         reference["items"].remove(category)
         return category["items"]
     return {"api": cut_out("The GUI's API"), "releases": cut_out("Release notes"), "guides": guides}
+
+
+# The guide to the MCP server is in that server's repository: --mcp names a checkout of it at a release tag.
+MCP_REPOSITORY = "https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP"
+MCP_PAGES = ("README", "setup", "settings", "tools", "export", "secrets", "security", "versions")
+
+
+def mcp_pages(checkout: Path) -> list[tuple[str, str, str | None, str, str]]:
+    """The MCP guide's pages, their links made site paths, or addresses in that repository for other files."""
+    guide = checkout / "docs" / "guide"
+    missing = [name for name in MCP_PAGES if not (guide / f"{name}.md").is_file()]
+    if missing:
+        raise SystemExit(f"docs_site.py: {guide} has no {', '.join(missing)}")
+    slugs = {name: "mcp" if name == "README" else f"mcp/{name}" for name in MCP_PAGES}
+
+    def link(m: re.Match) -> str:
+        label, target = m.group(1), m.group(2)
+        if target.startswith("#") or re.match(r"^[a-z][a-z0-9+.-]*:", target):
+            return m.group(0)
+        path, _, anchor = target.partition("#")
+        anchor = f"#{anchor}" if anchor else ""
+        if path.removesuffix(".md") in slugs:
+            return f"[{label}](/{slugs[path.removesuffix('.md')]}{anchor})"
+        key = posixpath.normpath(f"docs/guide/{path}")
+        return f"[{label}]({MCP_REPOSITORY}/blob/main/{quote(key)}{anchor})"
+    return [("mcp/index" if name == "README" else slugs[name], "AI agents (MCP)", "Overview" if name == "README" else None,
+             re.sub(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", link, (guide / f"{name}.md").read_text(encoding="utf-8")),
+             "(mcp)") for name in MCP_PAGES]
 
 
 def front(title: str | None, position: int, endpoint: bool = False) -> str:
@@ -616,6 +645,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Stage the documentation site's pages.")
     ap.add_argument("--out", type=Path, metavar="DIR", help="the folder to write (default: website/build-input); if it "
                     "has anything in it that is not an earlier stage, nothing is deleted and the script stops")
+    ap.add_argument("--mcp", type=Path, metavar="DIR", help="a checkout of the MCP server's repository, for its guide")
     args = ap.parse_args(argv or [])
     if args.out:
         OUT = args.out.resolve()
@@ -633,6 +663,8 @@ def main(argv: list[str] | None = None) -> int:
     staged.append(("cli/syntax", "Command line", "Command syntax (generated)", syntax_page(), "(generated)"))
     staged.append(("reference/optional-readers", "Reference", "Optional readers (generated)", optional_page(),
                    "(generated)"))
+    if args.mcp:
+        staged += mcp_pages(args.mcp)
     where: dict[str, str] = {}
     for page, _, _, _, source in staged:
         where.setdefault(source, page)                    # of a file in CUT, its first page
