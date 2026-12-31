@@ -502,3 +502,5 @@ def test_an_index_of_zeros_that_can_be_true_is_not_doubted():
     assert not fs.index_never_written(1)
     size = 8192 * 2
     assert fs.index_never_written(1)            # blocks 1 and 2, and 1 and 2 again
+    fs._read = lambda at, n: (b"\1" + bytes(n - 1)) if at == 0 else bytes(n)
+    assert not fs.index_never_written(1)        # its map header says something: not one that was never written
