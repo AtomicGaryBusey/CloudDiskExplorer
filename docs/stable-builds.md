@@ -221,8 +221,10 @@ It also passed on Linux ARM64 and Linux x64 (12,852 passed on each) and Windows 
 
 One question is open. In one run of an earlier MCP build (`169efe3e`) with this commit on the Windows ARM64 laptop, the MCP server got no connection to `cdexp gui` within
 10 seconds in six tests. The cause is not known. It did not come back in a whole run and in ten runs of a part of the suite, five of them with every processor core busy.
-Since `a97ff36e` the MCP server tries a second time, and writes each such event to its log. A lead: it opens a new connection for each request, and in the last whole run on
-that laptop nearly all of Windows' free local ports were in use for a short time (14,975 of about 15,100). Whether that was the cause is not known yet.
+Since `a97ff36e` the MCP server tries a second time, and writes each such event to its log. One lead was tested and is not the cause: the MCP server opens a
+new connection for each request, and in the last whole run on that laptop nearly all of Windows' free local ports were in use for a short time (14,975 of about 15,100). With all
+of them in use, a connection fails at once with another error, and does not wait. That is a risk of its own: until ports are free again, about two minutes, no program on
+the computer can open a connection. TODO.md has the item.
 
 ### stable-20261230d: d245bfc0 (named 2026-12-30, tag object `c2320627`)
 
