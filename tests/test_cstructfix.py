@@ -75,6 +75,7 @@ def test_the_api_names_the_commit_it_runs_from(tmp_path):
 
     repo = Path(about.__file__).resolve().parent.parent
     assert "info-commit" in server.FEATURES
+    assert isinstance(server.FEATURES, tuple)           # gui-api.md promises that it does not change: the MCP server asks once
     if not (repo / ".git").exists():
         assert about.commit() is None
         return

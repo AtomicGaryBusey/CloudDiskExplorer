@@ -378,6 +378,9 @@ Response `200`:
               "journal-under", "usb", "journal-filters", "download-range", "browser-history", "lnk", "jumplists", "ps-history", "shellbags", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "prefetch", "execution"]}
 ```
 
+`features` does not change while the server runs. A client can ask for it once for each server that it starts, and need not ask again before each call.
+Other fields can change.
+
 | Field | Meaning |
 |---|---|
 | `version` | Cloud Disk Explorer version |

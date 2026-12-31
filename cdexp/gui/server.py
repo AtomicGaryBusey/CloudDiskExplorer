@@ -81,6 +81,7 @@ try:
         FEATURES.remove("parse-thread-safe")
 except ImportError:
     FEATURES.remove("parse-thread-safe")
+FEATURES = tuple(FEATURES)          # it does not change while the server runs: a client may ask for it once (gui-api.md)
 MAX_TYPE_CANDIDATES = 200_000   # files find?type_mismatch=1 reads the first bytes of, at most
 MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads are downloads (raw-ticket)
 MAX_UNREAD_RANGES = 1000   # unread ranges one GET /unread lists (all are counted)
