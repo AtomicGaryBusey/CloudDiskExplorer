@@ -175,12 +175,14 @@ def _one_copy(rows) -> list:
 def run_quarantine(session, opts, log) -> Result:
     """macOS quarantine (quarantine.py): each downloaded file's com.apple.quarantine and where-from attributes, joined
     to its user's quarantine event; events no file names (deleted or moved); with `all`, every marked file."""
-    from .. import browsers, files, quarantine
+    from .. import appledouble, browsers, files, quarantine
 
     index = session.index
     every = bool(getattr(opts, "all", False))
 
     def attribute(row, name) -> bytes | None:
+        if (held := doubles.get(id(row))) is not None:
+            return held.get(name)
         streams = json.loads(row["streams"] or "{}")
         if name not in streams or (streams[name] or 0) > quarantine.MAX_ATTRIBUTE:
             return None
@@ -212,10 +214,34 @@ def run_quarantine(session, opts, log) -> Result:
     of_databases = len(notes)
     marked = _one_copy(index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND streams LIKE ?",
                                         (f'%"{quarantine.ATTRIBUTE}"%',)))
+    # and what macOS wrote in ._ files, on a volume (or in an archive) that has no place for attributes
+    doubles: dict = {}                  # by id() of a row of `marked`
+    beside, lost, others = 0, [], 0
+    for row in _one_copy(index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND name LIKE '.\\_%' ESCAPE '\\'")):
+        try:
+            double = appledouble.read(session.volume, session.disk, row)
+        except Exception as exc:
+            lost.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
+            continue
+        if double is None:
+            continue
+        beside += 1
+        lost.extend(f"{cli._printable(row['path'])}: {cli._printable(p)}" for p in double.problems)
+        held = {n: v for n in (quarantine.ATTRIBUTE, quarantine.WHERE_FROMS, quarantine.DOWNLOADED) if (v := double.value(n)) is not None}
+        for n in [n for n, v in held.items() if len(v) > quarantine.MAX_ATTRIBUTE]:
+            lost.append(f"{cli._printable(row['path'])}: {n} is {len(held.pop(n))} bytes, more than is read")
+        if not held.keys() - {quarantine.DOWNLOADED}:
+            others += 1
+            continue
+        about = next((r for r in index.lookup_all(appledouble.belongs_to(row["path"])) if not r["deleted"]), None)
+        marked.append({"path": about["path"] if about else appledouble.belongs_to(row["path"]), "btime": about["btime"] if about else None,
+                       "size": about["size"] if about else None, "from": row["path"], "there": about is not None})
+        doubles[id(marked[-1])] = held
+    notes.extend(lost)
     log(f"reading {len(marked)} marked file(s) and {len(by_user)} quarantine event database(s)")
 
     def rows(result):
-        counts = {"marked": len(marked), "downloads": 0, "events": sum(map(len, by_user.values())),
+        counts = {"marked": len(marked), **({"appledouble": beside} if beside else {}), "downloads": 0, "events": sum(map(len, by_user.values())),
                   "events_without_file": 0}
         seen = set()
         for row in marked:
@@ -226,6 +252,8 @@ def run_quarantine(session, opts, log) -> Result:
             except Exception as exc:
                 notes.append(f"{cli._printable(row['path'])}: {cli._printable(failed_because(exc))}")
                 continue
+            if attr is None and froms and id(row) in doubles:
+                attr = {"flags": None, "time": None, "agent": None, "event": None}      # its quarantine was removed, and not its where-from
             if attr is None:
                 notes.append(f"{cli._printable(row['path'])}: a {quarantine.ATTRIBUTE} value not in its usual form")
                 continue
@@ -242,9 +270,12 @@ def run_quarantine(session, opts, log) -> Result:
                 seen.add(attr["event"])
                 if event is None:
                     note = "its quarantine event is not in the user's events database (cleared, or another machine's)"
+            if id(row) in doubles:
+                note = "; ".join(filter(None, [f"from {cli._printable(row['from'])}, which macOS writes and anyone can", note,
+                                               None if row["there"] else "the file itself is not there"]))
             counts["downloads"] += download
             yield {"kind": "download" if download else "marked", "user": user, "path": row["path"],
-                   "quarantined": _ns_text(attr["time"]), "agent": attr["agent"], "flags": f"{attr['flags']:04x}",
+                   "quarantined": _ns_text(attr["time"]), "agent": attr["agent"], "flags": f"{attr['flags']:04x}" if attr["flags"] is not None else None,
                    "event": attr["event"], "where_froms": " | ".join(froms) or None, "downloaded": _ns_text(when),
                    **_quarantine_event(event), "created": _ns_text(row["btime"]), "size": row["size"], "note": note}
         for user, found in sorted(by_user.items(), key=lambda item: item[0] or ""):
@@ -266,6 +297,7 @@ def run_quarantine(session, opts, log) -> Result:
     return norows.explained(session, _simple_result("quarantine", QUARANTINE_COLUMNS, rows), lambda: [
         *([Looked("files marked with quarantine", len(marked), notes[of_databases:], usual[0],
                   asked="downloads; --all lists every marked file")] if marked or not databases else []),
+        *([Looked("AppleDouble (._) files", beside, lost, others, asked="a quarantine or a where-from")] if beside or lost else []),
         Looked("quarantine event databases", databases, unread)])
 
 

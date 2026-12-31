@@ -7,10 +7,11 @@ import io
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from cdexp import cli, hashset, validation
+from cdexp import cli, hashset, ops, validation
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -68,6 +69,43 @@ def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_prope
     assert {"/owned.txt", "/ea.txt"} <= left and "/objid.txt" not in left and every == left | {"/objid.txt"}
     only = _run(capsysbinary, *common, "/ea.txt", "/owned.txt", "--show", "all")
     assert [r["path"] for r in only] == ["/ea.txt", "/owned.txt"]
+
+
+def test_the_summary_counts_the_files_with_no_hash_by_why(volume, tmp_path, monkeypatch):
+    """No match of a file that was not hashed is no answer (2026-12-30): counted, and with the hashed ones they are all."""
+    from cdexp import files
+
+    image, _ = volume
+    known = tmp_path / "none.sha256"
+    known.write_text("1" * 64 + "  x\n")
+    real, why = files.stream, {"/ea.txt": files.CutShort("its archive ends"), "/owned.txt": files.NeverRead("1 sector"),
+                               "/objid.txt": OSError(5, "bad")}
+
+    def stream(volume, disk, row, *rest, **more):
+        if row["path"] in why:
+            raise why[row["path"]]
+        return real(volume, disk, row, *rest, **more)
+
+    def summary(**options):
+        session = cli.Session(SimpleNamespace(disk=str(image), volume="auto"))
+        try:
+            result = ops.run_hashset(session, SimpleNamespace(path=None, set_files=[("known-bad", str(known))], **options), lambda text: None)
+            list(result.rows)
+            return dict(result.summary), result.notes
+        finally:
+            session.close()
+
+    keys = ("not_read", "cut_short", "never_read", "over_max_size")
+    whole, notes = summary()
+    assert [whole[k] for k in keys] == [0, 0, 0, 0] and whole["hashed"] == whole["files"]
+    assert not any("max-size" in n for n in notes)
+    small, notes = summary(max_size=0)
+    assert small["over_max_size"] > 1 and small["hashed"] + small["over_max_size"] == small["files"] == whole["files"]
+    assert f"{small['over_max_size']} file(s) not hashed, so in no set: each is over --max-size 0" in notes
+    monkeypatch.setattr(files, "stream", stream)
+    some, notes = summary()
+    assert [some[k] for k in keys] == [1, 1, 1, 0] and some["hashed"] + 3 == some["files"] == whole["files"]
+    assert sum(n.startswith("1 file(s) not ") for n in notes) == 3
 
 
 def test_a_file_in_both_kinds_is_known_bad_and_big_files_can_be_skipped(volume, tmp_path, capsysbinary):
@@ -233,6 +271,118 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
     assert settings.load() == {"confirm_known_bad": True, "reuse_unversioned_reads": False,
         "viewer_max_bytes": 8 << 20}
     assert "known-bad-confirm" in server.json("GET", "/api/info")["features"]
+
+
+def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, server, capsysbinary):  # noqa: F811
+    """An export does not ask, as a download does: it copies them, and its message, its job and the manifest say which they are."""
+    import csv
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    capsysbinary.readouterr()
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+
+    def exported(folder):
+        job = server.json("POST", vol_url("kb", "0", "export"), {"paths": ["/"], "output": str(tmp_path / folder)}, expect=202)["job"]
+        done = server.wait_job(job["id"])
+        manifest = (tmp_path / folder / "cdexp-manifest.csv").read_text(encoding="utf-8-sig")
+        return done, {r["path"]: r["notes"] for r in csv.DictReader(manifest.splitlines())}
+
+    done, notes = exported("before")
+    assert done["known_bad_compared"] == "no"
+    # how much was looked up: nothing in a known-bad set, a part, the live files, all; and a lesser job after it takes nothing away
+    good = tmp_path / "good.sha256"
+    good.write_text("1" * 64 + "  x\n")
+    clean = tmp_path / "clean.sha256"
+    clean.write_text("2" * 64 + "  y\n")
+    cli.main(["hashsets", "add", "good", str(good), "--known-good"])
+    cli.main(["hashsets", "add", "clean", str(clean), "--known-bad"])
+    capsysbinary.readouterr()
+    for n, (body, said, after) in enumerate((
+            ({"sets": ["good"]}, "no", "no"), ({"sets": ["clean"], "path": ["/ea.txt"]}, "part", "part"),
+            ({"sets": ["clean"], "max_size": 1}, "part", "part"), ({"sets": ["clean"]}, "live", "live"),
+            ({"sets": ["good"]}, "no", "live"), ({"sets": ["clean"], "deleted": True}, "all", "all"))):
+        job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), body, expect=202)["job"]
+        done = server.wait_job(job["id"])
+        assert done["status"] == "done", done["message"]
+        assert server.json("GET", f"/api/jobs/{job['id']}/result")["summary"]["known_bad_compared"] == said, body
+        done, notes = exported(f"compared{n}")
+        assert done["known_bad_compared"] == after, body
+    assert done["status"] == "done" and "known_bad" not in done and "known-bad" not in done["message"] + "".join(notes.values())
+    job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    done, notes = exported("after")
+    sets = "bad (known-bad, by sha256: owned.txt)"
+    assert done["known_bad"] == [f"/owned.txt: {sets}"] and f"; 1 of them matched a known-bad hash set (first: /owned.txt: {sets})" in done["message"]
+    assert f"matched a known-bad hash set ({sets})" in notes["/owned.txt"]
+    assert not any("known-bad" in note for path, note in notes.items() if path != "/owned.txt") and "/ea.txt" in notes
+    assert (tmp_path / "after" / "owned.txt").read_bytes() == contents["owned.txt"]
+    assert "export-known-bad" in server.json("GET", "/api/info")["features"]
+    # by what was copied: with another file at that path, the path is still asked about, and no copy is called known-bad
+    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sets": "bad", "sha256": "0" * 64}])
+    done, notes = exported("other")
+    assert len(done["known_bad"]) == 1 and "known-bad" not in notes["/ea.txt"]
+    # and nothing is left of it when the name is another disk's
+    other = tmp_path / "other.img"
+    other.write_bytes(image.read_bytes())
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(other)}, expect=201)
+    assert server.app.known_bad("kb", "0", "/owned.txt") is None and server.app._known_bad_compared == {}
+    # a job that began before that, and ended after it, read the other disk
+    server.app.note_known_bad("kb", "0", [{"path": "/ea.txt", "verdict": "known-bad", "sha256": "0" * 64}], "all", "b", at=server.app.times_forgotten("kb") - 1)
+    assert server.app.known_bad("kb", "0", "/ea.txt") is None and server.app.known_bad_compared("kb", "0", "b") == "no"
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    replaced = exported("replaced")[0]
+    assert "known_bad" not in replaced and replaced["known_bad_compared"] == "no"
+
+
+def test_an_index_built_again_while_files_are_hashed_was_not_compared(volume, tmp_path):
+    image, _ = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text("2" * 64 + "  y\n")
+    session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
+    first = session.index.build_id()
+
+    def log(text):
+        if text.startswith("hashing "):         # the files are listed, and none is hashed yet
+            session.index.db.execute("INSERT OR REPLACE INTO meta VALUES ('build_id', 'another')")
+
+    opts = SimpleNamespace(set_files=[("known-bad", str(listed))], sets=[], path=None, deleted=False, max_size=None, show=None)
+    result = ops.run_hashset(session, opts, log)
+    assert session.index.build_id() == "another" != first
+    assert result.summary["known_bad_compared"] == "part" and result.summary["index_build"] == first
+
+
+def test_how_much_was_compared_is_said_of_the_index_that_was_read(server):  # noqa: F811
+    app = server.app
+    app.note_known_bad("d", "0", [], "all", "one")
+    assert [app.known_bad_compared("d", "0", b) for b in ("one", "two", None)] == ["all", "no", "no"]
+    app.note_known_bad("d", "0", [], "part", "one")
+    assert app.known_bad_compared("d", "0", "one") == "all"
+    app.note_known_bad("d", "0", [], "part", "two")         # another index: the earlier job read what may be gone
+    assert [app.known_bad_compared("d", "0", b) for b in ("one", "two")] == ["no", "part"]
+
+
+@pytest.mark.parametrize("spoil,said", [
+    (None, "live"),
+    ("CREATE TEMP TABLE t AS SELECT * FROM entries WHERE path = '/ea.txt'; UPDATE t SET id = NULL; INSERT INTO entries SELECT * FROM t",
+     "part"),           # two files with one path: one is hashed
+    ("INSERT OR REPLACE INTO meta VALUES ('problems', '[\"a folder was not read\"]')", "part")])
+def test_a_volume_is_not_said_to_be_compared_where_a_file_was_passed_by(volume, tmp_path, capsysbinary, spoil, said):
+    image, _ = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text("2" * 64 + "  y\n")
+    session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
+    if spoil:
+        session.index.db.executescript(spoil)
+    opts = SimpleNamespace(set_files=[("known-bad", str(listed))], sets=[], path=None, deleted=False, max_size=None, show=None)
+    result = ops.run_hashset(session, opts, lambda text: None)
+    list(result.rows)
+    assert result.summary["known_bad_compared"] == said and result.summary["index_build"] == session.index.build_id()
 
 
 def test_the_settings_file_is_its_users_alone_each_time_it_is_written(monkeypatch):

@@ -17,6 +17,32 @@ import stat
 _LONE = re.compile("[\ud800-\udfff]")
 
 
+# Characters that Unicode counts as printable and that show as nothing or as a blank: the grapheme joiner, the Hangul fillers, two
+# Khmer vowels, Mongolian and other variation selectors, the empty Braille pattern, the Khitan filler, a musical null note head.
+# The GUI has the same ranges (frontend/src/format.ts), and so has the MCP server.
+BLANK = ((0x34F, 0x34F), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180D), (0x180F, 0x180F), (0x2800, 0x2800), (0x3164, 0x3164),
+         (0xFE00, 0xFE0F), (0xFFA0, 0xFFA0), (0x16FE4, 0x16FE4), (0x1D159, 0x1D159), (0xE0100, 0xE01EF))
+# What a zero-width joiner may join, but for VS16 (U+FE0F), and what else the text and emoji styles (U+FE0E, U+FE0F) are for
+EMOJI = ((0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF))
+STYLED = EMOJI + ((0xA9, 0xA9), (0xAE, 0xAE), (0x203C, 0x203C), (0x2049, 0x2049), (0x2122, 0x2122), (0x2139, 0x2139), (0x2194, 0x21AA),
+                  (0x25AA, 0x25FE), (0x2934, 0x2935), (0x3030, 0x3030), (0x303D, 0x303D), (0x3297, 0x3297), (0x3299, 0x3299))
+
+
+def within(c: str, ranges) -> bool:
+    return any(lo <= ord(c) <= hi for lo, hi in ranges)
+
+
+def shows_nothing(text: str, i: int) -> bool:
+    """Whether the character at `i` is printable by Unicode's word and shows as nothing or as a blank there, so that two names could
+    look the same. The style of an emoji (directly after it, or in a keycap such as 1, U+FE0F, U+20E3) is part of it."""
+    c = text[i]
+    if c.isascii() or not within(c, BLANK):
+        return False
+    if c not in "\ufe0e\ufe0f" or not i:
+        return True
+    return not (within(text[i - 1], STYLED) or c == "\ufe0f" and text[i - 1] in "0123456789#*" and text[i + 1:i + 2] == "\u20e3")
+
+
 def mode_text(mode: int) -> str:
     """ls -l's ten characters for an st_mode (file type, then rwx with setuid, setgid and sticky). A mode has 16 bits;
     several file systems and formats keep it in 32 or 64, and stat.filemode raises where one is set past the 16."""

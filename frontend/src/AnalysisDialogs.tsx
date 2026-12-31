@@ -285,7 +285,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   hashset: "Empty: every file of the volume (on a cloud disk, all of its data is read).",
   evtx: "Empty: /Windows/System32/winevt/Logs and /Windows/System32/config (XP's .evt).",
   "browser-history": "Empty: every profile the index has.",
-  mail: "Empty: every .pst, .ost and .dbx, and every mbox beside a Thunderbird .msf.",
+  mail: "Empty: every .pst, .ost and .dbx, every mbox beside a Thunderbird .msf, and NAME.mbox and /var/mail files.",
   "doc-meta": "Empty: every Office document and PDF the index has, live and deleted.",
   prefetch: "Empty: /Windows/Prefetch.",
   lnk: "Empty: every user's Recent and Office Recent folders (XP's too).",

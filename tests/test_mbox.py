@@ -118,6 +118,65 @@ def test_the_command_finds_thunderbirds_folders_beside_their_index(tmp_path, mon
 
 
 
+def test_mailboxes_with_no_index_of_thunderbird_are_read(tmp_path, monkeypatch):
+    """They were left out with no word of it: each user's mail on Linux, and an export of Apple Mail."""
+    read = {"/var/mail/ann": PLAIN, "/x/var/spool/mail/bob": PLAIN, "/Users/a/Old.mbox/mbox": PLAIN, "/a.MBOX": PLAIN, "/spool/mail/c": PLAIN}
+    contents = {**read, "/var/mail/ann.lock": b"4711", "/var/mail/none": b"", "/home/ann/saved": PLAIN, "/notes.mbox": b"From: a letter",
+                "/lost.mbox": None}
+    rows, folders = [("/", None, "", "dir", 0, 5, 0)], set()
+    for path, data in contents.items():
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts)):
+            folder = "/" + "/".join(parts[:n])
+            if folder not in folders:
+                folders.add(folder)
+                rows.append((folder, folder.rsplit("/", 1)[0] or "/", parts[n - 1], "dir", 0, 10 + len(rows), 0))
+        rows.append((path, path.rsplit("/", 1)[0] or "/", parts[-1], "file", 9 if data is None else len(data), 50 + len(rows), 0))
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert(rows)
+    ix._finish({})
+
+    def stream(volume, disk, row):
+        if contents[row["path"]] is None:
+            raise OSError("a lost sector")
+        yield contents[row["path"]]
+
+    monkeypatch.setattr(files, "stream", stream)
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert {r["store"] for r in result.rows} == set(read)
+    # and no other file was taken for a mailbox (a missing import made each one of these names a store that could not be read)
+    assert {s["store"] for s in result.summary["per_store"]} | {"/lost.mbox"} == {*read, "/lost.mbox"} and result.summary["stores"] == 6
+    assert not any(name in n for n in result.notes for name in ("ann.lock", "notes.mbox", "/var/mail/none", "saved"))
+    assert any("/lost.mbox" in n and "a lost sector" in n for n in result.notes)
+    result = ops.run_mail(session, types.SimpleNamespace(path=["/var"]), lambda m: None)
+    assert {r["store"] for r in result.rows} == {"/var/mail/ann"}
+
+
+def test_a_maildir_is_named_with_its_number_of_files(tmp_path):
+    """Dovecot's and KMail's mail was not read, and nothing said that it was there."""
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for box, names in (("/home/ann/Maildir", ("cur/1.a:2,S", "cur/2.a:2,", "new/3.a", "tmp/4.a")),
+                       ("/home/bob/Maildir", ("cur/", "new/")), ("/src/project", ("cur/readme", "old/x"))):
+        rows.append((box, box.rsplit("/", 1)[0], box.rsplit("/", 1)[1], "dir", 0, 10 + len(rows), 0))
+        for sub in dict.fromkeys(n.split("/")[0] for n in names):
+            rows.append((f"{box}/{sub}", box, sub, "dir", 0, 10 + len(rows), 0))
+        rows += [(f"{box}/{n}", f"{box}/{n.split('/')[0]}", n.split("/")[1], "file", 9, 100 + len(rows), 0)
+                 for n in names if not n.endswith("/")]
+    ix._insert(rows)
+    ix._finish({})
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert list(result.rows) == []
+    assert result.summary["clients_not_read"] == {"Maildir (a file for each message, in cur and new)": 3}
+    (note,) = [n for n in result.notes if n.startswith("not read: ")]
+    assert note == ("not read: Maildir (a file for each message, in cur and new), 3 file(s), in /home/ann/Maildir: "
+                    "mail does not parse them")
+
+
 def test_a_huge_message_is_parsed_only_up_to_the_cap(monkeypatch):
     """Security review: each message was copied whole before the cap applied, and recipients were not capped."""
     monkeypatch.setattr(mbox, "MAX_MESSAGE", 200)

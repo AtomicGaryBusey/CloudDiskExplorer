@@ -124,11 +124,19 @@ TARGETS: dict[str, dict] = {
             "/Users/*/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2*",
             # where each download came from: Safari leaves the events' URL empty (macOS 27), the file's xattrs keep it
             "/Users/*/Downloads/**:com.apple.metadata:kMDItemWhereFroms", "/Users/*/Downloads/**:com.apple.quarantine",
-            # Browsers: Safari, Chrome, Firefox
+            # Browsers: Safari, Firefox, and Chrome and its relatives (Edge, Brave and Vivaldi as on a real Mac, macOS 27.3;
+            # Opera, older and newer, not seen on one)
             "/Users/*/Library/Safari/*.db*", "/Users/*/Library/Safari/*.plist",
             "/Users/*/Library/Containers/com.apple.Safari/Data/Library/Safari/**",
             "/Users/*/Library/Application Support/Google/Chrome/*/History*",
+            "/Users/*/Library/Application Support/Microsoft Edge/*/History*",
+            "/Users/*/Library/Application Support/BraveSoftware/*/*/History*",
+            "/Users/*/Library/Application Support/Vivaldi/*/History*",
+            "/Users/*/Library/Application Support/com.operasoftware.*/History*",
+            "/Users/*/Library/Application Support/com.operasoftware.*/*/History*",
             "/Users/*/Library/Application Support/Firefox/Profiles/*/places.sqlite*",
+            # Folders' .DS_Store files: names of items that were there, some since deleted
+            "/**/.DS_Store",
             # Shell history and SSH, users' and root's; the Trash
             "/Users/*/.zsh_history", "/Users/*/.bash_history", "/Users/*/.zsh_sessions/**", "/Users/*/.ssh/**",
             "/private/var/root/.zsh_history", "/private/var/root/.bash_history", "/private/var/root/.ssh/**",

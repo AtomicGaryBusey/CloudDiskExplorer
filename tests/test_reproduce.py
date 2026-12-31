@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 
 import pytest
 
@@ -129,3 +130,19 @@ def test_a_difference_past_the_cut_of_multibyte_output_is_not_expected():
     for r in (a, b):                    # a run saved before the field: judged possibly cut by its length
         del r["probes"][0]["stdout_cut"]
     assert reproduce.compare([a, b], ["a", "b"])["unexpected"] == 1
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="this platform cannot change a process's zone")
+def test_the_offset_recorded_is_the_one_in_force(monkeypatch):
+    """A run in December on a Mac in California recorded -7 hours: summer time's offset, all year round."""
+    try:
+        with monkeypatch.context() as m:
+            m.setenv("TZ", "PST8PDT,M3.2.0,M11.1.0")
+            time.tzset()
+            january, july = 1767960000, 1783598400
+            assert reproduce._utc_offset(january) == -8 * 3600
+            assert reproduce._utc_offset(july) == -7 * 3600
+            m.setattr(reproduce, "_utc_offset", lambda: 1234)
+            assert reproduce._platform()["utc_offset_seconds"] == 1234
+    finally:
+        time.tzset()

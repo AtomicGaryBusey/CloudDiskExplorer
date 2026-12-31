@@ -251,7 +251,7 @@ heading.
   `cdexp ls` prints it. This is the same in the grid, the tree, the breadcrumbs and the Properties pane.
 - Control characters and other invisible characters show as escapes (`\x1b`, `\u202e`). Examples are ESC, the U+202E
   right-to-left override, zero-width spaces, and no-break and other look-alike spaces. The rule is the same as for the CLI:
-  what `str.isprintable()` of Python rejects. It also applies to link targets, stream names, owners, 8.3 names, volume
+  what `str.isprintable()` of Python rejects, and characters that show as nothing or as a blank, such as U+3164. It also applies to link targets, stream names, owners, 8.3 names, volume
   labels and descriptions, and tab titles.
 - Emoji show as they are. A zero-width joiner *between two emoji* is part of an emoji sequence (a family, a flag) and is
   kept, so 👨‍👩‍👧‍👦 shows as one family. In all other places it shows as `\u200d`.
@@ -456,7 +456,8 @@ For performance figures, see the [research log](../research-log.md).
     open, download or export this result, the GUI uses that stream.
   - To go back to the folder, use **Clear search**.
 - **Search filter** (the list to the left of the box) is `cdexp find --with`. It shows only entries with extended attributes
-  (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`), `truncated-times` or a TxF marker.
+  (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`), `truncated-times` or a TxF marker,
+    or files of a Mac that have the flag `hidden` or `dataless` (`mac-hidden`, `mac-dataless`).
   With a filter, an empty box searches every entry.
 - **Copy path** copies the selected paths (one on each line, escaped as shown), or the path of the current folder.
 - **Refresh** loads the folder or the search again.
@@ -572,7 +573,8 @@ matched to a known-bad hash set?**, and names the set. **Cancel** downloads noth
 - To turn the question off, use *Ask before downloading a file a hash-set job matched to a known-bad set* in
   [Settings](#settings). It is on in a fresh install. The files keep the mark when the question is off.
 - The marks last while the GUI runs. After you start the GUI again, it asks only after the analysis has run again.
-- An export, the view of raw bytes and the analyses do not ask. An analysis such as **Search file contents** can show a
+- An export does not ask. It copies these files too, and names them in its last message and in the `notes` of the manifest.
+- The view of raw bytes and the analyses do not ask. An analysis such as **Search file contents** can show a
   part of the file.
 
 ## Exporting files

@@ -319,12 +319,57 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] Two images in which files are refused over fragment offsets past the packed inode, or a packed inode that has a fragment itself.
 - [ ] Six random images on which the comparison ran out of time, three of them also alone in a VM. Not known why.
 
+## macOS: what only a Mac can show (2026-12-30)
+
+- [x] A file that macOS's privacy settings refuse is explained (`macprivacy`), and a split set whose folder cannot be listed still says what it
+  lacks. Tested with macOS's sandbox, which gives the same errors.
+- [ ] The same with the privacy settings themselves, in a test VM: an image on the Desktop, in Documents and on an external volume, and a
+  permission that is taken away while the disk is open.
+- [x] A long command or GUI job holds off idle sleep (`awake`). On Windows 11 (build 26200), `powercfg /requests` showed
+  the request while a command ran for more than a minute, and none after it ended (2026-12-30). Not looked at there: a GUI job, `CDEXP_ALLOW_SLEEP=1`, and a
+  command that is ended from outside.
+- [x] A repeatable comparison with macOS of random APFS and HFS+ volumes (`tests/macos/compare.py`, 2026-12-30). It found an unlisted resource
+  fork, an HFS+ date of 0 given as 1904, and APFS links of size 0.
+- [x] The same for FAT12, FAT16, FAT32 and exFAT (2026-12-30): contents, names and times agree. It led to `appledouble.py`: the attributes that macOS
+  keeps in `._` files, links kept as files (`XSym`), and the characters that macOS writes for those that these file systems refuse.
+- [x] A FAT entry's attributes (hidden, system, read-only) were not in the index: `stat` and the API did not give them (2026-12-30).
+- [ ] A FAT folder's own `.` entry has times too. macOS changes only those when the folder's contents change, and shows them. cdexp shows the ones
+  in the parent folder.
+- [ ] The resource fork and attributes in a `._` file as streams that can be read and exported.
+- [ ] The same for snapshots, and for the unified log, Spotlight and `fsck_apfs` on a test VM's disk, with made-up data only.
+- [x] A Mac file's flags (`chflags`: hidden, locked; dataless) in `stat`, the API and the GUI, and `find --with mac-hidden` and `mac-dataless`.
+- [x] The owner and group of a file on APFS and HFS+ (`stat`, the API, the GUI).
+- [ ] A dataless file as macOS really writes one: tested only with the mark set on a file with holes. A dataless folder is listed as empty or
+  in part, with the flag as the only word of it.
+- [ ] UTF-16 text with no byte order mark (any platform): the GUI's file viewer shows it wrongly, Latin text as UTF-8 with NUL characters
+  between the letters, Korean, Japanese and Russian as Windows-1252. Let the reader choose the encoding. `file type` says "not recognized".
+- [ ] The `macos` set of `collect` leaves out Apple Mail and Messages and Spotlight's stores: large, and the first two very private. A set of its own that
+  is taken only when it is named could hold them. (Edge, Brave, Vivaldi, Opera and the `.DS_Store` files: in the set since 2026-12-30.)
+- [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
+- [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
+- [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
+  all from one night's damage tests on small made-up images. Say how many are of files that are not there, and offer to clear those.
+
 ## The product's new icon (the owner's, 2026-12-30)
 
 - [x] In the browser's tab and the GUI's title bar; in the window of the macOS installer; in the Windows package, for the row in Settings > Apps.
 - [ ] The look of the two installers, by eye, and Settings > Apps after an installation on Windows.
 - [ ] The two programs in the Windows package (`cdexp.exe`, `CloudDiskExplorer.exe`) have uv's icon, not the product's.
 - The macOS and Linux packages install command-line programs and no app in a folder of apps, so there is no other place for one.
+
+## Mail that is not read, and not said (2026-12-30)
+
+- [x] mbox files with no Thunderbird index beside them, by name or in `/var/mail`: read since 2026-12-30.
+- [x] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail): `mail` names the folders and counts the files since 2026-12-30.
+- [ ] Read Maildir, and Eudora's `.mbx`, which is an mbox with an index of its own.
+
+## The question before a known-bad file (2026-12-30)
+
+- [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it
+  names them in its message and in the manifest.
+- [x] After a restart of the GUI the marks are gone, and an export had no word of it (the MCP server's wish of 2026-12-30). Each export job now says how
+  much of the volume was looked up in a known-bad set since the server started (`known_bad_compared`).
+- [ ] Keep the marks over a restart of the GUI.
 
 ## Platform test coverage
 
@@ -1523,15 +1568,19 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 - [ ] **Left of the engineering review (lows, found missing from this list 2026-12-30), after 0.1.1's release commit:**
   - **D-902**, cdexp's part (`cdexp/filetype.py`): a Mac program (Mach-O) or a registry hive without an extension is reported as an extension that does not fit; any file that
     begins `FF FE` or `FE FF` is called text, and need not decode as UTF-16; an SVG without an XML header is only text.
-  - **D-1003**: characters that show as nothing or as a blank but count as printable (U+3164, U+115F, U+2800, U+034F, variation selectors outside emoji) are not
-    escaped by `cli._printable`, so two names can look the same. Its copies in the frontend and the MCP server go with it.
+  - **D-1003**, done 2026-12-30: characters that show as nothing or as a blank but count as printable are escaped (names.shows_nothing), in the CLI, the GUI, the
+    drafted report and the MCP server.
   - **D-303**, cdexp's part: `private.py`'s helpers do not take a path of 260 characters and more on Windows (config and cache folders).
 - [ ] A folder that two names lead to is listed under the first only. The volume's problems say so with up to 3 examples; the second name's own row
   should say where its files are, too (ZGX's cases xfs-log:1003 and xfs-log:1020).
 - [ ] tests/linuxvm: `compare.py` compares ACLs in their stored form with Linux's converted one, and reports them as different.
 - [ ] tests/linuxvm: in ext4:35 and ext4:1025 a replayed time differs from Linux's by 3 s and 61 s. Not looked into.
 - [ ] **Windows package, before it is offered (from RTX, 2026-12-23).** (Install, upgrade and removal tried on ARM64, 2026-12-29: they work.) (Built for x64, 2026-12-30;
-  the licence texts of uv's launchers and yara-x are in, 2026-12-30.) Install the x64 one for a trial; a PATH that is very long, empty, or has `%NAME%` in it.
+  the licence texts of uv's launchers and yara-x are in, 2026-12-30.) (The x64 one installed, used and removed, 2026-12-30.) Left: a PATH that is very long, empty, or has `%NAME%` in it.
+- [ ] **The Windows package's bytes depend on the length of the build folder's path** (Windows x64 session, 2026-12-30). `set_launcher` in tools/package.py writes zeros over
+  uv's old resource values, as many as the old value was long, and Windows leaves them in the file. Since 2026-12-30 the build folder's path has one length
+  (`level_folder`), tested on a Mac only. Left: two Windows builds whose TEMP folders have paths of different length, and one SHA-256.
+  The cause is proven: from a path of the same length, two Windows machines (11 Pro and 11 Enterprise) made the same package, byte for byte.
 - [x] **How the Windows ARM64 package hashes (the owner's decision).** Done 2026-12-24: Windows' own (CNG), `cdexp/bulkhash.py`.
 - [ ] Windows ARM64: where `diff --hash` and mail attachments take any error as contents not read, an error of Windows' hashing
   (`BulkHashError`) is said in the same words. Name it as a fault of the computer, not of the evidence.

@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import ctypes
 import hashlib
+import json
 import os
 import plistlib
 import random
@@ -18,6 +19,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -27,7 +30,11 @@ for folder in (str(ROOT), str(ROOT / "tests")):
         sys.path.insert(0, folder)
 
 # hdiutil's name of the file system, and what cdexp calls it
-KINDS = {"APFS": "apfs", "Case-sensitive APFS": "apfs", "Journaled HFS+": "hfs", "Case-sensitive HFS+": "hfs"}
+KINDS = {"APFS": "apfs", "Case-sensitive APFS": "apfs", "Journaled HFS+": "hfs", "Case-sensitive HFS+": "hfs",
+         "MS-DOS FAT12": "fat", "MS-DOS FAT16": "fat", "MS-DOS FAT32": "fat", "ExFAT": "exfat"}
+PLAIN = ("fat", "exfat")            # no owner, mode, link or attributes of their own: macOS keeps those in ._ files
+# characters that these file systems do not take in a name, as macOS writes them (its kernel's table for Microsoft's names)
+STORED = {**{chr(c): chr(0xF000 + c) for c in range(1, 32)}, **dict(zip('"*:<>?\\|', map(chr, range(0xF020, 0xF028)), strict=True))}
 NAMES = ["plain.txt", "UPPER and lower", "caf\u00e9 one", "cafe\u0301 two", "\U0001f600 smile", "\u65e5\u672c\u8a9e.txt", ".hidden", "a:b", "x" * 250,
          "tail. ", "new\nline", "\u202ertl.exe", "back\\slash", "\uac00\ub098", "\u1e9b\u0323", "quote'\"", "-dash", "%41"]
 OWN = {".fseventsd", ".Spotlight-V100", ".Trashes", ".DS_Store", ".TemporaryItems"}     # what macOS adds by itself
@@ -127,7 +134,7 @@ def fill(top: Path, rng: random.Random, steps: int) -> None:
                 ns = rng.choice([-86400 * 10**9 * 400, 0, 1, 1_000_000_001, 1_600_000_000_123_456_789, 4_000_000_000_000_000_000])
                 os.utime(some, ns=(ns, ns + 7))
             elif act == "flags":
-                os.chflags(some, rng.choice([0x8000, 0x1, 0x2, 0]))     # hidden, nodump, immutable (which later steps then meet), none
+                os.chflags(some, rng.choice([0x8000, 0x8001, 0x8, 0x1, 0x2, 0]))     # hidden, opaque, nodump, locked (which later steps then meet), none
         except (OSError, subprocess.CalledProcessError):
             continue
 
@@ -165,6 +172,30 @@ def seen(top: Path) -> list[dict]:
     return out
 
 
+def stored(entries: list[dict], fs_type: str) -> list[dict]:
+    """The entries as a file system without owners, links and attributes keeps them."""
+    out = []
+    for entry in entries:
+        entry = dict(entry)
+        parts = ["".join(STORED.get(c, c) for c in p) for p in unicodedata.normalize("NFC", bytes.fromhex(entry["path"]).decode()).split("/")]
+        entry["path"] = "/".join(p[:-1] + {" ": "\uf028", ".": "\uf029"}.get(p[-1:], p[-1:]) for p in parts).encode().hex()
+        entry["doubled"] = entry.pop("xattrs")
+        for unkept in ("ctime", "uid", "gid", "ino"):
+            del entry[unkept]
+        if "link" in entry:
+            target = bytes.fromhex(entry.pop("link"))
+            whole = b"XSym\n%04d\n%s\n%s\n" % (len(target), hashlib.md5(target).hexdigest().encode(), target)
+            whole = whole[:-1] if len(whole) == 1068 else whole
+            if fs_type == "fat":                # (macOS's FAT driver leaves a zero after the length, and its exFAT one a newline)
+                whole = whole[:9] + b"\0" + whole[10:]
+            entry.update(mode=0o100000, size=1067, sha256=hashlib.sha256(whole.ljust(1067)).hexdigest())
+        if fs_type == "fat":            # the writer's clock, with no zone: macOS counts with the offset of now for every date
+            for stamp in ("btime", "mtime", "atime"):
+                entry[stamp] += time.localtime().tm_gmtoff * 10**9
+        out.append(entry)
+    return out
+
+
 def _hdiutil(*args) -> bytes:
     return subprocess.run(["/usr/bin/hdiutil", *map(str, args)], check=True, capture_output=True).stdout
 
@@ -181,7 +212,7 @@ def mounted(image: Path, mount: Path, *options):
 
 def made(folder: Path, kind: str, seed: int, steps: int) -> tuple[Path, list[dict]]:
     image, rng = folder / f"{kind.replace(' ', '-')}-{seed}.dmg", random.Random(f"{kind}/{seed}")
-    _hdiutil("create", "-size", "120m", "-fs", kind, "-volname", "CDEXPCMP", "-type", "UDIF", image)
+    _hdiutil("create", "-size", "24m" if "FAT12" in kind else "120m", "-fs", kind, "-volname", "CDEXPCMP", "-type", "UDIF", image)
     mount = folder / "mnt"
     mount.mkdir(exist_ok=True)
     with mounted(image, mount):
@@ -190,20 +221,75 @@ def made(folder: Path, kind: str, seed: int, steps: int) -> tuple[Path, list[dic
         return image, seen(mount)
 
 
+def _of_macos(difference, session, fs_type: str, entries) -> bool:
+    """A difference that the directory entry itself explains, as macOS shows less, or something else, than is in it. Each
+    was looked at in the raw entries (2026-12-30)."""
+    kind, path = difference[:2]
+    if kind == "SILENT mode":                       # DOS attributes, not a mode
+        return True
+    stamp = kind.split()[-1]
+    if stamp not in ("btime", "mtime", "atime"):
+        return False
+    row = next(iter(session.index.lookup_all(path)))
+    said = next(e[stamp] for e in entries if "/" + bytes.fromhex(e["path"]).decode() == path)
+    ours, day = row[stamp], 86400 * 10**9
+    if fs_type == "exfat":                          # a time before 1980 is written as day 0 of January 1980, which is no date
+        return ours is None and (said + time.localtime().tm_gmtoff * 10**9) == 315532800 * 10**9
+    if ours is None:
+        return False
+    if ours >= 4107456000 * 10**9:                  # 2100-02-28: it counts 2100 as a leap year; and 2106, where its 32-bit seconds end
+        return True
+    return (stamp == "btime" and 0 < ours - said < 2 * 10**9            # the 10 ms field, which macOS does not show
+            or stamp == "mtime" and row["kind"] == "dir" and abs(ours - said) < 60 * 10**9      # it shows the folder's own "." entry's
+            or stamp == "atime" and ours == said // day * day)          # a date, with no time
+
+
+def doubled(session, report, entries) -> None:
+    """The attributes in ._ files, by cdexp's reader and by macOS's; and the two flags that have a DOS attribute."""
+    from cdexp import appledouble
+
+    for entry in entries:
+        path = "/" + bytes.fromhex(entry["path"]).decode()
+        row = next(iter(session.index.lookup_all(path)), None)
+        if row is None or path == "/" or appledouble.is_double(path):
+            continue
+        held = appledouble.details(session.volume, session.disk, session.index, row) or {"attributes": [], "problems": []}
+        ours = {a["name"]: a["sha256"] for a in held["attributes"]}
+        want = {bytes.fromhex(n).decode(): hashlib.sha256(bytes.fromhex(v)).hexdigest() for n, v in entry["doubled"].items()}
+        if ours != want or held["problems"]:
+            report.add("SILENT attributes in ._", path, f"{ {n: ours.get(n) for n in ours.keys() ^ want.keys()} } {held['problems']}")
+        if row["attributes"] is None:
+            report.add("NOTE no attributes", path)
+        elif bool(row["attributes"] & 2) != bool(entry["flags"] & 0x8000):
+            report.add("SILENT hidden", path, f"{row['attributes']:#x}, macOS {entry['flags']:#x}")
+
+
 def compared(image: Path, entries: list[dict]):
     from cdexp import cli, disk
     from linuxvm import compare
 
     label = next(v.label for v in disk.volumes(cli.open_any(str(image))) if v.fs_type in KINDS.values())
     session, _ = compare.open_session(image, label)
-    report = compare.Report()
+    report, fs_type = compare.Report(), session.volume.fs_type
+    if fs_type in PLAIN:
+        entries = stored(entries, fs_type)
     compare.compare_live(session, report, entries, strict=False)
     # what the file system keeps for itself, which macOS lists to no one and cdexp shows
     # (some of it by its own choice of the moment: .fseventsd was written where the computer was busy, seen 2026-12-30)
-    # and a date before 1970 on HFS+, which macOS gives as 1970 and cdexp as it is on the disk
     report.differences = [d for d in report.differences
-                          if not (d[0] == "SILENT listed, not in Linux" and (d[1].startswith(HFS_OWN) or d[1].split("/")[1] in OWN))
-                          and not (session.volume.fs_type == "hfs" and re.fullmatch(r"SILENT [bcma]time", d[0])
+                          if not (d[0] == "SILENT listed, not in Linux" and (d[1].startswith(HFS_OWN) or d[1].split("/")[1] in OWN))]
+    if fs_type in PLAIN:
+        doubled(session, report, entries)
+        report.differences = [d for d in report.differences if not _of_macos(d, session, fs_type, entries)]
+        return report
+    held = {r["path"]: json.loads(r["ntfs"] or "{}").get("bsd_flags", 0) for r in session.index.db.execute("SELECT path, ntfs FROM entries")}
+    for entry in entries:
+        path = compare.shown_path(entry["path"], session.volume.fs_type)
+        if path in held and path != "/" and held[path] != entry["flags"]:
+            report.add("SILENT flags", path, f"{held[path]:#x}, Linux {entry['flags']:#x}")
+    # a date before 1970 on HFS+, which macOS gives as 1970 and cdexp as it is on the disk
+    report.differences = [d for d in report.differences
+                          if not (session.volume.fs_type == "hfs" and re.fullmatch(r"SILENT [bcma]time", d[0])
                                    and re.match(r"-\d+, Linux 0 ", d[2]))]
     return report
 

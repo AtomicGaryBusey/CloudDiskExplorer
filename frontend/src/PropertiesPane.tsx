@@ -409,6 +409,8 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
       ) : (
         entry.unix_owner && <Prop name="Owner" value={`uid ${entry.unix_owner.uid}, gid ${entry.unix_owner.gid}`} />
       )}
+      {entry.mac_name !== undefined && <Prop name="Name on a Mac" value={printable(entry.mac_name)} />}
+      {entry.mac_link !== undefined && <Prop name="Link kept as a file" value={`-> ${printable(entry.mac_link)}`} />}
       {entry.xattrs && (
         <Prop
           name="Extended attributes"
@@ -437,6 +439,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
         <SharedClusters key={stream} state={{ shared_with: path }} stream={stream} />
       ))}
       {entry.link && <Prop name="Link target" value={printable(entry.link)} mono copy={entry.link} />}
+      {entry.mac_flags && entry.mac_flags.length > 0 && <Prop name="Flags" value={entry.mac_flags.join(", ")} />}
       {entry.attributes && entry.attributes.length > 0 && (
         <Prop
           name={posixMode ? "Mode" : "Attributes"}

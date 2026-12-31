@@ -39,8 +39,8 @@ def parse_attribute(raw: bytes) -> dict | None:
         text = raw.decode("utf-8").rstrip("\0")
     except UnicodeDecodeError:
         return None
-    parts = text.split(";")
-    if len(parts) < 2:
+    parts = text.removeprefix("q/").split(";")          # "q/": as the ._ files in macOS's own ZIP and tar archives have it
+    if len(parts) < 2 or max(map(len, parts[:2])) > 16:         # (8 digits at most are written)
         return None
     try:
         flags = int(parts[0], 16)
@@ -61,7 +61,15 @@ def _plist(raw: bytes):
 
 def where_froms(raw: bytes) -> list[str]:
     value = _plist(raw)
-    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+    out, room = [], MAX_ATTRIBUTE           # one string can be named many times over: what they are together is bounded too
+    for v in value if isinstance(value, list) else ():
+        if isinstance(v, str):
+            room -= len(v) + 1
+            if room < 0:
+                out.append(f"(more than {MAX_ATTRIBUTE} characters: the rest is not given)")
+                break
+            out.append(v)
+    return out
 
 
 def downloaded(raw: bytes) -> int | None:

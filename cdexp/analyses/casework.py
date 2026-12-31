@@ -1263,6 +1263,7 @@ def run_hashset(session, opts, log) -> Result:
         raise SystemExit("name a hash set: --set NAME (see `cdexp hashsets list`), or --known-good PATH or "
                          "--known-bad PATH")
     max_size = getattr(opts, "max_size", None)
+    build = session.index.build_id()        # before the files are listed: a new index can take its place while they are hashed
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*"), lambda name: True)
     if missing:
         raise SystemExit("; ".join(_ops.not_read_paths(session, missing)))
@@ -1275,6 +1276,7 @@ def run_hashset(session, opts, log) -> Result:
     cut: list[str] = []             # files not hashed because their archive is cut short inside them
     failed: list[str] = []          # files not hashed because they could not be read
     never_read: list[str] = []      # and because they are partly on sectors the acquisition could not read
+    too_big = 0                     # and because the examiner's --max-size leaves them out
     done = 0
     # read in the order that costs least, given by path
     order = files.reading_order(session.volume, list(enumerate(entries)), lambda numbered: numbered[1])
@@ -1284,6 +1286,7 @@ def run_hashset(session, opts, log) -> Result:
                 "clusters_in_use": None}
         if max_size is not None and (row["size"] or 0) > max_size:
             item["note"] = f"not hashed: {row['size']} bytes, over --max-size {max_size}"
+            too_big += 1
         else:
             digests = (bulkhash.md5(usedforsecurity=False), bulkhash.sha1(usedforsecurity=False), bulkhash.sha256(), bulkhash.sha384())
             try:
@@ -1329,7 +1332,19 @@ def run_hashset(session, opts, log) -> Result:
             raise SystemExit(str(exc))
         notes += hash_set.notes
     counts = {"files": len(hashed), "hashed": sum(1 for h in hashed if h["md5"]), "known_good": 0, "known_bad": 0,
-              "conflicts": 0, "md5_only": 0, "unmatched": 0, "only_zeros": 0}
+              "conflicts": 0, "md5_only": 0, "unmatched": 0, "only_zeros": 0,
+              # the files that have no hash, so no answer, by why (with `hashed`, they make up `files`); `unmatched` counts them too
+              "not_read": len(failed), "cut_short": len(cut), "never_read": len(never_read), "over_max_size": too_big}
+    # how much of the volume was looked up in a known-bad set, for a client that finds no match of a file (the GUI's exports)
+    if not any(s.kind == "known-bad" for s in sets):
+        counts["known_bad_compared"] = "no"
+    elif opts.path or unproven or any(not h["sha256"] for h in hashed) or session.index.problems() or len(hashed) != \
+            session.index.db.execute("SELECT count(*) FROM entries WHERE kind = 'file' AND (? OR NOT deleted)", (deleted,)).fetchone()[0] \
+            or session.index.build_id() != build:        # (asked last)
+        counts["known_bad_compared"] = "part"       # (of files with one path, one is hashed; and what no index lists cannot be)
+    else:
+        counts["known_bad_compared"] = "all" if deleted else "live"
+    counts["index_build"] = build
     result = Result("hashset", [(c, c.replace("_", " ")) for c in HASHSET_COLUMNS], [], {}, counts)
 
     def rows():
@@ -1394,6 +1409,8 @@ def run_hashset(session, opts, log) -> Result:
                                 + ", ".join(_cli._printable(p) for p in never_read[:MAX_CUT_NAMED])
                                 + (f", and {len(never_read) - MAX_CUT_NAMED} more" if len(never_read) > MAX_CUT_NAMED
                                    else ""))
+        if too_big:
+            result.notes.append(f"{too_big} file(s) not hashed, so in no set: each is over --max-size {max_size}")
         result.notes.extend(notes)
 
     result.rows = rows()

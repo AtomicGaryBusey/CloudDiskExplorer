@@ -3,13 +3,17 @@
 These commands read the evidence on the volumes of a Mac. To open the disk or a backup of it, read
 [Apple disks and images](apple-disks.md) first.
 
-`cdexp collect` on the Data volume copies a set of files for triage. We examined the paths on macOS 27. Some are for earlier versions. The set contains:
+`cdexp collect` on the Data volume copies a set of files for triage. We examined the paths on macOS 27, but not that of Opera. Some are for earlier versions. The set contains:
 
 - the unified logs and FSEvents
 - accounts, launchd items and login items
 - TCC, KnowledgeC and Biome
 - quarantine events, and the source of each download
-- the browser history and the shell history.
+- the browser history and the shell history
+- the `.DS_Store` files.
+
+The set does not contain the data of Apple Mail, Messages and Spotlight. These are large, and Mail and Messages are very
+private. If you want them, copy them with `cdexp cp -r`.
 
 | Question | Command | What it reads |
 |---|---|---|
