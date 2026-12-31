@@ -945,64 +945,52 @@ A flag says that this server has something that the first API did not have. Read
 
 ### GET /api/case
 
-Whether a case is open (`cdexp case open`, in a terminal; feature `case-status`): what this server reads or exports
-is recorded in the case's examination record only then. `{"open": false}`, or `{"open": true, "name", "authority",
-"record"}` with the record file's path. A case opened or closed while the GUI runs shows on the next request: the
-GUI asks every 30 seconds and when its window gets the focus, and shows the answer in its title bar.
+Says if a case is open (feature `case-status`). Only then are your reads and exports recorded in the case's examination record.
+
+Response: `{"open": false}`, or `{"open": true, "name", "authority", "record"}`, where `record` is the path of the record file.
 
 ### POST /api/case/open, /close, /authority; GET /api/case/verify, /report; GET /api/folders
 
-Feature `case-manage`: what `cdexp case open`, `close`, `authority`, `verify` and `report` do, on the same case
-(the examiner's configuration holds which is open). The case's own lines written here carry `"via": "gui"`; none of
-these requests is recorded a second time as a `gui` line.
+Manage cases, as the `cdexp case` commands do (feature `case-manage`). The record lines that these write carry `"via": "gui"`.
 
 | Request | Body or query | Answer |
 |---|---|---|
-| `POST /api/case/open` | `{"dir", "name"?, "authority"?}`: `dir` the case folder's full path (made if missing); the other two one line each, up to 200 and 500 characters | `201`, `GET /api/case`'s answer and `"reopened"` (the folder already held a record, which verified). `400 bad_case` (not a full path, a file, a bad name), `409 case_open` (one is open), `409 record_unverified` (the folder's record does not verify: nothing is added to it) |
-| `POST /api/case/close` | none | `200 {"open": false, "name", "record", "lines", "last_hash", "problems"}`: the record's check after its closing line. `409 no_case` |
-| `GET /api/case/recent` | none | `200 [{"dir", "opened", "record"}]`: the case folders this GUI opened, newest first, at most 10 (`opened` UTC; `record` false when the folder no longer holds a record). Paths only, kept in `gui/recent-cases.json` in the configuration folder; a file that cannot be read gives `[]` (feature `case-recent`) |
-| `DELETE /api/case/recent?dir=` | none | `200`, the list without that folder; the folder and its record are not touched. `400 bad_case`: no `dir` |
-| `POST /api/case/authority` | `{"text"}` (empty for none) | `200`, `GET /api/case`'s answer. `409 no_case` |
-| `GET /api/case/verify` | `dir` (default: the open case) | `200 {"record", "lines", "last_hash", "problems"}`. `404 no_record`, `409 no_case` with neither |
-| `GET /api/case/report` | `dir`, `format` (`md`, the default, or `json`) | `200 {"format", "verifies", "body", "name", "warnings"}`: the draft as text, for the client to save. `warnings` is what stands at its top, as a list of sentences: the copies and downloads that are not whole files, those not known to be, the exports not checked; empty for none. Nothing is written by the server |
-| `GET /api/folders` | `path` (default: the home folder); `hidden=1` to list names that begin with a dot too (feature `folders-hidden`) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: the names of the folders in one folder of the computer the server runs on (not files, not names starting with a dot, and on Windows not hidden system folders or junctions; at most 2,000, `cut` when there are more), `parent` null at a root, `roots` the drives on Windows, and whether an examination record is in it. `404 no_folder`, `403 no_access`, `400 bad_case` |
-| `POST /api/folders` | `{"path", "name"}` | `201`, the listing of `path` with `made`, the new folder's full path: one folder made inside `path`, private to the examiner as a case folder is (feature `folders-new`). `400 bad_name`: not one folder name (`/`, `\`, `:`, a control character, `.` or `..`, or over 255 characters); `400 bad_case`: `path` not a full path, or a file; `409 exists`: something is there already, never replaced |
+| `POST /api/case/open` | `{"dir", "name"?, "authority"?}`. `dir`: full path of the case folder, made if missing. The others: one line, up to 200 and 500 characters | `201`: as `GET /api/case`, with `reopened` (the folder already held a record that verified). `400 bad_case`, `409 case_open`, `409 record_unverified` (**nothing is added to a record that does not verify**) |
+| `POST /api/case/close` | none | `200 {"open": false, "name", "record", "lines", "last_hash", "problems"}`, the check of the record. `409 no_case` |
+| `GET /api/case/recent` | none | `200 [{"dir", "opened", "record"}]`: up to 10 case folders, newest first (feature `case-recent`) |
+| `DELETE /api/case/recent?dir=` | none | The list without that folder. The folder and record stay. `400 bad_case` |
+| `POST /api/case/authority` | `{"text"}` (empty for none) | As `GET /api/case`. `409 no_case` |
+| `GET /api/case/verify` | `dir` (default: the open case) | `200 {"record", "lines", "last_hash", "problems"}`. `404 no_record`, `409 no_case` |
+| `GET /api/case/report` | `dir`, `format` (`md` or `json`) | `200 {"format", "verifies", "body", "name", "warnings"}`. **Read `warnings`**: copies and downloads that are not whole, or not known to be, and exports not checked. The server writes no file |
+| `GET /api/folders` | `path` (default: home), `hidden=1` (feature `folders-hidden`) | `200 {"path", "parent", "roots", "home", "folders", "cut", "has_record"}`: folder names on the server's computer, at most 2,000. `404 no_folder`, `403 no_access`, `400 bad_case` |
+| `POST /api/folders` | `{"path", "name"}` | `201`: the listing, with `made` (feature `folders-new`). `400 bad_name`, `400 bad_case`, `409 exists` (nothing is replaced) |
 
 ### POST /api/case/note, POST /api/disks/{disk}/volumes/{label}/bookmark, GET /api/case/notes
 
-The examiner's notes and bookmarks in the open case's record, as `cdexp case note`, `case bookmark` and
-`case notes` write and list them (feature `case-notes`; the record's `note` and `bookmark` lines are described in
-the [CLI guide](../user-guide/cli.md#case)). `POST /api/case/note` takes `{"text"}` (up to 65,536 characters) and
-answers `201` with the line as written. `POST .../bookmark` takes `path`, and `ref` and `deleted` as `entry` takes
-them, with `note` (optional) and `hash` (true: the file is read and its `sha256` recorded; `400 not_a_file` for a
-folder; `409 never_read` when some of the file lies on sectors the image's acquisition could not read, as the hash would
-not be the file's), and answers `201` with the line; `404` when no entry is there. `GET /api/case/notes` lists the record's
-note and bookmark lines in order. Each writes its own line and no `gui` line beside it. With no case open each
-answers `409 no_case`, before any evidence is read; an empty or too long note is `400 bad_note`. Both POSTs take `written_by` (feature
-`case-written-by`): who wrote the line when it is not the examiner the record names, the account the server runs
-under (an agent writing through the MCP server, for one); printable text of 1 to 200 characters, recorded as the
-line's `written_by` and shown by `case notes`, the GUI's Notes and `case report`. Anything else is `400 bad_note`,
-before any evidence is read.
+The examiner's notes and bookmarks in the open case (feature `case-notes`; see [case](../user-guide/cli.md#case)).
+
+| Request | Body | Answer |
+|---|---|---|
+| `POST /api/case/note` | `{"text"}`, up to 65,536 characters | `201`, the line as written |
+| `POST .../bookmark` | `path`, `ref`, `deleted` (as for `entry`), `note`, `hash` (true records the file's `sha256`) | `201`, the line. `404`, `400 not_a_file`, `409 never_read` (part of the file is on sectors that could not be read, so a hash would not be the file's) |
+| `GET /api/case/notes` | none | The note and bookmark lines, in order |
+
+With no open case: `409 no_case`. An empty or too long note: `400 bad_note`. Both POSTs accept `written_by` (1 to 200
+printable characters), for a writer who is not the examiner, such as an agent (feature `case-written-by`).
 
 ### GET /api/limits
 
-The limitations register of this build, as `cdexp limits --format json` gives it: `build`, `known` (each limit's
-`id`, `area`, `limit`, `reported`, `test`, `since`), `unassessed` and `not_reported` (ids), and with `caps=1`,
-`caps` (each `MAX_*` bound's `module`, `name`, `value`, `expression`, `line`, `comment`). Feature `limits`.
+The known limits of this version, as `cdexp limits --format json` gives them: `build`, `known`, `unassessed`, `not_reported`,
+and with `caps=1`, `caps` (feature `limits`).
 
 ### GET /api/validation
 
-Each function's requirements with the tests that check them, as `cdexp validation --format json` gives it: `build`,
-`functions` (each with `id`, `name`, `commands`, `scope`, `not_validated`, `datasets`, `requirements` (each with
-`id`, `requirement`, `expected`, `tests`, `output`), `characteristics` and `limits`), and `not_covered` (the
-functions with no report yet, and why). Running the tests is only the CLI's (`cdexp validation --run`, in a source
-checkout). Feature `validation`.
+Each function's requirements and the tests that check them, as `cdexp validation --format json` gives them: `build`,
+`functions`, and `not_covered` (functions with no report, and why). The API does not run the tests (feature `validation`).
 
 ### GET /api/disks
 
-Saved disks from `sources.json`, sorted by name.
-
-Response `200`:
+The saved disks, sorted by name.
 
 ```json
 [
@@ -1012,20 +1000,12 @@ Response `200`:
 ]
 ```
 
-`description` is the URL without its query string or any `user:password@`, `URL in FILE` for a URL file, or the
-source as saved for other kinds (an image path, `ebs://...`, `gcp://...`, `optical:...`). A transient disk's URL is
-described by neither host nor path (`URL (its host and path are not shown)`), and so is an image open-inner opens on
-it: its whole URL is held as a secret, a path can carry a token (a share link), and a host can name a storage account
-or bucket. Each disk also has a
-`placement` (where it lives, for the Explorer tree): see
-[The Explorer tree](#the-explorer-tree-where-each-disk-lives).
+`description` has no query string or password. For a disk held in memory only, it shows no host or path. Each disk also has a
+`placement`: see [The Explorer tree](#the-explorer-tree-where-each-disk-lives).
 
 ### POST /api/disks
 
-Save a disk under a name, like `cdexp add`. An existing name is replaced, and if it was open, it is
-closed so the next request reopens it with the new value.
-
-Request body:
+Saves a disk under a name, like `cdexp add`. **A name that exists is replaced.**
 
 ```json
 {"name": "web01", "url": "https://...?sv=...&sig=..."}
@@ -1033,58 +1013,37 @@ Request body:
 
 | Field | Rules |
 |---|---|
-| `name` | 1 to 100 characters, with no `/`, `\` or control characters, and not `.` or `..` (after trimming whitespace); the same rule as `cdexp add` and the cloud `open` commands |
-| `url` | One of: an `http://` or `https://` URL; `@PATH` where `PATH` (with `~` expanded) is a readable file containing a single URL with no whitespace; the path of an existing local file (an image: raw, VHD, ISO/UDF, raw CD, DMG); `ebs://SNAPSHOT?region=R&profile=P` (checked for a valid snapshot ID); `optical:DATA[+DESCRIPTOR][#TRACK]`; or `chain:`, `parents:`, `parts:`, `spaces:`, `snapshot:` and `inner:` sources, as in [cli.md](../user-guide/cli.md#the-disk-argument) (not empty, spaces only inside paths, as below; the parts are resolved when the disk is opened). `gcp://` sources are refused: `gcp open` makes them, with the reader VM's token A source made of paths (`optical:`, `chain:`, `parents:`, `spaces:`, `md:`, `vg:`, `ldm:`, `zpool:`) may have spaces inside its paths; a tab, a line break, or a path beginning or ending with a space is refused (`400 bad_url`). |
+| `name` | 1 to 100 characters, no `/`, `\`, or control characters, not `.` or `..` |
+| `url` | An `http(s)://` URL; `@PATH` (a file with one URL); the path of an image file; `ebs://SNAPSHOT?region=R&profile=P`; `optical:DATA[+DESCRIPTOR][#TRACK]`; or a `chain:`, `parents:`, `parts:`, `spaces:`, `snapshot:`, or `inner:` source ([the disk argument](../user-guide/cli.md#the-disk-argument)). `gcp://` is refused: use `gcp open` |
 
-Response `201`: `{"name": "web01", "description": "https://.../abcd"}`
+Response `201`: `{"name": "web01", "description": "https://.../abcd"}`. The URL is not tested: `GET /api/disks/{disk}` opens it.
 
 | Status | Code | When |
 |---|---|---|
 | 400 | `bad_name` | Missing or invalid name |
-| 400 | `bad_url` | Missing URL, `-`, unreadable `@` file, `@` file that does not contain exactly one http(s) URL, an invalid `ebs://` source, an empty `optical:`, `chain:`, `parents:`, `parts:`, `spaces:`, `snapshot:` or `inner:` source, a `gcp://` source, a path that is neither an existing file nor a sparse bundle folder, or the configuration could not be written |
-| 409 | `cloud_opened` | The name was made by `azure open`, `aws open` or `gcp open`; close it with that cloud's `close` first |
+| 400 | `bad_url` | Missing or invalid source |
+| 409 | `cloud_opened` | A cloud `open` command made the name: close it with that cloud's `close` first |
 
-The contents of an `@` file are never included in a response, including errors. The URL is not
-tested; `GET /api/disks/{disk}` opens it.
+**Disks held in memory only** (feature `transient-disks`): with `"transient": true`, the URL is written to no file, and the
+disk lasts until the server stops or you remove it. Use this for a URL from a password manager.
 
-**Held in memory only** (feature `transient-disks`): with `"transient": true`, the disk is not saved. Its URL is
-written to no file (not `sources.json`, not `sas/`), the disk is opened at once, and it lasts until the server stops
-or `DELETE /api/disks/{name}` removes it. For a URL kept in a password manager.
-
-```json
-{"name": "web01", "url": "https://...?sv=...&sig=...", "transient": true}
-```
-
-- `url` is the source itself, not `@FILE` (`400 bad_url`); the other forms are as above.
-- Response `201`: the [disk](#get-apidisksdisk) with `"transient": true`; `GET /api/disks` lists it so.
-- `409 name_taken` if a saved disk has the name (and saving a disk under a transient disk's name is refused the same
-  way); `409 busy` past 32 transient disks (open-inner's count included); a disk that cannot be opened is not kept
-  (`502 open_failed` or `read_failed`).
-- Its keys are never saved, whatever `save` says on an unlock: the result says `"saved": false`.
-- The whole URL and its query are redacted from every response, error, job message and log line while it is open.
-  The `description` shows the scheme, host and path, as for a saved disk, and the disk's cache records the same
-  (never the query). Downloaded data is cached as for any disk.
+- `url` must be the source itself, not `@FILE`.
+- The response is the [disk](#get-apidisksdisk), with `"transient": true`.
+- `409 name_taken` if a saved disk has the name; `409 busy` above 32 such disks. A disk that cannot be opened is not kept.
+- Its keys are never saved.
+- The URL is removed from every response and log while it is open. The description shows its scheme, host, and path.
+  Downloaded data is cached as for any disk.
 
 ### GET /api/disks/{disk}
 
-Open the disk (if not already open) and return its layout. The first call for a disk sends a `HEAD`
-request and reads the partition table and filesystem headers. The volume list is then cached until
-a refresh, a successful unlock, or the disk is reopened; `indexed` is recomputed on each call.
-
-While a read of the disk waits out an outage of its source (an analysis job's, or a raw download's: features
-`job-outage-wait` and `raw-outage-wait`), the response carries `source_waiting`: what failed, never the host or
-file name, and which wait it is on, as a job's status gives it and `retry_after`, the seconds until that read
-tries again, as the `503 source_waiting` answers give it (feature `disk-source-waiting`; with the feature, no
-`source_waiting` means no read of this disk is waiting). The call then reads nothing and waits on no lock a read
-holds: it gives the cached layout, `indexed` from the local index files (left out only where that cannot be
-told), or, when the layout is not known yet or is being read,
-`layout_skipped: true` and no `volumes`; `refresh` is ignored.
+Opens the disk, if it is not open, and returns its layout. The first call reads the partition table and file system headers.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `refresh` | `0` | `1` (any value other than empty or `0`): resolve the disk's source again (re-reading an `@FILE`) and, if it changed, close and reopen the disk, unless an index or export job on this disk is running. Then re-read the volume list. Use it after `cdexp azure renew`, `cdexp add`, or `cdexp unlock` on the command line. |
+| `refresh` | `0` | `1`: read the source again, reopen the disk if it changed, and list the volumes again. Use it after `azure renew`, `add`, or `unlock` |
 
-Response `200`:
+While a read waits for the disk's source to return, the response has `source_waiting` and `retry_after`, and reads nothing: you
+get the cached layout, or `layout_skipped: true` and no `volumes` (feature `disk-source-waiting`).
 
 ```json
 {
@@ -1098,71 +1057,64 @@ Response `200`:
   "page_ranges": 5021,
   "volumes": [
     {"label": "0", "size": 524288000, "fs_type": "ntfs", "description": "type=0x07 (MBR: NTFS, exFAT or HPFS)",
-     "offset": 1048576, "encryption": null, "key_saved": false, "locked": false, "indexed": true},
-    {"label": "1", "size": 135840923648, "fs_type": "ntfs",
-     "description": "Bitlocker (unlocked with saved key) · type=0x07 (MBR: NTFS, exFAT or HPFS)",
-     "offset": 525336576, "encryption": "bitlocker", "key_saved": true, "locked": false, "indexed": false}
+     "offset": 1048576, "encryption": null, "key_saved": false, "locked": false, "indexed": true}
   ]
 }
 ```
 
 | Field | Meaning |
 |---|---|
-| `size` | Blob or file size in bytes; for a DMG, the size of the disk inside; for an `optical:` source, the size of its track's data (or of the disc's address space, for a later-session track) |
-| `image` | What the image is, as `cdexp info` says on its `image:` line (a container format, an archive, a floppy container, ...); `disk image; ...` or `FORMAT; ...` when a ZIP, a DMG or a VHD that is no volume here ends the disk; with the disk image whose first bytes the disk starts with, when it was not opened as one |
-| `evidence` | For a DMG, `stored checksums` (what `check-image` compares). For an EnCase (E01) image, what it records about its acquisition, as `cdexp info` prints it under `image:`: a list of `{"key", "value"}` in order, for example `{"key": "case number", "value": "case42"}`, `{"key": "stored MD5", "value": "..."}`. Keys: the case details present (`description`, `case number`, `evidence number`, `examiner`, `notes`, `model`, `serial number`, `device label`, `acquired with`, `acquired on`, `acquired`, `system time`; for an optical disc the drive fields are the drive it was read in, as `reading drive's model`, `reading drive's serial number` and `reading drive's label`), then `media`, `segment files`, `set GUID` (when recorded), `stored MD5` and `stored SHA-1` (`none` when not stored), `not read` (sectors the acquisition could not read) and `tables` (tables read from their `table2` copy) when they apply. Values are escaped. An empty list for every other source For a web source with no strong ETag, a last entry `{"key": "source version", "value": "SOURCE: weakly versioned: ..."}` (or `unversioned: ...`): its bytes cannot be tied to one version, and this session's cache is not used again |
-| `vhd` | VHD footer `{type, size}` (`type` is `fixed`, `dynamic`, `differencing` or `unknown`), or `null` for a raw image |
-| `written_bytes`, `page_ranges` | Total bytes and number of written ranges: Azure page blobs (Get Page Ranges) and EBS snapshots (the blocks `ListSnapshotBlocks` lists), else `null` |
-| `partition_table` | The table as it is written (feature `partition-table`): `scheme` (`mbr`, `gpt` or null) and `entries`, each `in` (`MBR`, `EBR at sector N`, `GPT`, or `GPT backup` for the second copy's, listed when the first is damaged or gone), `slot`, `type`, `start` and `size` (bytes); MBR entries `boot`, `extended` (every extended container and each EBR's links down its chain are entries too) and `boot_flag` when neither 0x00 nor 0x80; GPT entries `guid`, `name`, `attributes`; `second_extended: true` on what a second extended partition's chain lists, `no_signature: true` on the entries of an EBR with no 55 AA (left out, with a note, where they make no sense as entries); `past_end` when an entry runs past the disk; `notes` (an EBR chain that loops, followed once; more than 256 EBRs or 1024 GPT entries). The volume list says what cdexp found; this, what the table says Where sector 0 is also a file system's boot sector (exFAT, NTFS, FAT) and every MBR entry starts at 0 or runs past the disk's end, the entries are still listed and each has `likely_boot_code: true` (a whole disk's file system; a note says so). |
-| `volumes[].label` | Volume label, as in `cdexp info`. Shadow copies of readable NTFS volumes appear as extra volumes `LABEL@vssN` (with `offset` `null`), and an ext3, ext4, XFS or Btrfs volume whose journal (Btrfs: log tree) holds what is not in place as `LABEL@replayed` ([the volume with its journal replayed](../user-guide/cli.md#a-volume-with-its-journal-replayed)); encode `@` in URLs as is or as `%40`. Optical images have one volume per directory tree (`0`, `0:rockridge`, `0:joliet`, `0:iso9660`; `iso`, `iso:joliet`, ... next to a hybrid ISO's partitions), APFS containers one per APFS volume (`LABEL:apfsN`); a ZIP archive near the end of a disk with no partition table is `0:zip`, beside the volume the disk starts with; what else the first bytes of such a disk belong to is beside it too: a CD image's trees `iso`, `iso:TREE`, a raw CD image's `rawcd`, `rawcd:TREE`, an archive `0:KIND` (`0:tar`, `0:gzip`, ...), Amiga partitions `0:rdbN`, and the file system beside trees that keep `0` is `0:fs`; encode `:` as `%3A`. |
-| `volumes[].size` | Bytes |
-| `volumes[].fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, `iso9660` (the ISO 9660, Joliet and Rock Ridge trees), `udf`, `hfs`, `apfs`, `archive` (an archive, or a disk read as a file tree: Amiga, Commodore), `refs` (ReFS 1.2 and 3.x through Cloud Disk Explorer's readers; when its metadata cannot be read the description says why and indexing fails with that reason), or `null`. For an encrypted volume, the filesystem inside if a saved key unlocks the volume (taken from `volumes.json`, or found by unlocking once with the saved key if nothing is recorded), else `null`. |
-| `volumes[].description` | Partition type and name, `LVM logical volume`, `whole disk`, `X tree of the optical image`, `X tree of the raw CD image (2352-byte mode1 sectors)`, `APFS volume 'NAME'`, or `... (APFS container)`. A volume recognized but not readable yet ends with `(not readable yet: REASON)`, `fs_type` `null`; so does one whose first sectors cannot be read (`what it holds is not known: ...`). A damaged part of the disk that could not be asked is named on the first volume (`not all of the disk could be read: ...`). For a ReFS volume it starts with its version, cluster size and serial. Encrypted volumes have a prefix: `Bitlocker (unlocked with saved key) · ` or ``Bitlocker-encrypted, locked: unlock it here or run `cdexp unlock DISK -v LABEL ...` · `` (`Luks` for LUKS). |
-| `volumes[].offset` | Absolute byte offset on the disk, or `null` (LVM, shadow copies, replayed volumes, and raw CD tracks, whose data bytes are not contiguous on the disk) |
-| `volumes[].encryption` | `bitlocker`, `luks`, `archive` (a password-protected archive: its file list encrypted, or encrypted members), `apfs` (FileVault), `zfs` (a ZFS dataset with native encryption: its passphrase opens it) or `null`. `luks` includes a volume whose LUKS header is detached (Linux Azure Disk Encryption), found as `cdexp unlock` finds it. |
-| `volumes[].missing_bytes` | Where the volume's file system is larger than the volume by its own record (an image that was cut short, most often): by how many bytes (feature `volume-missing-bytes`). Absent where it is not, and where nothing is known. The description says it in words, but it can also hold text from the disk, such as a partition's name: go by this field |
-| `volumes[].key_saved` | `true` if a key is saved for this volume |
-| `volumes[].locked` | `true` for an encrypted volume that cannot be opened: no key is saved, or no filesystem is recorded and the saved key failed when tried. Unlock it with [`POST .../unlock`](#post-apidisksdiskvolumeslabelunlock). |
-| `volumes[].indexed` | `true` if a complete index exists |
-| `volumes[].index_build` | Once indexed (feature `index-build`): a value that another build of this volume's index does not have, whichever program made it. Compare it, and take nothing from its form: it is random, or for an index made before 2026-12-25 `time-` and the second it was built in |
-| `volumes[].journal_not_replayed` | ext, XFS and Btrfs (its log tree), once indexed: `true` when the journal holds changes that are not in place, so that files can be missing here ([more](../user-guide/cli.md#a-journal-that-was-not-replayed)), `false` when it holds none, `null` when that is not known. It is also the first of `problems` when `true` or `null`. Also `null` where nothing was found, but some of the journal lies on sectors the image's acquisition could not read. On a `LABEL@replayed` volume: `true` only where updates of an XFS log were left out, `null` where the view was made from such sectors, and the first of `problems` says what the view is |
-| `volumes[].never_read_bytes` | Once indexed, for an image that records sectors its acquisition could not read (feature `index-never-read`): how many bytes of what the list of files was made from lie on them, so that files can be missing here ([more](../user-guide/cli.md#cp)); `0` when the build looked and found none; `null` for an index made before cdexp looked, which building it again answers. When above 0 it is among the `problems` too |
-| `volumes[].problem_count` | How many problems were noted when the volume was indexed, such as a part that could not be read or a [journal that was not replayed](../user-guide/cli.md#a-journal-that-was-not-replayed); absent when there are none or no index |
-| `volumes[].problems` | The first 20 of them, as text; absent likewise |
-| `volumes[].replayed` | Only on a `LABEL@replayed` volume (feature `replayed-view`): `of` (the volume it is made of), `note` (what to say of everything read from it), `transactions` and `blocks` (read from the journal), `different_in_place` (of those blocks), `orphans_not_finished` (files deleted while open, which Linux would then free); ext: `fast_commits_replayed`, and `fast_commits_left_out` (always 0 since feature `replayed-fast-commits`); XFS: `updates_left_out` (when it is not 0, or `fast_commits_left_out` of an older version, this is not yet what Linux would show) `updates_finished` (block map updates that the log had begun, finished in the view as Linux does; there since 2026-12-29) and `intents_not_finished` (work begun in the log that changes no file); Btrfs (feature `replayed-btrfs`): `logged_files_and_folders` and `logged_subvolumes`, with `transactions` and `blocks` `null`, and `different_in_place` counts files and folders |
-| `volumes[].not_replayed` | Only on a volume whose journal holds what is not in place when there is no `LABEL@replayed` of it: why |
+| `size` | Bytes; for a DMG or an optical track, the size of the data inside |
+| `image` | What the image is, as `cdexp info` says |
+| `evidence` | What the image records: for an EnCase image, a list of `{"key", "value"}` (case details, stored hashes, sectors that could not be read, and so on). A web source with no strong version marker has a `source version` entry: its bytes cannot be tied to one version |
+| `vhd` | `{type, size}` of the VHD footer, or `null` |
+| `written_bytes`, `page_ranges` | Azure page blobs and EBS snapshots; else `null` |
+| `partition_table` | The table as written (feature `partition-table`): `scheme` (`mbr`, `gpt`, or `null`), `entries`, and `notes`. The volume list says what cdexp found; this says what the table says |
 
-Errors: `404 no_disk`, `423 image_locked` (an encrypted DMG, sparse image or sparse bundle with no saved password:
-the body has `unlock`, the equivalent `cdexp unlock NAME -v image` command; give the password with
-[`POST .../unlock-image`](#post-apidisksdiskunlock-image)), `502 open_failed`, `502 read_failed`.
+Each entry of `volumes`:
+
+| Field | Meaning |
+|---|---|
+| `label` | The label, as in `cdexp info`. Shadow copies are `LABEL@vssN`, a replayed journal `LABEL@replayed`, APFS volumes `LABEL:apfsN`. Encode `:` as `%3A` |
+| `size`, `offset` | Bytes; `offset` is `null` for LVM, shadow copies, replayed volumes, and raw CD tracks |
+| `fs_type` | `ntfs`, `ext`, `xfs`, `fat`, `exfat`, `iso9660`, `udf`, `hfs`, `apfs`, `archive`, `refs`, and others, or `null` (not read, or locked) |
+| `description` | For people. It names the partition, and says when a volume cannot be read, and why. **It can hold text from the disk** |
+| `encryption` | `bitlocker`, `luks`, `archive`, `apfs`, `zfs`, or `null` |
+| `key_saved` | A key is saved |
+| `locked` | Encrypted and cannot be opened: see [unlock](#post-apidisksdiskvolumeslabelunlock) |
+| `indexed` | A complete index exists |
+| `index_build` | A value that changes when the index is built again. Only compare it (feature `index-build`) |
+| `missing_bytes` | The file system is larger than the volume, often a cut image: by how much (feature `volume-missing-bytes`) |
+| `journal_not_replayed` | ext, XFS, Btrfs: `true`, **files can be missing** ([more](../user-guide/cli.md#a-journal-that-was-not-replayed)); `false`, none; `null`, not known |
+| `never_read_bytes` | Bytes on sectors that could not be read, so **files can be missing**; `null` for an old index: build it again (feature `index-never-read`) |
+| `problem_count`, `problems` | Problems found when indexing (the first 20) |
+| `replayed` | On `LABEL@replayed` (feature `replayed-view`): `of`, `note` (say it with everything you read from this view), `transactions`, `blocks`, `different_in_place`, and others by file system. `updates_left_out` above 0: the view is not yet what Linux would show |
+| `not_replayed` | The journal holds changes and there is no replayed view: why |
+
+Errors: `404 no_disk`, `423 image_locked` (an encrypted image: see [`unlock-image`](#post-apidisksdiskunlock-image)),
+`502 open_failed`, `502 read_failed`.
 
 ### GET /api/disks/{disk}/source
 
-Whether the source of an open disk was seen to change since the server opened it (feature `disk-source-changed`). It is for what runs no
-job: a listing, a file read, a range that a client exports. Ask before and after. It opens no disk, asks a remote source for nothing, and
-waits on no read.
+Says if the disk's source changed since it was opened (feature `disk-source-changed`). It reads nothing and waits for nothing.
+Use it before and after you read.
 
-Response `200`: `{"source_changed": false}`
+Response: `{"source_changed": false}`
 
 | Value | Meaning |
 |---|---|
-| `true` | A local file of the disk has another size or time than when it was opened (looked at now), or a read of a remote file found another version than the one opened. What was read can be of two versions and may not fit together |
-| `false` | No change was seen. A change of a remote file is seen by the next request for it, not by this one |
-| `null` | Not known: the disk is not open, a local file of it cannot be looked at, or it has a source with no strong version marker or a device |
-
-`GET /api/disks/{disk}` has the same `source_changed`, except where it gives `source_waiting`. A disk that is closed and opened again starts anew.
+| `true` | A local file has another size or time, or a read found another version. **What you read can be from two versions** |
+| `false` | No change was seen. A change of a remote file shows at the next request for it, not at this one |
+| `null` | Not known: the disk is not open, a file cannot be checked, or the source has no version marker |
 
 ### DELETE /api/disks/{disk}
 
-Remove the name from `sources.json` and close the disk if it is open. Cache, index and saved keys are kept; keys
-held in memory (`save: false`) are forgotten. Nothing in Azure is changed. A disk opened with
-[`open-inner`](#post-apidisksdiskvolumeslabelopen-inner) or added with `transient` is only closed and forgotten,
-with its keys: it was never saved.
+Removes a saved name and closes the disk. The cache, index, and saved keys stay. Keys held in memory are forgotten. Nothing in
+the cloud changes.
 
-Response `200`: `{"removed": "web01"}`
+Response: `{"removed": "web01"}`
 
-Errors: `404 no_disk`, `409 cloud_opened` (the name was made by `azure open`, `aws open` or `gcp open`:
-close it with that cloud's `close`, which also revokes its access or deletes its reader VM).
+Errors: `404 no_disk`, `409 cloud_opened` (close it with that cloud's `close`).
 
 ### POST /api/disks/{disk}/volumes/{label}/open-inner
 
