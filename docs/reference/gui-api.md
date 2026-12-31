@@ -1592,12 +1592,12 @@ Searches the whole volume by name.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `pattern` | required | `*` matches any text and `?` one character. It is compared with each name, and separately with each stream name. The case of ASCII letters is ignored. **To find text inside a name, write `*TEXT*`** |
+| `pattern` | required, or `*` with `with` | `*` matches any text and `?` one character. It is compared with each name, and separately with each stream name. The case of ASCII letters is ignored. **To find text inside a name, write `*TEXT*`** |
 | `deleted` | `1` | `0` leaves out deleted entries; `only` gives only deleted entries |
 | `under` | none | Only entries inside this folder |
 | `kind` | none | One or more of `file`, `dir`, `symlink`, `junction`, `other`, with commas |
 | `exclude` | none | Leave out paths that match. Can be repeated, up to 64 times (feature `find-excludes`) |
-| `with` | none | Only entries that have all of these: the `--with` values of [`cdexp find`](../user-guide/cli.md#find) |
+| `with` | none | Only entries that have all of these, with commas: `ea`, `mac-dataless`, `mac-hidden`, `metacopy`, `object-id`, `odd-short-name`, `recalled`, `short-name`, `truncated-times`, `txf`, `unusual-ea`, and the other `--with` values of [`cdexp find`](../user-guide/cli.md#find). A value that does not apply to the file system gives `400 bad_request` |
 | `created_after`, `created_before`, `modified_after`, `modified_before` | none | ISO 8601 times, UTC unless they give an offset. **An entry without that time is left out.** FAT times are compared as if they were UTC (feature `find-times`) |
 | `changed_after`, `changed_before` | none | The same for the metadata change time (feature `find-changed`) |
 | `utc_offset` | none | exFAT: only entries with a time at this UTC offset (`+04:00`), or `none`. No pattern is needed |
@@ -1939,6 +1939,8 @@ Response `202`: `{"job": Job}`. When the [job](#job) is done, get the rows with 
 `0 rows:`. See [No rows, and why](../user-guide/cli.md#no-rows-and-why). A job that ended early before it found a row has `not read`,
 and its first note starts `INCOMPLETE:`.
 
+- `clock_corrected: true` (NTFS) adds `time_corrected`, `clock_note`, and `time_estimated` for times that this Windows wrote while its
+  clock was wrong. See [`clock-changes`](../user-guide/cli.md#clock-changes).
 - Wrong options, or a volume that the analysis does not support, give `400 bad_request` with a message.
 - A failure during the job gives `status` `error` and the same message as the command line.
 - **An image that does not verify is still a `done` job**: its summary has `"verified": false`.
@@ -1947,9 +1949,9 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders
-- `ram_slack`: bool (NTFS)
-- `integrity`: bool (ReFS; Btrfs: also check all data that has a checksum)
+- `extract_bad`, `extract_slack`, `extract_unowned`: the full path of a folders
+- `ram_slack`: `true` or `false` (NTFS)
+- `integrity`: `true` or `false` (ReFS; Btrfs: also check all data that has a checksum)
 
 **Rows:** findings
 
@@ -1957,7 +1959,7 @@ and its first note starts `INCOMPLETE:`.
 
 #### check-times
 
-**Options:** `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise)
+**Options:** `path` (`PATH`), `only`: list (`--only`), `history`: `true` or `false`, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise)
 
 **Rows:** findings
 
@@ -1965,7 +1967,21 @@ and its first note starts `INCOMPLETE:`.
 
 #### journal
 
-**Options:** `reason`: list, `since`, `until`: ISO 8601, `name`: glob (also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a matching name), `ref`: int, or `"SEGMENT-SEQUENCE"`, `under`: a folder path, `keep_unresolved`: bool, `exclude`: list of path globs, `closes_only`: bool (one row per change, its CLOSE record), `lifecycle_reason`: list of reasons, with `lifecycles` true: only the lifecycles holding one, each whole (feature `journal-lifecycle-reason`), `rules`: `"default"`, `summary`: bool, `clock_corrected`: bool (true: `time_corrected` and `clock_note` for each record written on a wrong clock; NTFS; not with `summary` or `lifecycles`; no `bodyfile` then)
+**Options:**
+
+- `reason`: list
+- `since`
+- `until`: ISO 8601
+- `name`: glob (also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a matching name)
+- `ref`: int, or `"SEGMENT-SEQUENCE"`
+- `under`: a folder path
+- `keep_unresolved`: `true` or `false`
+- `exclude`: list of path globs
+- `closes_only`: `true` or `false` (one row per change, its CLOSE record)
+- `lifecycle_reason`: list of reasons, with `lifecycles` true: only the lifecycles holding one, each whole (feature `journal-lifecycle-reason`)
+- `rules`: `"default"`
+- `summary`: `true` or `false`
+- `clock_corrected`: `true` or `false` (true: `time_corrected` and `clock_note` for each record written on a wrong clock; NTFS; not with `summary` or `lifecycles`; no `bodyfile` then)
 
 **Rows:** records (none with `summary`), among their columns `file_now` (on NTFS: the record's own file, by MFT segment and sequence, `on the volume` now or `deleted`, its record free or holding another file), `path_now` (that file's path today), `path_before_delete`, `took_name_of`, `name_taken_by` and `recycled` (what the record has to do with a Recycle Bin, and on what basis: moved into it, deleted from it and where it was before, or `perhaps a move into the Recycle Bin, not certain`; null otherwise; feature `journal-recycled`)
 
@@ -1988,7 +2004,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none)
+- `extract`: the full path of a folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none)
 - NTFS only
 
 **Rows:** chunk store streams
@@ -2007,7 +2023,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `extract`: absolute folder (`--extract`), `hash`: false (`--no-hash`)
+- `extract`: the full path of a folder (`--extract`), `hash`: false (`--no-hash`)
 - UDF only
 
 **Rows:** entries found in earlier versions of the directories and no longer in the current tree: `path`, `kind`, `size`, `file_type`, `type_mismatch`, `earlier_names`, `renamed` and `renamed_json` (when it got another name in its folder; feature `udf-renamed`), `unique_id`, `entry_offset` (the file opens as `path=@at:ENTRY_OFFSET`), `versions`, `contents` (with `; only zeros: ...` after it where all that was hashed is zeros; feature `only-zeros`), `data_runs`, `data_map`, `runs_complete`, `unread_bytes` (feature `udf-history-unread-bytes`: bytes of the runs in sectors the image says its acquisition could not read, which are zeros in the image; null when the image keeps no such record; the summary's `rows_with_unread_bytes` counts the rows that have some), times, `sha256`, `extracted`
@@ -2018,7 +2034,8 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `path` (optional, a string or a list: record files anywhere, or folders, as the CLI's `PATH`; `recycle-bin-paths`), `contents_info`: true to type and hash each item's contents, on the volume or else in a shadow copy (`recycle-bin-contents-info`)
+- `path` (optional, a string or a list: record files anywhere, or folders, as the CLI's `PATH`; `recycle-bin-paths`)
+- `contents_info`: true to type and hash each item's contents, on the volume or else in a shadow copy (`recycle-bin-contents-info`)
 - Works on any file system
 
 **Rows:** One row per item the Recycle Bin's records (INFO2, $I) name, with `original_path`, `deleted`, `size`, `format`, `user`, `record`, `drive`, `purged`, `contents`, `contents_type`, `contents_type_mismatch`, `contents_sha256`, `record_file`, `record_file_deleted`, and:
@@ -2027,7 +2044,7 @@ and its first note starts `INCOMPLETE:`.
 - `contents_read_from` (with `contents_info`; else null)
 - `members` and `members_total` (a recycled folder's files on the volume: `path` within it and `size`, at most 100; and their count)
 - `folder_was_empty` (whether a recycled folder was empty when it was deleted: a string starting `no`, `yes` or `cannot be told`, then its basis; null for a file; feature `recycle-bin-was-empty`)
-- `note` (CLI `recycle-bin`)
+- `note`
 
 **Formats:** `csv`, `json`
 
@@ -2035,12 +2052,17 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `path`: a path or a list of them (`.evtx` files, or folders for every `.evtx` under them; default `/Windows/System32/winevt/Logs`), `ids`: list of event IDs (0 to 65535), `providers`: list of names (any case), `events`: list of `"PROVIDER:ID"` pairs, each matched whole (feature `evtx-event-pairs`; a malformed one is `400`), `after` (inclusive), `before` (exclusive): ISO 8601, `sort`: `"record"` (each file in record order, the default) or `"time"` (all rows by `time_created`)
+- `path`: a path or a list of them (`.evtx` files, or folders for every `.evtx` under them; default `/Windows/System32/winevt/Logs`)
+- `ids`: list of event IDs (0 to 65535)
+- `providers`: list of names (any case)
+- `events`: list of `"PROVIDER:ID"` pairs, each matched whole (feature `evtx-event-pairs`; a malformed one is `400`)
+- `after` (included), `before` (not included): ISO 8601 times
+- `sort`: `"record"` (each file in record order, the default) or `"time"` (all rows by `time_created`)
 - Works on any file system
 
 **Rows:** One row per event log record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`, `data` (compact JSON), `chunk`, `recovered` (why the file header does not account for it, else `null`)
 
-- The notes name damaged chunks and records, and the summary counts `files`, `records`, `shown`, `recovered` and `problems` (CLI `evtx`). With `clock_corrected`: true for `time_corrected` and `clock_note` beside each record written on a wrong clock (NTFS; feature `clock-corrected-evtx-prefetch`), as browser-history's
+- The notes name damaged chunks and records, and the summary counts `files`, `records`, `shown`, `recovered` and `problems`. With `clock_corrected`: true for `time_corrected` and `clock_note` beside each record written on a wrong clock (NTFS; feature `clock-corrected-evtx-prefetch`), as browser-history's
 - `ranges`: true (feature `evtx-ranges`; no `ids`, `providers`, `after`, `before`, `sort`, `free` or `clock_corrected` with it, else `400`), one row per log instead, from its headers with no record decoded: `file`, `format` (`evtx`, `evt`), `oldest_record`, `oldest_written`, `newest_record`, `newest_written` (UTC; null for a log with no record), `chunks` (the 64 KiB chunks the file's size holds), `chunks_with_records`, `header_chunks` (the file header's count), `next_record` (the file header's: stale on a log not closed cleanly, and the note then says so), `dirty`, `read` (`headers`; `whole file` for an `.evt`; `not read`), `note`
 - oldest and newest are by record number, not time, and the note says when the oldest was written after the newest
 - The summary has `ranges`: true, `files`, `with_records`, `not_read`, `dirty`, `written_out_of_order`
@@ -2049,18 +2071,54 @@ and its first note starts `INCOMPLETE:`.
 
 #### browser-history
 
-**Options:**
+Visits, searches, and downloads from Chromium browsers (Chrome, Edge, Brave, and others), Firefox, Safari, and Internet Explorer.
+Works on any file system.
 
-- `path`: a path or a list of them (history databases, or folders for every `History`, `places.sqlite`, `History.db`, `WebCacheV01.dat` and `History.IE5` `index.dat` under them; default every profile the index has), `kinds`: list of `visit`, `search`, `download`, `host`, `after` (inclusive), `before` (exclusive): ISO 8601, `search_urls`: true for one row per visit of a search's URL
-- by default the visits of one search are one row (feature `browser-searches`: see `searches` in the results column)
-- `search_once`: true for one search row per terms in each database, the first, with `times_seen` and `last_time` (feature `browser-search-once`; not with `search_urls`)
-- `clock_corrected`: true (NTFS) for `time_corrected` and `clock_note` beside each time Windows wrote on a wrong clock (feature `browser-clock-corrected`)
-- Works on any file system
+| Option | Meaning |
+|---|---|
+| `path` | A history database, a folder that has some, or a list of them. Default: every browser profile that the index has |
+| `kinds` | A list of `visit`, `search`, `download`, `host` |
+| `after`, `before` | ISO 8601 times. `after` is included, `before` is not |
+| `search_urls` | `true`: one row for each visit of a search's URL. By default, the visits of one search are one row (feature `browser-searches`) |
+| `search_once` | `true`: one row for the same search terms in each database, with `times_seen` and `last_time`. Not with `search_urls` (feature `browser-search-once`) |
+| `no_ad_hosts` | `true`: leave out visits to a short list of advertising and measuring hosts. Searches and downloads always stay |
+| `clock_corrected` | `true`, on NTFS: add `time_corrected` and `clock_note` for times that Windows wrote on a wrong clock (feature `browser-clock-corrected`) |
 
-**Rows:** One row per visit, search or download in Chromium (Chrome, Edge, Brave, ...), Firefox and Safari history, each database's write-ahead log applied in memory, and visit or download in Internet Explorer's `WebCacheV01.dat` (its ESE transaction logs not replayed; a note says when its header says dirty shutdown), visit in IE 4 to 9's `History.IE5` `index.dat` files (freed records marked in `state`; a weekly `MSHist01` file's visits record only local time (in `state`): `time` is it put on UTC with the zone of record, `state` naming the zone, or empty with none; a note counts the cache and cookie `index.dat` files not read), and search rows decoded from search engines' result URLs for all but Chromium (which keeps its own): `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`, `search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, `times_seen`, `last_time`, `search_url_count`, `search_copies` (a search row stands for every visit of the same terms, engine and browser profile, each within 30 minutes of the one before: `times_seen` counts the visits, `search_url_count` their URLs, `search_copies` Internet Explorer's copies of them, `last_time` is the last; null with `search_urls`), `url_accounts` (`PARAMETER=VALUE`, joined by ` | `: the accounts the URL names; feature `browser-url-accounts`; `summary.url_accounts` lists each with `account`, `parameter`, `host`, `rows`, `first` and `last`)
+**Rows:** One row per event, with `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`,
+`search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`,
+`total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, and:
 
-- A Chromium search whose URL row holds another search takes its times from the URL rows whose own query is its terms, or has none (`state` says which)
-- The notes name unreadable databases and tables and each log applied, and the summary counts `databases`, `events`, `shown`, `wal_applied`, `problems` `search_rows` and `searches` (the search rows read, and the searches given for them; not with `search_urls` or `search_once`), with `search_once` `searches_merged`, with `no_ad_hosts` (true: visits to a short list of advertising and measuring hosts left out, never a search or a download) `ad_hosts_left_out` (rows by domain), and where the volume has a Tor Browser folder `tor_browsers` (each `path`, `user`, `created`, `deleted`, `data_folders`, `started`: true, false or `null` for not known, `written_at_start`, `written_at_start_deleted`, `history`), used or not (CLI `browser-history`)
+| Column | Meaning |
+|---|---|
+| `times_seen`, `last_time` | The number of visits of this search, and the last one. Visits count as one search when they have the same terms, engine, and profile, and each is within 30 minutes of the one before |
+| `search_url_count` | How many URLs those visits have |
+| `search_copies` | Internet Explorer's own copies of those visits |
+| `url_accounts` | The accounts that the URL names, as `PARAMETER=VALUE`, with ` \| ` between them (feature `browser-url-accounts`) |
+
+The first four are `null` with `search_urls`.
+
+**What to know about the times and the searches:**
+
+- **Internet Explorer 4 to 9:** a weekly `MSHist01` file has only local times. `time` is then changed to UTC with the time zone of
+  record, and `state` names that zone. With no zone of record, `time` is empty. `state` also marks freed records.
+- **`WebCacheV01.dat`:** its transaction logs are not applied. A note says when the database was not closed correctly, because recent
+  events can then be missing.
+- **Other browsers:** the write-ahead log of each database is applied in memory.
+- **Searches** come from the URLs of search engines, except in Chromium, which keeps its own list. If a Chromium search has lost its
+  URL, its times come from other URLs with the same terms, or it has none. `state` says which.
+- A note counts the cache and cookie `index.dat` files that were not read.
+
+**The summary** has `databases`, `events`, `shown`, `wal_applied`, `problems`, and:
+
+| Field | Meaning |
+|---|---|
+| `search_rows`, `searches` | The search rows that were read, and the searches given for them. Not with `search_urls` or `search_once` |
+| `searches_merged` | With `search_once` |
+| `ad_hosts_left_out` | With `no_ad_hosts`: the rows left out, by domain |
+| `url_accounts` | Each account: `account`, `parameter`, `host`, `rows`, `first`, `last` |
+| `tor_browsers` | Each Tor Browser folder, used or not: `path`, `user`, `created`, `deleted`, `data_folders`, `started` (`null`: not known), `written_at_start`, `written_at_start_deleted`, `history` |
+
+Its notes name each database and table that could not be read, and each log that was applied.
 
 **Formats:** `csv`, `json`
 
@@ -2068,11 +2126,12 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`), `bodies`: true for each message's whole text in `body` (default false)
+- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`)
+- `bodies`: true for each message's whole text in `body` (default false)
 - `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 64 characters, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
 - needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit
 
-**Rows:** One row per message, with `store`, `user`, `deleted`, `folder`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `identifier`, `note`, and:
+**Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `note`, and:
 
 - `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset)
 - `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them)
@@ -2088,7 +2147,7 @@ and its first note starts `INCOMPLETE:`.
 - `cut_short` (what of the message is not whole in its store and why, else `null`: a size and hash in such a row are of what is there; `attachments` then says `cut short` or `not whole` after the size; feature `mail-cut-short`)
 
 - The summary counts `stores`, `messages`, `problems` and, where there are any, `cut_short`
-- Where Outlook messages were compared with Windows Search's index (`Windows.edb`, or Windows 11's `Windows.db`: feature `mail-windows-db`), `search_index` is the path of the index read (`null`: none), and `indexed_only` counts the messages only it holds (absent where none was read) (CLI `mail`)
+- Where Outlook messages were compared with Windows Search's index (`Windows.edb`, or Windows 11's `Windows.db`: feature `mail-windows-db`), `search_index` is the path of the index read (`null`: none), and `indexed_only` counts the messages only it holds (absent where none was read)
 
 **Formats:** `csv`, `json`
 
@@ -2103,7 +2162,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per shortcut: `lnk`, `user`, `deleted`, `lnk_created`, `lnk_modified`, `lnk_accessed`, `target_path`, `arguments`, `working_dir`, `target_created`, `target_modified`, `target_accessed`, `target_size`, `drive_type`, `volume_serial`, `volume_label`, `network_share`, `machine_id`, `droid_mac`, `description`, `relative_path`, `id_list_path`, `note`
 
-- The summary counts `files` and `unreadable`, and gives `covered` (what was read) and, with the default, `elsewhere` (the other `.lnk` files on the volume) and `elsewhere_by_folder` (the 20 folders with the most; a note names them too) (CLI `lnk`)
+- The summary counts `files` and `unreadable`, and gives `covered` (what was read) and, with the default, `elsewhere` (the other `.lnk` files on the volume) and `elsewhere_by_folder` (the 20 folders with the most; a note names them too)
 
 **Formats:** `csv`, `json`
 
@@ -2111,13 +2170,13 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `clock_corrected`: see [above](#analyses)
 - `path`: a path or a list of them (jump list files, or folders for every one under them; default every user's AutomaticDestinations and CustomDestinations)
 - Works on any file system
 
 **Rows:** One row per jump list entry: `jumplist`, `user`, `app_id`, `application`, `kind`, `stream`, `entry`, `mru_position`, `last_access`, `pinned`, `access_count`, `netbios_name`, `destlist_path`, then the `lnk` analysis's target columns, `times` (how many entries of that file are the same in every column) and `note`
 
-- The summary counts `files`, `problems` and `repeated` (CLI `jumplists`)
+- The summary counts `files`, `problems` and `repeated`
 
 **Formats:** `csv`, `json`
 
@@ -2130,7 +2189,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per command: `history`, `user`, `deleted`, `history_modified`, `line`, `command`, `first_word` (`program`, `script`, `cmdlet`, `built-in`, `expression`), `program`, `prefetch_executables`, `prefetch_run_count`, `prefetch_run_times` (a list, newest first), `note`. The history records no times: `prefetch_run_times` are the program's runs, candidates for the line's
 
-- The summary counts `files`, `commands`, `programs`, `with_run_times` and `problems` (CLI `ps-history`; feature `ps-history`)
+- The summary counts `files`, `commands`, `programs`, `with_run_times` and `problems` (feature `ps-history`)
 
 **Formats:** `csv`, `json`
 
@@ -2138,13 +2197,13 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `clock_corrected`: see [above](#analyses)
 - `path`: a path or a list of them (`NTUSER.DAT` or `UsrClass.dat` files, or folders for every one under them; default every user's)
 - Works on any file system
 
 **Rows:** One row per shellbag: `hive`, `user`, `key`, `slot`, `mru_position`, `path`, `item_type`, `key_written`, `folder_written`, `item_modified`, `item_created`, `item_accessed`, `mft_entry`, `mft_sequence`, `note`
 
-- The summary counts `hives` and `problems` (CLI `shellbags`)
+- The summary counts `hives` and `problems`
 
 **Formats:** `csv`, `json`
 
@@ -2164,7 +2223,7 @@ and its first note starts `INCOMPLETE:`.
 - `note` (damaged EXIF and what was not given)
 - `copied` and `copied_basis` (when a copy that kept its source's modification time, as one from a phone over MTP does, was created on this NTFS volume, and how that shows)
 
-- The summary counts `files`, `with_exif`, `with_gps`, `unreadable` and `copies` (CLI `exif`)
+- The summary counts `files`, `with_exif`, `with_gps`, `unreadable` and `copies`
 
 **Formats:** `csv`, `json`
 
@@ -2187,7 +2246,7 @@ and its first note starts `INCOMPLETE:`.
 - `mismatch` (where the local header and central entry disagree)
 - `implausible` (on an end record whose fields no archive can have, such as random bytes holding its signature: why)
 
-- The summary counts `bytes`, `members`, `paired`, `mismatched`, `end_records` and `end_records_implausible`, and gives `next_offset` when the 256 MiB cap cut the range (CLI `zipscan`; feature `zipscan-implausible`)
+- The summary counts `bytes`, `members`, `paired`, `mismatched`, `end_records` and `end_records_implausible`, and gives `next_offset` when the 256 MiB cap cut the range (feature `zipscan-implausible`)
 
 **Formats:** `csv`, `json`
 
@@ -2200,17 +2259,17 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per Linux login record (utmp, wtmp, btmp, lastlog, lastlog2): `file`, `record`, `type`, `event` (in words: `failed login` for every btmp record, else by type), `time` (UTC), `user`, `uid`, `line`, `host`, `address`, `id`, `pid`, `session`, `exit`, `service`, `note`
 
-- The notes name records cut short and files not read, and the summary counts `files`, `records` and `problems` (CLI `logins`)
+- The notes name records cut short and files not read, and the summary counts `files`, `records` and `problems`
 
 **Formats:** `csv`, `json`
 
 #### tasks
 
-**Options:** `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+**Options:** `clock_corrected`: see [above](#analyses)
 
 **Rows:** One row per scheduled task: `path`, `hidden`, `xml_changed`, `enabled`, `hidden_setting`, `author`, `registration_date`, `stored`, `last_run`, `last_result`, `user`, `run_level`, `triggers`, `actions`, `tree_written`, `xml_file`, `guid`, `software_hive`, `note` (`hidden` is null where the registry's task tree could not be read whole and this task's entry was not found in it)
 
-- The summary counts `tasks`, `hidden`, `removed` and `xml_changed` (CLI `tasks`; feature `tasks`)
+- The summary counts `tasks`, `hidden`, `removed` and `xml_changed` (feature `tasks`)
 
 **Formats:** `csv`, `json`
 
@@ -2220,7 +2279,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per macOS privacy grant: `database`, `scope`, `user`, `table`, `service`, `what`, `client`, `client_type`, `access`, `reason`, `last_modified`, `last_reminded`, `expired_at`, `indirect_object`, `requirement`, `policy`, `auth_version`, `flags`
 
-- The summary counts `databases`, `grants`, `allowed`, `denied` and `expired` (CLI `tcc`; feature `tcc`)
+- The summary counts `databases`, `grants`, `allowed`, `denied` and `expired` (feature `tcc`)
 
 **Formats:** `csv`, `json`
 
@@ -2230,7 +2289,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per Biome record: `stream`, `owner`, `time`, `end`, `app`, `event`, `detail`, `state`, `written`, `crc_ok`, `record`, `segment`, `tombstone`, `fields`
 
-- The summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (CLI `biome`; feature `biome`)
+- The summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (feature `biome`)
 
 **Formats:** `csv`, `json`
 
@@ -2240,23 +2299,41 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per download, marked file or event without a file: `kind`, `user`, `path`, `quarantined`, `agent`, `flags`, `event`, `where_froms`, `downloaded`, `event_time`, `event_agent`, `data_url`, `origin_url`, `origin_title`, `sender`, `type`, `created`, `size`, `note`
 
-- The summary counts `marked`, `downloads`, `events` and `events_without_file` (CLI `quarantine`; feature `quarantine`)
+- The summary counts `marked`, `downloads`, `events` and `events_without_file` (feature `quarantine`)
 
 **Formats:** `csv`, `json`
 
 #### grep
 
-**Options:** `text`, `hex`, `regex` (lists; 64 patterns at most; a regex with nested repetition, an alternation inside a repeat or a back-reference is refused, `400`: one could run without end; one that is not refused is stopped at a [time limit](#a-pattern-that-takes-too-long)), `ignore_case`, `name` (a glob), `under`, `exclude` (a list of whole-path globs), `deleted` (`include`, `exclude` or `only`), `max_size`, `max_bytes`, `max_file_hits`, `max_hits`
+**Options:**
+
+- `text`, `hex`, `regex`: lists of patterns, at most 64 (a regex with nested repetition, an alternation inside a repeat or a back-reference is refused, `400`: one could run without end; one that is not refused is stopped at a [time limit](#a-pattern-that-takes-too-long))
+- `ignore_case`: `true` to ignore the case of letters
+- `name` (a glob)
+- `under`: only files in this folder
+- `exclude` (a list of whole-path globs)
+- `deleted` (`include`, `exclude` or `only`)
+- `max_size`
+- `max_bytes`
+- `max_file_hits`
+- `max_hits`
 
 **Rows:** One row per match: `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`, `ref`, `note`
 
-- The summary counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (CLI `grep`; feature `grep`)
+- The summary counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (feature `grep`)
 
 **Formats:** `csv`, `json`
 
 #### yara
 
-**Options:** `rules` (the rules' text: required; `include` is refused, as an API client never names a file on this computer; at most what one request holds, 1 MiB), `name`, `under`, `exclude`, `deleted` (as `grep`), `max_size` (at most 4 GiB: each file is read whole into memory), `max_bytes`, `timeout` (seconds per file, at most 3600; default 60)
+**Options:**
+
+- `rules` (the rules' text: required; `include` is refused, as an API client never names a file on this computer; at most what one request holds, 1 MiB)
+- `name`
+- `under`, `exclude`, `deleted`: as for `grep`
+- `max_size` (at most 4 GiB: each file is read whole into memory)
+- `max_bytes`
+- `timeout` (seconds per file, at most 3600; default 60)
 
 **Rows:** One row per rule that matched a file: `path`, `rule`, `namespace`, `tags`, `meta` (JSON), `count`, `matches` (`PATTERN@OFFSET+LENGTH` and up to 32 bytes of each, the first 20), `matches_json`, `size`, `deleted`, `sha256`, `ref`, `note`
 
@@ -2271,7 +2348,7 @@ and its first note starts `INCOMPLETE:`.
 **Rows:** One row per item of each Spotlight store: `scope`, `path`, `name`, `on_volume`, `id`, `parent_id`, `kind`, `content_type`, `app`, `url`, `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`, `downloaded`, `where_froms`, `size`, `owner_uid`, `updated`, `store`, `copy`, `note`, `attributes`
 
 - `on_volume` is `live`, `missing` or `renamed`
-- The summary counts `stores`, `items` and `on_volume_live`/`missing`/`renamed` (CLI `spotlight`; feature `spotlight`)
+- The summary counts `stores`, `items` and `on_volume_live`/`missing`/`renamed` (feature `spotlight`)
 
 **Formats:** `csv`, `json`
 
@@ -2282,7 +2359,7 @@ and its first note starts `INCOMPLETE:`.
 **Rows:** One row per item recorded in each .DS_Store: `folder`, `name`, `in_folder`, `state` (`live` or `earlier copy`), `modified`, `physical_size`, `logical_size`, `icon_location`, `comment`, `put_back_name`, `put_back_folder`, `other`, `source`, `source_modified`, `note`
 
 - With `records`: `folder`, `name`, `in_folder`, `state`, `code`, `meaning`, `type`, `value`, `offset`, `source`, `source_modified`
-- The summary counts `files`, `records`, `earlier_copies`, `items` and `items_not_in_folder` (CLI `ds-store`; feature `ds-store`)
+- The summary counts `files`, `records`, `earlier_copies`, `items` and `items_not_in_folder` (feature `ds-store`)
 
 **Formats:** `csv`, `json`
 
@@ -2292,18 +2369,21 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per item of each user's shared file lists and the Finder's recent folders and Go to Folder history: `user`, `list`, `position` (0 is the most recent), `name`, `target`, `url`, `target_created`, `volume_name`, `volume_uuid`, `file_id`, `hidden`, `pinned`, `list_modified`, `source`, `note`
 
-- The summary counts `lists` and `items` (CLI `recent`; feature `recent`)
+- The summary counts `lists` and `items` (feature `recent`)
 
 **Formats:** `csv`, `json`
 
 #### installs
 
-**Options:** `files` (a list of package identifiers or patterns, `["*"]` for all), `check` (true: with `files`, read each file of the same size and compare its checksum; 400 without `files`)
+**Options:**
+
+- `files` (a list of package identifiers or patterns, `["*"]` for all)
+- `check` (true: with `files`, read each file of the same size and compare its checksum; 400 without `files`)
 
 **Rows:** One row per install history entry and package receipt, by time: `time`, `kind` (`install` or `receipt`), `name`, `version`, `process`, `content_type`, `packages`, `package_file`, `prefix`, `token`, `paths` (how many its `.bom` lists), `path`, `note`
 
 - The summary counts `installs`, `receipts` and `packages_without_receipt`. With `files`, one row per path the packages' bills of materials list: `package`, `path`, `kind`, `mode` (octal), `uid`, `gid`, `size`, `mtime`, `checksum`, `link`, `on_volume` (`same`, `differs`, `missing`, `outside the package's root`), `differences`, `bom`
-- The summary counts `packages`, `same`, `differs`, `missing`, `outside_root` and `checksums_compared` (CLI `installs`; features `installs`, `installs-files`)
+- The summary counts `packages`, `same`, `differs`, `missing`, `outside_root` and `checksums_compared` (features `installs`, `installs-files`)
 
 **Formats:** `csv`, `json`
 
@@ -2314,37 +2394,53 @@ and its first note starts `INCOMPLETE:`.
 **Rows:** One row per launchd job (and Background Task Management record of it), background item with no plist, override of a job not listed, and login or logout hook: `kind`, `scope`, `user`, `label`, `program`, `run_at_load`, `keep_alive`, `schedule`, `disabled`, `btm_user`, `btm_state`, `btm_type`, `btm_flags`, `developer`, `team_id`, `btm_name`, `executable`, `last_used`, `requirement`, `path`, `created`, `modified`, `changed` (the inode's change time), `note`
 
 - The summary counts `jobs`, `background_items`, `developer_records`, `apple_jobs_not_listed` and the rows of each kind
-- on a Linux root, the same columns for its cron jobs, anacron jobs, cron scripts, at jobs, systemd units, init scripts, upstart jobs, rc.local commands, ld.so.preload libraries and SSH authorized keys (`kind` names which; `all`: the packages' systemd units too; summary `system: "linux"`, and `kinds`: each kind as the rows spell it (`"cron job"`) with its count, to filter rows by, beside the same counts under names (`cron_job`); feature `persistence-linux`) (CLI `persistence`; feature `persistence`)
+- on a Linux root, the same columns for its cron jobs, anacron jobs, cron scripts, at jobs, systemd units, init scripts, upstart jobs, rc.local commands, ld.so.preload libraries and SSH authorized keys (`kind` names which; `all`: the packages' systemd units too; summary `system: "linux"`, and `kinds`: each kind as the rows spell it (`"cron job"`) with its count, to filter rows by, beside the same counts under names (`cron_job`); feature `persistence-linux`) (feature `persistence`)
 
 **Formats:** `csv`, `json`
 
 #### fsevents
 
-**Options:** `path` (the folder; default `/.fseventsd`), `grep` (paths holding this, any case), `flags` (a list: records with any of `created`, `removed`, `renamed`, `modified`, `inode-metadata`, `mode-or-owner`, `xattr-modified`, `xattr-removed`, `finder-info`, `cloned`, `mount-or-unmount`)
+**Options:**
+
+- `path` (the folder; default `/.fseventsd`)
+- `grep` (paths holding this, any case)
+- `flags` (a list: records with any of `created`, `removed`, `renamed`, `modified`, `inode-metadata`, `mode-or-owner`, `xattr-modified`, `xattr-removed`, `finder-info`, `cloned`, `mount-or-unmount`)
 
 **Rows:** One row per record, in event ID order: `event_id`, `path`, `flags`, `kind`, `node`, `rename_pair`, `previous_page_written`, `page_written`, `page_file`, `flags_hex`, `version`
 
-- The summary counts `page_files`, `records`, `shown`, `renames_paired` and `pages_1SLD`/`pages_2SLD`/`pages_3SLD` (records by page version), and with no row `no_rows`: `not found`, `not read`, `empty` or `left out` (CLI `fsevents`; feature `fsevents`)
+- The summary counts `page_files`, `records`, `shown`, `renames_paired` and `pages_1SLD`/`pages_2SLD`/`pages_3SLD` (records by page version), and with no row `no_rows`: `not found`, `not read`, `empty` or `left out` (feature `fsevents`)
 
 **Formats:** `csv`, `json`
 
 #### unified-log
 
-**Options:** `path` (a diagnostics or .logarchive folder), `after`, `before` (ISO 8601), `fast` (true: skip parts the catalogs date outside the window; those dates can be edited), `grep` (refused, `400`, as grep's `regex` is, when it could run without end) (a regular expression), `process`, `subsystem`, `kinds` (`log`, `activity`, `signpost`, `statedump`, `simpledump`, `loss`), `levels` (`Default`, `Info`, `Debug`, `Error`, `Fault`)
+**Options:**
+
+- `path` (a diagnostics or .logarchive folder)
+- `after`, `before`: ISO 8601 times
+- `fast` (true: skip parts the catalogs date outside the window; those dates can be edited)
+- `grep`: a regular expression. One that could run without end is refused with `400`
+- `process`, `subsystem`: only entries from these
+- `kinds` (`log`, `activity`, `signpost`, `statedump`, `simpledump`, `loss`)
+- `levels` (`Default`, `Info`, `Debug`, `Error`, `Fault`)
 
 **Rows:** One row per event: `time`, `kind`, `level`, `process`, `pid`, `euid`, `subsystem`, `category`, `message`, `sender`, `thread`, `activity`, `parent`, `signpost_name`, `signpost_type`, `signpost_scope`, `signpost_id`, `format`, `boot`, `file`
 
-- The summary counts `files`, `events`, `shown` and each kind, and with `after` or `before` `without_time` (events otherwise as asked for whose time is not known: not among the rows) (CLI `unified-log`; feature `unified-log`)
+- The summary counts `files`, `events`, `shown` and each kind, and with `after` or `before` `without_time` (events otherwise as asked for whose time is not known: not among the rows) (feature `unified-log`)
 
 **Formats:** `csv`, `json`
 
 #### srum
 
-**Options:** `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for `time` and `connected_since`; NTFS; feature `srum-clock-corrected`), `path`: a path or a list of them (SRUDB.dat files, or folders for every one under them; default `/Windows/System32/sru/SRUDB.dat`), `tables`: a list (`network`, `app`, `connectivity`; default all)
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for `time` and `connected_since`; NTFS; feature `srum-clock-corrected`)
+- `path`: a path or a list of them (SRUDB.dat files, or folders for every one under them; default `/Windows/System32/sru/SRUDB.dat`)
+- `tables`: a list (`network`, `app`, `connectivity`; default all)
 
 **Rows:** One row per SRUM row: `database`, `table`, `time`, `app`, `app_kind`, `user`, `bytes_sent`, `bytes_received`, `interface`, `profile_id`, `connected_seconds`, `connected_since`, `foreground_cycles`, `background_cycles`, `foreground_bytes_read`, `foreground_bytes_written`, `background_bytes_read`, `background_bytes_written`
 
-- The summary counts `databases` and the rows of each table (CLI `srum`; feature `srum`)
+- The summary counts `databases` and the rows of each table (feature `srum`)
 
 **Formats:** `csv`, `json`
 
@@ -2352,12 +2448,15 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`), `stores`: a list (`file`, `mapi15`, `iehistory`, `StickyNotes`, `csc`), `grep`: a regular expression on path, URL, subject and text, `text`: true for the whole indexed text
+- `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`)
+- `stores`: a list (`file`, `mapi15`, `iehistory`, `StickyNotes`, `csc`)
+- `grep`: a regular expression on path, URL, subject and text
+- `text`: true for the whole indexed text
 - Works on any file system
 
 **Rows:** One row per indexed item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`, `accessed`, `indexed`, `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`, `attachments`, `ie_title`, `ie_visit_count`, `deleted`, `text_length`, `text_preview`, `text`, `on_volume` (`live`, `deleted`, `missing`, or null)
 
-- The summary counts `databases`, `items`, `shown` and `on_volume` (CLI `search-index`; feature `search-index`)
+- The summary counts `databases`, `items`, `shown` and `on_volume` (feature `search-index`)
 
 **Formats:** `csv`, `json`
 
@@ -2380,7 +2479,7 @@ and its first note starts `INCOMPLETE:`.
 - `recovery` (how far a deleted document's bytes can be taken for its own: `stat`'s words, or with `recovered` those of the analysis that recovered it, else `null`; feature `doc-meta-recovery`)
 
 - The summary counts `documents`, `read` and, with `by_content`, `by_content`, with `recovered`, `recovered` and `recovered_read`
-- `recovered_not_documents` and `recovered_unread` count the recovered files looked at and left out, each named in a note (CLI `doc-meta`)
+- `recovered_not_documents` and `recovered_unread` count the recovered files looked at and left out, each named in a note
 
 **Formats:** `csv`, `json`
 
@@ -2388,20 +2487,27 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `path`: a path or a list of them (journal files, or folders for every one under them; default `/var/log/journal` and `/run/log/journal`), `unit`: a name or a list of them (`*` and `?` as wildcards), `grep`: a regular expression on the message (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601, `limit`: stop after this many entries, `fields`: true for every field as JSON
+- `path`: a path or a list of them (journal files, or folders for every one under them; default `/var/log/journal` and `/run/log/journal`)
+- `unit`: a name or a list of them (`*` and `?` as wildcards)
+- `grep`: a regular expression on the message (any case, at most 500 characters)
+- `after` (included), `before` (not included): ISO 8601 times
+- `limit`: stop after this many entries
+- `fields`: true for every field as JSON
 - Works on any file system
 
 **Rows:** One row per entry: `file`, `offset`, `sequence`, `time`, `monotonic`, `boot_id`, `source_time`, `host`, `unit`, `user_unit`, `about_unit`, `transport`, `identifier`, `command`, `pid`, `uid`, `priority`, `level`, `message`, `listed`, `fields`, `note`
 
 - summary: `files`, `entries`, `shown`, `unlisted`, `entries_with_problems`, `problems`, `journal_files`
 
-**Formats:** see `formats` in the job's `result`
+**Formats:** `csv`, `json`
 
 #### text-logs
 
 **Options:**
 
-- `path`: a path or a list of them (log files, or folders for the logs in them; default the usual ones in `/var/log` and its `apache2`, `httpd` and `nginx` folders), `grep`: a regular expression (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601
+- `path`: a path or a list of them (log files, or folders for the logs in them; default the usual ones in `/var/log` and its `apache2`, `httpd` and `nginx` folders)
+- `grep`: a regular expression (any case, at most 500 characters)
+- `after` (included), `before` (not included): ISO 8601 times
 - Works on any file system
 - `collapse`: true for one row per run of one message (`collapsed`, `last_time`; feature `text-logs-collapse`; a "message repeated N times" line joins the row it repeats, N added to `repeated`: feature `text-logs-collapse-repeated`)
 - `address`: one IP address or host name, for every line and login record naming it in time order, with `summary.address` (feature `text-logs-address`; not with `collapse` or `group`)
@@ -2414,7 +2520,7 @@ and its first note starts `INCOMPLETE:`.
 - `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or null)
 - `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's)
 
-- The summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems` (CLI `text-logs`)
+- The summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems`
 
 **Formats:** `csv`, `json`
 
@@ -2422,9 +2528,12 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: `time_corrected`, the last run corrected, and `clock_note`, each run time written on a wrong clock; NTFS; not with `list`; feature `clock-corrected-evtx-prefetch`), `list` (true: one row per prefetch file from its name and times in the index, with no file read: `executable`, `prefetch_hash`, `file`, `size`, `file_created`, `file_modified`; not with `files`; feature `prefetch-list`)
+- `clock_corrected` (true: `time_corrected`, the last run corrected, and `clock_note`, each run time written on a wrong clock; NTFS; not with `list`; feature `clock-corrected-evtx-prefetch`)
+- `list` (true: one row per prefetch file from its name and times in the index, with no file read: `executable`, `prefetch_hash`, `file`, `size`, `file_created`, `file_modified`; not with `files`; feature `prefetch-list`)
 - `run_counts` (true, with `list`: each file also read for `run_count`, `last_run` and `note`; feature `prefetch-list-run-counts`)
-- `path`: a path or a list of them (`.pf` files, or folders for every `.pf` under them; default `/Windows/Prefetch`), `files`: true to list each file's loaded files (default false), `name`: a glob or a list of them, only executables whose name matches, picked by the files' names before any is read (feature `prefetch-names`)
+- `path`: a path or a list of them (`.pf` files, or folders for every `.pf` under them; default `/Windows/Prefetch`)
+- `files`: true to list each file's loaded files (default false)
+- `name`: a glob or a list of them, only executables whose name matches, picked by the files' names before any is read (feature `prefetch-names`)
 - `files_matching`: a glob or a list of them, only prefetch files that loaded a file whose path matches (any case; the paths begin with a device, so begin with `*`), those files in a `files_matching` column (feature `prefetch-files-matching`)
 - Works on any file system
 
@@ -2441,7 +2550,7 @@ and its first note starts `INCOMPLETE:`.
 - `files` (list, at most 1024, with `files: true`; else null)
 
 - In CSV the lists are compact JSON
-- The notes name files not read, and the summary counts `files` and `unreadable` (CLI `prefetch`)
+- The notes name files not read, and the summary counts `files` and `unreadable`
 
 **Formats:** `csv`, `json`
 
@@ -2449,13 +2558,13 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `clock_corrected`: see [above](#analyses)
 - `sources`: list of `userassist`, `shimcache`, `amcache` (default all)
 - Works on any file system
 
 **Rows:** One row per entry: `source`, `path`, `time` and `time_is` (`last run`, `file last modified` or `key written`), `run_count`, `focus_count`, `focus_time_ms` (UserAssist), `position` (Shimcache order, 0 the most recent), `sha1`, `size`, `link_date` (Amcache; `size` also Shimcache on XP), `user` (the profile folder), `artifact` (the hive), `key`, `note`
 
-- The summary counts rows per source and `problems` (CLI `execution`)
+- The summary counts rows per source and `problems`
 
 **Formats:** `csv`, `json`
 
@@ -2463,7 +2572,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `clock_corrected`: see [above](#analyses)
 - Windows
 
 **Rows:** One row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists, joined by file name, with `program`, `last_run`, `last_run_from`, `prefetch_runs`, `prefetch_files`, `prefetch_first`, `userassist_runs`, `bam_last`, `users`, `shimcache`, `amcache`, `jump_list`, `uninstall_entry`, `sources`, `paths`, and:
@@ -2478,10 +2587,12 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `offsets`: 1 to 1000 byte offsets (numbers, or strings: decimal, or hex with `0x`), `disk_offset`: true for the disk's offsets, `cluster`: true for FAT or exFAT cluster numbers instead
+- `offsets`: 1 to 1000 byte offsets (numbers, or strings: decimal, or hex with `0x`)
+- `disk_offset`: true for the disk's offsets
+- `cluster`: true for FAT or exFAT cluster numbers instead
 - Works on any file system
 
-**Rows:** One row per file whose data covers each offset, or one row with `note` when none does: `offset`, `disk_offset`, `cluster` (the number given, with `cluster`; else `null`), `path`, `stream`, `deleted`, `claimed`, `offset_in_file`, `extent`, `mft_record`, `mft_record_is`, `note` (CLI `owner`)
+**Rows:** One row per file whose data covers each offset, or one row with `note` when none does: `offset`, `disk_offset`, `cluster` (the number given, with `cluster`; else `null`), `path`, `stream`, `deleted`, `claimed`, `offset_in_file`, `extent`, `mft_record`, `mft_record_is`, `note`
 
 **Formats:** `csv`, `json`
 
@@ -2506,7 +2617,7 @@ and its first note starts `INCOMPLETE:`.
 - none
 - NTFS only
 
-**Rows:** One row per disc burn session that left staging files: `session`, `started`, `ended`, `staging_files`, `folder`, `burn_numbers`, `queued_files` (files deleted from a Burn folder during the burn or within 120 s: likely what it wrote, an inference), `queued_detail` (JSON: each one's `name`, `deleted`, `file`, `folder`), `drive_events`, `note` (CLI `burns`; feature `burns`)
+**Rows:** One row per disc burn session that left staging files: `session`, `started`, `ended`, `staging_files`, `folder`, `burn_numbers`, `queued_files` (files deleted from a Burn folder during the burn or within 120 s: likely what it wrote, an inference), `queued_detail` (JSON: each one's `name`, `deleted`, `file`, `folder`), `drive_events`, `note` (feature `burns`)
 
 **Formats:** `csv`, `json`
 
@@ -2518,7 +2629,7 @@ and its first note starts `INCOMPLETE:`.
 
 - `wrong_since` and `logged_again` (a clock set back)
 - `stamped_early` and `past_old_by` (a clock set forward over times the log had already written: slow since a boot, feature `clock-changes-slow`; `past_old_by`, a set-back in another log that explains them, feature `clock-changes-past-old-by`)
-- `record` (CLI `clock-changes`; feature `clock-changes`)
+- `record` (feature `clock-changes`)
 
 **Formats:** `csv`, `json` For an inner image, the summary's `guest_clock` (feature `clock-changes-guest-clock`): `offset_seconds`, `guest_shutdown`, `host_modified`, `host_file`, and the times it stands for, `from` and `until`, or `not_offered`, why there are none
 
@@ -2526,12 +2637,12 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `clock_corrected`: see [above](#analyses)
 - `path` (hives; default every user's NTUSER.DAT)
 
 **Rows:** One row per entry of Explorer's lists (RecentDocs, RunMRU, typed paths, ...) and Office's File MRU and Place MRU: `hive`, `user`, `list`, `key`, `position`, `value`, `text`, `target`, `key_written`, `opened` (Office's: when the item was last opened, UTC), `note`
 
-- for `RecentDocs`, `used_estimate`, `used_not_before`, `used_not_after` (UTC, worked out, never recorded) and `used_basis` (from what) (CLI `explorer`; feature `explorer`; Office's lists and `opened`, feature `explorer-office-mru`)
+- for `RecentDocs`, `used_estimate`, `used_not_before`, `used_not_after` (UTC, worked out, never recorded) and `used_basis` (from what) (feature `explorer`; Office's lists and `opened`, feature `explorer-office-mru`)
 
 **Formats:** `csv`, `json`
 
@@ -2545,7 +2656,7 @@ and its first note starts `INCOMPLETE:`.
 **Rows:** One row per deleted file whose inode copies are left in the node log, with `path`, `name`, `kind`, `size`, `state`, `node_id`, `parent_inode`, `copies`, `inode_block`, `modified`, `changed`, `accessed`, `created`, `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, and:
 
 - `data` (begins `only zeros` where all that was hashed is zeros)
-- `sha256` (null where the blocks are another's now or since, or part of the file is not known) (CLI `f2fs-deleted`)
+- `sha256` (null where the blocks are another's now or since, or part of the file is not known)
 
 **Formats:** `csv`, `json`
 
@@ -2554,12 +2665,15 @@ and its first note starts `INCOMPLETE:`.
 **Options:**
 
 - `live` (true: each row's `live_bytes`, how much of the run lies in the extents of live files (and of folders' own blocks on NTFS, UDF, ext, XFS, FAT and exFAT; a file's blocks count whole, its slack included; APFS and HFS+ folders have no blocks of their own; on a file system whose reader gives no file's place, `live_bytes` stays null and the summary has `live: false` and `live_not_available`), with the summary's `live_bytes`, `not_live_bytes` and `files_not_located`; needs the volume indexed, `409 not_indexed` otherwise; feature `nonzero-live`; `live_bytes` is null without it; with feature `nonzero-not-live-ranges` each row also has `not_live`, the run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;`, the first 256 of them, and `not_live_ranges`, how many there are; the summary's `not_live_ranges_not_listed` counts those left out)
-- `start`, `min_run` (default 1 MiB), `granularity` (default 4096), `max_runs` (default 1000): numbers, or strings with `0x` for hex (a `granularity` that is not a power of two from 512 to 1 MiB, a `min_run` below it, or a `start` not a multiple of it is `400` at once; a `start` past the volume's end fails the job)
+- `start`
+- `min_run` (default 1 MiB)
+- `granularity` (default 4096)
+- `max_runs` (default 1000): numbers, or strings with `0x` for hex (a `granularity` that is not a power of two from 512 to 1 MiB, a `min_run` below it, or a `start` not a multiple of it is `400` at once; a `start` past the volume's end fails the job)
 - any volume, with or without a file system, and **not indexed** is fine (it reads no index; the whole volume is read)
 
 **Rows:** One row per non-zero run of at least `min_run` bytes, joined across shorter zero gaps: `offset`, `length`, `end` (the volume's), `disk_offset`
 
-- The summary gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`, `small_runs` and `small_bytes` (shorter runs, not listed), `nonzero_blocks`, `truncated` and `next_offset` (the `start` to go on from), and `bytes_read` (feature `nonzero-bytes-read`: what the scan read from the volume; more than `scanned_to` less `scanned_from` when the run limit ended it, since `scanned_to` is then `next_offset` and the piece that held the run was read whole), and `bytes_not_stored` (feature `nonzero-not-stored`: what was not read because the image never stored it, a VHD, VHDX, qcow2 or VMDK block never written or a hole of a sparse local file; it reads as zeros) (CLI `nonzero-map`; feature `nonzero-map`)
+- The summary gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`, `small_runs` and `small_bytes` (shorter runs, not listed), `nonzero_blocks`, `truncated` and `next_offset` (the `start` to go on from), and `bytes_read` (feature `nonzero-bytes-read`: what the scan read from the volume; more than `scanned_to` less `scanned_from` when the run limit ended it, since `scanned_to` is then `next_offset` and the piece that held the run was read whole), and `bytes_not_stored` (feature `nonzero-not-stored`: what was not read because the image never stored it, a VHD, VHDX, qcow2 or VMDK block never written or a hole of a sparse local file; it reads as zeros) (feature `nonzero-map`)
 
 **Formats:** `csv`, `json`
 
@@ -2570,11 +2684,11 @@ and its first note starts `INCOMPLETE:`.
 - none
 - any volume, with or without a file system, and no index needed
 
-**Rows:** One row per NTFS MFT record found anywhere on the volume (CLI [`mft-search`](../user-guide/cli.md#mft-search)): `offset`, `disk_offset`, `record_size`, `piece`, `place`, `record`, `sequence`, `state` (`in use`, `not in use`), `kind` (`file`, `dir`, `extension`), `base_record`, `name`, `path`, `path_whole` (true: it reaches the root and begins with `/`; false: it begins with the record that is missing), `path_note`, `other_paths`, `short_name`, `size`, `data` (`in the record`, `in runs`), `clusters`, `runs` (BYTE+LENGTH of the volume, joined by `;`), `streams`, `created` to `accessed`, `fn_created` to `fn_accessed`, `lsn`, `copies`, `by_lsn`, `note`
+**Rows:** One row per NTFS MFT record found anywhere on the volume (see [`mft-search`](../user-guide/cli.md#mft-search)): `offset`, `disk_offset`, `record_size`, `piece`, `place`, `record`, `sequence`, `state` (`in use`, `not in use`), `kind` (`file`, `dir`, `extension`), `base_record`, `name`, `path`, `path_whole` (true: it reaches the root and begins with `/`; false: it begins with the record that is missing), `path_note`, `other_paths`, `short_name`, `size`, `data` (`in the record`, `in runs`), `clusters`, `runs` (BYTE+LENGTH of the volume, joined by `;`), `streams`, `created` to `accessed`, `fn_created` to `fn_accessed`, `lsn`, `copies`, `by_lsn`, `note`
 
 - The volume's own `$MFT` is left out where it opens. The summary has `records`, `in_use`, `not_in_use`, `folders`, `extension_records`, `live_records`, `pieces`, `largest_pieces` (each `piece`, `offset`, `end`, `first_record`, `last_record`, `records`, `in_use`, `record_size`, `place`, `in_runs_of`), `paths_whole`, `paths_not_whole`, `paths_through_pieces`, `formats`, `cluster_size`, `searched_to`, `stopped` (null, or why it ended early), `bytes_read`, `bytes_not_stored`, `unread_bytes`, `unread_places`, `in_unread`, `not_intact`, `not_intact_places`. It reads the whole volume
 
-**Formats:** see `formats` in the job's `result`
+**Formats:** `csv`, `json`
 
 #### free-search
 
@@ -2583,7 +2697,7 @@ and its first note starts `INCOMPLETE:`.
 - `text`, `hex` (lists; 64 patterns at most), `ignore_case`, `max_bytes`
 - ext, and with feature `free-search-ntfs-fat-exfat` NTFS, FAT and exFAT
 
-**Rows:** One row per hit in the free space: `offset`, `disk_offset`, `block`, `pattern`, `encoding`, `context` (CLI `free-search`; feature `free-search`)
+**Rows:** One row per hit in the free space: `offset`, `disk_offset`, `block`, `pattern`, `encoding`, `context` (feature `free-search`)
 
 **Formats:** `csv`, `json`
 
@@ -2593,25 +2707,31 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** Forté Agent's news, one row per `account`, subscribed `group`, Agent `folder` and kept `article`: `folder`, `kind`, `group`, `subscribed`, `store`, `articles`, `name`, `address`, `server`, `subject`, `date`, `message_id`, `newsgroups`, `newsreader`, `body`, `from_this_account`, `note` (feature `forte-agent`; a saved password said as saved, never given)
 
-**Formats:** see `formats` in the job's `result`
+**Formats:** `csv`, `json`
 
 #### google-drive
 
 **Options:** `path` (sync logs or databases; default every user's)
 
-**Rows:** One row per sync log event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`, `mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`, `where`, `line`, `note` (CLI `google-drive`; feature `google-drive`)
+**Rows:** One row per sync log event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`, `mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`, `where`, `line`, `note` (feature `google-drive`)
 
 **Formats:** `csv`, `json`
 
 #### hashset
 
-**Options:** `sets` (required: names of registered sets, never paths), `path` (files or folders; default the volume), `show` (`matches`, `known-bad`, `not-known-good` or `all`), `deleted`, `max_size`
+**Options:**
+
+- `sets` (required: names of registered sets, never paths)
+- `path` (files or folders; default the volume)
+- `show` (`matches`, `known-bad`, `not-known-good` or `all`)
+- `deleted`
+- `max_size`
 
 **Rows:** One row per file looked up: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`, `conflict`, `md5-only` or empty: a set's rows matched whole, feature `hashset-rows`), `sets`, `note`, `clusters`, `clusters_in_use` (of a deleted file, as the download's `X-Cdexp-Recovery`, null where unknown; feature `deleted-clusters-in-use`)
 
 - A deleted file whose clusters read as only zeros is matched with no set, its `note` says so, and the summary's `only_zeros` counts them (feature `only-zeros`)
 - The summary counts the files with no hash, for which no match is no answer, by the reason: `not_read`, `cut_short` (their archive ends inside them), `never_read` (partly on sectors that the image's acquisition could not read) and `over_max_size`
-- With `hashed` they make up `files` (feature `hashset-not-hashed`) (CLI `hashset`; feature `hashset`)
+- With `hashed` they make up `files` (feature `hashset-not-hashed`) (feature `hashset`)
 
 **Formats:** `csv`, `json`
 
@@ -2619,7 +2739,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** none
 
-**Rows:** One row per package install, upgrade or removal in dpkg and apt's logs: `source`, `time`, `time_local`, `action`, `package`, `arch`, `version`, `old_version`, `status`, `commandline`, `requested_by`, `note` (CLI `packages`; feature `packages`)
+**Rows:** One row per package install, upgrade or removal in dpkg and apt's logs: `source`, `time`, `time_local`, `action`, `package`, `arch`, `version`, `old_version`, `status`, `commandline`, `requested_by`, `note` (feature `packages`)
 
 **Formats:** `csv`, `json`
 
@@ -2641,7 +2761,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** none
 
-**Rows:** One row per certificate, private key (its type only), SSH key and SSH algorithm setting: `source`, `kind`, `algorithm`, `size`, `class` (`broken now`, `quantum-vulnerable`, `post-quantum hybrid`, `post-quantum`, `symmetric`, `unknown`), `detail`, `note` (CLI `crypto-inventory`; feature `crypto-inventory`)
+**Rows:** One row per certificate, private key (its type only), SSH key and SSH algorithm setting: `source`, `kind`, `algorithm`, `size`, `class` (`broken now`, `quantum-vulnerable`, `post-quantum hybrid`, `post-quantum`, `symmetric`, `unknown`), `detail`, `note` (feature `crypto-inventory`)
 
 **Formats:** `csv`, `json`
 
@@ -2649,7 +2769,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** `root` (a list of `ENGINE:PATH`, `ENGINE` one of `docker`, `podman`, `containerd`)
 
-**Rows:** One row per container store, container, pod, image, volume, registry login and leftover of Docker, Podman and containerd: `engine`, `store`, `record`, `id`, `name`, `image`, `image_id`, `state`, `created`, `started`, `finished`, `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces`, `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path`, `named_by`, `source`, `note` (CLI `containers`; feature `containers`)
+**Rows:** One row per container store, container, pod, image, volume, registry login and leftover of Docker, Podman and containerd: `engine`, `store`, `record`, `id`, `name`, `image`, `image_id`, `state`, `created`, `started`, `finished`, `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces`, `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path`, `named_by`, `source`, `note` (feature `containers`)
 
 **Formats:** `csv`, `json`
 
@@ -2659,7 +2779,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per web application under the roots and aliases Apache and nginx name and the usual web roots, with its version from its own file: `application`, `version`, `folder`, `root`, `named_by`, `marker`, `marker_modified`, `note`
 
-- A folder under a root holding no known application is a row with `application` empty (CLI `webapps`)
+- A folder under a root holding no known application is a row with `application` empty
 
 **Formats:** `csv`, `json`
 
@@ -2667,7 +2787,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** `path` (captures; default every .pcap and .pcapng)
 
-**Rows:** One row per conversation, DNS name, HTTP host or exchange, TLS server name: `file`, `kind`, `first`, `last`, `protocol`, `source`, `source_port`, `destination`, `destination_port`, `packets`, `bytes`, `name`, `detail`, `source_mac`, `destination_mac`, `user_agents`, `http`, `request`, `status` (CLI `pcap`; feature `pcap`)
+**Rows:** One row per conversation, DNS name, HTTP host or exchange, TLS server name: `file`, `kind`, `first`, `last`, `protocol`, `source`, `source_port`, `destination`, `destination_port`, `packets`, `bytes`, `name`, `detail`, `source_mac`, `destination_mac`, `user_agents`, `http`, `request`, `status` (feature `pcap`)
 
 **Formats:** `csv`, `json`
 
@@ -2683,7 +2803,7 @@ and its first note starts `INCOMPLETE:`.
 - `name_note` (what is uncertain of the name or the folder, whose key may have been given again)
 - `data` (as `f2fs-deleted`'s)
 - `sha256` (as `f2fs-deleted`'s)
-- `found_in` (CLI `reiserfs-deleted`)
+- `found_in`
 
 **Formats:** `csv`, `json`
 
@@ -2693,7 +2813,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Rows:** One row per record: `file`, `table`, `rowid`, `state`, `where`, `values`, `note`
 
-- With no row the summary's `no_rows` is `not read`, `left out`, `not found` or `empty` (CLI `sqlite`; feature `sqlite`)
+- With no row the summary's `no_rows` is `not read`, `left out`, `not found` or `empty` (feature `sqlite`)
 
 **Formats:** `csv`, `json`
 
@@ -2701,7 +2821,7 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** `path` (default every user's StickyNotes.snt and plum.sqlite)
 
-**Rows:** One row per note: `path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note` (CLI `sticky-notes`; feature `sticky-notes`)
+**Rows:** One row per note: `path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note` (feature `sticky-notes`)
 
 **Formats:** `csv`, `json`
 
@@ -2720,7 +2840,7 @@ and its first note starts `INCOMPLETE:`.
 - `generation` (the file's, as `xfs-log` gives it)
 
 - A name ending `(a freed entry: perhaps an earlier file with this number)` may be another file's
-- The summary counts `deleted_inodes`, `free` (`free now`), `used again` (free now, with a later use in the log), `named by another too` (free now, and named by a file that was deleted later), `not compared` (free now, and not compared with those that other deleted files name), `partly free`, `reused`, `named` and `names_only` (CLI `xfs-deleted`; feature `xfs-deleted`)
+- The summary counts `deleted_inodes`, `free` (`free now`), `used again` (free now, with a later use in the log), `named by another too` (free now, and named by a file that was deleted later), `not compared` (free now, and not compared with those that other deleted files name), `partly free`, `reused`, `named` and `names_only` (feature `xfs-deleted`)
 
 **Formats:** `csv`, `json`
 
@@ -2728,7 +2848,8 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:**
 
-- `no_hash` (true: do not read the free blocks of files no longer there), `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records)
+- `no_hash` (true: do not read the free blocks of files no longer there)
+- `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records)
 - XFS only
 
 **Rows:** One row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too, with `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `inode_now`, `extents_from`, `attributes`, and:
@@ -2739,7 +2860,7 @@ and its first note starts `INCOMPLETE:`.
 - `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex)
 - `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read)
 
-- The summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (CLI `xfs-log`; feature `xfs-log`)
+- The summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (feature `xfs-log`)
 
 **Formats:** `csv`, `json`
 
@@ -2786,7 +2907,7 @@ and its first note starts `INCOMPLETE:`.
 **Options:**
 
 - `path`, `all`: bool
-- ReFS: `old_pages`: bool, `extract`: absolute folder
+- ReFS: `old_pages`: `true` or `false`, `extract`: the full path of a folder
 
 **Rows:** entries
 
@@ -2794,7 +2915,7 @@ and its first note starts `INCOMPLETE:`.
 
 #### timeline
 
-**Options:** `deleted`: bool (default true; `--no-deleted`)
+**Options:** `deleted`: `true` or `false` (default true; `--no-deleted`)
 
 **Rows:** bodyfile lines
 
@@ -2802,7 +2923,7 @@ and its first note starts `INCOMPLETE:`.
 
 #### collect
 
-**Options:** `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`)
+**Options:** `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: the full path of a folder (required unless `dry_run`)
 
 **Rows:** files (dry run)
 
@@ -2823,7 +2944,7 @@ Compares this volume (A) with another (B).
 | `deleted` | `true`: also deleted entries |
 | `into_images` | `true`: also look inside disk images that changed. Rows are `IMAGE#PATH`, and the summary has `inside_images` |
 | `noise` | The system's own changes: `include` (default), `exclude`, or `only` |
-| `older_first` | `true`: swap the sides when the other volume is older. `"likely"`: also when that is only inferred; the summary's `swapped_on` says why |
+| `older_first` | `true`: swap the sides when the other volume is older. `"likely"`: also when that is only inferred (`likely_older`); the summary's `swapped_on` says why |
 | `folder_depth` | 1 to 64 (default 3), for `by_folder` in the summary |
 | `label_a`, `label_b` | Names for the sides |
 
@@ -2884,7 +3005,7 @@ image that was compared inside is not read itself, and its `hash` says so.
 
 Runs on: the whole disk, like `pageranges`
 
-**Options:** `extract`: absolute folder, `extract_all`: bool
+**Options:** `extract`: the full path of a folder, `extract_all`: bool
 
 **Rows:** regions
 
@@ -2896,7 +3017,10 @@ Runs on: the disk, or a volume
 
 **Options:**
 
-- `out`: absolute folder (required; the carved files and `cdexp-manifest.csv` go in it), `types`: PhotoRec file type names, comma-separated, `free_only`: bool (a volume's free space only: ext, NTFS, FAT and exFAT), `output_identity` (feature `carve-output-identity`): as export's, the folder must exist and be that object, checked before any work and again after PhotoRec ends (`409 output_changed`), the carved files created and the manifest appended and hashed through it
+- `out`: the full path of a folder (required; the carved files and `cdexp-manifest.csv` go in it)
+- `types`: PhotoRec file type names, comma-separated
+- `free_only`: `true` or `false` (a volume's free space only: ext, NTFS, FAT and exFAT)
+- `output_identity` (feature `carve-output-identity`): as export's, the folder must exist and be that object, checked before any work and again after PhotoRec ends (`409 output_changed`), the carved files created and the manifest appended and hashed through it
 - The rows' `output` is then the names below it, and the job's `output_identity` and `output_path_names_it` say what an export's do. PhotoRec works in a private staging folder in cdexp's cache, never in `out`
 - Each carved file is hashed there and copied into `out`, checked against that hash. Free space must be known and enough for the input copy and 1 GiB, and PhotoRec is stopped under 1 GiB free
 - A cancel stops it. PhotoRec is `CDEXP_PHOTOREC` or the one on the PATH, never named in the request
