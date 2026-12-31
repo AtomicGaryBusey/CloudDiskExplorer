@@ -282,10 +282,12 @@ class ErofsFS:
         lsize = 1 << lbits
         total = -(-size // lsize)
         # LZ4 cannot give more than about 255 times its input; LZMA and DEFLATE can, so their bound is looser. A file
-        # whose tail is a fragment keeps part of itself outside its blocks.
+        # whose tail is a fragment keeps part of itself outside its blocks, and one on a volume that may share clusters
+        # between files (dedupe: the feature bit of fragments) has none of its own for what another file has too.
         lz4_only = not algorithms
         if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512) * (1 if lz4_only else 64) and \
-                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER):
+                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER) and \
+                not self.sb["incompat"] & INCOMPAT_FRAGMENTS:
             raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
                              f"{'LZ4' if lz4_only else 'its compression'} can give")
         if ino["layout"] == COMPRESSED_COMPACT and big[0] != big[1]:     # Linux reads none of such a file either

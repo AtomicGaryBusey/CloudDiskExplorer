@@ -427,3 +427,28 @@ def test_a_map_header_whose_two_big_cluster_flags_differ_is_said_to_be_damaged(f
     with pytest.raises(ErofsError, match="contradicts itself"):
         fs = ErofsFS(io.BytesIO(raw))
         fs.read_all(fs.inode(ino["nid"]))
+
+
+# made by mkfs.erofs 1.7.1: -b 4096 -z lz4 -E dedupe, of a text of 12 KiB and two files of 1,500 times that text. fsck.erofs --extract gives these same bytes
+DEDUPE = {"/first": "4ef2a677dab8222bc4f235b66e8c9ad4f8b5e9c424b2e9aaeff3e2efcffcfbf5",
+          "/again": "0614fa7b7f9c8166dbfff6b8d12a17ed7eadad9f70faaca7c4a2e3658b1eeb98",
+          "/third": "0614fa7b7f9c8166dbfff6b8d12a17ed7eadad9f70faaca7c4a2e3658b1eeb98"}
+
+
+def test_a_file_whose_clusters_are_other_files_too_is_read():
+    """dedupe: a file has no blocks of its own for what another file has too, so their number bounds nothing."""
+    fs = ErofsFS(io.BytesIO(_image("dedupe")))
+    inodes = {e.path: fs.inode(e.ref) for e in fs.entries() if e.kind == "file"}
+    assert inodes["/third"]["size"] > max(inodes["/third"]["u"], 1) * 4096 * 256 * 8      # past the bound for a file alone
+    assert {path: hashlib.sha256(fs.read_all(i)).hexdigest() for path, i in inodes.items()} == DEDUPE
+
+
+def test_a_size_past_a_shared_volumes_index_is_an_error():
+    data = bytearray(_image("dedupe"))
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    ino = next(i for e in fs.entries() if e.path == "/third" and (i := fs.inode(e.ref)))
+    extended = data[ino["at"]] & 1
+    struct.pack_into("<Q" if extended else "<I", data, ino["at"] + 8, 1 << 39 if extended else 0xFFFFFFFF)
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    with pytest.raises(ErofsError):
+        fs.read_compressed(fs.inode(ino["nid"]), fs._extents(fs.inode(ino["nid"])), 0, 10)
