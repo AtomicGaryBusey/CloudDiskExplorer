@@ -8344,8 +8344,7 @@ different key file. Read [Files, keys and caches](#files-keys-and-caches).
 
 ### azure tenants
 
-List the tenants and subscriptions your `az login` can see, with names and GUIDs (and remember the
-names for the tree).
+Lists the tenants and subscriptions that your `az login` can see, with their names and IDs.
 
 ```
 cdexp azure tenants
@@ -8353,50 +8352,61 @@ cdexp azure tenants
 
 ### azure blobs
 
-List storage accounts (of the default subscription, or `--subscription`), the containers of an
-account, or the disk images in a container: page blobs, and blobs named `.vhd`, `.vhdx`, `.img`,
-`.raw`, `.dd` or `.bin`.
+Lists storage accounts, the containers of an account, or the disk images in a container. Disk images are page blobs,
+and blobs whose names end in `.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`, or `.bin`.
 
 ```
 cdexp azure blobs [ACCOUNT[/CONTAINER]] [--subscription SUBSCRIPTION] [--secondary-key | --secondary-key-file FILE]
 ```
 
-Listing containers works with read access to the account; listing blobs needs a blob data role on
-it (Storage Blob Data Reader). Without one, the error says so, and the account's secondary access key
-can be used instead (below).
+#### Examples of azure blobs
+
+```sh
+cdexp azure blobs
+cdexp azure blobs contosostorage/disks
+```
+
+Without `--subscription`, cdexp uses your default subscription. To list containers, you need read access to the
+account. To list blobs, you need a blob data role, for example Storage Blob Data Reader. Without it, you can use the
+secondary access key.
 
 #### The secondary access key
 
-Where your sign-in has no blob data role, the storage account's access key can list blobs and sign a
-read-only SAS. Cloud Disk Explorer uses **only the secondary key (key2), never the primary**:
+cdexp can use the access key of a storage account to list blobs and to make a read-only SAS. **It uses only the
+secondary key (key2), never the primary key.**
 
 | Option | What happens |
 |---|---|
-| `--secondary-key` | key2 is fetched with your sign-in (`az storage account keys list`, filtered inside `az` to key2, so the primary never reaches Cloud Disk Explorer). Needs permission to list the account's keys (for example Contributor, or Storage Account Key Operator) |
-| `--secondary-key-file FILE` | The key is read from `FILE` (`-` for stdin) and accepted only once confirmed to be key2 through your sign-in. The primary key, any other key, and a key that cannot be confirmed are refused |
+| `--secondary-key` | cdexp gets key2 with your sign-in. You need permission to list the keys of the account |
+| `--secondary-key-file FILE` | cdexp reads the key from a file (`-` for standard input). It accepts it only if it is key2 |
 
-The key is never written to disk or logged, and never appears on a command line (`az` gets it as
-`AZURE_STORAGE_KEY`, which other users cannot read in the process list); errors from `az` have it
-removed. The options work with `azure blobs ACCOUNT[/CONTAINER]`, `azure open ACCOUNT/CONTAINER/BLOB`
-(a read-only service SAS for that one blob, signed with key2, at most 7 days) and `azure renew` (a
-blob opened with the secondary key is renewed with it again: fetched if no option is given). Such a
-SAS cannot be revoked on its own, but rotating the account's **secondary** key revokes every SAS
-signed with it, without disturbing anything that uses the primary key.
+cdexp does not write the key to the disk or to a log, and does not put it on a command line. These options also work
+with `azure open` for a blob and with `azure renew`. You cannot revoke such a SAS alone. To revoke it, change the
+secondary key of the account. This does not affect users of the primary key.
 
 ### azure disks
 
-List managed disks and snapshots, using your `az login`.
+Lists the managed disks and snapshots that you can open. It only reads.
 
 ```
 cdexp azure disks [--subscription SUBSCRIPTION] [--all-subscriptions]
 ```
 
+#### Examples of azure disks
+
+```sh
+cdexp azure disks
+cdexp azure disks --all-subscriptions
+```
+
+#### Options of azure disks
+
 | Option | Meaning |
 |---|---|
 | `--subscription SUBSCRIPTION` | List this subscription only |
-| `--all-subscriptions` | List every enabled subscription |
+| `--all-subscriptions` | List all your subscriptions |
 
-By default only the default subscription is listed. Output:
+Without an option, cdexp lists your default subscription.
 
 ```
 # subscription NAME (SUBSCRIPTION-ID)
@@ -8405,73 +8415,78 @@ snapshot cdexp-web01-os-20240305101500                           rg-prod        
          ! Azure Disk Encryption (BitLocker/dm-crypt inside the guest): files need the key from Key Vault
 ```
 
-Columns are kind, name, resource group, location, OS type, size, disk state, and the VM that uses
-the disk (`vm=`) or the snapshot's source (`from=`). A `!` line warns about disks Cloud Disk Explorer cannot read
-as-is: Azure Disk Encryption (needs the key, see [`unlock`](#unlock)) and Confidential VM disks
-(encrypted with keys bound to the VM; cannot be read).
+The columns are the kind, name, resource group, location, system, size, state, and the virtual machine that uses the
+disk (`vm=`) or the disk that the snapshot comes from (`from=`). A line that starts with `!` warns about a disk that
+cdexp cannot read directly:
 
-This command only reads from Azure.
+- Azure Disk Encryption: you need the key. Read [`unlock`](#unlock).
+- Confidential VM disks: cdexp cannot read them.
 
 ### azure open
 
-Grant read-only access to a snapshot and save the SAS URL under a name.
+Gives you read-only access to a snapshot, or a VHD in a storage account, and saves it under a name.
 
 ```
 cdexp azure open --name NAME [--snapshot] [--duration DURATION] [--subscription SUBSCRIPTION]
                  [--secondary-key | --secondary-key-file FILE] TARGET
 ```
 
+#### Examples of azure open
+
+```sh
+cdexp azure open cdexp-web01-os-20240305101500 --name web01
+cdexp azure open web01-os --snapshot --name web01
+cdexp azure open contosostorage/disks/web01.vhd --name web01
+```
+
+The first example opens a snapshot. The second makes a snapshot of a disk, then opens it. The third opens a VHD blob.
+
+#### Options of azure open
+
 | Option | Meaning |
 |---|---|
-| `TARGET` | A snapshot or disk name (must be unique across the listed subscription), a full resource ID, or `ACCOUNT/CONTAINER/BLOB` for a VHD in a storage account |
-| `--name NAME` | The short name to use with other Cloud Disk Explorer commands (required) |
-| `--snapshot` | Required when `TARGET` is a disk: create an incremental snapshot of it first |
-| `--duration DURATION` | SAS lifetime: seconds, or a number with `s`, `m`, `h` or `d` (default `4h`) |
-| `--subscription SUBSCRIPTION` | Subscription to search when `TARGET` is a name |
+| `TARGET` | A snapshot or disk name, which must be unique in the subscription, a full resource ID, or `ACCOUNT/CONTAINER/BLOB` |
+| `--name NAME` | The name that you give to other commands. It is necessary |
+| `--snapshot` | For a disk: make a snapshot first. It is necessary for a disk |
+| `--duration DURATION` | How long the access lasts: seconds, or a number with `s`, `m`, `h`, or `d` (default `4h`) |
+| `--subscription SUBSCRIPTION` | The subscription to search when `TARGET` is a name |
+| `--secondary-key`, `--secondary-key-file FILE` | For a blob: use [the secondary access key](#the-secondary-access-key) |
 
-**A VHD blob** (`ACCOUNT/CONTAINER/BLOB`): Cloud Disk Explorer finds the account's subscription (or
-uses `--subscription`) and creates a read-only *user delegation* SAS for that one blob with your
-sign-in (`az storage blob generate-sas --as-user`): no account key is used, and it lasts at most 7
-days. This needs Storage Blob Delegator and a blob data role on the account. Nothing is written to the
-account. Such a SAS cannot be revoked on its own (only all of the account's delegation keys at once),
-so `azure close` forgets it and says until when it stays valid.
+#### What changes in Azure
 
-Every `azure open` records where the disk lives (`$CDEXP_CONFIG/placements.json`), for the Explorer
-tree and `sources --tree`; a name that is already saved is refused.
+- **cdexp never gives access to a disk itself.** For a disk without `--snapshot`, it stops and changes nothing.
+- With `--snapshot`, cdexp makes an incremental snapshot in the resource group of the disk, named
+  `cdexp-<disk name>-<time>` and tagged `created-by=CloudDiskExplorer`.
+- cdexp then gives read access to the snapshot.
 
-Cloud Disk Explorer never grants access to a disk itself. If `TARGET` is a disk and `--snapshot` is missing, the
-command stops without changing anything. With `--snapshot`, Cloud Disk Explorer creates an incremental snapshot
-in the disk's resource group, named `cdexp-<disk name>-<UTC timestamp>` and tagged
-`created-by=CloudDiskExplorer`, `cdexp-source=<disk name>` and `cdexp-created=<timestamp>`.
+For a blob, cdexp makes a read-only SAS for that blob with your sign-in. It lasts at most 7 days. You need the roles
+Storage Blob Delegator and a blob data role. You cannot revoke this SAS alone, so `azure close` tells you until when it
+stays valid.
 
-Then Cloud Disk Explorer runs `az snapshot grant-access --access-level Read` and:
-
-- writes the SAS URL to `$CDEXP_CONFIG/sas/NAME` (mode 0600),
-- saves `NAME` in `sources.json` as `@$CDEXP_CONFIG/sas/NAME`,
-- records the snapshot ID, whether Cloud Disk Explorer created it, and the expiry time in
-  `$CDEXP_CONFIG/azure.json` (mode 0600).
-
-Writes to Azure: the snapshot (only with `--snapshot`) and the access grant. See
-[azure/access-and-snapshots.md](../azure/access-and-snapshots.md) for the Azure side.
+The SAS URL is saved in your configuration folder, and only you can read it. Read
+[Azure access and snapshots](../azure/access-and-snapshots.md). When you have finished, use [`azure close`](#azure-close).
 
 ### azure renew
 
-Grant a new read-only SAS for a name opened with `azure open`, and replace the saved URL.
+Gives new read-only access to a name that `azure open` made, when the old access ends.
 
 ```
 cdexp azure renew [--duration DURATION] [--secondary-key | --secondary-key-file FILE] NAME
 ```
 
-`--duration` works as in `azure open` (default `4h`). For a blob, `--secondary-key` and
-`--secondary-key-file` work as described in [The secondary access key](#the-secondary-access-key). Commands
-that read the name pick up the new URL automatically. Writes to Azure: a new access grant.
+#### Examples of azure renew
+
+```sh
+cdexp azure renew web01 --duration 8h
+```
+
+`--duration` is as in [`azure open`](#azure-open). For a blob, the secondary-key options are as in
+[The secondary access key](#the-secondary-access-key). Other commands use the new access automatically.
 
 ### azure preserve
 
-`--seal` seals the custody record when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
-
-Copy a disk, inside Azure, into a storage container that you control. Then check the copy and record what
-was done.
+Copies a disk, inside Azure, to a storage container that you control. Then it checks the copy, and records what was
+done. The data does not pass through your computer, and the source does not change.
 
 ```
 cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB] [--create-container] [--sha256] [--compare]
@@ -8479,47 +8494,9 @@ cdexp azure preserve NAME --to ACCOUNT/CONTAINER[/BLOB] [--create-container] [--
                      [--seal [--timestamp]] [--passphrase-stdin]
 ```
 
-NAME is a disk that Azure can read: a snapshot or blob opened with `azure open`, or a saved HTTPS SAS URL.
-Azure Storage copies it with [Copy Blob](https://learn.microsoft.com/rest/api/storageservices/copy-blob):
-the data goes from Azure to Azure and does not come through your computer. The copy is a page blob, so the
-ranges that were never written stay unwritten and cost nothing.
+`NAME` is a snapshot or blob that `azure open` opened, or a saved SAS URL.
 
-| Option | Meaning |
-|---|---|
-| `--to ACCOUNT/CONTAINER[/BLOB]` | The destination. BLOB defaults to `NAME-<UTC time>.vhd`. An existing blob is never overwritten |
-| `--create-container` | Create the container if it does not exist |
-| `--sha256` | Also calculate the SHA-256 of the whole copy, and its SHA-384 from the same read (both in the custody record; the blob's metadata holds the SHA-256). This downloads its written data; unwritten ranges are hashed as zeros without a request |
-| `--compare` | Also calculate the SHA-256 and SHA-384 of the source, and require both to match (downloads both) |
-| `--legal-hold TAG` | Put the container under a [legal hold](https://learn.microsoft.com/azure/storage/blobs/immutable-legal-hold-overview) with this tag (3 to 23 letters and digits) |
-| `--retention-days N` | Add an unlocked [time-based retention policy](https://learn.microsoft.com/azure/storage/blobs/immutable-time-based-retention-policy-overview) of N days to the container |
-| `--resume` | Wait for, and verify, a copy started earlier to the same BLOB (if the command was interrupted). Needs `--compare`: anyone allowed to write the container could have put a blob there, and the default checks are sampled. A blob for which Azure reports no copy status is not a copy and is refused |
-| `--subscription SUB` | The destination account's subscription (default: found by the account name) |
-| `--custody-dir DIR` | Where to save the chain-of-custody record (default: `custody/` in the configuration directory) |
-
-The checks, always:
-
-- Azure reports the copy as complete, with the number of bytes.
-- The copy has the same written ranges as the source (page blobs).
-- Sampled ranges have the same SHA-256 in both: the first and last MiB and 16 windows of up to 1 MiB, each
-  starting at a byte drawn evenly from all the written bytes (inside a long written range as much as at its
-  start), with a random seed drawn for this run (so nobody can know in advance where the samples will look). The
-  seed, the sampling frame (what the windows were drawn from, its bytes, the window size) and the offsets are in
-  the custody record, so the check can be repeated exactly. Samples say the sampled ranges are equal, not the
-  whole disk: that is the full hash (`--sha256`, `--compare`).
-- Cloud Disk Explorer finds the same partitions and file systems in both.
-
-If a check fails, the command stops with an error, and does not apply the legal hold or retention.
-
-The chain-of-custody record is a JSON file. It has the tool version, the command, the signed-in Azure
-identity, this computer's name, the start and end times, the source (snapshot ID or blob, size, ETag; the SAS
-is not in it), the destination (copy ID, completion time, ETag), the check results, and the hashes. It is
-saved with mode 0600 and uploaded beside the copy as `BLOB.custody.json`. The copy gets metadata
-`cdexpsource`, `cdexppreserved` and, with `--sha256`, `cdexpsha256`. A local record is never overwritten:
-if its name is taken, the record gets the time in its name. A resumed run uploads its record as
-`BLOB.custody.TIME.json` beside the first, and records whether the source Azure says the copy was made
-from (`copy_source`) is this source (`copy_source_matches`); a renewed SAS can make them differ, so
-`--compare` decides. The snapshot or blob that `azure open` recorded for NAME is named in the record only
-while NAME still reads the SAS file `azure open` wrote.
+#### Examples of azure preserve
 
 ```
 $ cdexp azure preserve web01 --to contosoevidence/case42 --create-container --sha256 --legal-hold case42
@@ -8528,34 +8505,65 @@ sha256    5d1f0c...e94b
 custody   /home/analyst/.config/clouddiskexplorer/custody/contosoevidence_case42_web01-20261014T081500Z.vhd.custody.json
 ```
 
-Access: the command uses your `az login` identity, not a storage account key. On the destination account it
-needs Storage Blob Data Contributor (which also allows the short read-only user delegation SAS that it uses to
-read the copy back). The legal hold and retention policy need management rights on the storage account
-(for example Storage Account Contributor). Cloud Disk Explorer never locks a retention policy: a locked policy
-cannot be removed or shortened, so lock it yourself, in the portal or with `az`, when you are ready.
+#### Options of azure preserve
 
-Writes to Azure: the container (with `--create-container`), the copy and its custody record, and the legal
-hold or retention policy. The copy is stored, and billed, in the destination account. The source does not
-change.
+| Option | Meaning |
+|---|---|
+| `--to ACCOUNT/CONTAINER[/BLOB]` | Where to put the copy. The default blob name is the name and the time. cdexp never overwrites a blob |
+| `--create-container` | Make the container if it does not exist |
+| `--sha256` | Also compute SHA-256 and SHA-384 of the copy. This downloads the data that was written |
+| `--compare` | Also compute them for the source, and require them to agree |
+| `--legal-hold TAG` | Put the container under a legal hold (tag: 3 to 23 letters and digits) |
+| `--retention-days N` | Add an unlocked retention policy of N days |
+| `--resume` | Continue a copy that was interrupted. It needs `--compare` |
+| `--subscription SUB` | The subscription of the destination account |
+| `--custody-dir DIR` | Where to save the custody record (default: `custody/` in your configuration folder) |
+| `--seal` | [Seal](#seal) the custody record. cdexp asks for the passphrase |
+| `--passphrase-stdin` | Read the passphrase from standard input |
+| `--timestamp` | With `--seal`, add a trusted timestamp from the service that `seal tsa` named |
+
+#### What cdexp checks
+
+- Azure says that the copy is complete.
+- The copy has the same written ranges as the source.
+- Random samples of the data have the same hashes in both.
+- cdexp finds the same partitions and file systems in both.
+
+**Samples show only that the sampled parts agree, not the whole disk.** For the whole disk, use `--sha256` or
+`--compare`. If a check fails, cdexp stops, and does not add the hold or the retention policy.
+
+#### The custody record
+
+The record is a JSON file with the tool version, the command, your Azure identity, your computer's name, the times, the
+source, the destination, the checks, and the hashes. It does not contain the SAS. cdexp saves it on your computer, and
+uploads it beside the copy.
+
+#### Permissions and cost
+
+You need Storage Blob Data Contributor on the destination account. A legal hold or a retention policy needs management
+rights, for example Storage Account Contributor. cdexp never locks a retention policy: a locked policy cannot be
+removed, so lock it yourself when you are ready. The destination account is charged for the copy.
 
 ### azure close
 
-Revoke access, and optionally delete the snapshot.
+Removes the access that `azure open` made, and optionally deletes the snapshot.
 
 ```
 cdexp azure close [--delete-snapshot] NAME
 ```
 
-| Option | Meaning |
-|---|---|
-| `--delete-snapshot` | Also delete the snapshot. Allowed only if Cloud Disk Explorer created it with `azure open --snapshot`. |
+#### Examples of azure close
 
-Cloud Disk Explorer runs `az snapshot revoke-access`, then (with `--delete-snapshot`) `az snapshot delete`. It
-removes `sas/NAME`, the `sources.json` entry and the `azure.json` record. If you ask to delete a
-snapshot that Cloud Disk Explorer did not create, the command refuses before changing anything.
+```sh
+cdexp azure close web01
+cdexp azure close web01 --delete-snapshot
+```
 
-The local cache and index are kept. Delete the directory shown by `cdexp info` when you no longer
-need them.
+`--delete-snapshot` also deletes the snapshot. cdexp allows this only for a snapshot that it made with
+`azure open --snapshot`, and changes nothing if you ask for another one.
+
+The data that cdexp downloaded and the list of files stay. To remove them, delete the folder that
+[`info`](#info) shows as `cache`.
 
 ### aws accounts
 
