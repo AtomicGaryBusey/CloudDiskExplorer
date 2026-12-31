@@ -87,6 +87,7 @@ def test_a_message_longer_than_is_read_says_so_whatever_eudoras_marks_took(monke
 @pytest.mark.parametrize("headers", [
     b"Content-Type: multipart/mixed; boundary*=utf-8''%C3%A9\r\n", b"Content-Type: multipart/mixed; boundary=\xe9\r\n", b"X: y\rContent-Type: multipart/mixed; boundary=B1\r\n",
     b"Content-Type: multipart/mixed; boundary=B1\rX: y\r\n", b"Content-Transfer-Encoding: base64\rX: y\r\n", b"X: y\rContent-Transfer-Encoding: base64\r\n",
+    b"Content-Type: text/plain; charset=utf-16\r\n", b"Content-Type: text/plain; charset=none-such\r\n",
     b"no header\r\nContent-Type: multipart/mixed; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\nContent-Type: multipart/mixed; boundary=B2\r\n",
     b"Content-Type: multipart/mixed; charset*=utf-8''%C3%A9; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\n\tContent-Type: text/html\r\n"])
 def test_the_text_is_shown_whatever_the_headers_are(headers):
