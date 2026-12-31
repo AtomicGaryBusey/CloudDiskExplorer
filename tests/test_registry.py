@@ -237,6 +237,19 @@ def test_the_times_of_keys_are_read_of_any_bytes():
     import random
 
     primary, logs, _windows = _windows_hive("unordered-newer")
+    root, = struct.unpack_from("<I", primary, 36)
+    listed, = struct.unpack_from("<I", primary, 4096 + root + 4 + 28)
+    assert registry._newest_key(primary)
+    twice = bytearray(primary)                      # a list that names one key two times: the other one is lost
+    assert twice[4096 + listed + 4:4096 + listed + 6] == b"lf" and struct.unpack_from("<H", twice, 4096 + listed + 6)[0] == 1
+    struct.pack_into("<H", twice, 4096 + listed + 6, 2)
+    twice[4096 + listed + 16:4096 + listed + 20] = twice[4096 + listed + 8:4096 + listed + 12]
+    struct.pack_into("<i", twice, 4096 + listed, -24)
+    struct.pack_into("<I", twice, 4096 + root + 4 + 20, 2)
+    assert registry._newest_key(twice) is None
+    itself = bytearray(primary)                     # a key that is its own list
+    struct.pack_into("<I", itself, 4096 + root + 4 + 28, root)
+    assert registry._newest_key(itself) is None
     chance = random.Random(7)
     for _ in range(400):
         data = bytearray(primary)
