@@ -55,6 +55,7 @@ MAX_FOLDERS = 1 << 30               # bytes of folders gone through on a volume,
 MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX)
 MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a listing, and of folders gone through: 32 GB
                                     # in chunks of one 4 KiB block (mkfs.erofs makes them larger, or joins them)
+MAX_CLUSTERS = 8_000_000            # logical clusters of one compressed file, all held at once: 32 GB of blocks of 4 KiB
 MAX_PREFIXES, MAX_PREFIX = 128, 256 # long prefixes that an attribute can name (7 bits), and bytes of one: its namespace and
                                     # up to 255 more, as in Linux
 MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
@@ -290,6 +291,10 @@ class ErofsFS:
                 not self.sb["incompat"] & INCOMPAT_FRAGMENTS:
             raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
                              f"{'LZ4' if lz4_only else 'its compression'} can give")
+        # its size, its number of blocks and its flags are all what the image says: an index of zeros in a sparse image made
+        # hundreds of millions of these from nothing
+        if total > MAX_CLUSTERS:
+            raise ErofsError(f"inode {nid}: a compressed file of {total} clusters, more than this reads ({MAX_CLUSTERS})")
         if ino["layout"] == COMPRESSED_COMPACT and big[0] != big[1]:     # Linux reads none of such a file either
             raise ErofsError(f"inode {nid}: its map header contradicts itself (advise {advise:#x})")
         if ino["layout"] == COMPRESSED_FULL:

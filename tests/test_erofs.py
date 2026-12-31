@@ -452,3 +452,15 @@ def test_a_size_past_a_shared_volumes_index_is_an_error():
     fs = ErofsFS(io.BytesIO(bytes(data)))
     with pytest.raises(ErofsError):
         fs.read_compressed(fs.inode(ino["nid"]), fs._extents(fs.inode(ino["nid"])), 0, 10)
+
+
+def test_an_index_made_to_be_endless_is_refused_before_it_is_read(monkeypatch):
+    """Its size, block count and flags are the image's own words, and a sparse image has room for any index."""
+    data = bytearray(_image("dedupe"))
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    ino = next(i for e in fs.entries() if e.path == "/third" and (i := fs.inode(e.ref)))
+    monkeypatch.setattr(ErofsFS, "_full", lambda *a: pytest.fail("read"))
+    monkeypatch.setattr(ErofsFS, "_compact", lambda *a: pytest.fail("read"))
+    from cdexp import erofs
+    with pytest.raises(ErofsError, match="clusters, more than this reads"):
+        fs._extents({**ino, "size": (erofs.MAX_CLUSTERS + 1) * 4096, "u": 0xFFFFFFFF})
