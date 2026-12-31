@@ -277,3 +277,22 @@ def test_a_file_whose_attributes_cannot_be_read_gives_no_zeros(overlay, server, 
             response, body = server.request("GET", vol_url("d", label, "download", path=path, **query))
             assert response.status >= 400 and said.encode() in body, (path, query, response.status, body[:200])
     assert "overlay-metacopy-erofs" in server.json("GET", "/api/info")["features"]
+
+
+def test_a_hole_with_an_attribute_that_a_stop_left_half_set_is_read(tmp_path, monkeypatch):
+    """Linux's own: the file system was shut down while it set a large attribute of a file with no block (recipes.py, xfs-half-set)."""
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image = tmp_path / "half.img"
+    image.write_bytes(lzma.decompress((FIXTURES / "kernel-xfs-half-set.img.xz").read_bytes()))
+    linux = {bytes.fromhex(e["path"]).decode(): e for e in json.loads(lzma.decompress((FIXTURES / "kernel-xfs-half-set.json.xz").read_bytes()))["view"]}
+    session, rows = _entries(image)
+    volume = session.volume
+    for name, kept in (("half.bin", []), ("whole.bin", ["user.large"])):
+        row = rows["/" + name]
+        found, problems = xattrs.of_entry(volume, row["ref"])
+        assert [a["name"] for a in found] == kept == [bytes.fromhex(n).decode() for n in linux[name].get("xattrs", {})]
+        assert len(problems) == (name == "half.bin") and all("which Linux does not show: user.large" in p for p in problems)
+        fh = files.open_entry(volume, row)[0]
+        assert hashlib.sha256(fh.read()).hexdigest() == linux[name]["sha256"] == hashlib.sha256(bytes(50_000)).hexdigest()
+    session.close()
