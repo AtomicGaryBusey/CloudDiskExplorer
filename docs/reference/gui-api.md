@@ -1118,270 +1118,189 @@ Errors: `404 no_disk`, `409 cloud_opened` (close it with that cloud's `close`).
 
 ### POST /api/disks/{disk}/volumes/{label}/open-inner
 
-Open a disk image stored as a file on a saved disk's volume (a VM's `.vmdk`, a `.vhd`, an `.E01` in a folder, a
-`.dmg`) for browsing, as the source `inner:DISK#LABEL:PATH` would, **without saving it**: nothing is written to
-`sources.json`, and the disk lasts until the server stops or it is removed with `DELETE /api/disks/{name}`. The
-volume must be indexed, `DISK` is a saved disk or an image opened this way (a zip inside an opened VMDK: feature
-`open-inner-nested`; at most 4 levels of `inner:`), and at most 32 images are open this way at once. Opening the same
-file again returns the same name. Each image is independent of the image it was opened from (its source names the
-saved disk or URL underneath): closing that image leaves it open. Removing the saved disk underneath closes every
-image opened from it, at any depth, and the response lists them in `closed`. An image opened from a disk added by
-URL keeps that URL redacted in messages for as long as it is open.
+Opens a disk image that is stored as a file on the volume (`.vmdk`, `.vhd`, `.E01`, `.dmg`). **It is not saved**: it lasts until
+the server stops or you delete it. The volume must be indexed.
 
-Request body: `{"path": "/Users/alice/VM/VM.vmdk"}`
+Request: `{"path": "/Users/alice/VM/VM.vmdk"}`
 
-Response `201`: the [disk](#get-apidisksdisk) under its new name, with `"transient": true`:
-`{"name": "inner-3f9a1c0e2b7d", "description": "inner:case#0:/Users/alice/VM/VM.vmdk", "transient": true,
-"volumes": [...]}`. Use that name with every other route. `GET /api/disks` lists such disks with `"transient": true`.
+Response `201`: the [disk](#get-apidisksdisk) under a new name, with `"transient": true`. Use that name with the other routes.
 
-Errors: common volume errors, `404 no_disk` (not a saved disk or an opened image), `409 not_indexed`, `400
-bad_request` (no `path`, not a file, or nested more than 4 deep), `404 not_found`, `409 busy` (32 open), `409 name_taken` (a saved disk has the name this image would get), and the errors of opening a disk (`502 open_failed` when the file
-is not an image cdexp reads).
+- The same file gives the same name. At most 32 images are open this way, nested at most 4 levels.
+- Closing the outer image leaves the inner one open. Removing the saved disk underneath closes all of them; the response lists
+  them in `closed`.
+
+Errors: [common volume errors](#endpoints), `404 no_disk`, `404 not_found`, `409 not_indexed`, `400 bad_request`, `409 busy`,
+`409 name_taken`, `502 open_failed`.
 
 ### POST /api/disks/{disk}/unlock-image
 
-Verify the password of an encrypted Apple disk image (a DMG, sparse image or sparse bundle made with `hdiutil create
--encryption`) and save it, like `cdexp unlock NAME -v image` (see [cli.md](../user-guide/cli.md#unlock)). The image is
-unlocked as a whole, before any volume; the disk then opens like an unencrypted one. A LUKS-encrypted qcow2 image
-(qemu's `encrypt.format=luks`) takes its password here too, in the same body: it is checked by opening the image with
-it (its LUKS key derivation takes a few seconds), and a wrong one is `422 bad_key`. Such an image answers
-`423 image_locked` until then, as an encrypted Apple image does. An encrypted AFF4 container, an Apple disk image
-encrypted to a certificate (`hdiutil create -certificate`), and an AD1, E01 or SMART image FTK Imager encrypted (AD
-encryption: `423 image_locked` until then) take a password the same way, or instead the certificate's private key:
-`{"keyfile_base64": "..."}` (a PEM, DER or unprotected PKCS#12 RSA private key, not
-itself encrypted, at most 1 MiB), given alone, with `"save": false` as for a password; a key that opens none of its
-certificate key bags (or the image's certificate key entries) is `422 bad_key`, a key file that cannot be used (itself encrypted, not RSA) `422 unsupported`.
+Checks and saves the password of an encrypted disk image: an Apple disk image, a LUKS qcow2 image, an AFF4 container, or an
+image that FTK Imager encrypted. The whole image is unlocked, before any volume. Until then the disk answers `423 image_locked`.
 
-Request body: `{"password": "..."}`, a non-empty string of at most 1024 characters, given alone, and optionally
-`"save": false` (below). Response `{"unlocked": true, "encryption": "image", "saved": true}`. The password is never
-echoed.
+| Body | Meaning |
+|---|---|
+| `{"password": "..."}` | Up to 1,024 characters |
+| `{"keyfile_base64": "..."}` | The private key of the certificate: PEM, DER, or unprotected PKCS#12 RSA, at most 1 MiB |
 
-Errors: `400 bad_request`, `404 no_disk`, `409 not_encrypted` (the disk is not an encrypted Apple disk image),
-`422 bad_key` (the password unwraps none of the image's passphrase key entries), `422 unsupported` (the image's own
-header is refused: a cipher or key wrapping not seen yet, or more key-derivation work than hdiutil asks for),
-`429 rate_limited` (5 wrong passwords for the disk in 60 s; `retry_after` says how long to wait), `502 open_failed`.
+Give one of them, and optionally `"save": false` (see below). Response: `{"unlocked": true, "encryption": "image", "saved": true}`.
+The password is never sent back.
+
+Errors: `400 bad_request`, `404 no_disk`, `409 not_encrypted`, `422 bad_key`, `422 unsupported`, `429 rate_limited` (5 wrong
+passwords in 60 s), `502 open_failed`.
 
 ### POST /api/disks/{disk}/volumes/{label}/unlock
 
-Verify a key for an encrypted volume and save it, like `cdexp unlock` (see
-[cli.md](../user-guide/cli.md#unlock)). This is the only volume endpoint that works on a locked
-volume. The call is synchronous: it returns when the key has been checked (a Key Vault request can
-take a few seconds).
+Checks a key for an encrypted volume and saves it, like [`cdexp unlock`](../user-guide/cli.md#unlock). It answers when the key
+has been checked. It is the only volume route that works on a locked volume.
 
-Request body: exactly one of these key fields (`header` may come with a LUKS key), and optionally `"save"`.
+Give exactly one key field (`header` can come with a LUKS key):
 
-**`"save": false`** (feature `unlock-unsaved`, also on `unlock-image`): the key is verified as usual and then held
-in this server's memory only: no key file, nothing in `volumes.json`. The volume stays unlocked until the server
-stops or the disk is removed, and must be unlocked again after a restart. The rate limit applies as usual. While
-held, a key given as text is redacted from every response, error and log line. Every result has `"saved"`: `true`
-when the key file was written, `false` when the key is in memory only (always so for a transient disk).
-
-| Field | Volume | Value |
+| Field | For | Value |
 |---|---|---|
-| `password` | archive (zip, 7z, RAR), encrypted APFS, ZFS native encryption | The archive's password, the APFS volume's password or recovery key, or the ZFS dataset's passphrase: a non-empty string of at most 1024 characters, given alone (`cdexp unlock --password-file`). Response `{"unlocked": true, "encryption": "archive", "fs_type": "archive"}` (`"apfs"` for an APFS volume) |
-| `passwords` | archive, encrypted APFS, ZFS native encryption | Several passwords, tried in order, as `cdexp unlock --password-file` with one per line: a list of 1 to 16 non-empty strings of at most 1024 characters, given alone (feature `unlock-passwords`). An archive is opened with all of them (members of one archive can have different passwords) and they are saved together; on an APFS volume each is tried in turn, each wrong one counting against the rate limit, and the one that opens it is saved |
-| `header` | LUKS | `LABEL:/PATH` of a detached LUKS header on another volume of the disk (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault` |
-| `recovery_password` | BitLocker | The recovery password: a non-empty string of at most 1024 characters |
-| `bek_base64` | BitLocker | A BEK file, base64-encoded. Decoded size 1 byte to 64 KiB. |
-| `keyfile_base64` (ZFS) | ZFS native encryption with keyformat=raw or hex | The dataset's key file (32 bytes raw, or 64 hexadecimal characters), base64-encoded, given alone: decoded size 1 byte to 64 KiB |
-| `passphrase` | LUKS, encrypted APFS, ZFS native encryption | A non-empty string of at most 1024 characters. On an APFS volume or a ZFS dataset, given alone, it is taken as `password` |
-| `keyfile_base64` | LUKS | A LUKS key file, base64-encoded. Decoded size 1 byte to 64 KiB. |
-| `keyvault` | both | `true`: fetch the Azure Disk Encryption secret from Key Vault with the server user's `az login`, like `cdexp unlock --keyvault` |
-| `snapshot` | with `keyvault` only | Optional snapshot name or resource ID. Default: the snapshot recorded by `cdexp azure open` for this disk name. |
-| `vault` | with `keyvault` only | Optional Key Vault name (3–24 letters, digits and hyphens). Every Azure Disk Encryption secret in the vault is tried, like `cdexp unlock --vault`. |
+| `password` | Encrypted archive, APFS, ZFS | The password, recovery key, or passphrase, up to 1,024 characters |
+| `passwords` | Same | 1 to 16 passwords, tried in order. On APFS each wrong one counts against the limit (feature `unlock-passwords`) |
+| `recovery_password` | BitLocker | The recovery password |
+| `bek_base64` | BitLocker | A BEK file in base64, at most 64 KiB |
+| `passphrase` | LUKS, APFS, ZFS | The passphrase |
+| `keyfile_base64` | LUKS, ZFS with a raw or hex key | The key file in base64, at most 64 KiB |
+| `keyvault` | BitLocker, LUKS | `true`: get the Azure Disk Encryption secret from Key Vault, with your `az login` |
+| `snapshot`, `vault` | With `keyvault` | The snapshot (default: the one that `azure open` recorded), or a vault whose secrets are all tried |
+| `header` | LUKS | `LABEL:/PATH` of a detached header on another volume |
 
-```json
-{"keyvault": true, "snapshot": "cdexp-web01-os-20240305101500"}
-```
+**`"save": false`** (feature `unlock-unsaved`): the key is held in memory only, until the server stops or the disk is removed.
+The result's `saved` says which happened. A disk held in memory never saves keys.
 
-The server then:
-
-1. checks the request shape (exactly one key field, no other fields, `snapshot` and `vault` only
-   with `keyvault`),
-2. refuses the attempt if the volume has had 5 failed attempts in the last 60 seconds,
-3. detects the encryption (BitLocker, LUKS, or LUKS with a detached header, as `cdexp unlock`
-   does), and checks that the key field suits it,
-4. unlocks the volume with the key and looks for a filesystem inside. With `keyvault`, if the
-   snapshot has no Azure Disk Encryption settings (a data disk added after encryption was
-   enabled), the server follows the snapshot's source disk to its VM, finds the VM's vault, and
-   tries every ADE secret in it, as with `vault`. Trying several secrets counts as one attempt
-   for the rate limit,
-5. only if that worked: saves the key (mode 0600, the same key file the CLI uses), records the
-   filesystem in `volumes.json`, and drops the cached volume list so the next
-   `GET /api/disks/{disk}` shows the volume unlocked.
-
-Response `200`:
-
-```json
-{"unlocked": true, "encryption": "luks", "fs_type": "ext"}
-```
-
-`encryption` is `bitlocker`, `luks` or `archive`. `fs_type` is the filesystem inside, or `null` if none was
-recognized.
+Response: `{"unlocked": true, "encryption": "luks", "fs_type": "ext"}`. `fs_type` is `null` if no file system was found. A key is
+saved only when it unlocks the volume. It is the same key file that the command line uses.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `bad_request` | Not exactly one key field, an unknown field, `snapshot` or `vault` without `keyvault`, a malformed `vault`, `keyvault` not `true`, an empty or too long string, invalid base64, or a decoded file that is empty or over 64 KiB |
-| 400 | `wrong_method` | The key field does not suit the volume (for example `passphrase` for a BitLocker volume) |
-| 400 | `no_snapshot` | `keyvault` without `snapshot`, and no snapshot was recorded by `cdexp azure open` for this disk |
+| 400 | `bad_request` | Not exactly one key field, an unknown field, or a bad value |
+| 400 | `wrong_method` | The field does not suit the volume |
+| 400 | `no_snapshot` | `keyvault` with no snapshot known |
 | 400 | `bad_header` | No LUKS header at `header` |
-| 404 | `no_disk`, `no_volume` | Unknown disk or volume |
-| 409 | `not_encrypted` | The volume is not BitLocker or LUKS encrypted (with `password`: not an archive) |
-| 422 | `bad_key` | The key did not unlock the volume (with a vault: none of its keys did). Nothing is saved. Counts toward the rate limit. |
-| 422 | `no_vault` | The snapshot has no Azure Disk Encryption settings and its vault could not be found through a VM (the disk is no longer attached). Give `vault`. |
-| 422 | `keyvault_failed` | The disk uses a key-encryption key (not supported) |
-| 502 | `keyvault_failed` | The `az` CLI failed (the message is its last error line, scrubbed), or Key Vault returned a value that could not be read |
-| 429 | `rate_limited` | 5 failed attempts for this volume in the last 60 seconds. The error has `retry_after`: seconds until the next attempt is allowed. |
-| 500 | `internal` | An unexpected error. The message is fixed text (`unlock failed unexpectedly`); only the exception type is printed on the server's stderr. |
+| 404 | `no_disk`, `no_volume` | |
+| 409 | `not_encrypted` | |
+| 422 | `bad_key` | The key did not unlock the volume. Nothing is saved |
+| 422 | `no_vault` | The vault could not be found: give `vault` |
+| 422, 502 | `keyvault_failed` | A key-encryption key (not supported), or the `az` command failed |
+| 429 | `rate_limited` | 5 failed attempts for the volume in 60 s; see `retry_after` |
+| 500 | `internal` | |
 
-Plus the request body errors and the other common volume errors (`502 open_failed`,
-`502 read_failed`).
-
-Only `bad_key` failures count toward the rate limit. The count is kept in memory per open disk; it
-starts again when the server restarts or the disk is reopened.
-
-Key material never appears in responses, error messages or logs: every error message in this
-endpoint is fixed text or comes from Azure, never from the key or from the exception raised while
-unlocking.
+Also the request body errors and `502 open_failed`, `502 read_failed`. **Keys never appear in responses or logs.**
 
 ### POST /api/disks/{disk}/volumes/{label}/index
 
-Start building the volume's index in the background. The index file is the same one the CLI uses.
-
-Request body (optional): `{"rebuild": true}`
+Starts to build the index of the volume, the same one that the command line uses. Optional body: `{"rebuild": true}`.
 
 | Situation | Response `202` |
 |---|---|
-| A build for this volume is already running | `{"job": JOB}` (the running job) |
+| A build already runs | `{"job": JOB}` |
 | A complete index exists and `rebuild` is not true | `{"job": null, "indexed": true}` |
-| Otherwise | `{"job": JOB}` (a new `index` job) |
+| Otherwise | `{"job": JOB}`, a new job |
 
-Errors returned by the request: the request body errors and the common volume errors (including
-`423 locked`), and `409 busy`: `rebuild` while an analysis of the volume is running. Errors during the build are reported in the job (`status: "error"`), for example
-`volume LABEL has no recognized filesystem`, or `the saved key no longer unlocks volume LABEL;
-unlock it again`.
-
-The build holds the volume's parser lock, so downloads and exports on the same volume wait for it.
-Browsing the old index is not possible during a rebuild.
+Errors: request body errors, common volume errors, `409 busy` (a rebuild while an analysis of the volume runs). Errors during the
+build are in the job. **During a build, downloads and exports of the volume wait, and you cannot browse the old index.**
 
 ### GET /api/disks/{disk}/volumes/{label}/ls
 
-List a directory.
+Lists a folder.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `path` | `/` | Directory path, or `@N` (the entry whose `ref` is N, deleted or not, as on the command line). Leading and trailing slashes are optional. If several entries share the path, the live one is used. |
-| `ref` | — | With a path several entries share: the one whose `ref` this is |
-| `deleted` | `1` | `0` to leave out deleted entries; any other value includes them |
-| `limit` | `10000` | Entries per page, 1 to `ls_limit` (10,000) |
-| `offset` | `0` | Entries to skip: the next page starts at `offset` plus the entries returned |
+| `path` | `/` | A folder, or `@N`. If several entries share the path, the live one |
+| `ref` | | Chooses among entries that share the path |
+| `deleted` | `1` | `0` leaves out deleted entries |
+| `limit` | `10000` | Entries in one page, at most `ls_limit` |
+| `offset` | `0` | Entries to skip |
 
-Response `200`: an array of [Entry](#entry): one page of the directory's children, directories first,
-then by name without regard to case (then by row, so pages never overlap or skip an entry). The header
-`X-Cdexp-Truncated` is `1` when more entries follow, else `0`. On ext, and on XFS (feature `xfs-slack-names`: names
-in the free regions of a folder's directory blocks, with `ref` null; a short-form folder has none), the deleted names a live folder's own
-directory blocks still hold follow its indexed entries, at the offsets after them and within `limit` like the rest
-(feature `ls-slack-paged`). A page that reaches past the indexed entries also carries `X-Cdexp-Indexed` (the folder's indexed entries),
-`X-Cdexp-Slack-Names` (its slack names in all) and `X-Cdexp-Slack-State`: `read`, `capped` (more names or blocks than
-are listed) or `not-read` (its directory blocks could not be read) (feature `ls-slack-counts`).
-`X-Cdexp-Unread` is `1` when this folder, or one above it, could not be read when the index was built, else `0` (compared with case folded, feature `unread-any-case`: before it a path in another case than the volume's was `0`). With feature `unread-unnamed`, it is also `1` for a folder that lists nothing on a volume where more folders went unread than the index names (it names the first 1,000): the folder may be one of them. A `404` there carries `unread: true` likewise
-(feature `unread-flag`): use it, not the note's words, to tell that case, since the note names a folder's path, which
-is evidence. A `404 not_found` for the path of a deleted name that `ls` lists from its folder's directory blocks (ext and XFS) has `"slack_name": true` and `inode` (the number it named, or null), and says so (feature `slack-name-404`; the registry's `hive` too, feature `slack-name-404-hive`): such a name is in no index, so the `404` is not an absence. On ext, `@N` with that inode opens it only while the inode is still a deleted one (the name's `ls` row then has that `ref`); otherwise the text says the inode is another file's now, or free, and `@N` does not open the name. `open-inner` answers so too. A `404 not_found` for a path under such a folder has `"unread": true` and says why, from `ls`, `entry`, `download-ticket`, `download`, `open-inner` and the registry's `hive` alike: the file is missing from the index, not known to be absent from the volume. When a folder has both that note and another (an exFAT deleted folder's), `X-Cdexp-Note` holds both, joined by `; `. If `path` is a file, the array holds just
-that entry. A deleted directory that lists nothing because its first cluster is in use again (exFAT) comes with
-`X-Cdexp-Note` (percent-encoded) saying so, and naming the live directory that starts there now when there is one (a
-move, or the Recycle Bin): the entry's `exfat_recovery` holds the same. A live exFAT directory that lists nothing gets a note that starts by saying whether it is empty (`it is empty`, `it is not empty` or `whether it is empty is not known`, from its own first entries, at most 64 KiB, read then), and names its clusters and the first one's volume offset; and one with clusters the allocation bitmap marks free gets a note on every page. A deleted UDF directory whose own file entry
-is gone (no times) lists nothing either, and its note points to the `udf-history` analysis, where earlier versions of
-the directories may still list it. A directory the index build could not list comes with an `X-Cdexp-Note` saying
-that what it holds is missing from the index, not absent from the volume, and why; a path under one that is not
-found is a `404` whose `error` says the same.
+Response `200`: [entries](#entry), folders first, then by name. The header `X-Cdexp-Truncated` is `1` when more follow. For a
+file, the list holds that file.
 
-Errors: common volume errors, `409 not_indexed`, `404 not_found`, `400 bad_request` (`limit` or `offset`
-not a whole number in range).
+**Deleted names from folder blocks** (ext, and XFS with feature `xfs-slack-names`) follow the indexed entries. A page that reaches
+past them has `X-Cdexp-Indexed`, `X-Cdexp-Slack-Names`, and `X-Cdexp-Slack-State`: `read`, `capped` (there are more), or
+`not-read` (feature `ls-slack-counts`).
+
+**Is it missing, or not there?**
+
+- `X-Cdexp-Unread: 1`: this folder, or one above it, could not be read when the index was built. A `404` then carries
+  `unread: true`: **the file is missing from the index, not known to be absent from the volume.** Use these, not the words of a
+  note (features `unread-flag`, `unread-any-case`, `unread-unnamed`).
+- A `404` with `slack_name: true`: the path is a deleted name that is in no index, so this is not an absence. `inode` gives its
+  number (feature `slack-name-404`).
+- `X-Cdexp-Note` (percent-encoded): why a folder lists nothing or only in part, such as a deleted folder whose clusters are in use
+  again, or a UDF folder whose entry is gone (see the `udf-history` analysis).
+
+Errors: common volume errors, `409 not_indexed`, `404 not_found`, `400 bad_request`.
 
 ### GET /api/disks/{disk}/volumes/{label}/entry
 
-One entry.
+One [entry](#entry).
 
-| Query parameter | Default | Meaning |
-|---|---|---|
-| `path` | `/` | Path, or `@N` for MFT segment or inode `N` when `ref` is absent |
-| `ref` | | Integer. Selects the entry at `path` with this number. |
-| `deleted` | | `1`: the row asked for is a deleted one. |
+| Query parameter | Meaning |
+|---|---|
+| `path` | A path, or `@N` when there is no `ref` (default `/`) |
+| `ref` | Chooses the entry at `path` with this number |
+| `deleted` | `1`: you ask for a deleted entry |
 
-Without `ref`, the live entry at `path` is returned if there are several. A deleted row with no `ref` (an ext or XFS name `ls` lists from a folder's directory blocks) has no index entry, and its path may be a live file's (`live_namesake`): with `deleted` and no `ref`, only a deleted entry at `path` is given, and none is a `404 not_found` that says it is a slack name (feature `slack-live-namesake`).
- With `ref`, the entry at
-`path` whose number is `ref`.
+Without `ref`, the live entry is given when several share the path. For a deleted row with no `ref`, send `deleted=1`: **without
+it you can get a live file with the same path** (feature `slack-live-namesake`).
 
-Response `200`: an [Entry](#entry).
-
-Errors: common volume errors, `409 not_indexed`, `400 bad_ref` (not an integer), `404 not_found`.
+Errors: common volume errors, `409 not_indexed`, `400 bad_ref`, `404 not_found`.
 
 ### GET /api/disks/{disk}/volumes/{label}/zone and POST /api/disks/{disk}/zone
 
-`GET`: `{"volume": "0", "zone": {"name": "America/Chicago", "source": "set by the examiner for the whole disk"}}`, or
-`"zone": null`. `POST` with `{"zone": "America/Chicago", "volume": "0"}` sets the examiner's zone (`volume` absent or
-null: the whole disk; `zone` null: clear it), as `cdexp zone`, in `zones.json` beside `sources.json`, where the
-command line sees it too. With `"save": false` the zone is held by this GUI process only (gone when it stops, never
-written), comes before a saved one, and says so in every `source` and `basis` ("set by the examiner for this session
-only, not saved"); `{"zone": null, "save": false}` clears it. A transient disk's zone is never saved. The response:
-`{"disk", "volume", "zone", "saved"}`. A zone changes the `times` shown and `timeline`'s conversion of FAT's wall-clock
-times to UTC; it never changes indexes, exports, manifests or other analyses. `400 bad_zone` for a name the tz
-database does not have. Feature `times-local`.
+The examiner's [time zone](../user-guide/cli.md#zone) (feature `times-local`).
+
+- `GET`: `{"volume": "0", "zone": {"name": "America/Chicago", "source": "..."}}`, or `"zone": null`.
+- `POST`: `{"zone": "America/Chicago", "volume": "0"}`. Without `volume`, for the whole disk. `"zone": null` clears it. With
+  `"save": false`, it lasts only while the server runs. Response: `{"disk", "volume", "zone", "saved"}`. `400 bad_zone`.
+
+A zone changes the `times` shown and the FAT times in a timeline. It never changes indexes, exports, or manifests.
 
 ### GET /api/disks/{disk}/volumes/{label}/diff-root
 
-Where the [`diff`](#analyses) analysis would compare this volume from, read from its index alone (feature
-`diff-root-route`). Query: `root`, optional, the folder a `diff` body would give as `root_a` or `root_b`.
+Says from which folder the [`diff`](#analyses) analysis would compare this volume, from the index (feature `diff-root-route`).
+Query: `root`, optional.
 
-Response `200`: `{"root": "/2026-10-20-165427.backup", "chosen": true, "files": 412873, "bytes": 61234567890}`.
-`largest` (feature `diff-root-largest`) lists the 5 largest live files under the root, biggest first, each
-`{"path", "size", "ref"}` from the index: the files to leave out of a hashed diff that would cost too long. `unread_dirs` (feature `diff-root-unread`) is how many folders at or under the root the index build could not read, and `unread_dirs_unnamed` how many more went unread on the volume without being named (they may be under it): when either is not 0, the totals leave out what those folders hold. `deleted_files` and `deleted_bytes` (feature `diff-root-deleted`) are the same for the deleted file entries under it, which a diff with `deleted` also reads: the sizes are what the entries say, and a deleted file's contents are often not all there. `files` and `bytes` (feature `diff-root-bytes`) count the live files under `root` in the index and the sum of their
-logical sizes, each name counted (a hard-linked file once per name; a sparse or compressed file at its full size).
-It is not the bytes they take on disk, which the index does not hold. Those are given with `allocated=1` (feature `diff-root-allocated`), read from the volume: `allocated` is `{"bytes", "files_read", "files_unknown", "complete", "limit"}`, the sum of each live file's data runs under the root as `find`'s `allocated` gives them (a hole takes none; a compressed file's runs are the compressed ones), for at most `allocated_limit` files in path order (default 10,000, at most 1,000,000). `complete` is false when more files are under the root than were read; `files_unknown` counts the files read whose runs are not known (contents in their own record, or a reader that gives none), which add nothing to `bytes`. Each name is counted, as in `bytes`: a hard link's runs, and runs a clone shares, count once per file. Each file's runs are read, so this takes as long as `find` with `allocated=1` over the same files. `root` is the folder given; else a Time
-Machine backup's own folder, when the volume's top level has exactly one live folder named as a backup
-(`YYYY-MM-DD-HHMMSS.backup`, `.previous` or `.inprogress`); else `/`. `chosen` is true when diff picked a folder
-other than `/` by itself. It is the rule `diff` uses, so the summary's `roots` of a job run on the same index says
-the same. `400 bad_request` when `root` is not a live folder on the volume; `409 not_indexed` without an index.
+```json
+{"root": "/2026-10-20-165427.backup", "chosen": true, "files": 412873, "bytes": 61234567890}
+```
 
-With `images=1` (feature `diff-root-images`), `images` lists the disk images under the root that a diff with
-`into_images` may open: the live files whose names end as diff's do (`names`: `.vmdk`, `.vhd`, `.vhdx`, `.e01`,
-`.dd`, `.img`, `.raw`, `.iso`, `.dmg`; diff opens those changed on both sides). `count` is how many there are;
-`listed` gives the 100 largest, biggest first, each `{"path", "size", "logical_size", "error"}`. `logical_size` is
-the image's own disk size, read by opening it as diff opens it (`inner:SOURCE#VOLUME:PATH`: its headers and tables,
-none of its contents), which can be far larger than its file. It says how large the image is, and is **no limit** on what a
-hashed `into_images` diff reads: files inside can be sparse, compressed or share clusters, and each is hashed at its own
-size. `logical_bytes` sums the sizes read. `unsized` counts the images with none: past
-the 100, not opened once 30 seconds of sizing have passed, or failing to open (`error` says which). `bytes` plus
-`logical_bytes` is a guess at a side's size, not a bound; with `unsized` above 0 not even that.
+| Field | Meaning |
+|---|---|
+| `root`, `chosen` | The folder; `chosen`: diff picked a folder other than `/` itself, such as the one Time Machine backup |
+| `files`, `bytes` | Live files under it and their sizes. **This is not the space they take on disk** |
+| `largest` | The 5 largest live files (feature `diff-root-largest`) |
+| `deleted_files`, `deleted_bytes` | Deleted entries under it; their contents are often not all there (feature `diff-root-deleted`) |
+| `unread_dirs`, `unread_dirs_unnamed` | Folders that could not be indexed. **When not 0, the totals leave out what they hold** (feature `diff-root-unread`) |
+
+With `allocated=1`, `allocated` gives `{"bytes", "files_read", "files_unknown", "complete", "limit"}`: the space on disk, for at
+most `allocated_limit` files (default 10,000). This reads every file's data list, so it is slow (feature `diff-root-allocated`).
+
+With `images=1`, `images` lists the disk images that a diff with `into_images` can open: `count`, the 100 largest in `listed`
+(`path`, `size`, `logical_size`, `error`), `logical_bytes`, and `unsized`. **These sizes are no limit on what a hashed diff
+reads**: files inside an image can be sparse, compressed, or shared (feature `diff-root-images`).
+
+Errors: `400 bad_request` (`root` is not a live folder), `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/metadata
 
-What the volume records about itself: `cdexp volinfo --json`. No index is needed. Response `200`:
+What the volume records about itself, as `cdexp volinfo --json`. No index is needed.
 
 ```json
-{"volume": "0", "fs_type": "fat",
- "fields": {"subtype": "FAT32", "oem_name": "BSD  4.4", "serial": "CAFE-1234", "boot_sector_label": "THIRTYTWO",
-            "type_string": "FAT32", "label": "THIRTYTWO", "hidden_sectors": 0, "backup_boot_sector": 6, "...": "..."},
- "notes": []}
+{"volume": "0", "fs_type": "fat", "fields": {"subtype": "FAT32", "serial": "CAFE-1234", "label": "THIRTYTWO"}, "notes": []}
 ```
 
-`fields` keys depend on `fs_type` (see [`volinfo`](../user-guide/cli.md#volinfo) for each file system); keys whose value
-was not recorded are present with `null` or absent. Times are ISO 8601: UTC with `Z`, or as recorded (no `Z`) when the
-volume keeps a local time without its offset; `KEY_utc_offset` holds a recorded offset (`"-07:00"`) or `null`; for
-UDF and ISO 9660, `KEY_local` is the writer's own clock with that offset (`"2015-03-24T16:53:17-04:00"` beside
-`"2015-03-24T20:53:17Z"`), or the time as recorded when no offset was. Values
-are the volume's own text, unescaped: escape them before showing them on a terminal. A C string field (ext's `label` and
-`last_mounted_on`, XFS's `label`) ends at its first NUL; bytes after it, an earlier and longer value's tail, are
-`KEY_residue` (`"/"` and `"arget"`: `/` written over `/target`). `notes` say what disagrees (hidden
-sectors, a differing backup boot sector, a bad checksum, a dirty flag, ...). On FAT32, `fat_mirroring` (BPB_ExtFlags) and
-`active_fat` (the FAT kept current, 0 for the first, when mirroring is off; else `null`); on exFAT, `allocation_bitmap`
-(whether cdexp could read one) beside `active_fat` (feature `fat-active-copy`). cdexp reads the first FAT only: a note
-says when another copy is the current one, and when no bitmap could be read (then a deleted contiguous exFAT file is
-read with no free check). A volume with no recognized file system,
-or one with no reader yet, returns empty `fields` and a note. For a place at an offset (`at:OFFSET[:SIZE]`), `volumes`
-lists what is there, in the shape of the disk's own [`volumes`](#get-apidisksdisk): the place itself, then each volume
-of an APFS container or a ZFS pool with its label, `encryption`, `locked` and `indexed`. Errors: the common volume errors (`423 locked` for an
-encrypted volume not unlocked).
+- `fields` depends on the file system (see [`volinfo`](../user-guide/cli.md#volinfo)).
+- Times end in `Z` when they are UTC. Without `Z`, the volume keeps a local time with no offset.
+- **Values are the volume's own text.** Escape them before you show them in a terminal. Text left after the end of a label is in
+  `KEY_residue`.
+- `notes` say what disagrees, such as a backup boot sector that differs or a dirty flag. cdexp reads the first FAT only, and says
+  when another is current (feature `fat-active-copy`).
+- For `at:OFFSET`, `volumes` lists what is at that place.
+
+Errors: common volume errors (`423 locked` for a locked volume).
 
 ### GET /api/disks/{disk}/volumes/{label}/timezone
 
