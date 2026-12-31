@@ -64,6 +64,8 @@ SKIP = [
     (r"^cdexp zfs-history ", "no saved ZFS disk among the fixtures"),
     (r"^cdexp sqlite ", "the example databases are not among the fixtures"),
     (r"^cdexp reg web01 ", "the fixture web01 has no registry hive"),
+    (r"^cdexp hashsets add nsrl ", "needs NIST's set, a database of many gigabytes"),
+    (r"^cdexp hashset web01 -v 1 --set nsrl ", "needs the registered set nsrl"),
     (r"^cdexp mail-diff ", "needs a disk with a shadow copy and mail"),
     (r"^cdexp dedup ", "no Data Deduplication volume among the fixtures"),
     (r"^cdexp (reiserfs-deleted|f2fs-deleted) ", "no saved ReiserFS or F2FS disk among the fixtures"),

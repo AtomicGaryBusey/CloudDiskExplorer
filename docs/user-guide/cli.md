@@ -1670,7 +1670,7 @@ whose attributes **could not be read whole**: they are not shown, and can have w
 #### Metadata only
 
 A container's file can have only metadata: its contents are in a lower layer (overlayfs `metacopy`, or composefs). cdexp
-refuses to read such a file and says so; `stat` shows where it points. **Versions before 2026-12-30 gave zeros for it with
+refuses to read such a file and says so; `stat` shows where it points. **Version 0.1.1 and earlier gave zeros for it with
 no word**: check an old report with `find --with metacopy`. A file that has a size and no block, and whose attributes cannot
 be read, is refused too.
 
@@ -1748,7 +1748,7 @@ See [NTFS times on real systems](../findings/ntfs-timestamps-on-real-systems.md)
 
 On APFS and HFS+, `owner` shows the user and group numbers (501 is the first person on a Mac), and `flags` shows
 `hidden`, `locked`, `dataless`, and others. **`dataless` means that the contents are not on this disk**, only in iCloud or
-another cloud service; reading it is refused. Anyone can set `hidden`. A name that begins with a full stop is hidden too.
+another cloud service; reading it is refused. **Version 0.1.1 and earlier did not refuse it, and gave zeros.** Anyone can set `hidden`. A name that begins with a full stop is hidden too.
 
 **A dataless folder can be empty or partly empty on the disk. An empty list does not show that it is empty.** Versions
 before 0.1.1 gave no word of this. It is checked only on a test image, not on a folder that iCloud emptied.
@@ -2437,6 +2437,8 @@ To share a set in PostgreSQL with Docker, read [Known-file hash sets](hash-sets.
 #### Examples of hashset
 
 ```sh
+cdexp hashsets add nsrl RDS_modern_minimal.db --known-good
+cdexp hashset web01 -v 1 --set nsrl --show not-known-good /Users
 cdexp hashsets list
 ```
 
@@ -3870,6 +3872,7 @@ deleted after they run; add `--deleted` to look for them.
 |---|---|
 | NTFS, FAT, ReFS | `windows` and the Windows cloud targets |
 | ext, XFS | `linux` and the Linux cloud targets |
+| APFS, HFS+ | `macos` |
 | Others | None: give `-t` |
 
 #### What can be missing
@@ -5890,6 +5893,8 @@ Error messages never show the access token of a URL. Set `CDEXP_DEBUG=1` to see 
 | `CDEXP_DEBUG` | | Set it to show more about an unexpected error |
 | `CDEXP_HASHLIB` | | Windows ARM64: `1` computes hashes with Python's library, to repeat a result both ways |
 | `CDEXP_KEEP_OPENSSL_CONF` | | Packaged builds: `1` keeps the OpenSSL settings, for a proxy or FIPS setup |
+| `CDEXP_PHOTOREC` | `photorec` on the path | The PhotoRec program that [`carve`](#carve) runs. `--photorec` comes first |
+| `CDEXP_OUI` | The first copy that another tool installed | The list of network card makers to use |
 | `AWS_PROFILE` | | The default profile of the `aws` commands |
 
 The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are not set.
