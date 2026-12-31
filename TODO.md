@@ -573,6 +573,11 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] (done 2026-12-25) `ext-deleted` says that two deleted inodes name the same blocks.
 - [x] (done 2026-12-25) The same for blocks named through an indirect block or an extent tree's node. (`@N` of a deleted ext inode says already that
   it may hold a later file's bytes.)
+- [ ] **`cdexp gui` keeps connections open** (HTTP/1.1 keep-alive). It answers in HTTP/1.0 and closes each connection, so a client that asks thousands of times in
+  two minutes can use all the free local ports of Windows, and then no program there can connect until some are free (measured 2026-12-30: 14,975 of about 15,100 in a
+  whole run of the MCP server's tests). The owner, 2026-12-30: plan it with the MCP server's session after 2026-12-31 15:00 Pacific, and build it correctly. To
+  decide then: an idle limit, the limit on waiting connections with idle ones counted, what an error in the middle of an answer does to the connection, and a stop that
+  does not wait for idle clients. After it, the MCP server uses its connections again.
 - [ ] Two versions of cdexp on one computer each rebuild the other's index (a different schema is taken for out of date).
 - [ ] Clocks: (done 2026-12-26) `srum` has no `--clock-corrected`; (done 2026-12-23) the GUI has no switch for it; `explorer`'s `used_estimate` is not judged
   against the clock.

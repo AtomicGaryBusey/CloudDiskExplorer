@@ -168,8 +168,8 @@ SSH / GPG Keys. Both are set up (the owner's step, done after 0.1.0). The checks
 8. Publish the release pages: `python tools/release.py publish 0.1.1 --dir ~/.local/share/cdexp-releases/0.1.1
    --forgejo-token op://Agents/ITEM/FIELD`. It checks the folder as `verify` does and that the tag is on both
    remotes, then makes the tag's page on GitHub (`gh`) and on Forgejo (its API, the token read from 1Password and
-   never printed). A page's text is the notes up to their Changes section (the whole notes run past GitHub's
-   125,000 characters); its files are the wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig`, the whole notes, and
+   never printed). A page's text is the release line, the table of the validated functions and what is known to be
+   wrong (the whole notes run past GitHub's 125,000 characters); its files are the wheel, the sdist, `SHA256SUMS`, `SHA256SUMS.sig`, the whole notes, and
    the release folder as a `.tar.gz`, whose SHA-256 the text gives. A page that exists is left as it is.
 9. Attest it on GitHub: `gh workflow run attest-release.yml --ref v0.1.1`. GitHub's machine downloads the published
    release, checks it as `verify` does, builds the wheel and the sdist again from the tag, and attests them only if

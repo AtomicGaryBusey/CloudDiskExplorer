@@ -145,10 +145,91 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261230e: c7bcbe9c (named 2026-12-30, tag object `b994a6fb`)
+
+The fiftieth named build, named on my own judgment under the owner's standing word of 2026-12-19, and the commit from which release 0.1.1 is to be made
+when the owner says so, in the place of `stable-20261230d`. The owner chose that the release waits until the first four faults below are corrected. What changed since that build:
+
+- **Fixed, can affect results:** on EROFS too, a file that overlayfs marks as metadata only (as in a composefs image that is read alone) is refused, and the reason is given.
+  It was read, exported and hashed as zeros of its size.
+- **Fixed, can affect results:** on ext, XFS, Btrfs, F2FS and EROFS, a file of which no block is recorded and whose attributes cannot all be read is refused:
+  the mark can be among the lost ones. It was read as zeros, and only `stat` showed the damage. On Btrfs, a small file whose contents were lost with their tree block is refused by the same rule.
+- **Fixed, can affect results:** a folder on APFS that macOS marks as not on this disk, or not whole (a folder of iCloud that it has not fetched), is said to be so by the index,
+  `ls`, `tree`, `stat` and the GUI. It looked empty, or whole. Tried on images with the mark set in them, not on a folder that iCloud itself emptied.
+- **Fixed, can affect results:** in EROFS images made with `mkfs.erofs -E fragments` or `all-fragments`, the end of a file could be wrong bytes, with no word. Release 0.1.0
+  has this fault. After the correction, no file is wrong in the 1,864 made-up images that EROFS's own tool reads rightly, and 193 random images agree with Linux 6.8.
+- **Fixed, can affect results:** an EROFS file whose map header contradicts itself is refused, as Linux refuses it. It was given as bytes, mostly zeros. Release 0.1.0 has this fault too.
+- **Fixed, can affect what a report says:** of an `.evtx` log that was once cleared, or of a Windows installed from a prepared image, records that were read and given were said to
+  be lost. No row was wrong or missing. It was in the builds from `stable-20261223c` to `stable-20261230d`, not in release 0.1.0. After the correction, four logs of a real Windows 11
+  (23,431 rows) give the same rows as before and no such line, and in damaged copies the records that are truly lost are named rightly.
+- The product's new icon is in the browser's tab, the GUI's title bar and the installers. How Windows shows it after an installation has not been looked at.
+- `find --with` no longer reports an XFS attribute that was left half set by a crash and that it was not asked for.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- **Can affect results:** no file or folder that iCloud itself emptied has been tested.
+- The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.
+- The GUI's details of a file that is refused do not say so until one opens it. `stat` says that its contents cannot be read.
+- The product name of a Windows 11 is given as the registry has it, "Windows 10 ...", with no note.
+- \* What macOS keeps in `._NAME` files is not read into the attributes of the file that they belong to.
+- \* The attributes of a FAT entry (hidden, system, read-only) are not shown.
+- Some EROFS files that Linux reads are refused, with the reason: two of 52 MB as "more than LZ4 can give", and a few whose ends are in the packed inode. Six random images were not
+  compared, as the comparison ran out of time.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- \* A Mac program without an extension, and a registry hive such as `SYSTEM`, are reported as files whose extension does not fit, and a binary file that begins `FF FE` or `FE FF` is called text.
+- \* Characters that show as nothing or as a blank, but count as printable (U+3164 for one), are not escaped in names: two names can look the same.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. It found nothing in these commits.
+
+Commit `c7bcbe9ca786d943415e6ea51a92df0e8aadcdd2`. Every whole run was at this commit.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,259 passed, 186 skipped, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 passed each; both installs | 62 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,288 passed, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 190 each; both installs | 156 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,304 passed, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 60 min |
+| Linux x64, Azure VM (Ubuntu 24.04) | 2 | `tools/ci.py run --jobs 3` | 10,302 passed, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 192 each; both installs | 101 min |
+| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 10,292 passed, 0 failed | 15 reports, all met or partly met | 978 of 978 | four Pythons: 191 each; both installs | 146 min |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `a97ff36e` (`mcp-stable-20261230e`), whose suite passed against it on macOS (12,862 passed) and Windows x64 (12,824 passed).
+It also passed on Linux ARM64 and Linux x64 (12,852 passed on each) and Windows ARM64 (12,853 passed).
+
+One question is open. In one run of an earlier MCP build (`169efe3e`) with this commit on the Windows ARM64 laptop, the MCP server got no connection to `cdexp gui` within
+10 seconds in six tests. The cause is not known. It did not come back in a whole run and in ten runs of a part of the suite, five of them with every processor core busy.
+Since `a97ff36e` the MCP server tries a second time, and writes each such event to its log. One lead was tested and is not the cause: the MCP server opens a
+new connection for each request, and in the last whole run on that laptop nearly all of Windows' free local ports were in use for a short time (14,975 of about 15,100). With all
+of them in use, a connection fails at once with another error, and does not wait. That is a risk of its own: until ports are free again, about two minutes, no program on
+the computer can open a connection. TODO.md has the item.
+
 ### stable-20261230d: d245bfc0 (named 2026-12-30, tag object `c2320627`)
 
-The forty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19, and the commit from which release 0.1.1 is to be made
-when the owner says so, in the place of `stable-20261230c`. What changed since that build:
+The forty-ninth named build, named on my own judgment under the owner's standing word of 2026-12-19, and at that time the commit from which release 0.1.1 was to be made,
+in the place of `stable-20261230c`. The release was held before anything of it was published: see `stable-20261230e`. What changed since that build:
 
 - **Fixed, can affect results:** a file on APFS whose contents are only in iCloud, with no block on the disk, is refused, and the reason is given. It was read, exported and
   hashed as zeros of its size. Tried on images made for it, with the mark on the disk.

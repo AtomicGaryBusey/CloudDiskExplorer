@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (0.1.2.dev0)
+
+<!-- commits since 711788c2306045e6d7c630e5fb3201e1270dbaf1 -->
+<!-- end of commits -->
+
 ## 0.1.1 (2026-12-30)
 
 ### Known in this release
