@@ -5391,7 +5391,8 @@ header says it was not shut down cleanly (`dirty shutdown`), a note says so.
 ### mail
 
 List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`), mbox files
-(Thunderbird's folders), and Maildir folders (Dovecot, Postfix, KMail).
+(Thunderbird's folders), Maildir folders (Dovecot, Postfix, KMail), and messages in files of their own: `.eml`, and Apple Mail's
+`.emlx`.
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -5432,6 +5433,22 @@ in it. With no PATH, every one on the volume is read, live and deleted. A PATH c
 - At most 2 GiB of one store is read, and 200,000 files. After 2 GiB, the first 64 KiB of each message are still read, and
   `cut_short` says so.
 
+**`.eml` and `.emlx`** (feature `mail-eml`) hold one message each. With no PATH, every one on the volume is read, live and
+deleted, at most 200,000. The files in a Maildir are listed once, with the Maildir.
+
+- `.eml`: Windows Live Mail and Windows Mail keep mail so, and many programs save a message so. A store is the folder that the files
+  are in. `delivered` is empty: the file does not say it. **A loose `.eml` can be from anywhere:** that it is on the disk does not say
+  that its user received it.
+- `.emlx`: Apple Mail's own. A store is the `NAME.mbox` folder of a mail folder, or `MessageData` on iOS, and `folder` gives the names,
+  as `Work/2024`. A list at the end of the file holds what Mail knows of the message: `delivered` is its `date-received`, and `note`
+  says whether it was read, answered, passed on, flagged, a draft, or marked deleted (then `orphan` is true). iOS keeps no such list
+  there. Apple publishes no description of it: cdexp takes only what independent readers agree on, and gives the number too.
+- `.partial.emlx`: Mail keeps the attachments apart. They have no size and no hash in the row, as the message has no bytes of them, and
+  the `note` gives the paths where they are.
+- `modified` is the file's own time, empty on FAT and exFAT. `cut_short` says where fewer bytes are there than an `.emlx` says.
+- At most 64 MiB of a message is read, and 16 GiB of all of them in a run. After that, the first 64 KiB of each are still read, and
+  `cut_short` says so.
+
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
 and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message
 is listed from its index record: number, subject, sender, Message-ID, the created and received times (`submitted`,
@@ -5461,7 +5478,7 @@ short` (or `not whole`) after the size, and the hash will match nothing. A note,
   word of the rest.
 
 A message in one part, in an mbox, has no end mark: one cut there cannot be told from a whole one. `mail` reads no
-loose `.eml` or `.msg` file.
+loose `.msg` file.
 
 A message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
 or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
@@ -5549,7 +5566,7 @@ folder) is the user's own when it came from one of them. On the Hacking Case lap
 and no message in its stores came from it (feature `mail-owner-oe-accounts`). It is empty where no address could be inferred, or the message has no
 sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
-`.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
+Outlook for Mac's
 `.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
 counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
 messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
@@ -5568,7 +5585,7 @@ from, for a message recovered from a store's unused space; feature `mail-message
 names that number in every store: `STORE#IDENTIFIER` (the row's `store` and `identifier`, joined by `#`) names it in
 that store only (feature `mail-message-store`), or give the store as PATH; one not found is said in a note. A Maildir message's
 `identifier` is long and holds its file's name: its `file_ref` (`@` and the number of its file's entry, as `cat @N` takes) can be
-given in its place, also after a `#`.
+given in its place, also after a `#`. The same is so for `.eml` and `.emlx` files.
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01

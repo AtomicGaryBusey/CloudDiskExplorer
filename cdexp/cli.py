@@ -8560,20 +8560,20 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="print the findings as JSON")
 
     p = disk_command("mail", cmd_mail, "mail stores: Outlook's .pst and .ost (libpff, in a separate process), "
-                                       "Outlook Express's .dbx folders, mbox files (Thunderbird's) and Maildir folders: one row per "
+                                       "Outlook Express's .dbx folders, mbox files (Thunderbird's), Maildir folders, and .eml and .emlx files: one row per "
                                        "message, with its folder, subject, sender, From/To/Cc, recipients, times "
                                        "and attachments, and the deleted messages each format still holds")
-    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost or .dbx file, an mbox file, a Maildir, or a folder "
+    p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost, .dbx, .eml or .emlx file, an mbox file, a Maildir, or a folder "
                                                            "for every one under it (default: every .pst, .ost and "
                                                            ".dbx the index has, every mbox beside a "
                                                            "Thunderbird .msf, every NAME.mbox and "
-                                                           "/var/mail file that begins as one, and every Maildir)")
+                                                           "/var/mail file that begins as one, every Maildir, and every .eml and .emlx)")
     p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
                                                          "its plain, HTML or RTF body; up to 1 MiB of text each)")
     p.add_argument("--message", action="append", metavar="IDENTIFIER",
                    help="only the message with this identifier (a row's `identifier`), with its whole body; "
                         "repeatable; an identifier is its store's own, so name it STORE#IDENTIFIER or N#IDENTIFIER "
-                        "(N the store's number in the summary's per_store), or give the store as PATH; a Maildir message's `file_ref` does for its identifier")
+                        "(N the store's number in the summary's per_store), or give the store as PATH; the `file_ref` of a message in a file of its own does for its identifier")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

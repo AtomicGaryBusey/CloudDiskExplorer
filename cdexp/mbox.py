@@ -160,6 +160,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             subject = " ".join(str((inner or {}).get("Subject") or "").split())[:200] if inner is not None else ""
             name = f"{subject or 'forwarded message'}.eml"
         external = part.get("X-Mozilla-External-Attachment-URL")
+        apart = part.get("X-Apple-Content-Length") is not None and not part.is_multipart() and not str(part.get_payload() or "").strip()
         if part.get_content_type() == "text/x-moz-deleted":
             altered.append(f"{name or 'an attachment'} deleted in Thunderbird (text/x-moz-deleted: its name kept, "
                            f"its contents gone)")
@@ -194,7 +195,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
                 else:
                     import hashlib
                     digest = hashlib.sha256(payload).hexdigest()
-            partial = {}
+            partial = {"cut": "kept by Mail in a file of its own"} if apart else {}
+            if apart:                   # no bytes of it are here: 0 would be said of the file
+                length = digest = None
             if part is last or lost and everywhere:
                 partial = {"cut": "not whole" if part is not last else "cut short"}
                 if len(not_whole) < 10:

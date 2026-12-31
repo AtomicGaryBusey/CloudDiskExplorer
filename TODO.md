@@ -362,7 +362,8 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] mbox files with no Thunderbird index beside them, by name or in `/var/mail`: read since 2026-12-30.
 - [x] (done 2026-12-31) `mail` reads Maildir (Dovecot, Postfix, KMail). Checked on folders that Python's `mailbox` writes; not yet on Dovecot's own.
 - [ ] Maildir messages that Dovecot compressed with zstd or LZ4 (a note counts them), and its keywords' names (`dovecot-keywords`).
-- [ ] Read `.eml` and Apple Mail's `.emlx`: a file for each message too, so `cdexp/maildir.py`'s reading does for them.
+- [x] (done 2026-12-31) `mail` reads `.eml` and Apple Mail's `.emlx`. Checked on made-up files only: none of the research images has one.
+- [ ] Check `.emlx` against files that Mail itself wrote (a test Mac, made-up mail): the flags, the dates, and where a partial message's attachments are. Then hash those.
 - [ ] Read Eudora's `.mbx`, which is an mbox with an index of its own.
 
 ## Containers: what is not read (2026-12-31)

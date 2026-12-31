@@ -775,9 +775,7 @@ MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "
                 "from_owner", "filled_from_index", "note", "body", "cut_short"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
-UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
-               ("Apple Mail (.emlx)", ("%.emlx", "%.partial.emlx")),
-               ("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
+UNREAD_MAIL = [("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
                ("Lotus Notes databases (.nsf)", ("%.nsf",)),
                ("Eudora mailboxes (.mbx)", ("%.mbx",))]
 _ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>@\s]+)>|([^\s<>,;\"@]+@[^\s<>,;\"@]+)")

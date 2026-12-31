@@ -284,13 +284,13 @@ def _user_of(path: str) -> str | None:
 def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
     folders (dbx.py), mbox files such as
-    Thunderbird's folders (mbox.py), and Maildir folders, a file for each message (maildir.py), each named, or under each folder named, or with none every one the index has,
+    Thunderbird's folders (mbox.py), Maildir folders (maildir.py), and .eml and .emlx files (mailfiles.py), each named, or under each folder named, or with none every one the index has,
     live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, one whose name or
     folder says so and that begins as one (MBOX_NAMED), or any file
     named that starts with a "From " line."""
     import re as _re
 
-    from .. import dbx, files, maildir, mailstore, mbox, pstcarve, shortcuts
+    from .. import dbx, files, maildir, mailfiles, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
     # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
@@ -330,9 +330,19 @@ def run_mail(session, opts, log) -> Result:
     boxes = maildir.asked(index, folders, [path for path, _ in inside])
     parts = {part for held, _ in boxes.values() for each in held.values() for part in each}
     found = {key: row for key, row in found.items() if key not in inside or key[0].rsplit("/", 1)[0] not in parts}
-    found.update({(store, 0): box for store, box in boxes.items()})
+    # and those of .eml and .emlx files, one in each: a store is a folder of them
+    single = {key for key, row in found.items() if key[0].lower().endswith(mailfiles.SUFFIXES) and not maildir.is_store(session, row)} if opts.path else set()
+    loose, over = mailfiles.asked(index, folders, [path for path, _ in single], parts)
+    found = {key: row for key, row in found.items() if key not in single}
+    used = [0]                      # bytes of them read in this run
+    readers: dict = {}              # store -> what reads it: a folder can be a Maildir and hold .eml files too
+    for store, box in boxes.items():
+        readers.setdefault(store, []).append(lambda bodies, store=store, box=box: maildir.read(session, store, *box, bodies, log))
+    for store, numbers in loose.items():
+        readers.setdefault(store, []).append(lambda bodies, store=store, numbers=numbers: mailfiles.read(session, store, numbers, used, bodies, log))
+    found.update({(store, 0): tuple(each) for store, each in readers.items()})
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
-    problems = []
+    problems = [f"more than {mailfiles.MAX_FILES} .eml and .emlx files: the rest are not listed"] if over else []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
     empty, owners = [], []          # stores read that hold no message; each store's own address and its basis
     oe_cache: dict = {}             # user -> (Outlook Express account addresses, NTUSER.DAT read)
@@ -354,13 +364,23 @@ def run_mail(session, opts, log) -> Result:
             bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
             is_outlook = False
             try:
-                box = row if isinstance(row, tuple) else None          # a Maildir: its folders, and what was asked for
+                box = row if isinstance(row, tuple) else None          # messages in files of their own: what reads them
                 data = b"" if box else _ops._read_capped(session, row, mailstore.MAX_STORE)
                 if not data and not box:
                     empty.append(path)      # an empty mbox: a folder with nothing in it
                     continue
                 if box:
-                    items, notes = maildir.read(session, path, *box, bodies, log)
+                    items, notes, failed = [], [], None
+                    for read in box:
+                        try:
+                            some, said = read(bodies)
+                        except ValueError as exc:       # none of its messages: the other reader's are given
+                            failed = exc
+                            notes.append(cli._printable(failed_because(exc)))
+                            continue
+                        items, notes = items + some, notes + said
+                    if failed and not items:
+                        raise failed
                 elif mbox.is_mbox(data):
                     items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
                 elif data.startswith(dbx.MAGIC):

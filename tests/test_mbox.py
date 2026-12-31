@@ -161,13 +161,13 @@ def test_mail_that_is_not_read_is_named_with_its_number_of_files(tmp_path, delet
     ix = Index(tmp_path / "i")
     ix._reset()
     rows = [("/", None, "", "dir", 0, 5, 0), ("/m", "/", "m", "dir", 0, 6, 0)]
-    rows += [(f"/m/{n}.eml", "/m", f"{n}.eml", "file", 9, 100 + n, int(n == 3)) for n in range(3 + deleted)]
+    rows += [(f"/m/{n}.nsf", "/m", f"{n}.nsf", "file", 9, 100 + n, int(n == 3)) for n in range(3 + deleted)]
     ix._insert(rows)
     ix._finish({})
     session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
     result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
     assert list(result.rows) == []
-    what = "Windows Live Mail, Windows Mail or loose messages (.eml)"
+    what = "Lotus Notes databases (.nsf)"
     assert result.summary["clients_not_read"] == {what: 3 + deleted}
     (note,) = [n for n in result.notes if n.startswith("not read: ")]
     assert note == f"not read: {what}, " + ("4 file(s) (1 deleted)" if deleted else "3 file(s)") + ", in /m: mail does not parse them"

@@ -175,7 +175,7 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool, us
 
 def read(session, store: str, folders: dict, only: set | None = None, bodies: bool = False, log=lambda _: None) -> tuple[list, list]:
     """The messages of a store (stores()), live ones first, and notes. `only`: what was asked for of it (asked())."""
-    items, notes, used, failed, others = [], [], [0], [], {}
+    notes, used = [], [0]
     parts = {part: _folder_name(store, box) for box, inside in folders.items() for part in inside}
     rows = []
     for part in parts:
@@ -185,15 +185,23 @@ def read(session, store: str, folders: dict, only: set | None = None, bodies: bo
             notes.append(f"more than {mbox.MAX_MESSAGES} files: the rest are not listed")
             break
     rows = sorted(rows[:mbox.MAX_MESSAGES], key=lambda r: (bool(r["deleted"]), r["path"]))
+    wanted = [row for row in rows if only is None or row["path"] in only or row["parent_path"] in only]
+
+    def one(row):
+        return _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used)
+    items, more = each(wanted, one, store, len(wanted), log)
+    return items, notes + more
+
+
+def each(rows, one, store: str, count: int, log) -> tuple[list, list]:
+    """The messages that `one` gives of these files of a store, and notes on those that it cannot read or finds to be none."""
+    items, notes, failed, others = [], [], [], {}
     for number, row in enumerate(rows, 1):
-        if only is not None and row["path"] not in only and row["parent_path"] not in only:
-            continue
         if not number % 1000:
-            log(f"{cli._printable(store)}: {number} of {len(rows)} messages")
+            log(f"{cli._printable(store)}: {number} of {count} messages")
         name = cli._printable(row["path"][len(store.rstrip("/")) + 1:])
         try:
-            found, why = _message(session, row, store, parts[row["parent_path"]],
-                                  min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used)
+            found, why = one(row)
         except Exception as exc:            # one file: the others are read
             failed.append(f"{name}: {cli._printable(failed_because(exc))}")
             continue
