@@ -1,6 +1,6 @@
 # Post-quantum forensics
 
-A large quantum computer does not exist at this time. When one does, it can break the public-key cryptography that most
+A large quantum computer is not known to exist at this time. If there is one, it can break the public-key cryptography that most
 systems use today, such as RSA and elliptic curves. This is important for an examiner in two ways:
 
 - **Your own records.** Evidence can be important for many years. A signature that is correct today must be worth
@@ -14,20 +14,21 @@ The functions on this page are in version 0.1.1 and newer. Version 0.1.0 does no
 
 | Function | What it does |
 |---|---|
-| Hashes | Manifests, custody records, the case record, `check-image` and hash sets have SHA-384 together with SHA-256 |
+| Hashes | Manifests, custody records, the case record and `check-image` record SHA-384 together with SHA-256. A hash set can also contain SHA-384, in a column with that name |
 | Seals | `cdexp seal` signs a manifest or a record with ML-DSA-87 (FIPS 204) and with Ed25519 |
 | Releases | From 0.1.1, ML-DSA-87 signs each release, together with the usual release key |
 
 A seal has two signatures, and the two must be correct. The ML-DSA-87 signature is the one that is made to stay safe
 against a quantum computer. The Ed25519 signature is there in case a person finds a weakness in ML-DSA, which is newer.
-To forge a seal, a person must break the two.
+To forge a seal without the key, a person must break the two signatures.
 
 To use seals:
 
 1. Make your seal key one time, with `cdexp seal key`. cdexp asks for a passphrase of 12 characters or more.
 2. Add `--seal` to `cp`, `collect`, a `preserve` command or `case close`. cdexp asks for the passphrase.
 3. To examine a seal, use `cdexp seal verify` with the fingerprints of the person who made it. No key and no network are
-   necessary.
+   necessary. Get the fingerprints from the person who made the seal by a different route, not with the seal.
+   `cdexp seal fingerprints` shows them.
 
 For more data, read [Hashes and seals](hashes-and-seals.md), [the `seal` command](cli.md#seal),
 [Seals in Evidence handling](../forensics/evidence-handling.md#seals) and
@@ -39,7 +40,7 @@ For more data, read [Hashes and seals](hashes-and-seals.md), [the `seal` command
 |---|---|
 | `cdexp crypto-inventory` | The certificates, keys, SSH settings, TLS server settings and disk encryption of a volume, each with its class |
 | `cdexp pcap` | In a network capture, whether a TLS client offered a post-quantum key exchange, and whether the server selected one. A recorded session with a classical key exchange could be decrypted later |
-| `cdexp persistence` | The SSH certificates and key types that it does not list, post-quantum types also |
+| `cdexp persistence` | In `authorized_keys`: SSH certificates, and keys of a type that cdexp does not know, which can be a new or post-quantum type |
 
 ```sh
 cdexp crypto-inventory web01
