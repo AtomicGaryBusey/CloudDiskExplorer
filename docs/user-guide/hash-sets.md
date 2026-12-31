@@ -90,6 +90,14 @@ cdexp hashset --set nsrl --show not-known-good web01
 To see your sets, use `cdexp hashsets list`. To remove a name, use `cdexp hashsets remove nsrl`. The table stays in the
 database.
 
+### Protect a shared set
+
+**Someone who can write to a known-good set can use it to hide malware.** For a set that stays in use, make two database
+accounts: one that owns the tables and imports, and one that can only read them. Register the set with the address of the
+read account, so that the command line, the GUI, and the MCP server all use it.
+
+This does not protect against a program that runs as you: it can read your PostgreSQL password file and use the other account.
+
 ## The full NSRL set
 
 Get the set from [NIST's download page](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl/nsrl-download/current-rds).
