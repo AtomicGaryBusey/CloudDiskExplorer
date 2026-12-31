@@ -8363,18 +8363,19 @@ cdexp cat secret.7z /readme.txt
 | Option | For | Meaning |
 |---|---|---|
 | `-v`, `--volume LABEL` | All | The encrypted volume. This option is necessary |
-| `--password-file FILE` | All | A file with the password. For archives and images, it can have more than one password, one on each line. For BitLocker and LUKS, cdexp uses the first line |
+| `--password-file FILE` | All | A file with the password. For archives, images, APFS, and ZFS, it can have more than one password, one on each line. For BitLocker and LUKS, cdexp uses the first line |
 | `--password-stdin` | All | Read the password from standard input |
 | `--bek FILE` | BitLocker | A key file (`.BEK`) |
 | `--recovery-password PASSWORD` | BitLocker | The 48-digit recovery password |
-| `--passphrase PASSPHRASE` | LUKS, APFS | A passphrase |
-| `--keyfile FILE` | LUKS, images | A LUKS key file. With `-v image`, the private key of the certificate of the image |
+| `--passphrase PASSPHRASE` | LUKS, APFS, ZFS | A passphrase |
+| `--keyfile FILE` | LUKS, ZFS, images | A LUKS key file, or a raw or hex key of a ZFS dataset. With `-v image`, the private key of the certificate of the image |
 | `--keyvault` | Azure | Get the key of Azure Disk Encryption from Key Vault. `az` must be signed in |
 | `--snapshot SNAPSHOT` | With `--keyvault` | The snapshot. The default is the snapshot that `azure open` recorded |
 | `--vault VAULT` | Azure | Try each Azure Disk Encryption secret in this Key Vault |
 | `--header LABEL:PATH` | LUKS | A detached LUKS header in a file on another volume. cdexp finds it automatically for Azure Disk Encryption |
 
-If you give no password option, cdexp asks for the password. If you give more than one key option, the first in the
+For an archive, a disk image, an APFS volume, or a ZFS dataset, cdexp asks for the password if you give no password
+option. It can ask only in a terminal. For BitLocker and LUKS, you must give a key option. If you give more than one key option, the first in the
 list of the command above applies.
 
 A password file can be UTF-8 or UTF-16. In Windows PowerShell 5.1, a password with characters that are not ASCII can
@@ -8387,9 +8388,11 @@ change on its way to `--password-stdin`. Use `--password-file` there.
 | A BitLocker volume | A recovery password or a `.BEK` file |
 | A LUKS volume | A passphrase or a key file |
 | A FileVault (APFS) volume | The password or the recovery key. We did not test the recovery key. A key that a Mac keeps in its own hardware cannot be used |
-| An encrypted Apple disk image (DMG, sparse image, sparse bundle) | Use `-v image` |
+| A ZFS dataset with native encryption | Its passphrase, or `--keyfile` for a raw or hex key |
+| An encrypted Apple disk image (DMG, sparse image, sparse bundle) | Use `-v image`, with the password. For an image made with a certificate, use `--keyfile` |
+| An encrypted AFF4 container, or an AD1, E01, or SMART image that FTK Imager encrypted | Use `-v image`, with the password, or `--keyfile` with the private key of the certificate |
 | An encrypted qcow2 or qcow image | Use `-v image` |
-| An encrypted zip, 7z, or RAR archive | Use `-v 0` |
+| An encrypted zip, 7z, or RAR archive | Use `-v 0`. Files of one archive can have different passwords: put them all in the password file, one on each line |
 
 > [!WARNING]
 > Old qcow images with AES encryption give no way to test a password. A wrong password is accepted, and the disk shows
@@ -8415,6 +8418,7 @@ different key file. Read [Files, keys and caches](#files-keys-and-caches).
 |---|---|
 | `volume LABEL is not BitLocker or LUKS encrypted` | Test the label with `info`. For a detached header, use `--header` |
 | The key is wrong | cdexp saves nothing. Try the next key |
+| `give one of --bek, --recovery-password, --passphrase, --keyfile, --keyvault or --vault` | A BitLocker or LUKS volume needs one of these options |
 | The image or volume is refused with a reason | cdexp does not support this form, or the header asks for too much work. Some Apple images that use 3DES, and some certificate archives, are not supported |
 
 ### azure tenants
