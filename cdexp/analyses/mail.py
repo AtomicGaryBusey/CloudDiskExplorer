@@ -522,8 +522,10 @@ def run_mail(session, opts, log) -> Result:
                                         + ": mail does not parse them")
             # Maildir (Dovecot, Postfix, KMail, mutt): a file for each message in the `cur` and `new` of a folder that has both
             mail_dirs = [r["folder"] for r in index.db.execute(
-                "SELECT DISTINCT a.parent_path AS folder FROM entries a JOIN entries b ON b.parent_path = a.parent_path "
-                "WHERE a.kind = 'dir' AND a.name = 'cur' AND b.kind = 'dir' AND b.name = 'new' LIMIT 100001")]
+                # by the index of names without case, which the first is found by at once: 11 s for a join of the two
+                "SELECT DISTINCT a.parent_path AS folder FROM entries a WHERE a.name = 'cur' COLLATE NOCASE AND a.name = 'cur' "
+                "AND a.kind = 'dir' AND EXISTS (SELECT 1 FROM entries b WHERE b.parent_path = a.parent_path AND b.name = 'new' "
+                "AND b.kind = 'dir') LIMIT 100001")]
             per_box = {}
             for box in mail_dirs:
                 at = (box or "/").rstrip("/")
