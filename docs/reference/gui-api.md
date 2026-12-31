@@ -1956,6 +1956,17 @@ and its first note starts `INCOMPLETE:`.
 - A failure during the job gives `status` `error` and the same message as the command line.
 - **An image that does not verify is still a `done` job**: its summary has `"verified": false`.
 
+| For | Analyses |
+|---|---|
+| Windows | [`burns`](#burns), [`clock-changes`](#clock-changes), [`evtx`](#evtx), [`execution`](#execution), [`explorer`](#explorer), [`jumplists`](#jumplists), [`launched`](#launched), [`lnk`](#lnk), [`prefetch`](#prefetch), [`ps-history`](#ps-history), [`recycle-bin`](#recycle-bin), [`search-index`](#search-index), [`shellbags`](#shellbags), [`srum`](#srum), [`sticky-notes`](#sticky-notes), [`tasks`](#tasks) |
+| NTFS and ReFS | [`check-times`](#check-times), [`check-volume`](#check-volume), [`dedup`](#dedup), [`index-slack`](#index-slack), [`journal`](#journal), [`logfile`](#logfile), [`mft-search`](#mft-search), [`mlog`](#mlog) |
+| Linux and servers | [`containers`](#containers), [`logins`](#logins), [`packages`](#packages), [`systemd-journal`](#systemd-journal), [`text-logs`](#text-logs), [`webapps`](#webapps) |
+| macOS | [`biome`](#biome), [`ds-store`](#ds-store), [`fsevents`](#fsevents), [`installs`](#installs), [`persistence`](#persistence), [`quarantine`](#quarantine), [`recent`](#recent), [`spotlight`](#spotlight), [`tcc`](#tcc), [`unified-log`](#unified-log) |
+| Deleted data on other file systems | [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal), [`f2fs-deleted`](#f2fs-deleted), [`fat-orphans`](#fat-orphans), [`free-search`](#free-search), [`reiserfs-deleted`](#reiserfs-deleted), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log), [`zfs-history`](#zfs-history) |
+| Mail, browsers, and programs | [`browser-history`](#browser-history), [`forte-agent`](#forte-agent), [`google-drive`](#google-drive), [`mail`](#mail), [`pcap`](#pcap), [`sqlite`](#sqlite) |
+| Files and contents | [`check-archive`](#check-archive), [`collect`](#collect), [`crypto-inventory`](#crypto-inventory), [`diff`](#diff), [`doc-meta`](#doc-meta), [`exif`](#exif), [`grep`](#grep), [`hashset`](#hashset), [`owner`](#owner), [`timeline`](#timeline), [`yara`](#yara), [`zipscan`](#zipscan) |
+| Whole disk or volume | [`carve`](#carve), [`check-disk`](#check-disk), [`check-image`](#check-image), [`nonzero-map`](#nonzero-map), [`pageranges`](#pageranges) |
+
 #### check-volume
 
 **Options:**
