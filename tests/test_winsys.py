@@ -494,6 +494,28 @@ def test_windows_10_install_time_and_the_program_cap(monkeypatch):
     assert "more than 2 installed programs: only the first 2 are listed" in found["notes"]
 
 
+def test_windows_11_keeps_the_name_windows_10_and_a_note_says_so():
+    """Found on a real Windows 11 by comparing with Windows' own answers (2026-12-30): ProductName says Windows 10. The
+    name stays as the hive has it; only a build of Windows 11 with that name gets the note."""
+    from cdexp import registry
+
+    for name, build, said in (("Windows 10 Pro", "22000", True), ("Windows 10 Pro", "28000", True),
+                              ("Windows 10 Pro", "21999", False), ("Windows 10 Pro", "19045", False),
+                              ("Windows Server 2025 Datacenter", "26100", False), ("Windows 11 Pro", "26100", False),
+                              ("Windows 10 Pro", "\u0662\u0666\u0661\u0660\u0660", False),
+                              ("Windows 10 Pro", "26100 (x)", False), ("Windows 10 Pro", "9" * 5000, False),
+                              ("Windows 10 Pro", None, False), (None, "26100", False)):
+        software = hw.Key("ROOT")
+        nt = software.key("Microsoft").key("Windows NT").key("CurrentVersion")
+        if name is not None:
+            nt.value("ProductName", hw.REG_SZ, name)
+        if build is not None:
+            nt.value("CurrentBuild", hw.REG_SZ, build)
+        found = winsys.summary(registry.open_hive(hw.hive(software))[0])
+        assert found["product_name"] == name
+        assert any("Windows 11 keeps the name Windows 10" in n for n in found["notes"]) is said, (name, build)
+
+
 def test_system_every_installation_text_and_escaping(monkeypatch, tmp_path):
     from types import SimpleNamespace
 

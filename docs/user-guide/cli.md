@@ -2641,7 +2641,8 @@ From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `C
 (`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
 the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `RegisteredOwner`,
 `RegisteredOrganization`, `SystemRoot`, and the install date: `InstallDate` (seconds since 1970, UTC) and, on
-Windows 10 and later, `InstallTime` (a FILETIME). In `--json` (and the API's `found`) they are `product_name`,
+Windows 10 and later, `InstallTime` (a FILETIME). **Windows 11 keeps the name Windows 10
+in `ProductName`**: with build 22000 or later, `notes` says so. In `--json` (and the API's `found`) they are `product_name`,
 `current_version`, `build`, `update_build`, `service_pack`, `display_version`, `edition`, `registered_owner`,
 `registered_organization`, `system_root`, `install_date` and `install_time`, with `key` the key read; the last
 shutdown is `shutdown_time` (`control_set`, `shutdown_key`), the last logon `last_logon`, the profiles `profiles`,
