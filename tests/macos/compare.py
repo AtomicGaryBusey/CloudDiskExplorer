@@ -274,6 +274,10 @@ def compared(image: Path, entries: list[dict]):
     if fs_type in PLAIN:
         entries = stored(entries, fs_type)
     compare.compare_live(session, report, entries, strict=False)
+    # what the file system keeps for itself, which macOS lists to no one and cdexp shows
+    # (some of it by its own choice of the moment: .fseventsd was written where the computer was busy, seen 2026-12-30)
+    report.differences = [d for d in report.differences
+                          if not (d[0] == "SILENT listed, not in Linux" and (d[1].startswith(HFS_OWN) or d[1].split("/")[1] in OWN))]
     if fs_type in PLAIN:
         doubled(session, report, entries)
         report.differences = [d for d in report.differences if not _of_macos(d, session, fs_type, entries)]
@@ -283,12 +287,9 @@ def compared(image: Path, entries: list[dict]):
         path = compare.shown_path(entry["path"], session.volume.fs_type)
         if path in held and path != "/" and held[path] != entry["flags"]:
             report.add("SILENT flags", path, f"{held[path]:#x}, Linux {entry['flags']:#x}")
-    # what the file system keeps for itself, which macOS lists to no one and cdexp shows
-    # (some of it by its own choice of the moment: .fseventsd was written where the computer was busy, seen 2026-12-30)
-    # and a date before 1970 on HFS+, which macOS gives as 1970 and cdexp as it is on the disk
+    # a date before 1970 on HFS+, which macOS gives as 1970 and cdexp as it is on the disk
     report.differences = [d for d in report.differences
-                          if not (d[0] == "SILENT listed, not in Linux" and (d[1].startswith(HFS_OWN) or d[1].split("/")[1] in OWN))
-                          and not (session.volume.fs_type == "hfs" and re.fullmatch(r"SILENT [bcma]time", d[0])
+                          if not (session.volume.fs_type == "hfs" and re.fullmatch(r"SILENT [bcma]time", d[0])
                                    and re.match(r"-\d+, Linux 0 ", d[2]))]
     return report
 

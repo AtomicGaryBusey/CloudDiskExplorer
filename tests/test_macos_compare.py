@@ -49,7 +49,8 @@ def test_volumes_with_no_place_for_a_macs_attributes_read_as_macos_reads_them(tm
 
 
 @ON_A_MAC
-def test_what_macos_adds_by_itself_is_no_difference(tmp_path, monkeypatch):
+@pytest.mark.parametrize("kind", ["APFS", "MS-DOS FAT32", "ExFAT"])
+def test_what_macos_adds_by_itself_is_no_difference(tmp_path, monkeypatch, kind):
     """macOS writes .fseventsd when it likes, so the comparison failed on a busy Mac alone. Any other file it did not list is one."""
     from macos import compare
 
@@ -62,7 +63,7 @@ def test_what_macos_adds_by_itself_is_no_difference(tmp_path, monkeypatch):
             (top / name / "one").write_bytes(b"1")
 
     monkeypatch.setattr(compare, "fill", and_more)
-    image, entries = compare.made(tmp_path, "APFS", 3, 10)
+    image, entries = compare.made(tmp_path, kind, 3, 10)
     assert not any(bytes.fromhex(e["path"]).startswith(b".TemporaryItems") for e in entries)
     assert compare.compared(image, entries).differences == []
     entries = [e for e in entries if bytes.fromhex(e["path"]) != b"folder/one"]
