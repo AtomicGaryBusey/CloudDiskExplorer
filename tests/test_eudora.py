@@ -126,3 +126,65 @@ def test_text_that_is_still_base64_is_decoded():
 
     (row,), _ = mbox.read(message(b"x", b"Content-Transfer-Encoding: base64\r\n", base64.encodebytes(b"The gate at nine, or the bridge at ten if it rains again.")), "f", True)
     assert row["body"].startswith("The gate at nine")
+
+
+def one(headers, body, name="f"):
+    rows, notes = mbox.read(message(b"x", headers, body), name, True)
+    assert len(rows) == 1 and not notes
+    return rows[0]
+
+
+def test_only_what_eudora_marks_as_html_is_read_as_html():
+    """One line of a sender's made all of the text HTML, and what stands in <> in it was gone."""
+    row = one(b"", b"write to <bob@x.org> now\r\n<x-html>\r\n<b>hi</b>\r\n</x-html>\r\n")
+    assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
+    row = one(b"", b"<x-html>\r\n<b>hi</b> there\r\n</x-html>\r\nAttachment Converted: \"C:\\a.zip\"\r\n")
+    assert row["body_format"] == "html" and "hi there" in row["body"] and "<b>" not in row["body"] and "C:\\a.zip" in row["body"]
+
+
+def test_no_line_of_a_senders_is_taken_for_eudoras_mark():
+    row = one(b"", b"<x-flowed>\r\n<x-flowed meet at noon>\r\nhello\r\n</x-flowed>\r\n")
+    assert row["body"].split("\n")[0] == "<x-flowed meet at noon>" and "</x-flowed>" not in row["body"]
+
+
+def test_a_file_that_is_there_is_listed_and_one_that_is_not_is_named():
+    import base64
+    import hashlib
+
+    data = bytes(range(256)) * 3
+    row = one(b"Content-Type: application/pdf; name=a.pdf\r\nContent-Transfer-Encoding: base64\r\n", base64.encodebytes(data))
+    assert [(a["name"], a["sha256"]) for a in row["attachments"]] == [("a.pdf", hashlib.sha256(data).hexdigest())]
+    row = one(b"Content-Disposition: inline; filename=x.txt\r\n", b"<x-flowed>\r\nSECRET\r\n</x-flowed>\r\n")
+    assert row["attachments"] == [] and row["body"].strip() == "SECRET" and "its headers name a file: x.txt" in row["note"]
+
+
+@pytest.mark.parametrize("headers, body", [
+    (b"Content-Transfer-Encoding: base64\r\n", b"A" * 60 + b"\r\nmeet me at noon\r\n"),
+    (b"Content-Transfer-Encoding: base64\r\n", (b"A" * 60 + b"\r\n") * 1200 + b"meet me at noon\r\n"),
+    (b"Content-Transfer-Encoding: quoted-printable\r\n", b"key=41=42 a=b meet me at noon=\r\n"),
+    (b"Content-Type: text/plain; charset=utf-7\r\n", b"+SECRETmeet me at noon\r\n"),
+    (b"Content-Type: text/plain; charset=unicode_escape\r\n", b"C:\\new meet me at noon\r\n"),
+    (b"Content-Type: text/plain; charset=hz\r\n", b"~{ meet me at noon\r\n"),
+])
+def test_text_that_eudora_decoded_is_not_decoded_again(headers, body):
+    row = one(headers, body)
+    assert row["body"].split() == body.decode().split() and "given decoded" not in row["note"]
+
+
+def test_text_given_decoded_says_so():
+    row = one(b"Content-Transfer-Encoding: quoted-printable\r\n", b"caf=C3=A9 and more=\r\n of it\r\n")
+    assert row["body"].strip() == "caf\u00e9 and more of it" and "has the look of quoted-printable, and is given decoded" in row["note"]
+
+
+def test_a_message_that_eudora_takes_for_no_new_one_is_seen_in_the_one_before():
+    body = b"--b\r\nContent-Type: text/plain\r\n\r\nharmless\r\n--b--\r\nFrom bob@x 2020-01-01\r\nSubject: SECRET\r\n\r\nSECRET text\r\n"
+    row = one(b"Content-Type: multipart/mixed; boundary=b\r\n", body)
+    assert "SECRET text" in row["body"] and "outside its parts" in row["note"]
+
+
+def test_lines_of_many_spaces_take_no_time():
+    import time
+
+    line = b"From " + b" " * 40 + b"\n"
+    began = time.monotonic()
+    assert len(mbox.bounds(LINE + b"\r\n" + line * 200_000)) == 1 and time.monotonic() - began < 2          # 9 MB; 2.4 s for as much before
