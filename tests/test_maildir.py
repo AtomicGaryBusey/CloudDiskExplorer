@@ -238,3 +238,38 @@ def test_a_message_is_asked_for_by_a_name_with_a_number_sign_or_a_space_and_by_i
             assert not any("not found" in n for n in result.notes), asked
     assert mail(session, message=["2#" + rows["one"]["file_ref"]])[0] == []
     assert not _message_ok("#7") and not _message_ok(f"{BOX}#") and not _message_ok("7#") and not _message_ok("#")
+
+
+def test_a_maildir_that_dovecot_wrote_is_read_as_doveadm_says(tmp_path, monkeypatch):
+    """make-maildir-dovecot.sh: Dovecot 2.3.21's own folders and file names, and what `doveadm fetch` says of each message."""
+    import json
+    import lzma
+    from datetime import datetime, timezone
+    from pathlib import Path
+
+    from cdexp import cli
+
+    fixtures = Path(__file__).parent / "fixtures"
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    image, out = tmp_path / "mail.img", tmp_path / "mail.json"
+    image.write_bytes(lzma.decompress((fixtures / "maildir-dovecot.img.xz").read_bytes()))
+    cli.main(["mail", str(image), "--format", "json", "-o", str(out)])
+    listed = {row["subject"]: row for row in map(json.loads, out.read_text(encoding="utf-8").splitlines())}
+    said = {m["hdr.subject"]: m for m in json.loads((fixtures / "maildir-dovecot.json").read_text(encoding="utf-8"))["messages"]}
+    assert len(said) == 14
+    packed = {subject for subject in said if subject not in listed}
+    assert packed <= {"Packed with zstd"} and set(listed) <= set(said)
+    words = {"\\Seen": "read", "\\Answered": "answered", "\\Flagged": "flagged", "\\Draft": "a draft", "\\Deleted": "marked deleted"}
+    seconds = lambda text: int(datetime.fromisoformat(text[:19]).replace(tzinfo=timezone.utc).timestamp())  # noqa: E731
+    for subject, row in listed.items():
+        dovecot, note = said[subject], row["note"] or ""
+        assert row["folder"] == dovecot["mailbox"]
+        assert seconds(row["modified"]) == int(dovecot["date.received.unixtime"])
+        assert seconds(row["delivered"]) == int(dovecot["guid"].split(".")[0])      # the time in the file's name
+        flags = set(dovecot["flags"].split())
+        assert row["orphan"] == ("\\Deleted" in flags)
+        given = set(note.split("(its file name")[0].split("; ")[-1].strip().split(", ")) if "its file name: 2," in note else set()
+        assert given - {"not read"} == {words[f] for f in flags if f in words}
+        assert "its file name says" not in note                                     # the size there is the message's own
+    assert listed["Packed with gzip"]["body_length"] and not listed["Packed with gzip"]["cut_short"]
