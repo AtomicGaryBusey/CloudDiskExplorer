@@ -32,6 +32,7 @@ pages below.
 | [user-guide/mac-evidence.md](user-guide/mac-evidence.md) | The commands that read the logs, privacy settings and history of a Mac |
 | [user-guide/hashes-and-seals.md](user-guide/hashes-and-seals.md) | The hashes that cdexp records, and post-quantum signatures |
 | [user-guide/hostile-evidence.md](user-guide/hostile-evidence.md) | How to work safely with images that can contain an attack |
+| [user-guide/post-quantum-forensics.md](user-guide/post-quantum-forensics.md) | Post-quantum cryptography: how cdexp protects its records, and how to examine a system's cryptography |
 | [user-guide/how-it-reads.md](user-guide/how-it-reads.md) | Why cdexp does not download the disk, measured times, and what it sends and writes |
 | [user-guide/unread-sectors.md](user-guide/unread-sectors.md) | What cdexp tells you about bad sectors that an image recorded |
 | [user-guide/how-we-tested.md](user-guide/how-we-tested.md) | What we compared the results of the readers with |

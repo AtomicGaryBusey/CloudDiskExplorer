@@ -58,6 +58,7 @@ PAGES = [
     ("docs/forensics/ntfs-edge-cases.md", "forensics/ntfs-edge-cases", "Examining evidence", None),
     ("docs/user-guide/live-response.md", "live-response", "Examining evidence", "Live response"),
     ("docs/detecting-cdexp.md", "detecting-cdexp", "For defenders", "Detecting and blocking cdexp"),
+    ("docs/user-guide/post-quantum-forensics.md", "post-quantum-forensics", "Reference", "Post-quantum forensics"),
     ("docs/user-guide/how-it-reads.md", "how-it-reads", "Reference", "How cdexp reads a disk"),
     ("docs/user-guide/how-we-tested.md", "how-we-tested", "Reference", "How we tested the readers"),
     ("docs/release-notes/index.md", "release-notes/index", "Reference > Release notes", "All releases"),
