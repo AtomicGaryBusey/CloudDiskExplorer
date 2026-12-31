@@ -1513,71 +1513,20 @@ macOS keeps no such list. Use [`unified-log`](#unified-log) on a Mac.
 
 ### system
 
-The product, version, registered owner, install date, last shutdown and installed programs of each Windows
-installation on a volume.
+Shows the system on a volume: product and version, when it was installed, the last shutdown, and, on Windows, the installed
+programs. It reads Windows, macOS, and Linux.
 
 ```
 cdexp system [-v LABEL] [--clock-corrected] [--json] [--against LABEL] DISK
 ```
 
-`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
+#### Examples of system
 
-`--against LABEL` compares the installed programs with another volume of the same disk, a shadow copy such as
-`1@vss1` or the volume of an earlier image: the programs added, removed and changed between them, matched by their
-Uninstall key's path (so a program updated in place is changed, not removed and added), each with its key and when it
-was written; `programs_against` in `--json`. An installation whose SOFTWARE hive is not at the same path there is said. A key held by more than one
-entry (Windows keeps subkey names unique whatever their case; a crafted hive need not) is never matched: every entry
-under it is listed as NOT MATCHED (`duplicates`), so none is dropped. On NIST CFReDS's Data Leakage PC (`-v 1 --against 1@vss1`, the
-shadow copy of 2015-03-25 14:57:27 UTC): Eraser 6.2 added, its key written four seconds after the shadow copy, and
-iCloud removed.
+```sh
+cdexp system web01
+```
 
-From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `CurrentVersion`, the build
-(`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
-the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `RegisteredOwner`,
-`RegisteredOrganization`, `SystemRoot`, and the install date: `InstallDate` (seconds since 1970, UTC) and, on
-Windows 10 and later, `InstallTime` (a FILETIME). **Windows 11 keeps the name Windows 10
-in `ProductName`**: with build 22000 or later, `notes` says so. In `--json` (and the API's `found`) they are `product_name`,
-`current_version`, `build`, `update_build`, `service_pack`, `display_version`, `edition`, `registered_owner`,
-`registered_organization`, `system_root`, `install_date` and `install_time`, with `key` the key read; the last
-shutdown is `shutdown_time` (`control_set`, `shutdown_key`), the last logon `last_logon`, the profiles `profiles`,
-the programs `programs` and those with no display name counted in `programs_unnamed`; each finding's `artifact` is
-the SOFTWARE hive, `location` where it lies (Windows' own place, or elsewhere), `system` the SYSTEM hive read beside
-it, and `error` or `system_error` says what could not be read. A macOS finding has `system` `macos` (`product`,
-`version`, `build`, `computer_name`, `setup_done`, `os_installs`, `last_user`); a Linux one `linux`, its fields as
-below. **Windows 10 and later rewrite both at each feature update**, so
-there they can be the last upgrade rather than the first installation. From the SYSTEM hive in the same folder, when
-there is one: the last shutdown, `ShutdownTime` in `ControlSetNNN\Control\Windows` of the control set
-`Select\Current` names. On an inner image (`inner:SOURCE#PATH`, a virtual disk inside another source) it is put
-beside the virtual disk file's last-modified time on the host (`guest clock: +N s against the host`): a virtual disk is
-last written as its guest shuts down, so the difference estimates how far the guest's clock was off where it logged
-no correction (`clock-changes` gives the ones it logged). An anchor, not a measurement: a host that wrote the file
-later (compacting it, copying it in place, merging a snapshot) makes the guest look behind, and a host time from a FAT
-or exFAT volume or a ZIP member can be its writer's local clock. The last user to log on (`last_logon`): Vista and later's
-`Microsoft\Windows\CurrentVersion\Authentication\LogonUI` (`LastLoggedOnUser`, with the SID and display name; the key
-is written at each logon, so its time dates the last), or else XP's `Winlogon` `DefaultUserName` and
-`DefaultDomainName` (the name the logon screen offers, which can be set by hand; the key's time is any change to
-Winlogon). XP keeps no SID with the name: the ProfileList entry whose profile folder has the user's name gives it (none
-when two do). On the CFReDS images: `.\informant` (Data Leakage PC, 2015-03-25 13:05:47 UTC) and
-`N-1A9ODN6ZXK4LQ\Mr. Evil`, S-1-5-21-2000478354-688789844-1708537768-1003 (Hacking Case). With the SAM hive
-beside it, the logon is set against the SAM's last logons (`last_logon.sam`: that user's own, and the account the SAM
-has as the latest to log on), and a note says where they disagree: another account logged on later, or the same
-account's SAM last logon far (over 60 s) from the LogonUI key's time. On the Data Leakage PC, LogonUI's key was
-written at 13:05:47 and informant's SAM last logon is 14:45:59, 6,012 s later; Windows 10's agree within a second.
-`profiles` lists each profile `Microsoft\Windows NT\CurrentVersion\ProfileList` keeps: its SID and folder, when it
-was last loaded (`LocalProfileLoadTimeHigh`/`Low`: a logon) and unloaded (`LocalProfileUnloadTime...`: a logoff),
-Windows 7 and later, the key's last-write time, and the SAM account of that SID (`user`; none: a domain account, which
-the SAM does not hold, or one deleted). A `.bak` copy is a profile Windows could not load. The text lists the
-non-service profiles, latest first; the JSON keeps LocalSystem, LocalService and NetworkService too (`service`). XP
-keeps no load times: on the Hacking Case laptop Mr. Evil's key was written at 15:46:23, ten seconds before the last
-shutdown. Then the installed programs, from `Microsoft\Windows\CurrentVersion\Uninstall` and, on 64-bit
-Windows, `WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall` (marked `[32-bit]`): each subkey's `DisplayName`,
-`DisplayVersion`, `Publisher`, `InstallDate` (as the installer wrote it: usually `YYYYMMDD`, sometimes not),
-`InstallLocation`, the key's last-write time and its path, for [`reg`](#reg); the JSON adds its uninstaller's command
-and icon (`uninstall_command`, `display_icon`). Subkeys with no `DisplayName` (updates,
-components) are counted in a note, not listed, as Windows' own list leaves them out. At most 10,000 programs are
-listed. Times are UTC.
-
-On NIST's Hacking Case:
+On Windows XP:
 
 ```
   product:         Microsoft Windows XP (version 5.1, build 2600)
@@ -1589,18 +1538,39 @@ On NIST's Hacking Case:
   programs:        13 (Uninstall keys with a DisplayName)
 ```
 
-**macOS.** From `/System/Library/CoreServices/SystemVersion.plist` (product, version, build), the computer and host names and the model in `/Library/Preferences/SystemConfiguration/preferences.plist`, when Setup Assistant finished (the birth time of `/private/var/db/.AppleSetupDone`, which it makes), each macOS install and update in `/Library/Receipts/InstallHistory.plist`, and the login window's last user. Installed programs are [`installs`](#installs)' (every install and package receipt). Checked on a macOS 27.0.1 virtual Mac against `sw_vers`, `scutil` and the file's own time. A Data volume alone has no SystemVersion.plist: the version is not known from it, and a note says so.
+#### Options of system
 
-**Linux.** A root with `/etc/os-release` (or `/usr/lib/os-release`), `/etc/lsb-release`, `/etc/debian_version` or
-`/etc/redhat-release` gives one finding (`system: linux`): the distribution (`name`, `id`, `version`, `version_id`,
-`codename`, and `debian_version` and `redhat_release` as those files have them), the host name (`/etc/hostname`), the
-zone (as [timezone](#timezone) reads it), each kernel installed (`/boot/vmlinuz-*` and the folders of
-`/lib/modules`), each boot a kernel logged (`boots`: the `Linux version` line a boot writes at `0.000000` in
-`/var/log/kern.log`, `syslog`, `messages` and `dmesg`, rotated and `.gz` copies too, with the kernel it ran; syslog's
-time is the local clock without a year), and `install_clues`: the created and modified times of `/lost+found` (made
-with the file system), `/var/log/installer`, `/etc/machine-id` (the first boot) and `/root/anaconda-ks.cfg`, each a
-file's own time, which whoever controls the system can set. A journald-only system keeps its boots in
-`/var/log/journal`: a note says so, and [`systemd-journal`](#systemd-journal) reads it. `cdexp packages` lists the packages. Feature `linux-system`.
+| Option | Meaning |
+|---|---|
+| `--against LABEL` | Compare the installed programs with another volume, such as a shadow copy (`1@vss1`) |
+| `--clock-corrected` | Also correct times written on a wrong clock |
+| `--json` | Print the details as JSON |
+| `-v`, `--volume LABEL` | The volume |
+
+#### On Windows
+
+Product, version, build, edition, registered owner, install date, last shutdown, last user, profiles, and programs. Times are
+UTC.
+
+- **Windows 11 names itself "Windows 10"** in the registry. A note says so for build 22000 and later.
+- From Windows 10, an update rewrites the install date. It can be the last update, not the first install.
+- The last user can be the name that the logon screen offers, which can be set by hand. A note says when the account
+  records disagree.
+- Profiles have no load times on Windows XP.
+- Programs without a display name, mostly updates, are only counted.
+- On a virtual disk inside another source, `guest clock` compares the last shutdown with the file time on the host. **It is
+  an estimate, not a measurement.**
+
+A program updated in place shows as changed with `--against`. Entries with a doubled key show as not matched.
+
+#### On macOS and Linux
+
+On macOS: product, version, computer name, when setup finished, updates, and the last user; installed programs are in
+[`installs`](#installs). The Data volume alone does not hold the version.
+
+On Linux: the distribution, host name, time zone, installed kernels, logged startups, and clues to the install date.
+**The clue dates are file times, which someone who controls the system can set.** For packages, use
+[`packages`](#packages); for the startups of the journal, [`systemd-journal`](#systemd-journal).
 
 ### reg
 
@@ -2299,30 +2269,34 @@ all rows.
 
 ### quarantine
 
-macOS quarantine: where downloaded files came from. Open the Data volume, or macOS as it boots.
+Shows where downloaded files came from, from the macOS quarantine records. Open the Data volume, or macOS as it boots.
 
 ```
 cdexp quarantine [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
 
-Each row has the file's `path`, its `created` time and `size`, and a `note`. It joins three records of a download: the file's `com.apple.quarantine` attribute (`flags` in hex, the time it was
-`quarantined`, the `agent` that wrote it, the `event` UUID), its `kMDItemWhereFroms` (`where_froms`: the download's
-URL and the page it was on) and `kMDItemDownloadedDate` (`downloaded`), and the event of that UUID in the user's
-`~/Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2` (`event_time`, `event_agent`, `data_url`,
-`origin_url`, `origin_title`, `sender` for mail, `type`). One row per download (`kind` `download`: a file with an
-event or a where-from), and one per event no file on the volume carries (`event`: the file deleted, moved off the
-volume, or its attribute removed). `--all` adds every other file macOS marked (`marked`): sandboxed apps' own files
-carry the attribute too, with no event.
+#### Examples of quarantine
 
-**On any other volume, and in ZIP and tar files,** it reads the `._` files in which macOS keeps these attributes (see [stat](#stat)): a USB stick, a
-Windows share, an archive that a Mac made. `path` is then the file that the `._` file is about, and the `note` names the `._` file. The note also
-says when the file itself is not there. macOS leaves the quarantine out of some archives and keeps the where-from: `quarantined` and `flags` are
-then empty.
+```sh
+cdexp quarantine mac
+```
 
-Checked on a macOS 27.0.1 VM: Safari's two downloads matched their events by UUID, with the attribute's time equal to
-the event's; their URLs were only in `kMDItemWhereFroms` (Safari left the event's URL columns empty). The other
-4,822 marked files had no event (flags 0086, 0087, 0082 or 0081). `type` is named in the order of Apple's
-`LSQuarantine.h` type constants (0, a web download, seen for Safari's).
+#### Options of quarantine
+
+| Option | Meaning |
+|---|---|
+| `--all` | Also list every other file that macOS marked, such as files that apps in a sandbox made |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What quarantine shows
+
+For each download: the file, when it was marked and by which program, the web address of the download and of the page, and
+the sender for mail. It joins the file's attributes with the user's record of download events. An event with no file on the
+volume is listed too: the file was deleted, moved away, or had its mark removed. **Many marked files have no event.**
+
+On USB sticks, Windows shares, and ZIP and tar files, it reads the `._` files that macOS makes. The note names the `._`
+file, and says when the file itself is not there. Some archives keep the web address but leave out the quarantine mark.
 
 ### biome
 
@@ -2476,36 +2450,8 @@ read without its transaction logs, and a note says so.
 
 ### hashset
 
-To set up a shared set in PostgreSQL with Docker, read [Known-file hash sets](hash-sets.md).
-
-A volume's files hashed (MD5, SHA-1, SHA-256 and SHA-384, read once) and looked up in hash sets. A set is a file on this
-computer, known-good (software's own files, as NIST's NSRL RDS lists them: set aside) or known-bad (flagged). Nothing
-to install or import:
-
-- NSRL RDS version 3, a SQLite database: looked up in place, never loaded (the full sets hold hundreds of millions of
-  rows). The table is found by its columns (`FILE`, with `sha256`, `sha1`, `md5` and `file_name`, in NIST's layout).
-  NIST indexes `sha256` only (`FILE`'s primary key starts with it), so files are looked up by SHA-256 through that
-  index; their MD5 and SHA-1 are not looked up, as every row has all three and a match on those alone would be a
-  collision (another file passing for a known one); a note says so. Checked on NIST's RDS 2026.03.1 iOS minimal set
-  (a 35.5 GiB database, its zip's SHA-1 NIST's own): a lookup takes 1 ms, where a scan of the table, which an MD5
-  lookup needs and which SQLite had chosen for SHA-256 too, took 91 s. A SQLite set whose `sha256` may be empty, or is
-  not indexed, has each hash looked up, an unindexed one by one scan of the table.
-- A CSV file with a header: NSRL RDS 2.x's `NSRLFile.txt`, and hashdeep's output (`%%%% size,md5,sha256,filename`).
-- A list of hashes, one per line, anything after the hash taken as the file's name (`md5sum`, `sha256sum`,
-  `md5deep`); `#` starts a comment. Text sets are loaded into memory, up to 20 million hashes (a note says when more
-  are left out).
-
-A file that lies partly on sectors the image's acquisition could not read has no hashes, so it is in no set: its `note`
-says how many bytes and where (`--show all` lists it), and a note counts and names such files. On LVM, RAID, a storage
-space, in a shadow copy or an image inside another, and for a compressed or packed file, that is told by what is read
-for it: a file beside such a sector, in the same block (64 KiB on
-an md RAID), may then have no hash either ([Sectors nobody read](#the-manifest)).
-**Still hashed, with nothing said:** a file whose own record (its MFT record, inode or FAT chain)
-is on such a sector, a small file kept in that record or in ReiserFS's tree (NTFS, ext4, UDF, ReiserFS), every file of
-a volume whose own map, read once, is on one (a shadow copy's list of blocks, LVM's or a RAID's metadata), and one on a
-floppy image's missing sectors.
-
-Each hash's algorithm is told by its length (32 hex digits MD5, 40 SHA-1, 64 SHA-256), in either case.
+Hashes files (MD5, SHA-1, SHA-256, SHA-384) and looks them up in hash sets. A **known-good** set, such as NIST's NSRL,
+lets you set aside software's own files. A **known-bad** set flags files.
 
 ```
 cdexp hashsets add NAME PATH --known-good|--known-bad
@@ -2516,115 +2462,65 @@ cdexp hashset [-v LABEL] [--set NAME] [--known-good PATH] [--known-bad PATH] [--
               [--max-size BYTES] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`hashsets add` registers a set under a name (kept in the configuration folder's `hashsets.json`; the file itself is
-left where it is), so `--set NAME` names it; `--known-good` and `--known-bad` use a set file without registering it.
+To share a set in PostgreSQL with Docker, read [Known-file hash sets](hash-sets.md).
 
-**Shared sets in PostgreSQL.** `hashsets import` copies a set file (an RDS v3 SQLite, a CSV, a list) into a table of a
-PostgreSQL database (`sha256`, `sha1`, `md5` and, from a column that names it, `sha384`, as bytes; a table imported
-before 2026-12-12 has no `sha384` and is read as it was; half the room of hex text, and `file_name`; an RDS set's rows once per SHA-256, NIST listing a file once per package: the iOS minimal set's 94 million rows are 32.6 million hashes), indexes `sha256` (and `md5`, `sha1` and `sha384` where a row has no SHA-256, as only then are they looked up), and registers
-it under NAME, so several machines or agents look up one set. `hashsets add NAME postgresql://...#TABLE` registers a
-table imported elsewhere. The URL never holds a password: one there is refused, so none is kept in `hashsets.json`;
-give it as PostgreSQL's own tools take it (`~/.pgpass`, `PGPASSWORD`). An import that finds no hashes leaves no
-table; `--replace` drops an existing one first. As with NIST's SQLite, where every row has a SHA-256, MD5 and SHA-1
-are not looked up when SHA-256 is. Needs `pip install -e ".[postgres]"` in the checkout (psycopg). A million rows of
-NIST's RDS 2026.03.1 iOS set import in 3.5 s into a local PostgreSQL 17, and a lookup takes 6 ms. The whole set, 94 million rows, imports in 4 minutes as 32,588,475 hashes (NIST's own count of its distinct SHA-256 values), 5.7 GB with its index, and 2,000 hashes are looked up in about 30 ms.
+#### Examples of hashset
 
-**NIST's whole modern set, as one shared table.** Measured on the Windows 11 ARM64 laptop (2026-12-04, cdexp
-`stable-20261204b`, PostgreSQL 17 in Docker on the same machine):
+```sh
+cdexp hashsets list
+```
 
-| | |
-|---|---|
-| The set | NSRL RDS 2026.03.1, Modern Minimal: the latest full release (later ones publish changes only), from [NIST's current RDS page](https://www.nist.gov/itl/ssd/software-quality-group/national-software-reference-library-nsrl/nsrl-download/current-rds) |
-| What NIST publishes | a zip of 18.8 GB holding one SQLite database of 181.8 GB (it compresses about ten to one) |
-| Checking it | the zip's SHA-1 against the `.zip.sha` NIST publishes beside it; the database's SHA-256 against the zip's own `signatures.txt` |
-| Room needed | about 220 GB free: the zip, the database unzipped (`hashsets import` reads it from disk, not from inside the zip) and the table. The database can be deleted after the import |
-| Its size | 432,866,777 files listed, 72,015,285 different SHA-256 values |
-| The import | `cdexp hashsets import --known-good nsrl-modern RDS_2026.03.1_modern_minimal.db "postgresql://USER@127.0.0.1:PORT/DB#nsrl_modern"`: 39.5 minutes (about 1.9 million rows a minute), 44 MiB of memory at most, 72,015,285 rows |
-| The table | 9.3 GB and a 4.1 GB index on `sha256`: 13 GB |
-| A lookup | under 1 ms by SHA-256, through the table's one index. MD5 and SHA-1 are not looked up in this set at all, as every row has a SHA-256 (above); only a set with no SHA-256 would want an index of its own |
-| In use | from the command line and, with the same result, through the MCP server: a volume's 1,132 files checked against the 72 million hashes in 0.9 s: 1,112 known-good (many of them empty files and NTFS's standard ones, such as `$AttrDef`), 20 not in the set: five of the volume's own NTFS metadata files (`$MFT`, `$LogFile` and the like) and fifteen small made-up test files |
+With PATHs, only those files and folders are hashed. **Every file is read whole**, so on a cloud disk this downloads the
+data: name folders, or use `--max-size`.
 
-These are one machine's figures, relayed by the session that ran them; the download took 17 minutes there and the
-unzip 6. Docker's data disk grows by about one and a half times the table's size (19 GB there for the 13 GB table:
-the import's write-ahead log and the index build add about half again), and does not shrink by itself.
-
-A long-lived deployment is best given two roles: one that owns the tables and imports, and one that can only read them, which `hashsets add` registers for lookups. A known-good set someone can write to could be used to set malware aside. For example, in PostgreSQL: `CREATE ROLE cdexp_writer LOGIN ...; CREATE ROLE cdexp_reader LOGIN ...; CREATE DATABASE hashsets OWNER cdexp_writer;` then, in it, `REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT USAGE ON SCHEMA public TO cdexp_reader; ALTER DEFAULT PRIVILEGES FOR ROLE cdexp_writer IN SCHEMA public GRANT SELECT ON TABLES TO cdexp_reader;`. Import as the writer, then register the table again with the reader's URL. The registration is what the commands, the GUI and
-the MCP server all look a set up by, so it sets the lookup role for all three. Done this way with NIST's modern set
-on the Windows ARM64 laptop (2026-12-04): as the reader a lookup works, and DELETE, INSERT, CREATE TABLE, DROP and
-TRUNCATE are each refused. **What it does not do:** a program with a shell as the examiner's own account can read
-that account's PostgreSQL password file and connect as the writer. The read-only role protects the set from what
-goes through cdexp, the GUI and the MCP server; it is no defence against the account itself.
-
-**Other sets an examiner might register.** cdexp names no set but NSRL; it reads formats, so any of these can be
-used. None has been loaded or checked by this project, and each publisher's terms and current size should be read at
-its source before a download:
-
-| Set | Kind | Format, and what cdexp needs |
-|---|---|---|
-| NSRL's other RDS sets (Android, iOS, Legacy, the full Modern), NIST | known-good | RDS v3 SQLite: read in place or imported as it is |
-| MalwareBazaar's hash exports, abuse.ch | known-bad | plain lists of SHA-256 (also MD5, SHA-1) with `#` comments: as they are |
-| VirusShare's hash lists | known-bad | plain lists of MD5 only, in many files: as they are; the whole corpus is more than a text set holds in memory, so it would be imported |
-| LOLDrivers (vulnerable and malicious Windows drivers) | known-bad | its own JSON and CSV: the SHA-256 column has to be taken out as a list first |
-| CIRCL hashlookup | known-good | an online lookup and a Bloom filter, neither of which cdexp reads; a filter also answers "probably", which is not a match |
-| Sets kept for law enforcement (Project VIC, CAID and the like) | known-bad | an examiner entitled to them can register them once converted to a list; this project does not hold, request or test with them |
-With PATHs, only those files and the files under those folders are hashed; without, every file of the volume.
+#### Options of hashset
 
 | Option | Meaning |
 |---|---|
+| `--set NAME`, `--known-good PATH`, `--known-bad PATH` | The sets to use: a registered name, or a set file |
 | `--show matches` | Files in any set (the default) |
-| `--show known-bad` | Files a known-bad set holds |
-| `--show not-known-good` | Every file no known-good set holds: what is left to look at once known software is set aside |
+| `--show known-bad` | Files in a known-bad set |
+| `--show not-known-good` | What is left when known software is set aside |
 | `--show all` | Every file hashed |
-| `--deleted` | Deleted files too, best effort: their clusters may have been reused, so the hash may not be the file's (each row says so) |
-| `--max-size BYTES` | Files larger than this are listed with no hashes and a note, not read |
+| `--deleted` | Also deleted files, as far as possible |
+| `--max-size BYTES` | List larger files without a hash, and do not read them |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-One row per file: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`,
-`conflict`, `md5-only`, or empty), `sets` (each set that holds it, its kind, how its row stands to the file and the
-file's name in the set, as `nsrl (known-good, by sha1: kernel32.dll)`), `note`, and for a deleted file `clusters` and
-`clusters_in_use`: how many clusters its contents were read from and how many are in use again now, by a later file
-(empty where that cannot be told, or where its contents are in no cluster: `note` says which).
+#### Set files
 
-On NTFS a deleted file's clusters can all be free and still hold another file's bytes: that file was written over it and
-then deleted too. The index compares the clusters that the records of deleted files name. Where two files name the same
-ones, `stat` says `clusters also claimed by` with the other's path, and `cat`, `cp` and `hashset` say that the bytes may
-be another file's. In the public Data Leakage image (Windows 7), that is so for 236 of its 887 deleted files that have a
-size, and for 207 of them every cluster is free. On a volume whose deleted files name more than 2,000,000 runs of
-clusters (or have more than 64 MiB of them recorded), not all are compared, and `stat`, `cat`, `cp` and `hashset` then say of a deleted file that it is not known. A
-file whose record was used again leaves nothing to compare, so a
-deleted file with no such line can still hold another file's bytes.
+A set is a file on your computer: an NSRL RDS SQLite database (looked up in place), a CSV with a header, or a list of hashes
+one per line. `hashsets add` registers one under a name, and `hashsets import` copies one into PostgreSQL. The database
+address never holds a password; give it as PostgreSQL's tools take it (`~/.pgpass`, `PGPASSWORD`). `--replace` drops an
+existing table first.
+
+#### What a verdict means
+
+| `verdict` | Meaning |
+|---|---|
+| `known-bad` | A known-bad set holds it, also when a known-good set does too |
+| `known-good` | A known-good set holds it by SHA-256, SHA-1, or SHA-384 |
+| `conflict` | A row matches one hash but not another: it is another file, for example a planted collision |
+| `md5-only` | Only MD5 matches: a lead, never set aside |
+| empty | Not found |
+
+In a set where every row has SHA-256, only SHA-256 is looked up, so no conflict is seen there.
+
+#### What is not found, and why
+
+**A file with no hash is in no set, and that says nothing about it.** Notes count the files that were not read, cut short,
+on sectors that could not be read, or over `--max-size`. In a few cases a file is hashed although its own record could not
+be read; see [Sectors nobody read](#the-manifest).
+
+**A hash of a deleted file is not proof.** Its clusters can hold another file's bytes, even when they are free. The note
+says `clusters also claimed by` where cdexp can tell, and `clusters_in_use` counts clusters in use again. On a volume with
+very many deleted files, cdexp says that it does not know.
 
 #### Deleted files that read as zeros
 
-Where all that was read of a deleted file's clusters is
-zeros, its `note` says `only zeros: its blocks were discarded (TRIM), never written, zero-filled when used again, or
-the file held zeros`. Which of these it was, the disk does not say, and none is the likely one: a drive may give zeros
-for blocks it was told are free, but on [virtual disks under Windows 11](../findings/trim-2026-12-23/README.md) none
-of the deleted clusters read as zeros for that reason, and those that did had been allocated again. Where the volume's
-bitmap has all the file's clusters in use now, that is said instead (`only zeros: what its clusters hold now,
-allocated again`). The row keeps its hashes, but they are those of so many zeros, so they are matched with no set:
-`verdict` and `sets` are empty. Such a row is still listed where a set holds the zeros' hash, with that set named in
-`note`, and the summary counts them all as `only_zeros`. Where only some clusters are zeros, `note` gives the count
-(`1 of its 2 clusters hold only zeros`) and draws nothing from it. The manifest's `notes`, `cat`,
-[`fat-orphans`](#fat-orphans), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log) and
-the other recoveries of deleted files use the same words. Nothing is said of a live file, or of a deleted one that is
-empty or kept in its MFT record, nor of the part of a file past its valid data length.
-
-A file that has no hash is in no set, and that says nothing about it. The notes count these files by the reason: not read, cut short with
-their archive, partly on sectors that the acquisition could not read, or over `--max-size`.
-
-A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
-file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
-needs both to agree). A row whose MD5 or SHA-1 equals the file's while another of its hashes differs is another
-file's: verdict `conflict`, shown in every view (a planted MD5 or SHA-1 collision looks like this). A row with an MD5
-alone (an md5sum list) gives `md5-only`: a lead, never set aside. A file a known-bad set holds is known-bad, whether
-by a whole row or an MD5 alone, even if a known-good set holds it too. Where every row of a SQLite or Postgres set has
-a SHA-256 (NIST's RDS v3), MD5 and SHA-1 are not looked up when SHA-256 is, so a conflict there is not seen: no row
-of that set holds the file. A set's SHA-384s are read only from a column named `sha384` (or `SHA-384`), as in a cdexp
-export manifest, never told by length (SHA3-384 is as long); a Postgres set imported from 2026-12-12 keeps SHA-384
-too, an older table has none (feature `hashset-sha384`).
-Every file is read whole, so on a cloud disk this reads the volume's data: name folders, or use `--max-size`, to read
-less. The API's `hashset` analysis takes `sets` (the names of registered sets, required; never a path), `path`,
-`show`, `deleted` and `max_size` (feature `hashset`).
+A deleted file that reads as zeros is not matched with any set. The disk does not say why: discarded blocks (TRIM), never
+written, filled with zeros when used again, or the file held zeros. In tests on virtual disks, TRIM was not the reason. The
+note says `only zeros`; `cat` and the recovery commands use the same words.
 
 ### burns
 
@@ -3955,9 +3851,7 @@ for r in csv.DictReader(open(sys.argv[1])):
 
 ### collect
 
-`--seal` seals the manifest when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
-
-Extract a built-in artifact set, with the same hashing, safe paths and manifest as `cp`.
+Copies a ready-made set of files for triage, with the same hashes and manifest as [`cp`](#cp).
 
 ```
 cdexp collect --list [--verbose]
@@ -3965,62 +3859,53 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
              [--seal [--timestamp]] [--passphrase-stdin] DISK
 ```
 
+#### Examples of collect
+
+```sh
+cdexp collect --list
+cdexp collect web01 -v 1 -o ./case42
+```
+
+#### Options of collect
+
 | Option | Meaning |
 |---|---|
-| `--list` | List the targets and exit. No `DISK` is needed. |
-| `--verbose` | With `--list`, also print each target's patterns |
-| `-o`, `--output OUTPUT` | Output directory (required unless `--list`) |
-| `-t`, `--target TARGET` | A target to collect. Repeat for several. Default: chosen by filesystem. |
-| `--dry-run` | Print the matching paths on stdout and copy nothing (no `-o` needed) |
-| `--deleted` | Include deleted files |
-| `--no-streams` | NTFS: skip the alternate data streams of collected files (collected by default, as by `cp`) |
-| `--max-size BYTES` | Skip (and list) files larger than this; `0` for no limit. Default: 16 GiB (17179869184) |
-| `-v`, `--volume LABEL` | Volume (default `auto`) |
+| `--list`, `--verbose` | List the targets, with their patterns. No `DISK` is needed |
+| `-t`, `--target TARGET` | A target. Can be repeated. Default: by file system |
+| `-o`, `--output OUTPUT` | The folder to write |
+| `--dry-run` | Print the paths, and copy nothing |
+| `--deleted` | Also deleted files |
+| `--no-streams` | NTFS: do not copy alternate data streams |
+| `--max-size BYTES` | Skip larger files and list them (default 16 GiB; 0 for no limit) |
+| `--seal`, `--timestamp`, `--passphrase-stdin` | Sign the manifest. See [seal](#seal) |
+| `-v`, `--volume LABEL` | The volume |
 
-| Target | Contents |
+#### The targets
+
+| Target | What it takes |
 |---|---|
-| `windows` | `$MFT`, `$LogFile`, `$Boot`, `$Secure:$SDS`, `$UsnJrnl:$J` and `:$Max`, registry hives (system, per-user, RegBack, Amcache), event logs, Prefetch, SRUM, scheduled tasks, WMI repository, Startup folders, PowerShell history, Recent items, browser history (Chrome, Edge, Firefox), WebCache, ConnectedDevicesPlatform, Recycle Bin, `System32/LogFiles`, IIS logs, `hosts`, DPAPI master keys |
-| `azure-windows` | `/WindowsAzure` agent logs, config and goal state; extension `Downloads` (scripts run by Run Command and Custom Script), `RuntimeSettings` and `Status` under `/Packages/Plugins`; `/AzureData/CustomData.bin`; `unattend.xml` and Panther and Sysprep logs |
-| `linux` | `/var/log`, accounts (`passwd`, `shadow`, `group`, `gshadow`), sudoers, host configuration, cron, systemd units, `rc.local`, `init.d`, SSH configuration and keys, shell profiles and histories, `/tmp`, `/var/tmp`, `/dev/shm` |
-| `azure-linux` | waagent goal state and `ovf-env.xml`, extension config, status and downloaded scripts, `/var/log/azure`, `waagent.log`, cloud-init data, logs and configuration, `/etc/waagent.conf` |
-| `aws-windows` | SSM Agent logs, Run Command scripts with their output, Session Manager transcripts, hybrid registration keys; EC2Launch v2 and v1 and EC2Config configuration and logs, and the user data script as run; CloudWatch agent; AWS CLI credentials |
-| `aws-linux` | SSM Agent logs, Run Command scripts with their output, sessions, credentials; cloud-init user data, output and state; EC2 Instance Connect scripts, sshd hook and auth logs; CloudWatch agent; AWS CLI credentials |
-| `gcp-windows` | Guest agent configuration and state (with the metadata server's mTLS key), startup scripts (deleted after they run), the Application event log, Google's sysprep, the `SOFTWARE` hive, OS Config, Ops Agent, gcloud credentials |
-| `gcp-linux` | Guest agent configuration and state, accounts it created from `ssh-keys`, `google_sudoers`, OS Login, startup scripts (deleted after they run) and the journal, OS Config, Ops Agent, gcloud credentials |
+| `windows` | File system records, registry, event logs, Prefetch, SRUM, tasks, PowerShell history, browser history, Recycle Bin, IIS logs, and more |
+| `linux` | `/var/log`, accounts, sudoers, settings, cron, services, SSH keys, shell histories, temporary folders |
+| `macos` | Logs, accounts, settings, launch items, privacy grants, usage, downloads, browser history, `.DS_Store`, shell histories, Trash. **Not** Apple Mail, Messages, or Spotlight: copy them with `cp -r` |
+| `azure-windows`, `azure-linux` | Agent logs, extension scripts and settings, custom data |
+| `aws-windows`, `aws-linux` | SSM Agent logs and scripts, user data, EC2 tools, AWS CLI credentials |
+| `gcp-windows`, `gcp-linux` | Guest agent data, startup scripts, OS Config, gcloud credentials |
 
-The `macos` set has the history of Safari, Chrome, Edge, Brave, Vivaldi, Opera and Firefox and every `.DS_Store` file. It leaves out Apple Mail,
-Messages and Spotlight's stores, which are large, and the first two very private: take them with `cp -r` when you want them.
+Where the cloud paths come from: [Guest artifacts](../forensics/guest-artifacts.md). Startup scripts on Google Cloud are
+deleted after they run; add `--deleted` to look for them.
 
-Run `cdexp collect --list --verbose` for the exact patterns. Where each AWS and Google Cloud path comes from is
-in [Guest artifacts](../forensics/guest-artifacts.md). Some of these files contain secrets
-(`shadow`, SSH private keys, `ovf-env.xml`, extension settings, AWS CLI keys, gcloud tokens). Handle the output
-accordingly. Startup scripts on Google Cloud are deleted after they run: add `--deleted` to look for them.
+**The output can hold secrets**, such as `shadow`, SSH private keys, and cloud tokens. Protect it.
 
-Default targets by filesystem:
-
-| Filesystem | Default targets |
+| File system | Default targets |
 |---|---|
-| NTFS, FAT, ReFS | `windows`, `azure-windows`, `aws-windows`, `gcp-windows` |
-| ext, XFS | `linux`, `azure-linux`, `aws-linux`, `gcp-linux` |
-| any other (exFAT, HFS+, APFS, optical, archives) | none: pass `-t` (without it, `collect` stops with `no default targets for FS; pass -t (see --list)`) |
+| NTFS, FAT, ReFS | `windows` and the Windows cloud targets |
+| ext, XFS | `linux` and the Linux cloud targets |
+| Others | None: give `-t` |
 
-Pattern rules:
+#### What can be missing
 
-- Patterns are absolute paths matched against the full index path of each file entry.
-- `*` matches within one path component, `?` matches one character, and `**` matches any number of
-  components. `DIR/**` matches every file below `DIR`.
-- `PATH:STREAM` selects an NTFS alternate data stream.
-- Matching ignores case on NTFS, FAT and exFAT, and is case-sensitive on ext and XFS.
-- Each file (or stream) is collected once, even if several patterns match it.
-- Files (or streams) larger than `--max-size` are left out, with
-  `warning: N file(s) larger than 16.0G not collected (--max-size raises the limit): PATH, ...` (the first
-  ten). Some targets cover folders any user can write (`/tmp`, `/var/tmp`, `/dev/shm`, the Recycle Bin),
-  where a sparse file can declare terabytes that would be written out as zeros.
-
-stderr shows `targets NAMES: N files, SIZE` before copying. The manifest's `command` column is
-`collect` followed by the target names. As with `cp`, failed files are reported and skipped, and
-the command exits 1 if any failed (3 if only because the disk's source did not answer). An unknown `-t` target stops with
-`unknown target 'NAME'; available: ...`.
+A file larger than `--max-size` is left out, with a warning. Some folders that any user can write can hold files that claim a huge
+size. A file that could not be read is in the manifest as not exported.
 
 ### check-archive
 
