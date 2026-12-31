@@ -3687,354 +3687,246 @@ The records of the creation of the pool stay. Older later records can be overwri
 
 ### crypto-inventory
 
-List the cryptography a volume holds or uses, each item classed by what breaks it.
+Lists the cryptography that a volume holds or uses, and says what can break each item.
 
 ```
 cdexp crypto-inventory [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-It reads, on a Linux, macOS or Windows root:
+#### Examples of crypto-inventory
 
-- certificates in `/etc/ssl`, `/etc/pki` and the CA certificate folders (a bundle gives one row per certificate):
-  the key's algorithm and size, the subject, the issuer, the validity, and the signature algorithm;
-- private key files there: their type only (from the PEM label, or the PKCS#8 algorithm). The key is never printed;
-  an encrypted one is said to be so;
-- SSH: the host keys (`/etc/ssh/ssh_host_*_key.pub`), each account's `.pub` keys and `authorized_keys` lines, and the
-  algorithm lines of `sshd_config`, `ssh_config`, their `.d` folders and each account's `~/.ssh/config`
-  (`KexAlgorithms`, `HostKeyAlgorithms`, `Ciphers`, `MACs` and the like), one row per algorithm named;
-- nginx's and Apache's TLS settings (`/etc/nginx`, `/etc/apache2`, `/etc/httpd`): protocols enabled that are broken
-  now (SSLv3, TLS 1.0, TLS 1.1), each cipher suite named (not keywords such as `HIGH`, nor exclusions), and each
-  key-exchange group (`ssl_ecdh_curve`, `SSLOpenSSLConfCmd Groups`). A file that sets up TLS but names no group
-  gets one row, `OpenSSL's defaults`: the server's OpenSSL chooses, and from 3.5 that offers X25519MLKEM768 first. A
-  link (Debian's `sites-enabled`) is read through to its file, whose rows say which link enables them, and each
-  file an `include`, `Include` or `IncludeOptional` names is read wherever it is (a glob too, four levels deep); a
-  link or include leading to nothing on the volume is said;
-- the encryption of each volume of the disk, read from its own header with no key: LUKS (the cipher, the key size,
-  and each key slot's key derivation and its cost), BitLocker (the cipher of its full-volume key, the Elephant
-  diffuser of Windows Vista and 7 said), FileVault (AES-XTS, as APFS defines it), and ZFS native encryption (its
-  suite once the dataset is unlocked; said as unread while locked). AES-128 carries a note: a quantum computer would
-  halve it to about 64 bits;
-- Windows' certificate stores: the machine's in SOFTWARE (`SystemCertificates`, its Group Policy copy and
-  `EnterpriseCertificates`), each user's in NTUSER.DAT, and each user's store files
-  (`AppData\Roaming\Microsoft\SystemCertificates`), each certificate's store (`ROOT`, `CA`, `My`, `Disallowed`...)
-  named in `detail`. A certificate in `Disallowed` is one Windows distrusts.
+```sh
+cdexp crypto-inventory web01
+cdexp crypto-inventory web01 -o crypto.csv
+```
 
-Columns: `source` (the file, and `:LINE` for a line of one), `kind`, `algorithm`, `size` (bits), `class`, `detail`,
-`note`. The class comes from one fixed table, dated in the notes, never from a score:
+#### What crypto-inventory reads
 
-| Class | What it means | Examples |
-|---|---|---|
-| `broken now` | known classical attacks break it | an MD5 or SHA-1 signature; RSA or DSA under 2048 bits; 3DES, RC4 |
-| `quantum-vulnerable` | sound today; a large quantum computer would break it | RSA, ECDSA, Ed25519, (EC)DH and X25519 key exchange |
-| `post-quantum hybrid` | a classical and a post-quantum algorithm together | `mlkem768x25519-sha256`, X25519MLKEM768 |
-| `post-quantum` | NIST's post-quantum algorithms alone | ML-KEM, ML-DSA, SLH-DSA |
-| `symmetric` | a quantum computer at most halves its strength | AES, ChaCha20, HMAC |
-| `unknown` | not one the table names | said, with what was found |
+On a Linux, macOS, or Windows system:
 
-Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists many `quantum-vulnerable` items; the
-summary counts each class. It is an inventory, not a judgement of the system. Captured TLS traffic is read by `pcap`
-(the key exchange offered and chosen, post-quantum or not): together they are the five sources of
-docs/design/pqc-audit.md.
+- Certificates, and the type of each private key file. **The key is never printed.**
+- SSH host keys, user keys, authorized keys, and the algorithms in the SSH settings.
+- The TLS settings of nginx and Apache.
+- The encryption of each volume of the disk, from its header: LUKS, BitLocker, FileVault, or ZFS. No key is necessary.
+- The certificate stores of Windows, for the machine and each user. A certificate in `Disallowed` is one that Windows
+  does not trust.
+
+#### The classes
+
+| Class | Meaning |
+|---|---|
+| `broken now` | Known attacks break it, for example an MD5 or SHA-1 signature, or RSA under 2048 bits |
+| `quantum-vulnerable` | Safe now. A large quantum computer would break it, for example RSA or Ed25519 |
+| `post-quantum hybrid` | A classical and a post-quantum algorithm together |
+| `post-quantum` | The post-quantum algorithms of NIST alone |
+| `symmetric` | A quantum computer at most halves its strength, for example AES |
+| `unknown` | Not in the table of cdexp |
+
+A system of today has many `quantum-vulnerable` items. **The list is an inventory, not a judgement of the system.** To
+examine captured network traffic, use [`pcap`](#pcap). See also [Post-quantum forensics](post-quantum-forensics.md).
 
 ### webapps
 
-List the web applications a Linux server serves, each with its version, read from the application's own files.
+Lists the web applications that a Linux server serves, with their versions.
 
 ```
 cdexp webapps [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-Where it looks: every document root and alias the web server's configuration names (Apache's `sites-enabled`,
-`conf-enabled`, Apache 2.2's `/etc/apache2/conf.d`, `apache2.conf`, `httpd.conf` and `conf.d`, links followed as Apache follows them; nginx's
-`sites-enabled`, `conf.d` and `nginx.conf`: `DocumentRoot`, `Alias`, `ScriptAlias`, `root`, `alias`), the usual roots
-(`/var/www`, `/var/www/html`, `/srv/www`, `/srv/http`, `/usr/share/nginx/html`) whether named or not, and a folder a
-root holds through a link. Under each, an application is found by its marker file, at most three folders down, and
-its version read from the line its project writes it on: Drupal (`includes/bootstrap.inc`, `core/lib/Drupal.php`),
-WordPress (`wp-includes/version.php`), Joomla (its version classes), phpMyAdmin, phpPgAdmin, OpenDocMan, Moodle,
-Nextcloud and ownCloud (`version.php`, told apart by their lines), MediaWiki and Roundcube; and Webmin, a server of its
-own, by its `version` file.
+#### Examples of webapps
 
-One row per application: `application`, `version`, `folder`, `root`, `named_by` (the configuration file and line,
-or why the root was read), `marker` (the file the version came from) and `marker_modified`. Every folder directly
-under a root that holds no known application is a row too, with `application` empty and a note to read it: an
-application the table does not know, or files put there by hand. An alias names one application's folder, so its
-own subfolders are not rows. A root the configuration names that is not on the volume is said.
+```sh
+cdexp webapps web01
+cdexp webapps web01 -o webapps.csv
+```
 
-**Packaged applications.** The folders a distribution's package puts an application in (`/usr/share/phpmyadmin`,
-`/usr/share/phppgadmin`, `/usr/share/wordpress`, `/usr/share/roundcube`, `/usr/share/mediawiki`,
-`/usr/share/drupal7`) are read whether the configuration names them or not, `named_by` saying so. Where the folder is
-gone but dpkg's status still lists the package, or its configuration folder (`/etc/phpmyadmin` and the like) is left,
-the row says the package was removed and is not served now, with the version dpkg kept (`summary.removed_packages`);
-[`packages`](#packages) says when. **The web server's and PHP's packages** installed now (`apache2`, `apache2-bin`,
-`nginx`, `lighttpd`, `php*`, `libapache2-mod-php*`) are rows too, each with its version from dpkg's status
-(`named_by` `dpkg's status: installed now`, `summary.server_packages`). On the OSDFCon 2019 web server: Apache
-2.4.7-1ubuntu4.9 and PHP 5.5.9+dfsg-1ubuntu4.14, Drupal 7.26 also in `/usr/share/drupal7`, and phpMyAdmin 4.0.10 and
-phpPgAdmin 5.1 removed. Feature `webapps-packaged`.
+#### What webapps shows
 
-On the OSDFCon 2019 web server (VulnOSv2): Drupal 7.26 in `/var/www/html/jabc` and OpenDocMan 1.2.7 in
-`/var/www/html/jabcd0cs`, under the `DocumentRoot` that `sites-enabled/000-default.conf` (a link to
-`sites-available`) names; the `/usr/share/javascript` and `/usr/lib/cgi-bin` aliases and OpenDocMan's
-`/var/www/odm_data`, listed to read. Its phpMyAdmin configuration and `phppgadmin` folder are deleted names only,
-so not listed.
+cdexp reads the settings of Apache and nginx, the usual web folders, and the folders where packages put applications. It
+knows, for example, WordPress, Drupal, Joomla, phpMyAdmin, MediaWiki, Nextcloud, Moodle, and Webmin. It reads each
+version from the files of the application.
+
+It also lists:
+
+- Each other folder under a web folder, with an empty `application`. **Read these: they can be an unknown application,
+  or files that a person put there.**
+- Packages that were removed, with the version that the package system kept.
+- The installed versions of the web server and of PHP.
 
 ### sqlite
 
-List any SQLite database's records without SQLite: the live ones, older copies of rows its `-wal` still holds, and
-deleted ones left in free space, from the file and its `-wal` read live or deleted.
+Lists the records of a SQLite database: the current rows, older copies, and deleted rows. It reads the file and its
+`-wal` file, also when they are deleted.
 
 ```
-cdexp sqlite [-v LABEL] [--table NAME]... [--state live|older copy|deleted]... [--format csv|json] [-o FILE] DISK PATH...
+cdexp sqlite [-v LABEL] [--table NAME]... [--state live|"older copy"|deleted]... [--format csv|json] [-o FILE]
+             DISK PATH...
 ```
 
-One row per record: `file`, `table`, `rowid`, `state` (`live`: in the newest copy of a page a table reaches;
-`older copy`: an earlier version of its page, in the `-wal`; `deleted`: carved from a page's free space, or in a page
-no table reaches any more), `where` (the page or the `-wal` frame), `values` (a JSON object, blobs in hex) and
-`note` (a value cut where its page ends: overflow pages are not followed, but for a row whose list of column types goes on
-there, which is read whole). Every row in use is given, also one that is like another in all but its `rowid`; of a row's
-copies with the same rowid and values one is given, the one in use first. A row in use that cannot be read is
-counted in a note, with its table and rowid. An older or deleted record of five columns that reads as one of
-SQLite's own list of tables says so in its note.
+#### Examples of sqlite
 
-A database's header can say that some bytes at the end of every page are kept for an extension (Apple's SQLite keeps 12).
-They are not left out, as the header is easily edited: they are searched with the rest of the page, and a row that lies in
-them, live or deleted, says so in its note. The number only tells how a long row is divided between its page and its
-overflow pages, as it does for SQLite; where that leads to no page and the whole page's size does, the latter is used. A
-note gives the number, and on how many pages in use those bytes are not zeros.
+```sh
+cdexp sqlite web01 /var/lib/app/data.db --state deleted
+cdexp sqlite mac /Users/alice/Library/Messages/chat.db -o messages.csv
+```
 
-Nor does the list of tables, or a page's first byte, keep a row from you. A note says where a page is in the b-trees of
-more than one table, or by its first byte holds no rows though it does. Rows there, and rows on a page of the list of
-tables itself, are given to the table whose columns they fit, and their `note` says that the table is a guess. On a page whose
-first byte is wrong they are given as `deleted`. Rows are not looked for in the free space of an index's pages, or of
-those that only lead to others.
+#### Options of sqlite
 
-The rows of a `WITHOUT ROWID` table are read from its index: those in use, and older copies in the `-wal`, each noted as
-perhaps another table's. They have no `rowid`. Its deleted rows are looked for in the free space of its own pages, and
-on pages no table or index has now (after `DROP TABLE`, or a `DELETE` of every row), where a row is told by its columns
-alone and may be an index's entry, which its note says. The note also says whether SQLite lists the page as free: on one
-it does not, the row may be a part of a long value in use (and on a free one, of a value deleted since). A partly overwritten row that agrees with a listed one in its
-whole key and all that is left of it is a copy, counted in a note and not listed. SQLite writes over the types of the first value or two of a row deleted
-by itself: it is then read by the size of its freed space, and its note says so. A value that can be read in more than
-one way is null, and the note gives what it may be (`a and then b are together 'left3right3'`). Such a row's values are
-wrong where a later row took part of its space, so check them against another source. A deleted row of a table with one
-short column is mostly not found. A column SQLite works out when asked (`GENERATED ... VIRTUAL`) is not stored, so it is not among the `values`.
+| Option | Meaning |
+|---|---|
+| `PATH` | The database files |
+| `--table NAME` | Only this table. Upper and lower case are the same. Can be repeated |
+| `--state` | Only `live`, `older copy`, or `deleted` rows. Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-A row in use is told to be a table's by the page it is in, as SQLite tells it, with whatever types it holds. A row
-written before a column was added has no value for it: the value is null and the note says so, where SQLite shows the
-column's default. A deleted row on a table's page is tried as that table's first. One on a page no table reaches any
-more (or in an earlier copy of a page, which may have been another table's) is told by its columns alone, and when
-several tables have the same, its note names the others it may be of. Deleted rows from before a column was added are
-found too, where the lengths in the row or its freed space confirm how many values it has.
+#### What the state means
 
-SQLite's own tables (`sqlite_sequence`, `sqlite_stat1` and the like) are listed as any other; their deleted rows are
-looked for on their own pages only.
+| State | Meaning |
+|---|---|
+| `live` | In the newest copy of its page |
+| `older copy` | An earlier version, kept in the `-wal` file |
+| `deleted` | Recovered from free space |
 
-**What a `-wal` keeps from before.** When all of a `-wal` is in the database, SQLite starts the log again from its
-front and writes over it little by little: the frames after the new ones are pages of the database as it was. They are
-read as older rows, never as live: `state` is `older copy` or `deleted`, `where` names the frame, and the note says how
-many times the log was started again since (SQLite counts that in the log's marks). So is a transaction's part that SQLite
-does not use, with the note saying so: rolled back, not finished, or after a frame whose checksum does not hold; its
-rows may never have been in the database. The frames in use are told as SQLite tells them: the log's marks, checksums that
-run on from the header's, up to the last commit. A frame's checksum runs on from the one before it, so the first frame left
-after the new ones cannot be checked, and its rows' notes say that. A row that is live, or found in what the database
-holds now, is given once, as that. A note counts these frames, and says when part of a `-wal` was not read, whether or not
-there are rows. SQLite uses nothing of a `-wal` whose header is damaged. Its frames are still read here, found where one's checksum
-runs on from the one before it (at least two are needed, past at most 8 KiB of damage). Their rows are given as older ones, and a
-note says that they can be newer than the file's.
+The column `note` says what is uncertain about a row. **Read it before you use a value of a deleted row.** A later row
+can have written over part of it, so a value can be wrong. Check important values against another source. Some deleted
+rows are not found, for example in a table with one short column. An older copy or a row from an unfinished change
+possibly was never in the database.
 
-0 rows are said to be one of four things, first in the notes and in the summary's `no_rows`: `not read` (found, and not a
-database, encrypted, cut short, damaged, or not readable; a `-wal` read in part or not at all, or a frame it
-kept from before that is not shown to be empty; or pages with data that no table, list of free pages or map has), `left out` (records read, none of the table or state asked
-for), `not found` (one of several files is not on the volume; when none is, the command fails) and `empty` (the
-list of tables and every table's pages were reached and hold no record; pages that still hold bytes of what was deleted
-are counted). With several files the first of these that any
-file has is the summary's, and the note gives each file's own. A file that cannot be read stops no other.
-
-`--table` ignores case, as SQLite's names do. The notes say why a file gives no rows, or fewer than it might: a table
-asked for that it lacks, tables with no record found, records left out by `--table` or `--state`, and each table that
-is **not read**: a `WITHOUT ROWID` table whose key this reader does not parse (open an exported copy
-with SQLite), a virtual table (what it stores is in the tables named after it), or a `CREATE TABLE` this reader does
-not parse.
-
-Text is read in the encoding the database's header names: UTF-8, UTF-16LE or UTF-16BE (FileZilla's `queue.sqlite3`
-is UTF-16LE), and a note says which when it is not UTF-8. A `-wal` with no database file left is read as UTF-8, and
-said to be.
-
-When SQLite deletes a row, it usually writes a freeblock header over the first 4 bytes of the row's cell (a row beside
-the page's unallocated space, such as the last one written, keeps them in SQLite 3.51.0 and loses them in 3.40.1). With small numbers, those are the payload length, the rowid, the record header's
-length and its first type. Such a row is read from the types that follow when what was lost is known: the header's
-length alone, or that and the first column's type when the first column is the rowid alias (`INTEGER PRIMARY
-KEY`, always stored as NULL). Its `rowid` is empty, and its note says that the rowid is lost. This is done
-inside a freeblock on the page's own chain, and in unallocated space where the size in that header fits the row; and
-only for tables with a text column, whose values confirm the row. Where a later row was written over part of it, the
-note says so, and the value's last bytes can be the later row's. A database whose file was written over is
-read from its `-wal` alone. The reader (`sqlitecarve.py`) is the one `google-drive` uses; its limits are described
-there.
+If there are no rows, a note says why: not read, filtered out, not found, or empty. A file that is encrypted or damaged
+is not read.
 
 ### forte-agent
+
+Shows the data of Forté Agent, a Windows newsreader: accounts, subscribed groups, folders, and articles that it kept.
 
 ```
 cdexp forte-agent [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-Forté Agent, the Windows newsreader, from each Data folder that holds AGENT.INI beside GROUPS.DAT. One row of `kind`
-`account` (the INI's name, address and news and mail servers; a saved password is said as saved, its value never
-given), one per subscribed group (`group`, `store`: the group's article file, named for its ID in hex, and
-`articles`), one per Agent folder (Trash, and Outbox or Sent where kept), and one per full article kept (`name` the
-From, `subject`, `date` as its Date header gives it, `message_id`, `newsgroups`, `newsreader`, the start of its
-`body`, and `from_this_account` where its From is the account's address: a post of the user's own). Agent's formats
-are not published; what is read was worked out from the CFReDS Hacking Case's Agent 1.93: `subscribed` is GROUPS.IDX's
-flag 0x80, an inference (there its 18 groups include every group with a store, and 16 are in NIST's answer for the
-groups Mr. Evil subscribed to); a store of Agent's binary overview records only is counted and said, not read. On the
-Hacking Case: the account Mr Evil, whoknowsme@sbcglobal.net on news.dallas.sbcglobal.net, 18 subscribed groups of
-35,559 listed, 38 full articles in six stores, none from the account.
+#### Examples of forte-agent
 
-Columns not named above: `server` (the news or mail server) and `note`.
+```sh
+cdexp forte-agent web01
+```
+
+#### What forte-agent shows
+
+| Row | What |
+|---|---|
+| `account` | Name, address, and servers. It says if a password was saved, but never shows it |
+| `group` | A subscribed group and its number of articles |
+| Folder | Trash, and Outbox or Sent when kept |
+| Article | Sender, subject, date, newsgroups, start of the text, and if it came from the account |
+
+The formats of Agent are not published. cdexp works them out from one version, so `subscribed` is an inference.
 
 ### google-drive
 
-List what Google Drive's desktop client did and kept: its sync log's events, and its databases' rows, live and
-deleted.
+Shows what the desktop client of Google Drive did and kept: events of its sync log, and the rows of its databases, also
+deleted rows.
 
 ```
 cdexp google-drive [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every account folder under every user's `AppData/Local/Google/Drive` (`Library/Application
-Support/Google/Drive` on a Mac): Google Drive 1.x and Backup and Sync 2.x and 3.x, whose first account folder is
-`user_default`. Drive for desktop (2017 on, DriveFS) keeps another format, not read here; a note names any `DriveFS` folder on the
-volume. Each file is read live, or
-deleted where its data still is: signing out deletes the databases. A PATH is a file, or a folder for every one under
-it.
+#### Examples of google-drive
 
-One row per event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`,
-`mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`,
-`where`, `line`, `note`. Times are UTC.
+```sh
+cdexp google-drive web01 -o drive.csv
+```
 
-- From `sync_log.log` (its lines carry their own offset): `client started` (its build), `signed in` (the account),
-  `local create`, `modify`, `delete`, `move` (the file system's events, at the time each carries), each change a
-  worker completed (`upload create`: a local file sent to Drive; `upload delete`: one deleted here, and so from
-  Drive; `download create`, `download change_acl`, ...), `shared` (the client logged a share: its share dialog, which Explorer's context menu opens), the
-  entries the client wrote to snapshot.db, `signed out`, and `client deleted its file`.
-- From `snapshot.db`: `cloud entry` (a Drive item: `doc_id`, its ID in its drive.google.com link, name, times, size,
-  MD5 `checksum`, `shared`) and `local entry` (a synced file: its file ID `ino`, path, time, size, MD5).
-- From `sync_config.db`: `setting` (the sync folder, the client's version, ...). The values the client keeps its
-  credentials and switches in (`tango_storage`, `feature_switch`) are never shown.
+#### What google-drive reads
 
-The databases are read without SQLite, from their pages and their `-wal` file's frames (`sqlitecarve.py`):
-`state` is `live`, an `older copy` (in an earlier version of its page, which the log holds), or `deleted` (carved
-from a page's free space, or in a page no table reaches any more), and `where` names the page or frame. A deleted
-`local entry` whose rowid (its `ino`) is lost, the bytes before its header written over, is given the `ino` of the
-one file with its name, checksum and size elsewhere in these rows, and that file's logged `doc_id`, its `note` saying
-they are matched, not read (on the Data Leakage PC's 1@vss1, `happy_holiday.jpg`: 4313-16 and its doc ID). A deleted
-row whose cell began with a small rowid has lost its record header (SQLite writes a 4-byte free-block header over a
-freed cell's start) and is not found; one with a large rowid, as Drive's file IDs are, keeps it. A deleted row of a
-table of about 60 columns or more (a record header over 127 bytes) is not looked for. On NTFS, `ino` is
-the file reference: `mft_entry` and `mft_sequence`, and `file_now` says whether that MFT record holds the file now.
+By default, the account folders of every user, on Windows and Mac: Google Drive 1.x, and Backup and Sync 2.x and 3.x.
+**The newer client, Drive for desktop, uses another format that cdexp does not read.** A note names any folder of it.
 
-On the Data Leakage PC: informant signed in as iaman.informant.personal@gmail.com on 2015-03-23, and two files were
-uploaded at 20:32:45 UTC, shared from the context menu at 20:34, and deleted at 20:42:16 (from Drive at 20:42:20);
-`do_u_wanna_build_a_snow_man.mp3` is Drive item 0Bz0ye6gXtiZaVl8yVU5mWHlGbWc, the ID in the "It's me" message's
-link. The client signed out on 2015-03-25 at 15:22:47 and deleted its databases; both were written over since, and
-their `-wal` files still hold the deleted rows (the MD5s and sizes). When the databases are deleted on an NTFS volume
-with shadow copies, a note names them (`1@vss1`, made 2015-03-25 14:57:27, before the sign-out): run `google-drive`
-there, where they are live (on the Data Leakage PC, `sync_config.db` with the account's address). The same are
-fields of the summary: `databases_state` gives, by account folder, each database's `present`, `deleted` and `sqlite`
-(whether its first bytes are SQLite's header, null where none was read: a deleted one whose clusters were used again
-is deleted and not SQLite), and `shadows` the shadow copies the note names, each `label` and `made`.
+`PATH` names files or folders to read instead. Deleted files are read while their data remains: a sign-out deletes the
+databases.
+
+#### What the rows show
+
+- From the sync log: sign-in and sign-out, files created, changed, moved, and deleted, uploads and downloads, and shares.
+- From the databases: the items in Google Drive with their ID, size, times, MD5, and if they are shared; and the local
+  files.
+- A state of `live`, `older copy`, or `deleted`, as for [`sqlite`](#sqlite).
+
+Times are UTC. Passwords and tokens of the client are never shown. When the databases are deleted on NTFS and a shadow
+copy still has them, a note names it: run the command there.
 
 ### sticky-notes
 
-List the notes a user wrote with Sticky Notes, and what is left of deleted ones.
+Lists the notes of Windows Sticky Notes, and what remains of deleted ones.
 
 ```
 cdexp sticky-notes [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every user's `AppData/Roaming/Microsoft/Sticky Notes/StickyNotes.snt` (Windows 7, 8, and 10 before
-version 1607), live and deleted files; a PATH is a file, or a folder for every one under it. One row per note:
-`path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note`.
+#### Examples of sticky-notes
 
-The file is a compound file with a storage per note, named by the note's ID. `source` is:
+```sh
+cdexp sticky-notes web01
+```
 
-- `storage`: a live note. `text` is its UTF-16 stream (or its RTF as text); `created` and `modified` are its
-  storage's directory entry times; `id_time` is the time in its ID, a version 1 UUID, when Sticky Notes made the ID.
-- `Metafile`: an ID the Metafile still names that has no storage: a deleted note.
-- `free space`: RTF in sectors no live stream holds: a deleted note's text, or an older copy of one, until a new
-  note is written over it.
+#### What sticky-notes reads
 
-Times are UTC. Windows 10's later `plum.sqlite` is not read. On the Data Leakage PC, informant's one note reads
-"Tomorrow... / Everything will be OK...": its ID's time is 2015-03-24 18:30:08 UTC, its storage was written at
-18:31:17.
+The file `StickyNotes.snt` of each user (Windows 7, 8, and 10 before version 1607), also when it is deleted. `PATH` names
+files or folders to read instead. **The newer format of Windows 10 (`plum.sqlite`) is not read.**
+
+| `source` | Meaning |
+|---|---|
+| `storage` | A current note, with its times |
+| `Metafile` | A deleted note that the file still names |
+| `free space` | Text of a deleted note, or an older version, until a new note writes over it |
+
+Times are UTC.
 
 ### explorer
 
-List what Explorer remembers a user did: searches, typed paths, programs run, documents opened, files chosen in
-Open and Save dialogs, and how Windows burns discs.
+Shows what Windows Explorer remembers that a user did: searches, typed addresses, programs run, documents opened, and
+files chosen in Open and Save windows.
 
 ```
 cdexp explorer [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `key_written` and `opened`. It reads `clock-changes` first.
+#### Examples of explorer
 
-With no PATH, every user's `NTUSER.DAT` (with its transaction logs replayed); a PATH is an `NTUSER.DAT`, or a
-folder for every one under it. One row per entry: `hive`, `user`, `list`, `key`, `position` (0 the list's most
-recent), `value`, `text`, `target`, `key_written`, `opened`, `note`, and for `RecentDocs` `used_estimate`,
-`used_not_before`, `used_not_after`, `used_basis`. The lists, under
-`Software\Microsoft\Windows\CurrentVersion\Explorer` unless named:
+```sh
+cdexp explorer web01 -o explorer.csv
+```
 
-- `WordWheelQuery`: what was typed in Explorer's search box (Windows 7 and later).
-- `TypedPaths`: what was typed in Explorer's address bar; `TypedURLs`: in Internet Explorer's
-  (`Software\Microsoft\Internet Explorer\TypedURLs`).
-- `RunMRU`: what was run from the Run dialog.
-- `RecentDocs`: documents and folders opened, all together and per extension; `target` is the shortcut Windows
-  made in Recent.
-- `OpenSavePidlMRU` (`OpenSaveMRU` on Windows XP): the files chosen in Open and Save dialogs, per extension, as
-  paths; `LastVisitedPidlMRU` (`LastVisitedMRU`): each program, with the folder its dialog last used in `target`
-  (Windows XP's `LastVisitedMRU` keeps the folder as text, read as text; later Windows' as shell items). What a
-  damaged shell item could not be read for is in `note`; a name it keeps only in ANSI is read as Windows-1252, an
-  assumption, as [`lnk`](#lnk) says.
-- `CD Burning`: `DefaultToMastered`, how Windows burns a disc unless asked (0 like a USB flash drive, the Live File
-  System; 1 with a CD/DVD player, mastered), and `CD Recorder Drive`, the writer.
-- `Office File MRU (APP VERSION)` and `Office Place MRU (APP VERSION)` (`Software\Microsoft\Office\VERSION\APP`, and
-  from Office 2013 on per signed-in account under `User MRU\ACCOUNT`, named in the list): the documents Office opened
-  and their folders, `Item 1` the most recent. `opened` is when each was last opened (UTC), from the value's `[T...]`
-  field (a FILETIME in hex); its other bracketed fields (`[F...]`, `[O...]`) are kept in `note` as recorded. Office
-  2007 kept the path alone, with no time. `opened` is empty for the other lists.
+#### Options of explorer
 
-Each list is ordered by its `MRUListEx` or `MRUList` value. `key_written` is the key's last-written time (UTC): for
-a list, when its position 0 entry was added or moved to the front; the registry keeps no time for the other positions.
+| Option | Meaning |
+|---|---|
+| `PATH` | `NTUSER.DAT` files or folders. Default: every user |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-For `RecentDocs`, cdexp works out when each entry was last used, as an estimate and bounds, never as a recorded time
-(UTC). `used_basis` says how:
+#### What the lists are
 
-- An entry at position 0 has its key's last write. Windows puts a document in two lists, the one of everything and its
-  extension's (a folder in `Folder`), so an extension's list also dates its first entry further down the list of
-  everything.
-- The list of everything is in the order of last use, so an entry lies between the dated ones on each side of it:
-  `used_not_after` and `used_not_before`. The first holds whatever wrote the key; the second is likely only, as
-  removing an entry writes a key too. Where the times do not follow the order, there is no lower bound and `note` says so.
-- Another entry has the last modification of the shortcut it names in the user's `Recent` folder, which Windows writes
-  again at each use, where that lies within the bounds. A shortcut outside them was written for something else, and
-  `note` says so. Only NTFS volumes' shortcuts are used, as FAT keeps local times.
+| `list` | What |
+|---|---|
+| `WordWheelQuery` | Searches in Explorer |
+| `TypedPaths`, `TypedURLs` | Addresses typed in Explorer and Internet Explorer |
+| `RunMRU` | Commands of the Run window |
+| `RecentDocs` | Documents and folders opened |
+| `OpenSavePidlMRU`, `LastVisitedPidlMRU` | Files chosen in Open and Save windows, and the folder that each program used last |
+| `CD Burning` | How Windows burns a disc, and with which drive |
+| `Office File MRU`, `Office Place MRU` | Documents and folders that Office opened |
 
-An entry with none of these has its bounds alone. On four Windows XP, 7 and 10 images, 112 of 113 entries have an
-estimate; where a list and a shortcut both date an entry, they agree within 11 milliseconds. A clock that was wrong
-moves them all (`clock-changes`).
+`position` 0 is the most recent.
 
-An order is a few bytes, easily emptied or damaged while the values it orders stay. So a value that no order names is
-listed too, with no `position` and with why in `note`; for `RecentDocs` it has only `used_not_after`, its key's last
-write. A key that has both `MRUListEx` and `MRUList`, which Windows does not write together, is read by the first of them
-that names a value it holds (`RunMRU` by `MRUList` first, as Windows writes it), and a note says which.
+#### The times
 
-A slot that a list names more than once, which Windows does not write, is given once, and a note says how many times it
-was named. At most 32 MiB of values is held from one hive's lists: one that declares more than is left is not read, and
-a note names it. A name longer than 32,767 characters is cut, and an order is read to 10,000 slots; notes say so.
+`key_written` is when the list last changed, not when each entry was made. Only the newest entry of a list has a time of
+its own.
 
-On the Data
-Leakage PC, informant's `WordWheelQuery` holds one search, "secret" (key written 2015-03-23 18:40:17 UTC); `RunMRU`
-holds `\\10.11.11.128\secured_drive` and `cmd`; `DefaultToMastered` is 0.
+For `RecentDocs`, cdexp **estimates** when each entry was last used: `used_estimate`, with the bounds
+`used_not_before` and `used_not_after`, and `used_basis`. **An estimate is not a recorded time.** A wrong clock moves
+them all.
 
 ### doc-meta
 
