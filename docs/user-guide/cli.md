@@ -6340,6 +6340,9 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
 | `gcp-windows` | Guest agent configuration and state (with the metadata server's mTLS key), startup scripts (deleted after they run), the Application event log, Google's sysprep, the `SOFTWARE` hive, OS Config, Ops Agent, gcloud credentials |
 | `gcp-linux` | Guest agent configuration and state, accounts it created from `ssh-keys`, `google_sudoers`, OS Login, startup scripts (deleted after they run) and the journal, OS Config, Ops Agent, gcloud credentials |
 
+The `macos` set has the history of Safari, Chrome, Edge, Brave, Vivaldi, Opera and Firefox and every `.DS_Store` file. It leaves out Apple Mail,
+Messages and Spotlight's stores, which are large, and the first two very private: take them with `cp -r` when you want them.
+
 Run `cdexp collect --list --verbose` for the exact patterns. Where each AWS and Google Cloud path comes from is
 in [AWS and Google Cloud guest artifacts](../forensics/aws-gcp-artifacts.md). Some of these files contain secrets
 (`shadow`, SSH private keys, `ovf-env.xml`, extension settings, AWS CLI keys, gcloud tokens). Handle the output

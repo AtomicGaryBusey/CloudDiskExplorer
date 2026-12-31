@@ -39,6 +39,21 @@ def test_each_artifact_seen_on_a_mac_is_collected():
     assert not missing
 
 
+def test_the_other_browsers_and_ds_store_files_are_collected_and_mail_is_not():
+    """The set had Safari, Chrome and Firefox alone (2026-12-30). Mail and Messages stay out of it: they are
+    large and private, and `cp` takes them when they are wanted."""
+    support = "/Users/a/Library/Application Support/"
+    wanted = [support + "Microsoft Edge/Default/History", support + "Microsoft Edge/Profile 2/History-journal",
+              support + "BraveSoftware/Brave-Browser/Default/History", support + "Vivaldi/Default/History",
+              support + "com.operasoftware.Opera/History", support + "com.operasoftware.Opera/Default/History",
+              "/.DS_Store", "/Users/a/Desktop/.DS_Store", "/Users/a/Documents/x/y/.DS_Store"]
+    left = [support + "Microsoft Edge/Default/Login Data", support + "Vivaldi/Default/Cookies",
+            "/Users/a/Library/Mail/V10/x.mbox/1.emlx", "/Users/a/Library/Messages/chat.db", "/Users/a/not.DS_Store"]
+    compiled = [targets.compile_pattern(p, False) for p in targets.TARGETS["macos"]["patterns"]]
+    picked = [p for p in wanted + left if any(rx.fullmatch(p) and not stream for rx, stream in compiled)]
+    assert picked == wanted
+
+
 def test_apfs_and_hfs_collect_the_macos_set_by_default():
     assert targets.DEFAULTS["apfs"] == ["macos"] and targets.DEFAULTS["hfs"] == ["macos"]
 
