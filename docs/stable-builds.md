@@ -217,7 +217,7 @@ that file then passed ten times of ten there. The whole run was not repeated.
 Not verified: no whole run on Linux x64. No command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`. On Windows ARM64 one RAR test that needs 40 GiB of free disk was skipped in the whole run, and passed apart.
 
-The MCP server's build for it is `c2288390` (`mcp-stable-20261231`), whose suite passed against it on macOS (12,914 passed), Windows x64 (12,876 passed) and Windows ARM64 (12,905 passed).
+The MCP server's build for it is `c2288390` (`mcp-stable-20261231`), whose suite passed against it on macOS (12,914 passed), Windows x64 (12,876 passed), Windows ARM64 (12,905 passed) and Linux ARM64 (12,904 passed). Neither half ran on Linux x64.
 
 The question of `stable-20261230e` about six connections that the MCP server did not get in time is still open. On the Windows ARM64 laptop no connection was
 late this time. The risk that its tests use nearly all of Windows' local ports is as before (14,952 of about 15,124): TODO.md has the item.
