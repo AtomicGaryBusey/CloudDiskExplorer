@@ -449,7 +449,9 @@ full indexes; big physical clusters, compressed tails inline in the inode (ztail
 inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
 six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
 back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
-6.12 read back, every file identical; not read: extra devices (a file using one says so). JFFS2 and CramFS, the flash
+6.12 read back, every file identical; not read: extra devices (a file using one says so). mkfs.erofs 1.7.1 can leave a compressed
+file's whole index as zeros with blocks of 512 bytes (`-b 512`): what is read of such a file is the volume's first blocks, not
+what it held. `stat`, `cat`, an export's `notes`, `hashset`'s `note` and the GUI say so. JFFS2 and CramFS, the flash
 file systems of older embedded devices, are read by cdexp's own readers, in either byte order (a JFFS2 NAND
 dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-off read gives it, is found and read
 without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved

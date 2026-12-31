@@ -464,3 +464,41 @@ def test_an_index_made_to_be_endless_is_refused_before_it_is_read(monkeypatch):
     from cdexp import erofs
     with pytest.raises(ErofsError, match="clusters, more than this reads"):
         fs._extents({**ino, "size": (erofs.MAX_CLUSTERS + 1) * 4096, "u": 0xFFFFFFFF})
+
+
+def test_a_file_whose_index_is_all_zeros_says_so(env, capsys):
+    """erofs-no-index.img.gz is by mkfs.erofs 1.7.1 (-b 512 -z lz4 -C 4096 -E dedupe) of a text of 12 KiB and one of 200 times
+    that: the first file's index was left as zeros. fsck.erofs finds nothing wrong, and extracts these same bytes."""
+    from cdexp import files
+
+    path = env / "no-index.img"
+    path.write_bytes(_image("no-index"))
+    fs = ErofsFS(io.BytesIO(path.read_bytes()))
+    inodes = {e.path: fs.inode(e.ref) for e in fs.entries() if e.kind == "file"}
+    assert {name: fs.index_never_written(i["nid"]) for name, i in inodes.items()} == {"/first": True, "/second": False}
+    given = fs.read_all(inodes["/first"])
+    assert len(given) == 12288 and hashlib.sha256(given).hexdigest() != DEDUPE["/first"]
+    cli.main(["stat", str(path), "/first"])
+    assert files.EROFS_NO_INDEX in capsys.readouterr().out
+    cli.main(["cp", str(path), "/first", "-o", str(env / "out")])
+    assert next((env / "out").rglob("first")).read_bytes() == given
+    assert any(files.EROFS_NO_INDEX in p.read_text(errors="replace") for p in (env / "out").rglob("*") if p.is_file() and p.name != "first")
+    cli.main(["stat", str(path), "/"])
+    assert files.EROFS_NO_INDEX not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", KINDS + ["dedupe"])
+def test_no_sound_file_is_said_to_have_no_index(name):
+    fs = ErofsFS(io.BytesIO(_image(name)))
+    assert not [e.path for e in fs.entries() if e.kind == "file" and fs.index_never_written(e.ref)]
+
+
+def test_an_index_of_zeros_that_can_be_true_is_not_doubted():
+    """Two clusters in a compact index of zeros are blocks 1 and 2: with blocks of 4 KiB a file's own place."""
+    fs = ErofsFS(io.BytesIO(bytes(1 << 16)[:1024] + _image("lz4hc")[1024:]))
+    fs.inode = lambda nid: {"nid": 1, "layout": 3, "size": size, "u": 2, "tail_at": 0}
+    fs._read = lambda at, n: bytes(n)
+    size = 8192
+    assert not fs.index_never_written(1)
+    size = 8192 * 2
+    assert fs.index_never_written(1)            # blocks 1 and 2, and 1 and 2 again

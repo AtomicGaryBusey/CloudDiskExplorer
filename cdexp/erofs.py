@@ -35,6 +35,7 @@ from .unread import EMPTY_INODE, NO_MODE
 
 MAGIC = 0xE0F5E1E2
 SB_AT = 1024
+SUPER_END = SB_AT + 128             # nothing of a file is before this
 SLOT = 32
 FLAT_PLAIN, COMPRESSED_FULL, FLAT_INLINE, COMPRESSED_COMPACT, CHUNK_BASED = range(5)
 NULL_ADDR = 0xFFFFFFFF
@@ -346,6 +347,32 @@ class ErofsFS:
                                      f"{MAX_PCLUSTER} bytes)")
                 out.append((start, end - start, how, pblk * bs, blocks * bs, alg))
         return out
+
+    def index_never_written(self, nid: int) -> bool:
+        """Whether a compressed file's map header and whole index are zeros, and so say nothing of where its contents are:
+        mkfs.erofs 1.7.1 can leave one so with blocks of 512 bytes. What is read by it is the volume's first blocks. Zeros
+        alone are not enough: a compact index of one or two clusters can truly say blocks 1 and 2. They are nobody's place
+        where they lead into the superblock, or to one block twice."""
+        ino = self.inode(nid)
+        if ino["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT) or not ino["size"]:
+            return False
+        header_at = -(-ino["tail_at"] // 8) * 8
+        if any(self._read(header_at, 8)):
+            return False
+        total = -(-ino["size"] // self.block_size)
+        if ino["layout"] == COMPRESSED_FULL:
+            at, left = header_at + 16, 8 * total
+        else:                               # packs of two clusters in 8 bytes: a header of zeros has no other
+            at = header_at + 8
+            initial = min(((32 - at % 32) // 4) & 7, total)
+            left = 8 * (-(-initial // 2) + -(-(total - initial) // 2))
+        while left > 0:                     # most often the first piece has a byte that is not 0
+            piece = self._read(at, min(left, 1 << 16))
+            if any(piece):
+                return False
+            at, left = at + len(piece), left - len(piece)
+        places = [where for _, _, _, where, _, _ in self._extents(ino)]
+        return min(places) < SUPER_END or len(set(places)) < len(places)
 
     def _full(self, header_at: int, total: int) -> list[tuple]:
         """Full (legacy) indexes: (type, offset in the lcluster, head's block, block count a non-head carries,
