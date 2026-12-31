@@ -35,6 +35,7 @@ from .unread import EMPTY_INODE, NO_MODE
 
 MAGIC = 0xE0F5E1E2
 SB_AT = 1024
+SUPER_END = SB_AT + 128             # nothing of a file is before this
 SLOT = 32
 FLAT_PLAIN, COMPRESSED_FULL, FLAT_INLINE, COMPRESSED_COMPACT, CHUNK_BASED = range(5)
 NULL_ADDR = 0xFFFFFFFF
@@ -55,6 +56,7 @@ MAX_FOLDERS = 1 << 30               # bytes of folders gone through on a volume,
 MAX_LINK = 4096                     # bytes of a symbolic link's target (Linux's PATH_MAX)
 MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a listing, and of folders gone through: 32 GB
                                     # in chunks of one 4 KiB block (mkfs.erofs makes them larger, or joins them)
+MAX_CLUSTERS = 8_000_000            # logical clusters of one compressed file, all held at once: 32 GB of blocks of 4 KiB
 MAX_PREFIXES, MAX_PREFIX = 128, 256 # long prefixes that an attribute can name (7 bits), and bytes of one: its namespace and
                                     # up to 255 more, as in Linux
 MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
@@ -282,12 +284,18 @@ class ErofsFS:
         lsize = 1 << lbits
         total = -(-size // lsize)
         # LZ4 cannot give more than about 255 times its input; LZMA and DEFLATE can, so their bound is looser. A file
-        # whose tail is a fragment keeps part of itself outside its blocks.
+        # whose tail is a fragment keeps part of itself outside its blocks, and one on a volume that may share clusters
+        # between files (dedupe: the feature bit of fragments) has none of its own for what another file has too.
         lz4_only = not algorithms
         if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512) * (1 if lz4_only else 64) and \
-                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER):
+                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER) and \
+                not self.sb["incompat"] & INCOMPAT_FRAGMENTS:
             raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
                              f"{'LZ4' if lz4_only else 'its compression'} can give")
+        # its size, its number of blocks and its flags are all what the image says: an index of zeros in a sparse image made
+        # hundreds of millions of these from nothing
+        if total > MAX_CLUSTERS:
+            raise ErofsError(f"inode {nid}: a compressed file of {total} clusters, more than this reads ({MAX_CLUSTERS})")
         if ino["layout"] == COMPRESSED_COMPACT and big[0] != big[1]:     # Linux reads none of such a file either
             raise ErofsError(f"inode {nid}: its map header contradicts itself (advise {advise:#x})")
         if ino["layout"] == COMPRESSED_FULL:
@@ -339,6 +347,34 @@ class ErofsFS:
                                      f"{MAX_PCLUSTER} bytes)")
                 out.append((start, end - start, how, pblk * bs, blocks * bs, alg))
         return out
+
+    def index_never_written(self, nid: int) -> bool:
+        """Whether a compressed file's map header and whole index are zeros, and so say nothing of where its contents are:
+        mkfs.erofs 1.7.1 can leave one so with blocks of 512 bytes. What is read by it is the volume's first blocks. Zeros
+        alone are not enough: a compact index of one or two clusters can truly say blocks 1 and 2. They are nobody's place
+        where they lead into the superblock, or to one block twice."""
+        ino = self.inode(nid)
+        if ino["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT) or not ino["size"]:
+            return False
+        header_at = -(-ino["tail_at"] // 8) * 8
+        if any(self._read(header_at, 8)):
+            return False
+        total = -(-ino["size"] // self.block_size)
+        if total > MAX_CLUSTERS:                # as in _extents, which refuses it: in a hole, its zeros would have no end
+            return False
+        if ino["layout"] == COMPRESSED_FULL:
+            at, left = header_at + 16, 8 * total
+        else:                               # packs of two clusters in 8 bytes: a header of zeros has no other
+            at = header_at + 8
+            initial = min(((32 - at % 32) // 4) & 7, total)
+            left = 8 * (-(-initial // 2) + -(-(total - initial) // 2))
+        while left > 0:                     # most often the first piece has a byte that is not 0
+            piece = self._read(at, min(left, 1 << 16))
+            if any(piece):
+                return False
+            at, left = at + len(piece), left - len(piece)
+        places = [where for _, _, _, where, _, _ in self._extents(ino)]
+        return min(places) < SUPER_END or len(set(places)) < len(places)
 
     def _full(self, header_at: int, total: int) -> list[tuple]:
         """Full (legacy) indexes: (type, offset in the lcluster, head's block, block count a non-head carries,

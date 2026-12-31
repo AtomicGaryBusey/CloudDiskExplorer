@@ -174,7 +174,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "attachment_sha256": None,
             "attachment_mentioned": None,      # not known: the index holds no body or attachments
             "attachments_removed": None, "mime_parts": None,
-            "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
+            "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"], "file_ref": None,
             "from_owner": None, "message_id": None, "filled_from_index": "every field (only in the index)",
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
@@ -273,21 +273,32 @@ def _number_ranges(numbers: list[int]) -> str:
     return ", ".join(out)
 
 
+def _user_of(path: str) -> str | None:
+    """Whose store it is, by where it is: a profile folder of Windows or macOS, a home of Linux, a mailbox in /var/mail."""
+    from .. import shortcuts
+
+    found = re.match(r"/(?:home|(?:var/)?(?:spool/)?mail)/([^/]+)/|/(root)/", path + "/")
+    return shortcuts.user_of(path) or (found[1] or found[2] if found else None)
+
+
 def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
-    folders (dbx.py), and mbox files such as
-    Thunderbird's folders (mbox.py), each named, or under each folder named, or with none every one the index has,
+    folders (dbx.py), mbox files such as
+    Thunderbird's folders (mbox.py), Maildir folders (maildir.py), and .eml and .emlx files (mailfiles.py), each named, or under each folder named, or with none every one the index has,
     live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, one whose name or
     folder says so and that begins as one (MBOX_NAMED), or any file
     named that starts with a "From " line."""
     import re as _re
 
-    from .. import dbx, files, mailstore, mbox, pstcarve, shortcuts
+    from .. import dbx, files, maildir, mailfiles, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
     # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
     # r1203: the body was wanted for the rows shown, and --bodies gives all of a store's)
-    wanted = {str(i).strip() for i in getattr(opts, "message", None) or () if str(i).strip()}
+    # as given, and without the spaces around it: a Maildir's file name can end in one
+    wanted = {str(i).strip(): str(i) for i in getattr(opts, "message", None) or () if str(i).strip()}
+    wanted = {key: short for short, given in wanted.items() for key in (short, given)}
+    by_name = {*wanted, *(key.split("#", 1)[1] for key in wanted if _re.match(r"[0-9]+#", key))}      # N#IDENTIFIER, without its N
     matched: set = set()
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
                                      lambda name: name.lower().endswith((".pst", ".ost", ".dbx")))
@@ -315,8 +326,25 @@ def run_mail(session, opts, log) -> Result:
                 begins = True
             if begins:
                 found.setdefault((row["path"], row["deleted"]), row)
-    log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
-    problems = []
+    # a Maildir is a store by its folder; a message of one, named as PATH, is read as one and not as a store
+    inside = {key for key, row in found.items() if key[0].rsplit("/", 2)[-2] in maildir.PARTS and not maildir.is_store(session, row)} if opts.path else set()
+    boxes = maildir.asked(index, folders, [path for path, _ in inside])
+    parts = {part for held, _ in boxes.values() for each in held.values() for part in each}
+    found = {key: row for key, row in found.items() if key not in inside or key[0].rsplit("/", 1)[0] not in parts}
+    # and those of .eml and .emlx files, one in each: a store is a folder of them
+    single = {key for key, row in found.items() if key[0].lower().endswith(mailfiles.SUFFIXES) and not maildir.is_store(session, row)} if opts.path else set()
+    loose, over = mailfiles.asked(index, folders, [path for path, _ in single], parts)
+    found = {key: row for key, row in found.items() if key not in single}
+    used = [0]                      # bytes of them read in this run
+    readers: dict = {}              # store -> what reads it: a folder can be a Maildir and hold .eml files too
+    for store, box in boxes.items():
+        readers.setdefault(store, []).append(lambda bodies, store=store, box=box: maildir.read(session, store, *box, bodies, log, by_name))
+    for store, numbers in loose.items():
+        readers.setdefault(store, []).append(lambda bodies, store=store, numbers=numbers: mailfiles.read(session, store, numbers, used, bodies, log, by_name))
+    # apart from `found`: a deleted folder can have the path of a file, and both are read
+    stores = sorted([(key, row) for key, row in found.items()] + [((store, 0), tuple(each)) for store, each in readers.items()], key=lambda s: s[0])
+    log(f"reading {len(stores)} mail store(s); libpff runs in a separate process")
+    problems = [f"more than {mailfiles.MAX_FILES} .eml and .emlx files: the rest are not listed"] if over else []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
     empty, owners = [], []          # stores read that hold no message; each store's own address and its basis
     oe_cache: dict = {}             # user -> (Outlook Express account addresses, NTUSER.DAT read)
@@ -332,17 +360,30 @@ def run_mail(session, opts, log) -> Result:
         numbered: list = []
         kinds, from_owner = Counter(), Counter()
         unjudged = [0]
-        for (path, deleted), row in sorted(found.items()):
+        for (path, deleted), row in stores:
             numbered.append(path)
             number = len(numbered)
             bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
             is_outlook = False
             try:
-                data = _ops._read_capped(session, row, mailstore.MAX_STORE)
-                if not data:
+                box = row if isinstance(row, tuple) else None          # messages in files of their own: what reads them
+                data = b"" if box else _ops._read_capped(session, row, mailstore.MAX_STORE)
+                if not data and not box:
                     empty.append(path)      # an empty mbox: a folder with nothing in it
                     continue
-                if mbox.is_mbox(data):
+                if box:
+                    items, notes, failed = [], [], None
+                    for read in box:
+                        try:
+                            some, said = read(bodies)
+                        except ValueError as exc:       # none of its messages: the other reader's are given
+                            failed = exc
+                            notes.append(cli._printable(failed_because(exc)))
+                            continue
+                        items, notes = items + some, notes + said
+                    if failed and not items:
+                        raise failed
+                elif mbox.is_mbox(data):
                     items, notes = mbox.read(data, "/".join(path.rsplit("/", 2)[-2:]), bodies)
                 elif data.startswith(dbx.MAGIC):
                     items, notes = dbx.read(data, path.rsplit("/", 1)[-1][:-4], bodies)
@@ -362,7 +403,7 @@ def run_mail(session, opts, log) -> Result:
                 # damaged file (the cdexp MCP server's round r1109: libpff's "unsupported index node type: 0x00")
                 from ..vssexclude import removed_from_snapshot
 
-                why = removed_from_snapshot(session, row)
+                why = None if isinstance(row, tuple) else removed_from_snapshot(session, row)      # of a file, not a Maildir
                 problems.append(f"{cli._printable(path)}: not read: " + (
                     f"{why} (the reader said: {cli._printable(failed_because(exc))})" if why else
                     cli._printable(failed_because(exc))))
@@ -411,8 +452,8 @@ def run_mail(session, opts, log) -> Result:
                     # an identifier is a store's own (an mbox message's number restarts in each store): asked for
                     # alone it names that number in every store, and as STORE#ID in that store only (the MCP
                     # server's round r1214)
-                    key = next((k for k in (f"{path}#{m.get('identifier')}", f"{number}#{m.get('identifier')}",
-                                            str(m.get("identifier"))) if k in wanted), None)
+                    names = [str(name) for name in (m.get("identifier"), m.get("file_ref")) if name is not None]
+                    key = next((wanted[k] for name in names for k in (f"{path}#{name}", f"{number}#{name}", name) if k in wanted), None)
                     if key is None:
                         continue        # --message: only the messages asked for, and no other message's text
                     matched.add(key)
@@ -432,8 +473,8 @@ def run_mail(session, opts, log) -> Result:
                 attachments = m.get("attachments") or []
                 # the store's number, as summary.per_store's `index` and a message's N#IDENTIFIER give it (the MCP
                 # server's round r1218: rows matched to per_store by their whole path only)
-                yield {"store": path, "store_index": number, "user": shortcuts.user_of(path),
-                       "deleted": bool(deleted),
+                yield {"store": path, "store_index": number, "user": _user_of(path),
+                       "deleted": bool(deleted or m.get("file_deleted")),
                        "folder": m.get("folder"), "orphan": m.get("orphan"),
                        # why it is an orphan, in each store's terms (the MCP server's round r1217)
                        "orphan_basis": m.get("orphan_basis") if m.get("orphan") else None,
@@ -460,7 +501,7 @@ def run_mail(session, opts, log) -> Result:
                        "mime_parts": m.get("mime_parts"),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
-                       "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
+                       "identifier": m.get("identifier"), "file_ref": m.get("file_ref"), "message_id": mailstore.message_id(m),
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
                        "filled_from_index": ", ".join(m.get("filled_from_index") or ()) or None,
@@ -481,7 +522,7 @@ def run_mail(session, opts, log) -> Result:
 
         def named(path: str) -> str:
             return posixpath.relpath(path, shared) if shared and path.startswith(shared + "/") else path
-        result.summary.update(stores=len(found), messages=messages, problems=len(problems),
+        result.summary.update(stores=len(stores), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store,
                               **({"per_store_folder": shared} if shared else {}),
                               kinds=dict(kinds), from_owner=dict(from_owner))
@@ -505,8 +546,8 @@ def run_mail(session, opts, log) -> Result:
             result.notes.append(f"{len(numbered)} store(s) numbered (summary.store_numbers, as per_store's index; name a "
                                 f"message N#IDENTIFIER)"
                                 + (f", in {cli._printable(shared)} (per_store_folder)" if shared else ""))
-        if len(found) > MAX_STORES_SUMMARISED:
-            result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
+        if len(stores) > MAX_STORES_SUMMARISED:
+            result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(stores)}")
         unread_clients = {}
         if not opts.path:           # the whole volume searched: say what other mail programs left, which is not read
             for what, patterns in UNREAD_MAIL:
@@ -521,27 +562,6 @@ def run_mail(session, opts, log) -> Result:
                                         f"file(s){f' ({gone} deleted)' if gone else ''}, in {cli._printable(', '.join(folders[:3]))}"
                                         + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
                                         + ": mail does not parse them")
-            # Maildir (Dovecot, Postfix, KMail, mutt): a file for each message in the `cur` and `new` of a folder that has both
-            mail_dirs = [r["folder"] for r in index.db.execute(
-                # by the index of names without case, which the first is found by at once: 11 s for a join of the two
-                "SELECT DISTINCT a.parent_path AS folder FROM entries a WHERE a.name = 'cur' COLLATE NOCASE AND a.name = 'cur' "
-                "AND a.kind = 'dir' AND EXISTS (SELECT 1 FROM entries b WHERE b.parent_path = a.parent_path AND b.name = 'new' "
-                "AND b.kind = 'dir') LIMIT 100001")]
-            per_box, gone = {}, 0
-            for box in mail_dirs:
-                at = (box or "/").rstrip("/")
-                count = index.db.execute("SELECT count(*) AS n, sum(deleted != 0) AS gone FROM entries WHERE kind = 'file' AND parent_path IN (?, ?)",
-                                         (f"{at}/cur", f"{at}/new")).fetchone()
-                if count["n"]:
-                    per_box[at or "/"] = count["n"]
-                    gone += count["gone"]
-            if per_box:
-                what = "Maildir (a file for each message, in cur and new)"
-                unread_clients[what] = sum(per_box.values())
-                result.notes.append(f"not read: {what}, {unread_clients[what]} file(s){f' ({gone} deleted)' if gone else ''}, in "
-                                    f"{cli._printable(', '.join(list(per_box)[:3]))}"
-                                    + (f" and {len(per_box) - 3} other folder(s)" if len(per_box) > 3 else "")
-                                    + ": mail does not parse them")
             # Forté Agent (news and mail; the Hacking Case laptop's newsreader): AGENT.INI with GROUPS.DAT in its Data
             # folder, and numbered .DAT and .IDX files there (the MCP server's eval round r1104: two runs saw it in
             # the files, and clients_not_read said nothing)
@@ -595,16 +615,17 @@ def run_mail(session, opts, log) -> Result:
             result.notes.append(f"Windows Search's index not looked at, as no Outlook message is listed to compare with it: "
                                 f"{unasked}. `cdexp search-index` lists the messages it holds")
         if wanted:     # after the index's rows, which can be asked for too
-            result.summary["messages_asked"] = sorted(wanted)
-            result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
+            asked = sorted(set(wanted.values()))
+            result.summary["messages_asked"] = asked
+            result.notes.append(f"--message: only the rows whose identifier is {', '.join(asked)}, each with "
                                 f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
                                 f"number), so name one message as STORE#IDENTIFIER or N#IDENTIFIER (N its store's "
                                 f"number in per_store), or give the store as PATH"
-                                + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
+                                + (f"; not found: {', '.join(sorted(set(asked) - matched))}" if set(asked) - matched else ""))
         # news counted apart from mail in the headline, as in summary.kinds (the MCP server's round r1224: an XP case's
         # Outlook Express held mostly news headers, which the one total hid)
         split = f" ({kinds['mail']} mail, {kinds['news']} news)" if kinds.get("news") else ""
-        result.notes.append(f"{len(found)} mail store(s), {messages} message(s){split}; times are UTC (delivered, "
+        result.notes.append(f"{len(stores)} mail store(s), {messages} message(s){split}; times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "
                             f"else the message's own sender and recipients (sent and draft mail have no headers); "
@@ -632,7 +653,7 @@ def run_mail(session, opts, log) -> Result:
             result.notes.insert(0, f"{cut_short} message(s) cut short, not whole: the size, SHA-256 or body given is of "
                                    f"what is there, not of the whole file or message (cut_short says of what, and why)")
         if not_read:      # evidence left out is said first, not as one note among many
-            result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
+            result.notes.insert(0, f"{len(not_read)} of {len(stores)} mail store(s) not read: their messages are "
                                    f"missing from these results (the notes below name each store and why)"
                                    + (f"; {len(no_reader)} of them Outlook stores, because libpff-python is not "
                                       f'installed: pip install -e ".[mail]" in the checkout and run it again'
@@ -640,7 +661,7 @@ def run_mail(session, opts, log) -> Result:
 
     result = _simple_result("mail", MAIL_COLUMNS, rows)
     return norows.explained(session, result, lambda: [
-        Looked("mail stores", len(found), problems, result.summary.get("messages", 0), missing=missing,
+        Looked("mail stores", len(stores), problems, result.summary.get("messages", 0), missing=missing,
                places=opts.path or None, asked="the messages named" if wanted else None),
         *(Looked(what, n, ["mail does not read them"]) for what, n in result.summary["clients_not_read"].items())])
 

@@ -357,3 +357,19 @@ def test_an_svg_without_the_xml_header_is_xml():
     data = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
     assert _described("/a.svg", data) == _described("/a.html", data) == ("XML document", None)
     assert _described("/a.jpg", data)[1] == "the extension .jpg does not fit the contents: XML document"
+
+
+def test_binary_data_after_a_byte_order_mark_is_no_text_and_short_real_texts_are():
+    """The engineering review's rule for what D-902 left: characters for private use, and those that are none."""
+    import random
+
+    from cdexp.filetype import textual
+
+    chance = random.Random(902)
+    taken = {size: sum(textual(b"\xff\xfe" + chance.randbytes(size)) for _ in range(500)) for size in (64, 256)}
+    assert taken[64] < 60 and taken[256] < 4           # 181 and 12 before
+    assert not textual(b"\xff\xfe\x00\x01\x02\x03\x80\x81\x82\x83" * 5)
+    for text in ("Made on a Mac \uf8ff", "invoice\u202efdp.exe", "a\u2060b", "\ufeffjoined", "\u2066ann\u2069 signed in", "\u200fשלום", "한국어",
+                 "日本\u3000語", "👩\u200d💻", "ᎠᏂᏴᏫ", "می\u200cخواهم"):
+        for coding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
+            assert textual(("\ufeff" + text).encode(coding)), (text, coding)

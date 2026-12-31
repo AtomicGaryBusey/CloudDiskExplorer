@@ -627,6 +627,11 @@ def not_checked_said(volume, entry) -> str:
     return volume.fs.not_checked_said(entry["ref"])
 
 
+EROFS_NO_INDEX = ("the index that tells where its compressed contents are is all zeros (mkfs.erofs 1.7.1 can leave one so with "
+                  "blocks of 512 bytes): what is read by it is the volume's first blocks and not what the file held, and so is "
+                  "its hash")
+
+
 def place_damage_said(volume, entry) -> str:
     """Of damage_passed_said, what is of the file's place on the volume."""
     from dissect.fat.exceptions import Error
@@ -651,6 +656,11 @@ def place_damage_said(volume, entry) -> str:
     if volume.fs_type == "btrfs":
         try:
             return volume.fs.damage_said(entry["ref"]) if entry["kind"] in ("file", "symlink") else ""
+        except Exception:       # noqa: BLE001 - as above
+            return ""
+    if volume.fs_type == "erofs" and entry["kind"] == "file" and entry["ref"] is not None:
+        try:
+            return EROFS_NO_INDEX if volume.fs.index_never_written(entry["ref"]) else ""
         except Exception:       # noqa: BLE001 - as above
             return ""
     if volume.fs_type == "jffs2":       # (a deleted file's lost nodes are said as of a deleted file)

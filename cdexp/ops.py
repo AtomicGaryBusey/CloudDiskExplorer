@@ -771,13 +771,11 @@ def _simple_result(kind, columns, rows) -> Result:
 
 MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
-                "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "mime_parts", "body_format", "body_length", "body_preview", "identifier", "message_id",
+                "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "mime_parts", "body_format", "body_length", "body_preview", "identifier", "file_ref", "message_id",
                 "from_owner", "filled_from_index", "note", "body", "cut_short"]
 SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
-UNREAD_MAIL = [("Windows Live Mail, Windows Mail or loose messages (.eml)", ("%.eml",)),
-               ("Apple Mail (.emlx)", ("%.emlx", "%.partial.emlx")),
-               ("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
+UNREAD_MAIL = [("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
                ("Lotus Notes databases (.nsf)", ("%.nsf",)),
                ("Eudora mailboxes (.mbx)", ("%.mbx",))]
 _ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>@\s]+)>|([^\s<>,;\"@]+@[^\s<>,;\"@]+)")

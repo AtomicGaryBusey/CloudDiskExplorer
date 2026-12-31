@@ -280,7 +280,7 @@ saved with [`unlock`](#unlock). If there are only locked volumes, the command te
 | Btrfs | All subvolumes. Damaged copies are replaced by good ones; where none is good, cdexp says which files and sectors |
 | ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. The checksums of gang block headers are not checked (the joined data is); a volume with gang blocks says so |
 | ReiserFS 3.6 and 3.5 | 3.5 is checked only on empty volumes and test data |
-| F2FS, EROFS, SquashFS, CramFS | F2FS contents in encrypted folders are shown as stored. EROFS extra devices are not read |
+| F2FS, EROFS, SquashFS, CramFS | F2FS contents in encrypted folders are shown as stored. EROFS extra devices are not read. `mkfs.erofs` 1.7.1 with 512-byte blocks can leave the index of a compressed file as zeros. **What is read of such a file is not its contents**, and `stat`, `cat`, exports, `hashset`, and the graphical interface say so |
 | JFFS2 | Deleted files can have a name and no contents. A damaged file can read older data or zeros, and cdexp says so |
 | VMFS 5 and 6, UFS1 and UFS2 | |
 | QNX4, QNX6 | Checked only on test images, not on a volume from a real device. Deleted files go back one snapshot at most |
@@ -1318,6 +1318,9 @@ Offsets are east of UTC: `UTC-05:00` is five hours behind.
 
 Windows writes registry changes to log files before the hive file, so the newest data can be only in a log. cdexp applies
 the logs in memory; the evidence does not change. It notes when Windows would do otherwise.
+
+If the logs do not complete a changed hive, a note says so. If the hive already has all that such log entries have, the note says
+that, and which entries are not in the logs.
 
 Logs that do not continue the hive are reported, not applied. `reg --apply-unordered-logs` applies them anyway. The result
 is then unverified, and can be older than the hive.
@@ -3237,8 +3240,8 @@ often the person searched.
 
 ### mail
 
-Lists the messages of Outlook stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`), and mbox files, such as those of
-Thunderbird.
+Lists the messages of Outlook stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`), mbox files (such as those of
+Thunderbird), Maildir folders (Dovecot, Postfix, KMail), and single message files (`.eml`, and Apple Mail's `.emlx`).
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
@@ -3263,23 +3266,28 @@ store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subjec
 
 | Option | Meaning |
 |---|---|
-| `PATH` | Stores, mbox files, or folders. Default: every Outlook and Outlook Express store of the volume, also deleted ones. See [Which files are read](#which-mail-files-are-read) |
+| `PATH` | Stores, mbox files, message files, or folders. Default: all the mail that cdexp finds on the volume, also deleted. See [Which files are read](#which-mail-files-are-read) |
 | `--bodies` | Also the whole text of each message, up to 1 MiB |
-| `--message IDENTIFIER` | Only these messages. Can be repeated |
+| `--message IDENTIFIER` | Only these messages, each read whole. Can be repeated. For Maildir, `.eml`, and `.emlx`, you can give the `file_ref` (`@N`) instead of the long identifier |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
 
 #### Which mail files are read
 
-With no `PATH`, cdexp reads the Outlook and Outlook Express stores, and each mbox file that:
+With no `PATH`, cdexp reads:
 
-- has Thunderbird's `.msf` file beside it, or
-- is named `NAME.mbox` or `mbox`, or is in `/var/mail` or `/var/spool/mail`.
+- the Outlook and Outlook Express stores
+- each mbox file that has Thunderbird's `.msf` file beside it, is named `NAME.mbox` or `mbox`, or is in `/var/mail` or
+  `/var/spool/mail`
+- each Maildir folder
+- each `.eml` and `.emlx` file, at most 200,000. Files in a Maildir are listed once, with the Maildir.
 
-**An mbox with any other name is read only when you give its path.** Maildir folders (with both `cur` and `new`) are not
-read, but a note names them and counts their files. Single `.eml` and `.msg` files are not read. A note also counts the
-mail of other programs that cdexp does not read. Version 0.1.1 and earlier read no mbox of the second kind and gave no
-word of Maildir folders.
+**An mbox with any other name is read only when you give its path.** Single `.msg` files are not read. A note counts the mail of
+other programs that cdexp does not read. Version 0.1.1 and earlier read only Outlook, Outlook Express, and Thunderbird mail unless
+you gave a path.
+
+If a Maildir file or an `.eml` file is itself an mbox, cdexp gives its first message and a `note`. Give the path of the file to
+read all of them.
 
 #### What mail shows
 
@@ -3293,6 +3301,43 @@ start of the text.
 | `attachment_mentioned` | The text speaks of an attachment that is not there |
 | `from_owner` | The sender is the account of the store. An inference; a note says from what |
 | `filled_from_index` | Fields that come from the Windows Search index, not from the store |
+
+#### Maildir folders
+
+A Maildir keeps each message in a file of its own (feature `mail-maildir`). A mail folder is a folder with `cur` and `new` in it.
+`PATH` can be the Maildir, one folder of it, or one message.
+
+| Column | In a Maildir |
+|---|---|
+| `store`, `folder` | The store is the folder of the inbox. The folders below it belong to the same store, for example `INBOX`, `Sent`, `Work/2024`. KMail has no inbox above its folders, so each folder is a store |
+| `identifier`, `file_ref` | The path of the message's file in the store, and the file's entry as `@N`. `deleted` is about that file |
+| `delivered` | The time in the name of the file: when a delivery or a mail program put it there |
+| `modified` | The file's own time. Dovecot shows it as the time received. It is empty on FAT and exFAT |
+| `note` | What the name says was done: read, answered, passed on, flagged, draft, or marked deleted (then `orphan` is true). Also Dovecot's keywords. A message that was passed on can have only the keyword `$Forwarded` |
+| `cut_short` | The file has fewer bytes than its name says, or it was over a limit |
+
+- **The name of the file is text that anyone with access to the files can change.**
+- A message in `new`: the folder was not opened after the message was put there. A message in `tmp` was still being written.
+- Files compressed with gzip, bzip2, or zstd are read. zstd needs Python 3.14 or the `zstd` extra. Files that Dovecot compressed
+  with LZ4 or encrypted are not read. Notes count these, the files that are not messages, and those that could not be read.
+- cdexp reads at most 2 GiB of one store and 200,000 files. After 2 GiB it reads the first 64 KiB of each message, and `cut_short`
+  says so.
+
+#### Single message files
+
+Each `.eml` or `.emlx` file has one message (feature `mail-eml`).
+
+- **`.eml`**: Windows Live Mail and Windows Mail keep mail in this way, and many programs save a message in this way. The store is
+  the folder of the file. `delivered` is empty, because the file does not give it. **A single `.eml` can come from anywhere. It does
+  not prove that the user received it.**
+- **`.emlx`**: Apple Mail. The store is the `NAME.mbox` folder, or `MessageData` on iOS, and `folder` gives the names, such as
+  `Work/2024`. Mail's own list at the end of the file gives `delivered`, and `note` says if the message was read, answered, passed on,
+  flagged, a draft, or marked deleted (then `orphan` is true). iOS has no such list. Apple does not publish this format, so cdexp gives
+  only what independent readers agree on, with the number.
+- **`.partial.emlx`**: Mail keeps the attachments in other files. They have no size or hash here. The `note` gives their paths.
+- `modified` is the file's own time. It is empty on FAT and exFAT. `cut_short` says when an `.emlx` has fewer bytes than it says.
+- cdexp reads at most 64 MiB of a message, 2 GiB of one folder, and 16 GiB in a run. After that it reads the first 64 KiB of each
+  message, and `cut_short` or `note` says so. A message that you name with `--message` is always read whole.
 
 #### Deleted messages
 

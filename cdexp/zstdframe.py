@@ -49,3 +49,67 @@ def decompress(data: bytes, limit: int) -> bytes:
     except zstandard.ZstdError as exc:
         raise ValueError(str(exc)) from None
     return out
+
+
+MAX_FRAMES = 10_000             # of one file, one after another
+STEP = 1 << 16
+
+
+def frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
+    """Every frame of `data`, one after another, decompressed to at most `limit` bytes in all, and why that is not the whole:
+    None too where the limit was reached. What came out before a damaged place is given. ZstdUnavailable with no decoder."""
+    out, at, count = bytearray(), 0, 0
+    try:
+        from compression import zstd   # Python 3.14
+    except ImportError:
+        return _frames(data, limit)
+    while at < len(data) and len(out) < limit:
+        if count == MAX_FRAMES:
+            return bytes(out), f"it is more than {MAX_FRAMES} compressed pieces"
+        engine, count = zstd.ZstdDecompressor(), count + 1
+        while not engine.eof and len(out) < limit:
+            piece = data[at:at + STEP] if engine.needs_input else b""
+            if engine.needs_input and not piece:
+                return bytes(out), "its compressed data ends early"
+            try:
+                out += engine.decompress(piece, max_length=limit - len(out))
+            except zstd.ZstdError:
+                return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+            at += len(piece)
+        at -= len(engine.unused_data) if engine.eof else 0
+    return bytes(out), None
+
+
+def _frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
+    """frames() with the zstandard package."""
+    try:
+        import zstandard
+    except ImportError:
+        raise ZstdUnavailable(MISSING) from None
+    out = bytearray()
+    try:
+        with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data), read_across_frames=True) as reader:
+            # read1, not read: read keeps back what it had decoded when it comes to a damaged place
+            while len(out) < limit and (piece := reader.read1(min(STEP, limit - len(out)))):
+                out += piece
+    except zstandard.ZstdError:
+        return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+    if len(out) >= limit:
+        return bytes(out), None
+    # the reader gives a frame that is cut short without a word: decoded again, which is bounded by what came out
+    at, count = 0, 0
+    while at < len(data):
+        if count == MAX_FRAMES:
+            return bytes(out), f"it is more than {MAX_FRAMES} compressed pieces, and whether the last is whole is not known"
+        engine, count = zstandard.ZstdDecompressor().decompressobj(), count + 1
+        while not engine.eof:
+            piece = data[at:at + STEP]
+            if not piece:
+                return bytes(out), "its compressed data ends early"
+            try:
+                engine.decompress(piece)
+            except zstandard.ZstdError:
+                return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+            at += len(piece)
+        at -= len(engine.unused_data)
+    return bytes(out), None

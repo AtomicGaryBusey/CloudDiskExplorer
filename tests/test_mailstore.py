@@ -320,13 +320,13 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: row["path"].encode())
     monkeypatch.setattr(mailstore, "read", lambda data, bodies=False: ({}, [dict(m) for m in stores[data.decode()]],
                                                                        []))
-    files = ["/Users/u/AppData/Local/Microsoft/Windows Live Mail/Inbox/1.eml",
-             "/Users/u/AppData/Local/Microsoft/Windows Live Mail/Inbox/2.eml", "/Users/u/Library/Mail/V10/x.emlx"]
+    files = ["/Users/u/AppData/Local/Lotus/Notes/Data/1.nsf",
+             "/Users/u/AppData/Local/Lotus/Notes/Data/2.nsf", "/Users/u/Eudora/In.mbx"]
 
     def execute(query, *params):
         patterns = params[0] if params else ()
         return [{"path": f, "deleted": f == gone} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
-    gone = next(f for f in files if f.lower().endswith(".eml"))
+    gone = next(f for f in files if f.lower().endswith(".nsf"))
     index = types.SimpleNamespace(db=types.SimpleNamespace(execute=execute))
     result = ops.run_mail(types.SimpleNamespace(index=index, case_insensitive=True), types.SimpleNamespace(path=None),
                           lambda m: None)
@@ -337,10 +337,10 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
     assert "iaman.informant@nist.gov, from sent 2 of the 3 messages" in text
     assert result.summary["empty_stores"] == 1 and "hold no message: /Users/informant/AppData/Local/Microsoft/" \
         "Outlook/archive.pst" in text
-    assert result.summary["clients_not_read"] == {"Windows Live Mail, Windows Mail or loose messages (.eml)": 2,
-                                                  "Apple Mail (.emlx)": 1}
-    assert "not read: Windows Live Mail, Windows Mail or loose messages (.eml), 2 file(s) (1 deleted), in /Users/u/AppData/Local/" \
-        "Microsoft/Windows Live Mail/Inbox: mail does not parse them" in text
+    assert result.summary["clients_not_read"] == {"Lotus Notes databases (.nsf)": 2,
+                                                  "Eudora mailboxes (.mbx)": 1}
+    assert "not read: Lotus Notes databases (.nsf), 2 file(s) (1 deleted), in /Users/u/AppData/Local/" \
+        "Lotus/Notes/Data: mail does not parse them" in text
 
 
 def test_an_ost_named_after_an_address_gives_the_owner_without_a_sent_folder():

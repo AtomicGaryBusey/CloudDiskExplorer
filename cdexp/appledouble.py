@@ -94,7 +94,10 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
             if fork is None or BLANK_FORK not in fork[:512]:
                 double.attributes.append(Attribute(RESOURCE_FORK, length, fork))
     given.sort()
-    shared = sum(1 for (_, end), (begin, _) in zip(given, given[1:]) if begin < end)
+    shared, furthest = 0, 0
+    for begin, end in given:            # each against all before it: a long one can hold several
+        shared += begin < furthest
+        furthest = max(furthest, end)
     if shared:
         double.problems.append(f"{shared} of its values lie over another, or over the table of its parts: macOS writes none so")
     return double

@@ -485,6 +485,8 @@ A flag says that this server has something that the first API did not have. Read
 | `xfs-checksums-said` | an XFS file's or folder's inode, list of extents and folder blocks that fail their checksum are in `entry_note`, `X-Cdexp-Damage-Passed` and the index's unreadable folders |
 | `btrfs-contents-checked` | `X-Cdexp-Damage-Passed` tells of a Btrfs file's sectors that fail their checksum too, and `sent` in the examination record has `damage_passed` |
 | `partial-dirs` | an index job's `partial_dirs` |
+| `mail-eml` | `mail` reads `.eml` and `.emlx` files, with `file_ref` |
+| `mail-maildir` | `mail` reads Maildir folders. `file_ref` (`@N`) of a row is taken as `message` too |
 | `damage-passed` | the header `X-Cdexp-Damage-Passed` of `download` and `view` |
 | `check-volume-xfs` | `check-volume` on XFS version 5; a server without it refuses XFS volumes |
 | `search-errors-unexpected` | `grep` and `yara` count the files that ended with an error cdexp did not expect |
@@ -1738,7 +1740,7 @@ file that only looks complete.
 | `X-Cdexp-Kind`, `X-Cdexp-Link`, `X-Cdexp-Link-Cut` | A link | For a symbolic link, the download is the text of the target, not a file's contents. The target is given up to 4,000 characters |
 | `X-Cdexp-Cut-Short` | A cut archive | How much of the file is there. The download stops there |
 | `X-Cdexp-Never-Read` | Sectors that could not be read at acquisition | How many bytes, and where. **A hash of the download is not the file's.** For a file over 16 MiB it can say that this is not known yet. Not given for `slack`, `record-slack`, and `ea` |
-| `X-Cdexp-Damage-Passed` | Damage on the volume | The file was found or read past damage. **Its bytes and hash can be wrong.** For a large file on Btrfs, read the entry again after the download (feature `damage-passed`) |
+| `X-Cdexp-Damage-Passed` | Damage on the volume | The file was found or read past damage, or it is a compressed EROFS file whose whole index is zeros. **Its bytes and hash can be wrong.** For a large file on Btrfs, read the entry again after the download (feature `damage-passed`) |
 | `X-Cdexp-Data-Errors` | A floppy image | Bytes that were read with an error. They can be right (feature `floppy-data-errors`) |
 | `X-Cdexp-Recovery` | A deleted file | Two numbers: the clusters read, and how many are in use again, so that those bytes are a later file's. Or `unknown`. **0 in use means free now, not proven to be this file's** (feature `deleted-clusters-in-use`) |
 | `X-Cdexp-Only-Zeros` | A deleted file | It reads as zeros: `whole`, or `first N` bytes that were looked at. The disk does not say why (feature `only-zeros`) |
@@ -2146,12 +2148,12 @@ Its notes name each database and table that could not be read, and each log that
 
 **Options:**
 
-- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`)
+- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`, every Maildir, and every `.eml` and `.emlx`)
 - `bodies`: true for each message's whole text in `body` (default false)
-- `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 64 characters, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
+- `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 800 characters (64 before feature `mail-maildir`), a `file_ref`, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
 - needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit
 
-**Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `note`, and:
+**Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `file_ref`, `note`, and:
 
 - `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset)
 - `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them)

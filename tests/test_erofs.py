@@ -427,3 +427,82 @@ def test_a_map_header_whose_two_big_cluster_flags_differ_is_said_to_be_damaged(f
     with pytest.raises(ErofsError, match="contradicts itself"):
         fs = ErofsFS(io.BytesIO(raw))
         fs.read_all(fs.inode(ino["nid"]))
+
+
+# made by mkfs.erofs 1.7.1: -b 4096 -z lz4 -E dedupe, of a text of 12 KiB and two files of 1,500 times that text. fsck.erofs --extract gives these same bytes
+DEDUPE = {"/first": "4ef2a677dab8222bc4f235b66e8c9ad4f8b5e9c424b2e9aaeff3e2efcffcfbf5",
+          "/again": "0614fa7b7f9c8166dbfff6b8d12a17ed7eadad9f70faaca7c4a2e3658b1eeb98",
+          "/third": "0614fa7b7f9c8166dbfff6b8d12a17ed7eadad9f70faaca7c4a2e3658b1eeb98"}
+
+
+def test_a_file_whose_clusters_are_other_files_too_is_read():
+    """dedupe: a file has no blocks of its own for what another file has too, so their number bounds nothing."""
+    fs = ErofsFS(io.BytesIO(_image("dedupe")))
+    inodes = {e.path: fs.inode(e.ref) for e in fs.entries() if e.kind == "file"}
+    assert inodes["/third"]["size"] > max(inodes["/third"]["u"], 1) * 4096 * 256 * 8      # past the bound for a file alone
+    assert {path: hashlib.sha256(fs.read_all(i)).hexdigest() for path, i in inodes.items()} == DEDUPE
+
+
+def test_a_size_past_a_shared_volumes_index_is_an_error():
+    data = bytearray(_image("dedupe"))
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    ino = next(i for e in fs.entries() if e.path == "/third" and (i := fs.inode(e.ref)))
+    extended = data[ino["at"]] & 1
+    struct.pack_into("<Q" if extended else "<I", data, ino["at"] + 8, 1 << 39 if extended else 0xFFFFFFFF)
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    with pytest.raises(ErofsError):
+        fs.read_compressed(fs.inode(ino["nid"]), fs._extents(fs.inode(ino["nid"])), 0, 10)
+
+
+def test_an_index_made_to_be_endless_is_refused_before_it_is_read(monkeypatch):
+    """Its size, block count and flags are the image's own words, and a sparse image has room for any index."""
+    data = bytearray(_image("dedupe"))
+    fs = ErofsFS(io.BytesIO(bytes(data)))
+    ino = next(i for e in fs.entries() if e.path == "/third" and (i := fs.inode(e.ref)))
+    monkeypatch.setattr(ErofsFS, "_full", lambda *a: pytest.fail("read"))
+    monkeypatch.setattr(ErofsFS, "_compact", lambda *a: pytest.fail("read"))
+    from cdexp import erofs
+    with pytest.raises(ErofsError, match="clusters, more than this reads"):
+        fs._extents({**ino, "size": (erofs.MAX_CLUSTERS + 1) * 4096, "u": 0xFFFFFFFF})
+
+
+def test_a_file_whose_index_is_all_zeros_says_so(env, capsys):
+    """erofs-no-index.img.gz is by mkfs.erofs 1.7.1 (-b 512 -z lz4 -C 4096 -E dedupe) of a text of 12 KiB and one of 200 times
+    that: the first file's index was left as zeros. fsck.erofs finds nothing wrong, and extracts these same bytes."""
+    from cdexp import files
+
+    path = env / "no-index.img"
+    path.write_bytes(_image("no-index"))
+    fs = ErofsFS(io.BytesIO(path.read_bytes()))
+    inodes = {e.path: fs.inode(e.ref) for e in fs.entries() if e.kind == "file"}
+    assert {name: fs.index_never_written(i["nid"]) for name, i in inodes.items()} == {"/first": True, "/second": False}
+    given = fs.read_all(inodes["/first"])
+    assert len(given) == 12288 and hashlib.sha256(given).hexdigest() != DEDUPE["/first"]
+    cli.main(["stat", str(path), "/first"])
+    assert files.EROFS_NO_INDEX in capsys.readouterr().out
+    cli.main(["cp", str(path), "/first", "-o", str(env / "out")])
+    assert next((env / "out").rglob("first")).read_bytes() == given
+    assert any(files.EROFS_NO_INDEX in p.read_text(errors="replace") for p in (env / "out").rglob("*") if p.is_file() and p.name != "first")
+    cli.main(["stat", str(path), "/"])
+    assert files.EROFS_NO_INDEX not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("name", KINDS + ["dedupe"])
+def test_no_sound_file_is_said_to_have_no_index(name):
+    fs = ErofsFS(io.BytesIO(_image(name)))
+    assert not [e.path for e in fs.entries() if e.kind == "file" and fs.index_never_written(e.ref)]
+
+
+def test_an_index_of_zeros_that_can_be_true_is_not_doubted():
+    """Two clusters in a compact index of zeros are blocks 1 and 2: with blocks of 4 KiB a file's own place."""
+    fs = ErofsFS(io.BytesIO(bytes(1 << 16)[:1024] + _image("lz4hc")[1024:]))
+    fs.inode = lambda nid: {"nid": 1, "layout": 3, "size": size, "u": 2, "tail_at": 0}
+    fs._read = lambda at, n: bytes(n)
+    size = 8192
+    assert not fs.index_never_written(1)
+    size = 8192 * 2
+    assert fs.index_never_written(1)            # blocks 1 and 2, and 1 and 2 again
+    size, fs._read = 1 << 62, lambda at, n: bytes(n) if at == 0 else pytest.fail("an index with no end is read")
+    assert not fs.index_never_written(1)
+    fs._read = lambda at, n: (b"\1" + bytes(n - 1)) if at == 0 else bytes(n)
+    assert not fs.index_never_written(1)        # its map header says something: not one that was never written

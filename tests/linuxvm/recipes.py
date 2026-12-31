@@ -4,10 +4,13 @@ mount options if any, "cut" if the disk is taken while mounted); the steps get t
 
 from __future__ import annotations
 
+import fcntl
 import mmap
 import os
 import random
+import struct
 import subprocess
+import threading
 import time
 
 import filesystems
@@ -561,6 +564,53 @@ def overlay(root, remount):
             os.setxattr(path, mark, b"")
 
 
+def xfs_half_set(root, remount):
+    """Files that are one hole, and a system that stops while it sets a large attribute of one: XFS writes the attribute's
+    name, marked as not whole, then its value in blocks of its own, then takes the mark away, each in the log by itself. The file system is
+    shut down in between, its log written first, and mounted again: tried until the mark is there to stay."""
+    with open("/proc/self/mounts") as mounts:
+        device = next(line.split()[0] for line in mounts if line.split()[1] == root)
+    for name in ("half", "whole"):
+        write(f"{root}/{name}.bin", b"")
+        os.truncate(f"{root}/{name}.bin", 50_000)
+    os.setxattr(root + "/whole.bin", "user.large", b"w" * 60_000)
+    path, chance = root + "/half.bin", random.Random(1)
+    for _ in range(300):
+        def setting():
+            try:
+                for n in range(1000):
+                    os.setxattr(path, "user.large", bytes([n % 251]) * 60_000)
+                    os.removexattr(path, "user.large")
+            except OSError:                             # the file system is shut down
+                pass
+        os.sync()
+        setter = threading.Thread(target=setting)
+        setter.start()
+        time.sleep(chance.uniform(0, .01))
+        fd = os.open(root, os.O_RDONLY)
+        fcntl.ioctl(fd, 0x8004587D, struct.pack("<I", 1))       # XFS_IOC_GOINGDOWN: the log is written, then nothing more
+        os.close(fd)
+        setter.join()
+        remount()
+        if not os.listxattr(path) and _half_set(device, os.stat(path).st_ino):
+            return
+        for name in os.listxattr(path):
+            os.removexattr(path, name)
+    raise RuntimeError("no attribute was left half set")
+
+
+def _half_set(device, ino, block=1024):
+    """Whether a leaf of inode `ino`'s attributes has an entry marked as not whole (XFS_ATTR_INCOMPLETE)."""
+    with open(device, "rb") as fh:
+        fcntl.ioctl(fh, 0x1261)                         # BLKFLSBUF: what is on the disk, not what was read before
+        while leaf := fh.read(block):
+            if leaf[8:10] == b"\x3b\xee" and leaf[48:56] == struct.pack(">Q", ino):
+                count, = struct.unpack_from(">H", leaf, 56)
+                if any(leaf[80 + 8 * i + 6] & 0x80 for i in range(min(count, (block - 80) // 8))):
+                    return True
+    return False
+
+
 # recipes that end with the plug pulled, not an unmount; and those mounted with options of their own
 CUT = {"xfs-cut", "xfs-cut-v4", "ext4-cut", "ext4-cut-fast"}
 MOUNT = {"ext4-cut": "noatime,data=journal", "ext4-cut-fast": "noatime"}
@@ -570,6 +620,8 @@ RECIPES = {
                              "64"], cut_off),
     "ext4-cut-fast": ("ext4", 8, ["mke2fs", "-F", "-q", "-t", "ext4", *INODE, "-O", "^resize_inode,fast_commit", "-J",
                                   "size=2", "-N", "64"], cut_off_fast),
+    "xfs-half-set": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
+                                 "-d", "agcount=1"], xfs_half_set),
     "xfs-cut": ("xfs", 24, ["mkfs.xfs", "-f", "-q", "-b", "size=1024", "-m", "crc=1,bigtime=1,rmapbt=0,reflink=0",
                             "-d", "agcount=1"], cut_off),
     "xfs-cut-v4": ("xfs", 16, ["mkfs.xfs", "-f", "-q", "-b", "size=512", "-m", "crc=0,finobt=0", "-i",
