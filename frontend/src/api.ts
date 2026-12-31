@@ -366,6 +366,7 @@ export type AnalysisKind =
   | "sqlite"
   | "packages"
   | "webapps"
+  | "containers"
   | "clock-changes"
   | "burns"
   | "forte-agent"

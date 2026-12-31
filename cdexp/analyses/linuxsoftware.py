@@ -1,6 +1,7 @@
 """Linux software analyses, moved from ops.py with no change of behaviour (the owner's lifecycle choice of
 2026-12-19: ops.py split into a module per analysis, a group at a time): `webapps` (the web applications a server
-serves, their URLs and requests) and `packages` (dpkg's and apt's logs and status). ops re-exports both names."""
+serves, their URLs and requests) and `packages` (dpkg's and apt's logs and status). ops re-exports both names.
+`containers` (Docker's, Podman's and containerd's containers, images and volumes) is newer."""
 
 from __future__ import annotations
 
@@ -248,3 +249,34 @@ def run_packages(session, opts, log) -> Result:
     return norows.explained(session, _simple_result("packages", PACKAGE_COLUMNS, rows), lambda: [
         Looked("package record file(s)", len(sources), problems, places=PACKAGE_FOLDERS,
                hint="dpkg's status and logs, apt's history, and rpm's database")])
+
+
+CONTAINER_LOOKED = ("Docker's, Podman's and containerd's usual folders, and those that their configuration on this volume names (one on another "
+                    "volume is given with --root)")
+
+
+def run_containers(session, opts, log) -> Result:
+    """The containers, pods, images and volumes of Docker, Podman and containerd, and what of them nothing names any
+    more (containers.py). opts.root: [ENGINE:PATH] of stores that nothing on the volume names."""
+    from .. import containers
+
+    given = []
+    for text in getattr(opts, "root", None) or []:
+        engine, colon, path = text.partition(":")
+        if not colon or engine not in containers.ENGINES or not path.startswith("/"):
+            raise SystemExit(f"--root is ENGINE:PATH, with ENGINE one of {', '.join(containers.ENGINES)} and PATH from the volume's root, "
+                             f"for example docker:/docker (given: {cli._printable(text)[:200]})")
+        given.append((engine, path))
+    log("reading the containers' settings, lists and databases")
+    rows, notes = containers.find(session.volume, session.disk, session.index, given)
+    result = _simple_result("containers", containers.COLUMNS, lambda result: iter(rows))
+    count = {record: sum(r["record"] == record for r in rows) for record in containers.RECORDS}
+    result.summary.update({f"{record}s": n for record, n in count.items()},
+                          running=sum(r["state"] == "running" for r in rows))
+    result.notes.extend(notes)
+    if rows:
+        result.notes.append("each row says what the engine's own files say, which whoever controls the machine can write; a variable's value and "
+                            "a command's other words are not shown here, but `cat` of the file in `source` shows them")
+    result.notes.append("not read: Kubernetes' own records (etcd, the kubelet's folder), LXC, and images in an archive")
+    return norows.explained(session, result, lambda: [
+        Looked("containers", trouble=notes.troubles(), hint=CONTAINER_LOOKED)])

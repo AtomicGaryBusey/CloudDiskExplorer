@@ -114,6 +114,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   sqlite: "SQLite records",
   packages: "Linux packages",
   webapps: "Web applications",
+  containers: "Containers",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
   "forte-agent": "Forté Agent news",
@@ -211,6 +212,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "nonzero-map", label: "Non-zero map…", icon: <DocumentSearch16Regular />, hint: "cdexp nonzero-map: the volume's non-zero blocks as runs, where data is or was (deleted or not); with --live, how much of each run is in live files" },
   { group: "Linux", kind: "packages", label: "Packages…", icon: <History16Regular />, hint: "cdexp packages: what is installed (dpkg, rpm) and when each was installed, upgraded or removed (dpkg.log, apt's history: the command and who asked)" },
   { group: "Any volume", kind: "mft-search", label: "MFT records…", icon: <DocumentSearch16Regular />, hint: "cdexp mft-search: NTFS's file records (MFT) anywhere on the volume, for one whose $MFT is lost or that was formatted since; reads all of the volume" },
+  { group: "Linux", kind: "containers", label: "Containers…", icon: <DocumentSearch16Regular />, hint: "cdexp containers: the containers, pods, images and volumes of Docker, Podman and containerd, with their state, times, mounts, ports and privileges as the engine recorded them, and what nothing names any more" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
   { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
@@ -367,6 +369,7 @@ export function AnalysisDialog({
   const [record, setRecord] = useState("");
   const [offsets, setOffsets] = useState("");
   const [clockTimes, setClockTimes] = useState("");
+  const [containerRoots, setContainerRoots] = useState("");
   const [address, setAddress] = useState("");
   const [diskOffset, setDiskOffset] = useState(false);
   // index-slack
@@ -556,6 +559,7 @@ export function AnalysisDialog({
     setMaxSizeGiB("16");
     setOffsets("");
     setClockTimes("");
+    setContainerRoots("");
     setAddress("");
     setOldPages(false);
     setRamSlack(false);
@@ -702,6 +706,8 @@ export function AnalysisDialog({
         return {};
       case "clock-changes":
         return lines(clockTimes).length ? { check_times: lines(clockTimes) } : {};
+      case "containers":
+        return lines(containerRoots).length ? { root: lines(containerRoots) } : {};
       case "ext-journal":
         return journalVolume.trim() ? { journal_volume: journalVolume.trim() } : {};
       case "packages":
@@ -1143,6 +1149,12 @@ export function AnalysisDialog({
               {kind === "clock-changes" && (
                 <Field label="Times to check (--check-time)" hint="One per line, at most 200: ISO 8601, UTC unless it says otherwise. Each is judged in the results: written on a wrong clock or not, or not known. Empty: only the changes.">
                   <Textarea className="mono" value={clockTimes} onChange={(_, d) => setClockTimes(d.value)} rows={3} resize="vertical" />
+                </Field>
+              )}
+
+              {kind === "containers" && (
+                <Field label="Other stores (--root)" hint="One per line, ENGINE:PATH, for a store that nothing on this volume names: docker:/docker on a volume that was mounted at /var/lib. ENGINE is docker, podman or containerd. Empty: the usual folders and those that the configuration names.">
+                  <Textarea className="mono" value={containerRoots} onChange={(_, d) => setContainerRoots(d.value)} rows={3} resize="vertical" />
                 </Field>
               )}
 

@@ -5453,6 +5453,15 @@ def cmd_crypto_inventory(args):
     session.close()
 
 
+def cmd_containers(args):
+    """Containers, images and volumes (see ops.run_containers)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_containers(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_webapps(args):
     """Web applications and their versions (see ops.run_webapps)."""
     from . import ops
@@ -9018,6 +9027,14 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                      "the cryptography a volume holds or uses: certificates, private keys (their type only), SSH keys "
                      "and SSH algorithm settings, each classed by what breaks it (broken now, quantum-vulnerable, "
                      "post-quantum hybrid, post-quantum, symmetric)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("containers", cmd_containers, "the containers, pods, images and volumes of Docker, Podman and containerd, with "
+                                                   "their state, times, mounts, ports and privileges as the engine recorded "
+                                                   "them, and layers and volumes that nothing names any more")
+    p.add_argument("--root", action="append", metavar="ENGINE:PATH", help="a store that nothing on this volume names, such as "
+                   "docker:/ on a volume that was mounted at /var/lib/docker (docker, podman or containerd; repeatable)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

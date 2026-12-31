@@ -1802,6 +1802,32 @@ class Sweep:
         self.record("artifact-forms", "Clock changes answers each time typed in its dialog",
                     all(f"checked: {t}: " in text for t in ("2012-07-02T19:30:00Z", "2012-07-03 08:00")), text[:300])
 
+    def container_roots(self, page):
+        """Containers sends the stores typed in its dialog, and the server says which of them it does not know."""
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        page.get_by_role("menuitem", name="Containers…").first.click()
+        page.wait_for_timeout(700)
+        field = page.get_by_role("dialog").get_by_label("Other stores (--root)")
+        if field.count() == 0:
+            self.record("artifact-forms", "Containers has a field for other stores", False, "no field")
+            page.get_by_role("dialog").get_by_role("button", name="Cancel").first.click()
+            return
+        field.fill("lxc:/nowhere")
+        page.get_by_role("dialog").get_by_role("button", name="Run").first.click()
+        said = page.get_by_text("each is ENGINE:PATH", exact=False)
+        try:
+            said.first.wait_for(timeout=60000)
+        except Exception:
+            pass                                             # recorded as the failure below
+        self.shot(page, "containers-refused")
+        self.record("artifact-forms", "Containers sends the stores typed in its form, and an unknown engine is said",
+                    said.count() > 0)
+        cancel = page.get_by_role("dialog").get_by_role("button", name="Cancel")
+        if cancel.count():
+            cancel.first.click()
+            page.wait_for_timeout(300)
+
     def step_artifact_forms(self, page):
         """The analyses added to the Analyze menu in groups (Windows artifacts, Linux, Any volume), their forms, and
         Document metadata with --recovered run on the burned-CD fixture."""
@@ -1950,6 +1976,7 @@ class Sweep:
 
         self.open_volume(page, "meta")
         self.browser_clock_box(page, "meta", True)
+        self.container_roots(page)      # before the next, which leaves a results tab in front, with no Analyze menu
         self.clock_times(page)
         self.log_address(page)
 

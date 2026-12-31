@@ -1440,7 +1440,7 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
 - **SAS tokens are not printed.** URLs are shown without their query string, for example
   `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
   removed too (see [Exit status](#exit-status)).
-- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `crypto-inventory`, `doc-meta`, `ds-store`,
+- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `containers`, `crypto-inventory`, `doc-meta`, `ds-store`,
   `evtx`, `execution`, `exif`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `grep`, `installs`, `jumplists`, `launched`, `lnk`,
   `logins`, `mail`, `packages`, `pcap`, `persistence`, `prefetch`, `ps-history`, `quarantine`, `recent`, `recycle-bin`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
   `srum`, `sticky-notes`, `systemd-journal`, `tasks`, `tcc`, `text-logs`, `unified-log`, `webapps` and `yara`) say why when they give no row: a first note that starts `0 rows:`, with what
@@ -4314,6 +4314,42 @@ Every row is shown (the owner's decision, 2026-12-11), so a 2026 system lists ma
 summary counts each class. It is an inventory, not a judgement of the system. Captured TLS traffic is read by `pcap`
 (the key exchange offered and chosen, post-quantum or not): together they are the five sources of
 docs/design/pqc-audit.md.
+
+### containers
+
+List the containers of a Linux volume, and their images, pods and volumes, as Docker, Podman and containerd recorded them.
+
+```
+cdexp containers [-v LABEL] [--root ENGINE:PATH ...] [--format csv|json] [-o FILE] DISK
+```
+
+One row per thing, `record` saying which: `store` (a folder an engine keeps its data in), `container`, `pod`, `image`, `volume`, `login`
+(a registry that a user logged in to) or `leftover`. A row has `engine`, `store`, `id`, `name`, `image`, `image_id`, `state`, the times
+`created`, `started` and `finished` (UTC), `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces` (those of the host or of another container
+that it uses), `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path` (the folder with what the
+container wrote: read it with `ls` and `cat`), `named_by` (what names it), `source` (the file it was read from) and `note`.
+
+**Where it looks.** The usual folders: `/var/lib/docker`, the snap's, `/var/lib/containers/storage`, `/var/lib/containerd`, k3s's, and in each home
+`.local/share/docker`, `.local/share/containers/storage` and `.local/share/containerd`. And those the volume's configuration names: `data-root` in a
+`daemon.json`, `--data-root` and `--root` in the services' units, `storage.conf`, containerd's `config.toml`. Links are followed. A store
+on a volume of its own is read there with `--root`, for example `--root docker:/` or `--root podman:/storage`. Docker keeps images and layers
+in its own store or, since Engine 29 on new installations, in containerd's: both are read, and one that is no longer used too.
+
+**What it says, and what it does not.** A row says what the engine's files say; whoever controls the machine can write them. `privileged`,
+added capabilities and mounts of `/` or of the engine's socket are given as recorded, with no judgement. `running` means that no stop was written: the
+machine was on when the disk was copied, or lost its power. containerd does not record whether a container ran, so its rows have no
+`state`. An image's `created` is what its builder wrote.
+
+**Secrets.** An environment variable is given by its name and whether it has a value, never the value. A command is shown by its program and plain
+paths, and its other words are counted. A label that looks like a secret has its value left out, by a list of words that is not
+complete. `cat` of the file in `source` shows all of them, so treat that file as you would the secrets.
+
+**Leftovers.** `leftover` is a layer, a volume's folder or a container's folder that nothing names: a removal, a crash, a pull that was cut off or
+another program can leave it. Where a list or database that could name it was not read whole, nothing is called a leftover, and the store's
+row starts with `NOT READ WHOLE`. Pages that a database freed can hold removed containers; they are counted, not read.
+
+**Not read:** Kubernetes' own records (etcd, the kubelet's folder), LXC, and images in an archive (`docker save`). Writable layers are
+found for the storage drivers `overlay2`, `overlay` and `fuse-overlayfs`, and containerd's snapshotters that keep folders.
 
 ### webapps
 
