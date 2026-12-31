@@ -246,8 +246,10 @@ def read(db, notes: list[str]):
     and last_reminded (Unix seconds), expired_at."""
     from .browsers import _rows
 
-    policies = {r.get("id"): r.get("display") for r in _rows(db, "policies", notes)}
-    for r in _rows(db, "access", notes):
+    policies = {r.get("id"): r.get("display") for r in _rows(db, "policies", notes, ("id", "display"))}
+    for r in _rows(db, "access", notes, (
+            "service", "client", "client_type", "auth_value", "auth_reason", "auth_version", "csreq", "indirect_object_identifier", "policy_id", "flags",
+            "last_modified", "last_reminded")):
         indirect = r.get("indirect_object_identifier")
         yield {"table": "access", "service": r.get("service"), "what": service_name(r.get("service")),
                "client": r.get("client"), "client_type": _client_type(r.get("client_type")),
@@ -258,7 +260,7 @@ def read(db, notes: list[str]):
                "policy": policies.get(r.get("policy_id")) if r.get("policy_id") else None, "flags": r.get("flags"),
                "last_modified": r.get("last_modified"), "last_reminded": r.get("last_reminded"),
                "expired_at": None}
-    for r in _rows(db, "expired", notes):
+    for r in _rows(db, "expired", notes, ("service", "client", "client_type", "csreq", "last_modified", "expired_at")):
         yield {"table": "expired", "service": r.get("service"), "what": service_name(r.get("service")),
                "client": r.get("client"), "client_type": _client_type(r.get("client_type")), "access": None,
                "reason": None, "auth_version": None, "requirement": requirement(r.get("csreq")),

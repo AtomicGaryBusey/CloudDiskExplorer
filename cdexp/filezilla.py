@@ -128,20 +128,21 @@ def queue(data: bytes, wal: bytes | None = None) -> dict:
     "ever": how many rows it was ever given (SQLite's own count, None where there is none), "ever_read": whether that count
     could be read, "notes"}. Raises ValueError where it is no such database.
     A password it holds is not given, only that one is there."""
-    from . import browsers
+    from . import browsers, sqlitefix
 
     notes: list[str] = []
     db = browsers.open_database(data, wal, notes)
-    try:
-        tables = {t.name for t in db.tables()} if db is not None else set()
-    except Exception as exc:
-        raise ValueError(f"not readable as SQLite: {str(exc)[:200]}") from None
+    tables, failed = sqlitefix.table_names(db) if db is not None else (set(), None)
     if "files" not in tables:
+        if failed is not None:
+            raise ValueError(f"not readable as SQLite: {str(failed)[:200]}")
         raise ValueError("; ".join(notes) or "no table of files: not a FileZilla queue")
     rows, whole = {}, {}
-    for name in ("files", "servers", "local_paths", "remote_paths", "sqlite_sequence"):
+    for name, only in (("files", ("server", "remote_path", "source_file", "target_file", "local_path", "size", "error_count", "flags")),
+                       ("servers", ("id", "host", "port", "protocol", "user", "password")), ("local_paths", ("id", "path")),
+                       ("remote_paths", ("id", "path")), ("sqlite_sequence", ("name", "seq"))):
         told: list[str] = []            # _rows says why a table was not read to its end
-        rows[name] = browsers._rows(db, name, told)
+        rows[name] = browsers._rows(db, name, told, only)
         whole[name] = not told
         notes += told
     hosts, local, remote = ({r.get("id"): r for r in rows[name]} for name in ("servers", "local_paths", "remote_paths"))

@@ -9,6 +9,11 @@ database that says otherwise is damaged or made so, and the reading of that tabl
 
 from __future__ import annotations
 
+import io
+
+MAX_HEAD = 9 * 2000 + 9         # bytes of a record's head: SQLite takes 2,000 columns, and each is a number of 9 bytes at most
+MAX_DEFAULT = 8 << 10           # characters of a column's definition that gives a default, which a slow pattern looks for
+
 
 class _Pages:
     """The numbers of the pages used in one pass, as bits: a real Windows.db has millions."""
@@ -102,6 +107,84 @@ def _data(cell) -> bytes:
     return cell._data
 
 
+def _read_record(cell) -> None:
+    """A record taken apart (dissect's Cell._read_record), if it is not one of millions of columns."""
+    from dissect.database.sqlite3 import sqlite3 as module
+
+    data = cell.data
+    if len(data) > MAX_HEAD and (head := module.varint(io.BytesIO(data[:9]))) > MAX_HEAD:
+        raise ValueError(f"a record on page {cell.page.num} with a head of {head} bytes: more columns than SQLite takes")
+    cell._types, cell._values = module.read_record(io.BytesIO(data), cell.page.sqlite.encoding)
+
+
+def _closed(text: str) -> bool:
+    """Whether a bracket closes the first one that opens, with something in between. dissect looks for that by a pattern, which where there is
+    none takes the square of the brackets: 3 s for 40,000 of them, and half an hour for a megabyte."""
+    return "(" in text and text.rfind(")") - text.find("(") > 1
+
+
+class Table:
+    """A table of the database. Its definition is taken apart when its rows are asked for: one that is made to be slow, or is no SQL,
+    is no other table's matter."""
+
+    def __init__(self, sqlite, name: str, page: int, sql: str):
+        self.sqlite, self.name, self.page, self.sql = sqlite, name, page, sql
+
+    def rows(self, only: tuple):
+        """Each row as a dict of `only` those columns, of which those that the table does not have are left out. (dissect gives all that
+        the table declares: with ten thousand of them, a row of 7 bytes took 200 KB.)"""
+        from dissect.database.sqlite3 import sqlite3 as module
+
+        if not isinstance(self.sql, str) or not _closed(self.sql):
+            raise ValueError("its definition is no CREATE TABLE")
+        primary, columns, _ = module.parse_table_columns_constraints(self.sql)
+        places = {name: number for number, (name, _) in enumerate(columns)}
+        wanted = []
+        for name in only:
+            if name in places:
+                definition = columns[places[name]][1]
+                if len(definition) > MAX_DEFAULT and "DEFAULT" in definition.upper():
+                    raise ValueError(f"column {name} is defined in {len(definition)} characters, over the {MAX_DEFAULT} read")
+                wanted.append((name, places[name], module.Column(name, definition).default_value))
+        for cell in walk_tree(self.sqlite, self.sqlite.page(self.page)):
+            values = cell.values
+            row = {name: values[at] if at < len(values) else default for name, at, default in wanted}
+            if primary in row and row[primary] is None and cell.key is not None:        # (an id that is the row's own number)
+                row[primary] = cell.key
+            yield row
+
+
+def tables(db):
+    """The tables that the database defines. A definition that cannot be read is told by an error, after all others were given."""
+    failed = None
+    for cell in walk_tree(db, db.page(1)):
+        try:
+            kind, name, _, page, sql = cell.values[:5]
+        except Exception as exc:
+            failed = failed or exc
+            continue
+        if kind == "table" and isinstance(name, str):
+            yield Table(db, name, page, sql)
+    if failed is not None:
+        raise failed
+
+
+def table(db, name: str) -> Table | None:
+    """The table of that name, whatever its case."""
+    return next((one for one in tables(db) if one.name.lower() == name.lower()), None)
+
+
+def table_names(db) -> tuple[set[str], Exception | None]:
+    """The names of the tables, and why there can be more."""
+    names: set[str] = set()
+    try:
+        for one in tables(db):
+            names.add(one.name)
+    except Exception as exc:
+        return names, exc
+    return names, None
+
+
 def opened(fh, wal=None):
     """The database, read under the rules above; `wal`, a write-ahead log, is this database's own from then on."""
     from dissect.database.sqlite3 import SQLite3
@@ -109,6 +192,16 @@ def opened(fh, wal=None):
 
     if module.walk_tree is not walk_tree:
         module.Cell.data = property(_data)
+        from dissect.database.sqlite3 import util
+
+        key_of = util.get_primary_key_from_constraint
+
+        def checked(constraint, column_def, sql):
+            if not _closed(constraint):
+                raise ValueError("a PRIMARY KEY of its definition names no column")
+            return key_of(constraint, column_def, sql)
+        util.get_primary_key_from_constraint = checked
+        module.Cell._read_record = _read_record
         module.walk_tree = walk_tree
     db = SQLite3(fh, wal=wal) if wal is not None else SQLite3(fh)
     # a page size of 65,536 is written as 1, and that many bytes of each page were read: such a database gave no row

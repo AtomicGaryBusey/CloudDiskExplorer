@@ -30,7 +30,7 @@ def _database(rows, page=PAGE, extra=()):
 
 def _read(raw):
     notes: list[str] = []
-    return browsers._rows(browsers.open_database(bytes(raw), None, notes), "urls", notes), notes
+    return browsers._rows(browsers.open_database(bytes(raw), None, notes), "urls", notes, ("id", "url")), notes
 
 
 def _at(number):
@@ -144,7 +144,7 @@ def test_a_log_of_many_commits_gives_the_newest_of_each_page(tmp_path, monkeypat
     get = module.Commit.get
     monkeypatch.setattr(module.Commit, "get", lambda self, *args: asked.append(1) or get(self, *args), raising=False)
     notes: list[str] = []
-    rows = browsers._rows(browsers.open_database(raw, log, notes), "urls", notes)
+    rows = browsers._rows(browsers.open_database(raw, log, notes), "urls", notes, ("id", "url"))
     assert [(r["id"], r["url"]) for r in rows] == expected
     assert len(notes) == 1 and "500 commit(s)" in notes[0] and asked == []
 
@@ -163,6 +163,76 @@ def test_lastlog2_is_read_by_the_same_rules():
     began = time.process_time()
     list(linuxlogs.read_lastlog2(bytes(raw), told))
     assert time.process_time() - began < 10
+
+
+def _head_of_millions(raw, before=2):
+    """The record with a text of 200,000 letters says that its head is nearly all of it: as many columns."""
+    at = raw.index(b"\x98\xb5\x0d") - before          # that text's number in the record's head, and where the head begins
+    raw[at:at + 3] = b"\x8c\x9a\x00"
+    return raw
+
+
+def test_a_record_of_a_million_fields_is_refused_and_said():
+    got, notes = _read(_head_of_millions(_database([(1, "x"), (2, "y" * 200_000)])))
+    assert [r["url"] for r in got] == ["x"] and "more columns than SQLite takes" in notes[0]
+
+
+def test_a_tables_width_costs_nothing_and_takes_no_row_away():
+    """Each row was given with all columns that the table declares: with ten thousand, one of 7 bytes took 200 KB (the commit security review
+    of f2ba8365). To refuse such a table would let one that adds columns to it hide it (that of de78d843)."""
+    raw = _database([(n, "x") for n in range(1, 2001)], extra=[f"ALTER TABLE urls ADD COLUMN c{n} INTEGER DEFAULT 7" for n in range(500)])
+    got, notes = _read(raw)
+    assert got == [{"id": n, "url": "x"} for n in range(1, 2001)] and notes == []
+    assert browsers._rows(browsers.open_database(bytes(raw), None, []), "urls", [], ("c499", "gone"), most=2) == [{"c499": 7}] * 2
+
+
+@pytest.mark.parametrize("sql", ["CREATE TABLE aaa(x -- " + "y" * 70_000 + "\n)", "no SQL (", "CREATE TABLE aaa(x DEFAULT " + "(" * 100_000 + "\n" + ")" * 100_000 + ")",
+                                 "CREATE TABLE aaa" + "(" * 200_000, "CREATE TABLE aaa(x, PRIMARY KEY " + ")" * 200_000 + "(" * 200_000 + ")"],
+                         ids=["long", "none", "slow", "brackets", "a key of brackets"])
+def test_one_strange_definition_hides_no_other_table(sql):
+    """It ended the list of tables: a history of Chrome's gave no row, and the note said that it had no such tables (the commit security review of de78d843)."""
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE aaa(x); CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER);"
+                     "CREATE TABLE visits(id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, from_visit INTEGER, transition INTEGER);"
+                     "INSERT INTO aaa VALUES(1); INSERT INTO urls VALUES(1,'https://example.org/','t',1,0,13370000000000000); INSERT INTO visits VALUES(1,1,13370000000000000,0,0);"
+                     "PRAGMA writable_schema=ON;")
+    db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'aaa'", (sql,))
+    db.commit()
+    raw, notes = db.serialize(), []
+    db.close()
+    opened, begin = browsers.open_database(raw, None, notes), time.monotonic()
+    assert browsers.family(opened, notes) == "chromium" and notes == []
+    assert [event.url for event in browsers._chromium(opened, notes, {"visit"})] == ["https://example.org/"] and notes == []
+    browsers._rows(opened, "aaa", notes, ("x",))
+    assert time.monotonic() - begin < 10 and len(notes) == ("-- y" not in sql)      # (a comment harms nothing)
+
+
+def test_a_definition_that_cannot_be_read_is_told_after_the_others():
+    db = sqlite3.connect(":memory:")
+    db.executescript("CREATE TABLE aaa(x); CREATE TABLE urls(id INTEGER PRIMARY KEY, url TEXT); INSERT INTO urls VALUES(1, 'x'); PRAGMA writable_schema=ON;")
+    db.execute("UPDATE sqlite_master SET sql = ? WHERE name = 'aaa'", ("y" * 200_000,))
+    db.commit()
+    raw = _head_of_millions(bytearray(db.serialize()), before=5)      # (its size, then type, name, table and page)
+    db.close()
+    opened, notes = browsers.open_database(bytes(raw), None, []), []
+    assert sqlitefix.table_names(opened)[0] == {"urls"} and browsers.family(opened, notes) is None and "not read whole" in notes[0]
+    assert browsers._rows(opened, "urls", notes, ("url",)) == [{"url": "x"}] and len(notes) == 1
+    assert browsers._rows(opened, "visits", notes, ("id",)) == [] and "more columns than SQLite takes" in notes[1]
+
+
+def test_every_column_that_a_reader_uses_is_one_it_asks_for():
+    """A name that is not in the list given to _rows would be None in each row, with no word of it."""
+    import inspect
+    import re
+
+    from cdexp import filezilla, quarantine, tcc, winsearch
+
+    for reader, others in ((browsers._chromium, set()), (browsers._firefox, {"state", "endTime", "fileSize", "downloads/destinationFileURI", "downloads/metaData"}),
+                           (browsers._safari, set()), (quarantine.events, set()), (tcc.read, set()), (filezilla.queue, set()), (winsearch.read_sqlite, set())):
+        source = inspect.getsource(reader)
+        asked = {name for group in re.findall(r"\(\s*(\"\w+\"(?:,\s*\"\w+\")+)\s*\)", source) for name in re.findall(r"\w+", group)}
+        used = set(re.findall(r"\.get\(\"([^\"]+)\"", source)) - others
+        assert used and used <= asked, (reader.__name__, used - asked)
 
 
 def test_each_reader_opens_its_database_by_it(monkeypatch):

@@ -194,11 +194,11 @@ def test_a_queue_not_read_whole_is_not_called_empty(tmp_path, monkeypatch):
     data = _queue(tmp_path).read_bytes()
     rows = browsers._rows
     for broken in ("files", "sqlite_sequence"):
-        def damaged(db, name, notes, broken=broken):
+        def damaged(db, name, notes, only, broken=broken):
             if name == broken:
                 notes.append(f"table {name}: damaged after 0 row(s) (x)")
                 return []
-            return rows(db, name, notes)
+            return rows(db, name, notes, only)
         monkeypatch.setattr(browsers, "_rows", damaged)
         found = filezilla.queue(data)
         said = filezilla.queue_said(found)
