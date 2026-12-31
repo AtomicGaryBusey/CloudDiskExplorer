@@ -363,6 +363,18 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail): `mail` names the folders and counts the files since 2026-12-30.
 - [ ] Read Maildir, and Eudora's `.mbx`, which is an mbox with an index of its own.
 
+## Containers: what is not read (2026-12-31)
+
+- [ ] The `imports` of containerd's config.toml: other files in which `root` can be set. A store named only there is not found; `--root` reads it.
+- [ ] Kubernetes' own records, LXC, and images kept in an archive.
+
+## SQLite: what dissect.database does and cdexp works around (2026-12-31)
+
+cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is to be compared with them (tests/test_sqlitefix.py).
+
+- [ ] Overflow pages that name each other are followed without end; a page size of 65,536 is read as 1; a WAL of many commits takes the square of
+  their number; one table definition that cannot be read ends the list of tables; brackets that never close in a definition take the square of theirs.
+
 ## The question before a known-bad file (2026-12-30)
 
 - [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it
