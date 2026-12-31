@@ -145,6 +145,82 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261231: 5c343d33 (named 2026-12-31, tag object `8dce95bd`)
+
+The fifty-first named build, named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20261230e` (release 0.1.1):
+
+- **Fixed, can affect results:** what macOS keeps in `._NAME` files (AppleDouble) is read into the attributes of the file that they belong to, and a file whose contents
+  are in iCloud only is refused, with the reason. It was read as zeros.
+- **Fixed, can affect results:** the hidden, system and read-only attributes of a FAT entry, and a Mac file's flags, owner and group, are in the index.
+- **Fixed, can affect results:** in a SQLite database, one table made to be strange hid every other one. Release 0.1.1 has this fault. Databases with pages of 64 KiB are read,
+  and one made to be read without end is not.
+- **Fixed, can affect results:** `mail` reads mbox files that have no Thunderbird index. They were left out, with no word of it. Release 0.1.1 has this fault too. Maildir folders are named, but not read.
+- **Fixed, can affect results:** on HFS+ and APFS, three differences from what macOS itself gives.
+- **Fixed, can affect what a report says:** an export calls a copy known-bad by its own hash, not by its path, and says how much of the volume was compared.
+  `hashset` counts the files that were not hashed, by the reason.
+- A character that shows as nothing or as a blank is escaped in names, though Unicode calls it printable. A Mac program without an extension and a registry hive are no longer called misnamed.
+- New: `containers` lists the containers, images and volumes of Docker, Podman and containerd. The macOS set of `collect` takes more browsers and the `.DS_Store` files.
+- `system` has a note that Windows 11 keeps the name Windows 10 in its registry.
+- A long command or GUI job holds off the computer's idle sleep.
+
+**Known in it.** Those marked * are fixed after it, or are being fixed, on the development branch.
+
+- \* **Can affect results:** of a message in an mbox, a `.dbx` or a mail folder of Thunderbird, `mail` gives only the first text part, and does not say that there are more. Text that goes on after an
+  attachment is not shown. `mime_parts` names every part. Text outside a message's parts is not shown either. Release 0.1.1 and the builds before it have this fault.
+- \* `mail` does not read Maildir folders, `.eml` and `.emlx` files or Eudora's mailboxes. An mbox of Eudora's that is named is read wrongly.
+- \* A registry hive that has all that its logs hold can be said to lack its newest changes.
+- \* Some compressed EROFS files are refused that Linux reads: those whose data other files have too. A file whose whole index is zeros is given as the volume's first blocks, with no word.
+- \* A binary file that begins with a byte order mark is called text one time in three, by random bytes.
+- **Can affect results:** no file or folder that iCloud itself emptied has been tested.
+- The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.
+- The GUI's details of a file that is refused do not say so until one opens it. `stat` says that its contents cannot be read.
+- Some EROFS files that Linux reads are refused, with the reason: two of 52 MB as "more than LZ4 can give", and a few whose ends are in the packed inode. Six random images were not
+  compared, as the comparison ran out of time.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. What it and the engineering review found in these commits was corrected before this commit.
+
+Commit `5c343d33823f64850832df7f839eecd8ee234857`. Every whole run was at this commit.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,525 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 982 of 982 | four Pythons: 192 passed each; both installs | 63 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,541 passed, 172 skipped, 0 failed | 15 reports, all met or partly met | 982 of 982 | four Pythons: 190 each; both installs | 156 min |
+| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 10,544 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 982 of 982 | four Pythons: 191 each; both installs | 149 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | **not passed**: 10,559 passed, 1 failed | 15 reports, all met or partly met | 982 of 982 | four Pythons: 192 each; both installs | 60 min |
+
+The one failure on Linux ARM64 is a race in the test itself: it counted the GUI server's threads before those of the requests just answered had ended. The test is corrected in `b924ab35`, and
+that file then passed ten times of ten there. The whole run was not repeated.
+
+Not verified: no whole run on Linux x64. No command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`. On Windows ARM64 one RAR test that needs 4 GiB was skipped for want of room.
+
+The MCP server's build for it is `c2288390` (`mcp-stable-20261231`), whose suite passed against it on macOS (12,914 passed) and Windows x64 (12,876 passed).
+
+The question of `stable-20261230e` about six connections that the MCP server did not get in time is still open. So is the risk that its tests use nearly all of Windows' local ports: TODO.md has the item.
+
 ### stable-20261230e: c7bcbe9c (named 2026-12-30, tag object `b994a6fb`)
 
 The fiftieth named build, named on my own judgment under the owner's standing word of 2026-12-19, and the commit from which release 0.1.1 is to be made
