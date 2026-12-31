@@ -20,7 +20,8 @@ def test_the_names_the_guide_gives_are_the_codes(monkeypatch):
     handler = next(v for v in vars(gui_server).values()
                    if isinstance(v, type) and getattr(v, "server_version", "").startswith("cdexp"))
     names = {
-        "User-Agent": f"User-Agent: {blob.user_agent()}",
+        # without the version, which the page gives as an example: with it, each new version made the page wrong
+        "User-Agent": "User-Agent: " + blob.user_agent().partition("/")[0] + "/",
         "User-Agent setting": blob.USER_AGENT_ENV,
         "x-ms-version": f"x-ms-version: {blob.X_MS_VERSION}",
         "settings folder": f"~/.config/{cli.APP_DIR}`",
