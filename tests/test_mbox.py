@@ -154,6 +154,29 @@ def test_mailboxes_with_no_index_of_thunderbird_are_read(tmp_path, monkeypatch):
     assert {r["store"] for r in result.rows} == {"/var/mail/ann"}
 
 
+def test_a_maildir_is_named_with_its_number_of_files(tmp_path):
+    """Dovecot's and KMail's mail was not read, and nothing said that it was there."""
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    rows = [("/", None, "", "dir", 0, 5, 0)]
+    for box, names in (("/home/ann/Maildir", ("cur/1.a:2,S", "cur/2.a:2,", "new/3.a", "tmp/4.a")),
+                       ("/home/bob/Maildir", ("cur/", "new/")), ("/src/project", ("cur/readme", "old/x"))):
+        rows.append((box, box.rsplit("/", 1)[0], box.rsplit("/", 1)[1], "dir", 0, 10 + len(rows), 0))
+        for sub in dict.fromkeys(n.split("/")[0] for n in names):
+            rows.append((f"{box}/{sub}", box, sub, "dir", 0, 10 + len(rows), 0))
+        rows += [(f"{box}/{n}", f"{box}/{n.split('/')[0]}", n.split("/")[1], "file", 9, 100 + len(rows), 0)
+                 for n in names if not n.endswith("/")]
+    ix._insert(rows)
+    ix._finish({})
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
+    result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert list(result.rows) == []
+    assert result.summary["clients_not_read"] == {"Maildir (a file for each message, in cur and new)": 3}
+    (note,) = [n for n in result.notes if n.startswith("not read: ")]
+    assert note == ("not read: Maildir (a file for each message, in cur and new), 3 file(s), in /home/ann/Maildir: "
+                    "mail does not parse them")
+
+
 def test_a_huge_message_is_parsed_only_up_to_the_cap(monkeypatch):
     """Security review: each message was copied whole before the cap applied, and recipients were not capped."""
     monkeypatch.setattr(mbox, "MAX_MESSAGE", 200)

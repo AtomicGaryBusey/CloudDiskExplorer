@@ -360,7 +360,8 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 ## Mail that is not read, and not said (2026-12-30)
 
 - [x] mbox files with no Thunderbird index beside them, by name or in `/var/mail`: read since 2026-12-30.
-- [ ] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail) is not read, and `mail` does not say that such folders are there.
+- [x] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail): `mail` names the folders and counts the files since 2026-12-30.
+- [ ] Read Maildir, and Eudora's `.mbx`, which is an mbox with an index of its own.
 
 ## The question before a known-bad file (2026-12-30)
 

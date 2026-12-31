@@ -520,6 +520,24 @@ def run_mail(session, opts, log) -> Result:
                                         f"file(s), in {cli._printable(', '.join(folders[:3]))}"
                                         + (f" and {len(folders) - 3} other folder(s)" if len(folders) > 3 else "")
                                         + ": mail does not parse them")
+            # Maildir (Dovecot, Postfix, KMail, mutt): a file for each message in the `cur` and `new` of a folder that has both
+            mail_dirs = [r["folder"] for r in index.db.execute(
+                "SELECT DISTINCT a.parent_path AS folder FROM entries a JOIN entries b ON b.parent_path = a.parent_path "
+                "WHERE a.kind = 'dir' AND a.name = 'cur' AND b.kind = 'dir' AND b.name = 'new' LIMIT 100001")]
+            per_box = {}
+            for box in mail_dirs:
+                at = (box or "/").rstrip("/")
+                count = index.db.execute("SELECT count(*) AS n FROM entries WHERE kind = 'file' AND parent_path IN (?, ?)",
+                                         (f"{at}/cur", f"{at}/new")).fetchone()["n"]
+                if count:
+                    per_box[at or "/"] = count
+            if per_box:
+                what = "Maildir (a file for each message, in cur and new)"
+                unread_clients[what] = sum(per_box.values())
+                result.notes.append(f"not read: {what}, {unread_clients[what]} file(s), in "
+                                    f"{cli._printable(', '.join(list(per_box)[:3]))}"
+                                    + (f" and {len(per_box) - 3} other folder(s)" if len(per_box) > 3 else "")
+                                    + ": mail does not parse them")
             # Forté Agent (news and mail; the Hacking Case laptop's newsreader): AGENT.INI with GROUPS.DAT in its Data
             # folder, and numbered .DAT and .IDX files there (the MCP server's eval round r1104: two runs saw it in
             # the files, and clients_not_read said nothing)
