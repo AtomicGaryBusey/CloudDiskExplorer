@@ -325,7 +325,7 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
 
     def execute(query, *params):
         patterns = params[0] if params else ()
-        return [{"path": f, "deleted": f == gone} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
+        return [{"path": f, "deleted": f == gone, "size": 9} for f in files if any(fnmatch.fnmatch(f.lower(), p.replace("%", "*")) for p in patterns)]
     gone = next(f for f in files if f.lower().endswith(".nsf"))
     index = types.SimpleNamespace(db=types.SimpleNamespace(execute=execute))
     result = ops.run_mail(types.SimpleNamespace(index=index, case_insensitive=True), types.SimpleNamespace(path=None),
@@ -338,7 +338,7 @@ def test_the_stores_own_account_empty_stores_and_mail_not_read(monkeypatch):
     assert result.summary["empty_stores"] == 1 and "hold no message: /Users/informant/AppData/Local/Microsoft/" \
         "Outlook/archive.pst" in text
     assert result.summary["clients_not_read"] == {"Lotus Notes databases (.nsf)": 2,
-                                                  "Eudora mailboxes (.mbx)": 1}
+                                                  ".mbx files that do not begin as an mbox (Outlook Express 4 kept its mail in such)": 1}
     assert "not read: Lotus Notes databases (.nsf), 2 file(s) (1 deleted), in /Users/u/AppData/Local/" \
         "Lotus/Notes/Data: mail does not parse them" in text
 

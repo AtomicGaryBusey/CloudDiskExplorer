@@ -1,0 +1,55 @@
+"""eudora.py: Eudora's mailboxes, by the rules in its own source. The messages are made up."""
+
+import pytest
+from test_maildir import mail, session_of
+
+from cdexp import mbox
+
+AT = "/Users/ann/AppData/Roaming/Qualcomm/Eudora"
+LINE = b"From ???@??? Fri Mar 10 09:04:22 1995\r\n"
+
+
+def message(subject: bytes, headers: bytes, body: bytes) -> bytes:
+    return LINE + b"From: Bob <bob@x.example>\r\nTo: ann@x.example\r\nDate: Fri, 10 Mar 1995 09:00:00 -0800\r\nSubject: " + subject + b"\r\n" + headers + b"\r\n" + body
+
+
+BOX = (message(b"apart", b'Mime-Version: 1.0\r\nContent-Type: multipart/mixed;\r\n boundary="==1"\r\n',
+               b'Hello.\r\nFrom here to there.\r\nFrom March on, no more.\r\n\r\nAttachment Converted: "c:\\eudora\\attach\\plan.doc"\r\nAttachment Converted: C:\\b.zip\r\n\r\n')
+       + message(b"web", b'Content-Type: multipart/alternative; boundary="==2"\r\n', b"<x-html>\r\n<html><b>Hi</b> there</html>\r\n</x-html>\r\n")
+       + message(b"decoded", b"Content-Type: text/plain; charset=iso-8859-1\r\nContent-Transfer-Encoding: quoted-printable\r\n", b"<x-flowed>\r\na=20b caf\xe9\r\n</x-flowed>\r\n")
+       + message(b"encoded", b"Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n", b"one =\r\nline=21\r\n")
+       + message(b"as sent", b'Content-Type: multipart/mixed; boundary="==3"\r\n',
+                 b"--==3\r\nContent-Type: text/plain\r\n\r\nSee it.\r\n--==3\r\nContent-Type: application/zip; name=a.zip\r\n\r\nPK\r\n--==3--\r\n"))
+
+
+def test_a_mailbox_of_eudora_is_read_as_eudora_reads_it(tmp_path, monkeypatch):
+    session = session_of(tmp_path, monkeypatch, {f"{AT}/In.mbx": BOX, f"{AT}/Old.mbx": b"JMF6 of another program", f"{AT}/None.mbx": b"", f"{AT}/In.toc": b"1"})
+    rows, result = mail(session, bodies=True)
+    held = {r["subject"]: r for r in rows}
+    assert [r["subject"] for r in rows] == ["apart", "web", "decoded", "encoded", "as sent"]         # and none begins at "From here"
+    apart = held["apart"]
+    assert "From here to there.\nFrom March on" in apart["body"] and apart["cut_short"] is None and apart["user"] == "ann"
+    assert "c:\\eudora\\attach\\plan.doc, C:\\b.zip" in apart["note"] and "a sender can write such a line too" in apart["note"]
+    assert "none was attached" not in apart["note"] and apart["mime_parts"].startswith("multipart/mixed (its headers")
+    assert "Fri Mar 10 09:04:22 1995, by the computer's own clock" in apart["note"] and apart["delivered"] is None
+    assert held["web"]["body"] == "Hi there" and held["web"]["body_format"] == "html" and held["web"]["cut_short"] is None
+    assert held["decoded"]["body"] == "a=20b caf\u00e9" and held["encoded"]["body"] == "one line!"
+    assert held["as sent"]["attachment_count"] == 1 and held["as sent"]["mime_parts"].startswith("multipart/mixed; text/plain")
+    (what,) = result.summary["clients_not_read"]
+    assert what.startswith(".mbx files that do not begin as an mbox") and result.summary["clients_not_read"][what] == 1
+
+
+def test_an_mbox_of_another_program_is_split_as_before():
+    rows, _ = mbox.read(b"From - x\nSubject: a\n\nHi\nFrom - y\nSubject: b\n\nHo\n", "f")
+    assert [r["subject"] for r in rows] == ["a", "b"]
+
+
+@pytest.mark.parametrize("hard", [LINE, LINE + b"\r\n\r\n", LINE + b"Content-Type: " + b"a\r\n " * 300_000 + b"\r\n\r\nx", LINE + b"From " * 400_000,
+                                  LINE + b"a: b\r\n\r\n" + b"Attachment Converted: x\r\n" * 100_000, LINE * 5000,
+                                  LINE + b"Content-Type: x; boundary=" + b"(" * 5000 + b"\r\n\r\n(((("])
+def test_a_mailbox_made_to_be_hard_to_read_is_read_in_little_time(hard):
+    import time
+
+    begun = time.monotonic()
+    rows, _ = mbox.read(hard, "In.mbx")
+    assert rows and all(len(r["note"] or "") < 30_000 for r in rows) and time.monotonic() - begun < 20

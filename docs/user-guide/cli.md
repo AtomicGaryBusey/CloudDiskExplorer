@@ -5400,7 +5400,7 @@ cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] 
 
 With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every mbox file with a Thunderbird index
 (`.msf`) beside it (`Profiles/*/Mail/ACCOUNT/Inbox`, `Sent`, `Drafts`, ...). So is every file that begins as an mbox and
-has the name `NAME.mbox` or `mbox`, or is in `/var/mail` or `/var/spool/mail` (release 0.1.1 and earlier did not read these, and gave
+has the name `NAME.mbox`, `NAME.mbx` or `mbox`, or is in `/var/mail` or `/var/spool/mail` (release 0.1.1 and earlier did not read these, and gave
 no word of it). An mbox with any other name is read only when you give its path. A PATH may be a store, an mbox file (any
 file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
 Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
@@ -5413,6 +5413,17 @@ was not stripped by Thunderbird's own commands, so it was saved without one (whe
 received copy elsewhere may tell). `mime_parts` (mbox and `.dbx`) names the types of the parts this copy has, in order,
 containers first: `multipart/mixed; text/plain; application/zip`. A plain `text/plain` had no place for an attachment;
 Thunderbird leaves `text/x-moz-deleted` where it deleted one. Another program may have rewritten a copy with no mark.
+
+**Eudora** (feature `mail-eudora`) keeps each folder in an mbox of its own (`In.mbx`, `Out.mbx`), which release 0.1.1 and earlier
+read wrongly when it was named.
+
+- A message starts only at a `From ` line that has a date. Eudora puts no `>` before a sentence that begins with "From ".
+- Eudora takes a message apart as it arrives. The text is kept decoded, and the attachments are saved in a folder of their own.
+  `attachments` is thus empty, and `mime_parts` gives the type from the headers. The `note` gives the paths that the text names after
+  `Attachment Converted:`. A sender can write such a line too.
+- The `note` gives the time in the `From ` line. It is the computer's own clock, with no zone, so `delivered` is empty.
+- The index (`In.toc`) is not read. It has the status of each message: read, answered, sent.
+- An `.mbx` file that does not begin as an mbox is not read, and a note counts these. Outlook Express 4 kept its mail in such files.
 
 **Maildir** (feature `mail-maildir`) keeps each message in a file of its own. A mail folder is a folder with a `cur` and a `new`
 in it. With no PATH, every one on the volume is read, live and deleted. A PATH can be the Maildir, one folder of it, or one message.
@@ -5571,7 +5582,7 @@ and no message in its stores came from it (feature `mail-owner-oe-accounts`). It
 sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
 named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
 Outlook for Mac's
-`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
+`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, `.mbx` files that are no mbox, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
 counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
 messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
 time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.

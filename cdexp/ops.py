@@ -777,7 +777,7 @@ SENT_FOLDERS = {"sent items", "sent", "sent mail", "sent messages", "outbox"}
 # mail other programs keep, which mail does not read: (what, SQL LIKE patterns on the name)
 UNREAD_MAIL = [("Outlook for Mac (.olk14Message, .olk15Message)", ("%.olk14message", "%.olk15message")),
                ("Lotus Notes databases (.nsf)", ("%.nsf",)),
-               ("Eudora mailboxes (.mbx)", ("%.mbx",))]
+               (".mbx files that do not begin as an mbox (Outlook Express 4 kept its mail in such)", ("%.mbx",))]
 _ADDRESS = __import__("re").compile(r"<([^<>@\s]+@[^<>@\s]+)>|([^\s<>,;\"@]+@[^\s<>,;\"@]+)")
 MAX_ADDRESS_TEXT = 1024         # a From header searched for an address, at most: the evidence's text, and a search
                                 # that fails at every start is quadratic in its length (the commit security review)

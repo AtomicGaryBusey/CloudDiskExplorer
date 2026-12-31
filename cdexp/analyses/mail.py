@@ -18,7 +18,7 @@ from ..ops import (MAIL_COLUMNS, MAIL_DIFF_COLUMNS, MATCH_SECONDS, MAX_ADDRESS_T
 
 # mbox files with no index of Thunderbird beside them, by name (an export of Apple Mail is NAME.mbox/mbox) or folder (each
 # user's mail on Linux and other Unix systems; the last two on a volume that is /var alone). Those that begin as one are read.
-MBOX_NAMED = ("name LIKE '%.mbox' OR name = 'mbox' OR parent_path LIKE '%/var/mail' OR parent_path LIKE '%/var/spool/mail' "
+MBOX_NAMED = ("name LIKE '%.mbox' OR name LIKE '%.mbx' OR name = 'mbox' OR parent_path LIKE '%/var/mail' OR parent_path LIKE '%/var/spool/mail' "
               "OR parent_path IN ('/mail', '/spool/mail')")
 MAPI_STORE = re.compile(r"mapi[0-9]{0,4}", re.IGNORECASE)     # an indexed Outlook item's store: mapi15, mapi16, ...
 
@@ -416,7 +416,7 @@ def run_mail(session, opts, log) -> Result:
                 empty.append(path)
             owner, basis = _ops._store_owner(items, path) if items else (None, None)
             owned = {owner} if owner else set()
-            if items and path.lower().endswith((".dbx", ".mbx")):
+            if items and path.lower().endswith((".dbx", ".mbx")) and not mbox.is_mbox(data):
                 # Outlook Express: the accounts its user set up, mail and news, in place of the inference
                 accounts, hive_path = _oe_accounts(session, shortcuts.user_of(path), oe_cache, problems)
                 if accounts:
@@ -553,7 +553,10 @@ def run_mail(session, opts, log) -> Result:
             for what, patterns in UNREAD_MAIL:
                 where = " OR ".join("name LIKE ?" for _ in patterns)
                 found_there = list(index.db.execute(
-                    f"SELECT path, deleted FROM entries WHERE kind = 'file' AND ({where}) LIMIT 100001", patterns))
+                    f"SELECT path, deleted, size FROM entries WHERE kind = 'file' AND ({where}) LIMIT 100001", patterns))
+                if ".mbx" in what:          # of these, the ones that begin as an mbox are read
+                    read_here = {key for key, _ in stores}
+                    found_there = [r for r in found_there if (r["path"], r["deleted"]) not in read_here and r["size"]]
                 hits, gone = [r["path"] for r in found_there], sum(1 for r in found_there if r["deleted"])
                 if hits:
                     unread_clients[what] = len(hits)

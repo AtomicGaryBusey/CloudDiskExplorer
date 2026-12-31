@@ -16,7 +16,7 @@ import email.policy
 import email.utils
 import re
 
-from . import mailstore
+from . import eudora, mailstore
 
 MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
@@ -39,7 +39,7 @@ def bounds(data: bytes) -> list[tuple[int, int]]:
     """(start, end) of each message: from one "From " line at a line's start to the next. A body line that starts
     with "From " is written ">From " by mail programs, so it does not split a message."""
     starts = []
-    for found in FROM_LINE.finditer(data, 0, MAX_MBOX):
+    for found in (eudora.SEPARATOR if data.startswith(eudora.STARTS) else FROM_LINE).finditer(data, 0, MAX_MBOX):
         starts.append(found.start())
         if len(starts) > MAX_MESSAGES:
             break
@@ -123,11 +123,12 @@ UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
 
 
 def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None,
-            lost: str | None = None, everywhere: bool = False, envelope: bool = True) -> dict:
+            lost: str | None = None, everywhere: bool = False, envelope: bool = True, kept: tuple | None = None) -> dict:
     """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
     length): at most the "From " line and MAX_MESSAGE bytes after it are given. `lost`: why the store no longer has all
     of the message, in words (dbx.py), which are missing at its end, or `everywhere` in it.
-    `envelope`: whether it begins with that line (a message in a file of its own does not)."""
+    `envelope`: whether it begins with that line (a message in a file of its own does not). `kept`: of a message that
+    Eudora took apart, (what to say of it, the type that its headers gave)."""
     cut = raw.find(b"\n", 0, MAX_ENVELOPE)       # the "From " line: the envelope sender and the time it arrived
     head, rest = (b"", raw) if not envelope else (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
     parsed = (len(head) + 1 if envelope else 0) + MAX_MESSAGE         # how far into it
@@ -224,11 +225,12 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
     notes.extend(altered)
+    notes.extend(kept[0] if kept else ())
     if unhashed:
         notes.append("not hashed, as the bytes here are not the whole file: " + ", ".join(unhashed[:10]))
     if msg.get("X-Mozilla-Altered") and not altered:
         notes.append(f"X-Mozilla-Altered: {str(msg.get('X-Mozilla-Altered'))[:200]} (Thunderbird changed this copy)")
-    if not altered:
+    if not altered and not kept:
         # the message's type says whether it ever had room for an attachment: not of a message cut short, nor of one
         # whose text holds a uuencoded file, the way before MIME
         kinds = {part.get_content_type() for part in itertools.islice(_parts(msg), MAX_PARTS)}
@@ -259,7 +261,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             # attachments Thunderbird marks as deleted or detached from this copy: 0 says none is marked, so a Sent
             # copy with none was not stripped by Thunderbird's own commands (the MCP server's round r1217)
             "attachments_removed": len(altered),
-            "mime_parts": mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
+            "mime_parts": f"{kept[1]} (its headers; Eudora keeps the text alone)" if kept else
+            mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
             "cut_short": "; ".join(not_whole) or None,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
@@ -289,8 +292,14 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     for number, (offset, end) in enumerate(spans, 1):
         try:
             # Sliced to what is parsed, so a huge message is not copied whole
-            out.append(message(data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], folder, number, offset,
-                               bodies, size=end - offset))
+            raw, kept = data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], None
+            size = end - offset
+            if data.startswith(eudora.STARTS):
+                restored, said, kind = eudora.as_kept(raw)
+                if kind is not None:
+                    size += len(restored) - len(raw)        # what is parsed is not what is stored
+                    raw, kept = restored, (said, kind)
+            out.append(message(raw, folder, number, offset, bodies, size=size, kept=kept))
         except Exception as exc:
             notes.append(f"message {number} at byte {offset}: not parsed ({type(exc).__name__})")
     return out, notes
