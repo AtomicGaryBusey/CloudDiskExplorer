@@ -2208,355 +2208,148 @@ zone was in force. Record 521 is: it is the earliest zone, not a brief change on
 
 ### accounts
 
-The local user accounts and groups of each Windows installation on a volume, decoded from its SAM hive.
+Shows the user accounts and groups of the systems on a volume: Windows, Linux, and macOS.
 
 ```
 cdexp accounts [-v LABEL] [--clock-corrected] [--json] DISK
 ```
 
-`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
+#### Examples of accounts
 
-Hives are found as for [`timezone`](#timezone) (`.../System32/config/SAM` at any depth, Windows' own location
-first), and their transaction logs are replayed the same way. For each account:
+```sh
+cdexp accounts web01
+cdexp accounts web01 --json
+```
 
-| Shown | Source |
+#### Options of accounts
+
+| Option | Meaning |
 |---|---|
-| Name, RID, SID | The account's key under `SAM\Domains\Account\Users`, its V value, and the computer's SID at the end of `SAM\Domains\Account`'s V value |
-| Last logon, password last set, account expiry, last failed logon, logon count, bad password count, flags (disabled, password not required, ...) | The F value |
-| Full name, comments, profile path, home folder, logon script | The V value |
-| Microsoft account, password hint | `InternetUserName` and `UserPasswordHint` (Windows 8 and later) |
-| Groups | The local groups (`Builtin\Aliases`, `Account\Aliases`) whose C value lists the account's SID |
-| When the name key was written | The account's subkey under `Users\Names`; often when the account was made |
+| `-v`, `--volume LABEL` | The volume |
+| `--clock-corrected` | Also judge the times against a wrong clock, as [`usb`](#usb) does |
+| `--json` | Print all the details as JSON |
 
-The `Names` subkey and the V value both hold the account's name; when they differ (a renamed account, or an edited
-hive) both are shown, with a note. **Password hashes are never read.** On the Windows 10 image of the Magnet
-Virtual Summit 2023, the Microsoft account had no logon time or count in its F value; check the Security event log
-for such accounts.
+#### What accounts shows
 
-In `--json` (and the API's `found`), each Windows finding has `artifact` (the SAM hive), `machine_sid` and `users`;
-each user `name`, `rid`, `sid`, `full_name`, `microsoft_account`, `flag_names`, `groups`, `last_logon`,
-`logon_count`, `last_failed_logon`, `failed_logon_count`, `password_last_set`, `account_expires` and
-`names_key_written`, with `notes`, and `error` where the hive could not be read.
+**cdexp never shows password hashes or their salts.**
+
+For **Windows**, from the SAM hive: name, RID and SID, groups, last logon and failed logon, the number of logons, when
+the password was set, expiry, flags (for example disabled, or no password required), full name, comments, profile
+folder, logon script, and for a Microsoft account its address and password hint. A renamed account or an edited hive
+shows both names, with a note. A Microsoft account can have no logon time here: examine the Security event log.
 
 #### Linux accounts
 
-On a volume holding a Linux root (`/etc/passwd` or `/etc/shadow`), `accounts` also shows its accounts, after any
-Windows ones:
+From `/etc/passwd`, `/etc/group`, and `/etc/shadow`: name, IDs, comment, home, shell, groups, password type (for example
+`sha512crypt`, `locked`, or `empty`), password dates, and the sudo rules that apply.
 
-| Shown | Source |
-|---|---|
-| Name, uid, gid and primary group, comment (GECOS), home, shell, whether the shell allows a login | `/etc/passwd` |
-| Groups | `/etc/group`: the primary group, then every group that lists the account |
-| Password: the hash algorithm, `locked`, `empty`; last change, must change, min, max, warn and inactive days, expiry | `/etc/shadow` (or a password field in `/etc/passwd` itself) |
-| Sudo rules that apply: by name, `#uid`, `%group`, `%#gid`, `ALL` or a `User_Alias`, with file, line and NOPASSWD | `/etc/sudoers` and what it includes |
-| Since the backup: `added`, or the fields changed (`shell`, `uid`, `home`, `password`, `password last changed`, ...), and the accounts and group memberships removed or added | `/etc/passwd-`, `/etc/shadow-`, `/etc/group-` |
+`empty` means that the account can log in without a password, if the system allows it.
 
-**The hash and its salt are never output**, only what the password field's form says: the algorithm from its
-`$id$` prefix (`1` md5crypt, `2a`/`2b`/`2y` bcrypt, `5` sha256crypt, `6` sha512crypt, `7` scrypt, `y` yescrypt,
-`gy` gost-yescrypt; 13 characters with no prefix DES crypt), `locked` when it starts with `!` or `*` (`*` or `!`
-alone: no password was ever set), and `empty` when the field is empty: an account that logs in with no password
-where PAM allows it. Day fields are shown as dates (UTC); a last change of 0 means the password must be changed at the
-next login. Sudoers' `#include`, `@include`, `#includedir` and `@includedir` are followed (as sudo does, an included
-folder's names that end in `~` or hold a dot are skipped), at most 8 deep and 64 files; `Defaults` lines and
-Host, Runas and Cmnd aliases are not interpreted. Lines that cannot be read, and shadow entries passwd does not
-name, are listed as notes. In `--json` a Linux finding has `system` `linux`, `artifact` (`/etc/passwd`), `shadow`,
-`sudoers` and `sudo_rules`, `sudo_unmatched` (the rules that name none of the accounts listed, with `file`, `line`, `who` and
-`rule`: a group with no members, a removed account, or one of a directory service; null where the accounts or groups
-were not all read), `sudoers_times` (each sudoers file's `path`, `modified` and `changed`, beside its
-rules: a rule added moves them); each user `name`, `uid`, `gid`, `primary_group`, `gecos`, `home`, `shell`,
-`login_shell` (whether its shell allows a login), `groups` (`membership_incomplete` where `/etc/group` was not
-read), `password` (`source`, `set`, `algorithm`, `locked`, `empty`, and from shadow `last_change`, `must_change`,
-`min_days`, `max_days`, `warn_days`, `inactive_days` and `expires`), `sudo` (each rule's `file`, `line`, `who`, `rule`
-and `nopasswd`) and `since_backup`.
+cdexp also compares these files with their backup copies (`/etc/passwd-`, `shadow-`, `group-`), which the account tools
+write before each change. An account can show as `added`, or with changed fields. A change of a file by hand leaves no
+backup.
 
-`/etc/passwd-`, `shadow-` and `group-` are the copies `useradd`, `usermod`, `userdel`, `passwd`, `groupadd`, `vipw`
-and the like write of each file as it was before their change, so comparing them shows what the last such change
-did. Each account gets `since_backup` (absent from the backup: `added`; else the fields changed, a password only as
-`password`, never its hash), `packages_by_name` (the installed packages in dpkg's status whose name begins with the
-account's: `mysql` has `mysql-server`; an empty list for none, null where the status was not read; a match by name,
-an inference) and `home_exists` (on the OSDFCon webserver, `webmin` has no package but its home is there), and
-`backup_values`, what each changed passwd field was in the backup (on the OSDFCon webserver, `mail`'s
-`{"shell": "/usr/sbin/nologin"}`; never a password field, nor anything from shadow), and the finding a `backup` part: when the backup and passwd were last written, the
-accounts the backup has and passwd does not (`removed`), and group changes (joined, left, a group added or removed).
-A hand edit of `/etc/passwd` leaves the backup as it was, so the difference then spans more than one change; an edit
-by a tool that writes no backup leaves no trace in it. On the OSDFCon webserver image, the system account `mail`
-was given a password and `/bin/bash` and joined `sudo` between the backup (2019-10-05 11:06 UTC) and passwd
-(11:14 UTC). An account whose line is out of the order the other accounts keep between the two files gets `line
-moved (line N in the backup, line M now)` among its changes, and `line_moved` (`backup_line`, `line`); the backup part
-counts them (`moved`). The tools rewrite a file in its order and append new accounts, so a moved line was moved by
-hand; only the fewest accounts that explain the new order are named, so one added or removed above, which shifts
-every later line, moves none. There, `php` went from line 29 up to line 12, among the system accounts. The `backup`
-part's keys: `passwd` (the backup's path), `passwd_written`, `passwd_backup_written`, `shadow` and `group` (the backups
-compared), the counts `added`, `changed` and `moved`, `removed` (the accounts), and `group_changes`: each `group` with
-`change` (`added`, `removed` or `changed`), `gid`, and `members`, or `joined` and `left` (with `gid_was` where its gid
-changed).
+cdexp also links each account to the lines of the log files about it, for example of `useradd` and `passwd`. **A link is
+not proof.** Any program can write such a line, and lines can be removed or rotated away. A system that logs only to the
+journal of systemd has no such files: use [`systemd-journal`](#systemd-journal).
 
-**The log lines of the changes.** Each Linux account is linked to the lines of `/var/log/auth.log` and `secure`
-(rotated copies too, gzip, bzip2 and xz among them; other compressions are named as not read) that the account tools
-wrote naming it: `useradd`, `usermod`, `userdel`, `groupadd`, `groupmod`, `groupdel`, `passwd`, `chpasswd`, `chage`,
-`gpasswd`, `chfn`, `chsh`, `newusers`, and `sudo`'s line where it ran one of them (`by` says who). Each account's
-`log_lines` gives the `file`, `line`, `time` (UTC; `time_local` and `year_from`, how the year was found, as
-[`text-logs`](#text-logs) has them), `program`, `action`, the ids, home, shell or groups the line names, and `basis`,
-why it is linked: the user name; the same uid, or another one (an earlier account of the name, or a forged line); the
-uid only, under another name; within 60 s of the last write of `passwd`, `shadow`, `group` or `gshadow`; on the day
-shadow gives for the last password change. At most 50 an account, the oldest and the newest (`log_lines_left_out`).
-The accounts `passwd-` has and `passwd` does not (`removed`) and the group changes get theirs too.
+#### macOS accounts
 
-`account_logs` has the `files` read (`path`, `lines`, `events`, `first`, `last`), `first` and `last` of them all,
-`log_only` (accounts and groups the tools' lines name that `passwd` and `group` do not have now: added and removed
-again, or renamed), `without_creation_line` (accounts no line creates: made at installation, before the logs begin, or
-by hand) and `notes`: how far back the logs go, and when they do not reach the change the backup shows. A `log_note`
-on an account says its password was last changed before the logs begin.
-
-**A link, not proof.** Any program can write any tag (`logger -t useradd`), lines can be removed, logs are rotated
-away, and a name or uid is used again. No line is shown as written: each entry is put together from the known fields, so
-a password or hash on a command line is never repeated. A machine that logs only to systemd's journal has no such file
-(a note says so; see [`systemd-journal`](#systemd-journal)). Feature `linux-account-logs`.
-
-The logs are read up to 256 MiB decompressed in all, one file at most half of that, and wtmp's boot times (which date
-syslog lines) from at most 50 files and 256 MiB; a note says what was left out. A log that cannot be read or dated is
-named in a note and the others are still read; where the linking itself fails, the accounts are listed all the same.
-
-**macOS.** On a Mac volume (its Data volume, or the whole system merged), the local directory, `/private/var/db/dslocal/nodes/Default`: each `users/NAME.plist` and `groups/NAME.plist`. For each account: its names, uid, primary group, real name, home, shell and GeneratedUID; whether it is hidden or disabled and holds a SecureToken; its creation time, last password change and failed logins (its `accountPolicyData`); the kinds of password hash it holds, from `authentication_authority` (the hash, `ShadowHashData`, is never read out); its password hint; and its groups as `id` gives them: the groups naming it or its GeneratedUID, its primary group, the built-in `everyone` and `localaccounts` (which name no one), and every group nesting one of those (`nestedgroups`). The people's accounts are shown; macOS's own (uid under 500 except root, or a name starting with `_`) are counted, and `--json` has them. A deleted record file in the local directory is named. Checked on a macOS 27.0.1 virtual Mac against `dscl` and `id`: every field, and the same 16 groups.
-In `--json` a macOS finding has `system` `macos`, `artifact` (the local directory), `users`, `groups` and
-`deleted_records`; each user `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`,
-`generated_uid`, `service` (macOS's own), `hidden`, `disabled`, `secure_token`, `password_hashes`, `hint`, `created`,
-`password_set`, `failed_logins`, `last_failed_login`, `groups`, `groups_direct`, `file` and `file_written`; each group
-`name`, `gid`, `users`, `member_uids`, `other_users` and `other_users_count`, `other_member_uids_count`, `nested`,
-`nested_unknown_count`, `generated_uid` and `file`.
+From the local directory of the Mac: names, IDs, groups, home, shell, hidden or disabled, creation time, last password
+change, failed logins, and the kinds of password hash (not the hash).
 
 ### network
 
-The computer's name, network adapters and remembered networks of each Windows installation on a volume, and a Linux
-root's host name, configured interfaces and DHCP leases.
+Shows the network settings of the systems on a volume: computer name, network adapters, and networks that the computer
+remembers.
 
 ```
 cdexp network [-v LABEL] [--clock-corrected] [--json] DISK
 ```
 
-`--clock-corrected` judges each finding's times, as [`usb`](#usb) does.
+#### Examples of network
 
-Each FileZilla profile on the volume (a folder named `FileZilla`: Windows' `AppData/Roaming/FileZilla`, Linux and
-macOS's `.config/filezilla`) is a finding of its own, `system` `file-transfer`: its `user`, the `servers` it connected
-to (`recent`, recentservers.xml) and saved (`saved`, sitemanager.xml, with the Site Manager `folder` and `name`), each
-with `host`, `port`, `protocol` (FTP, SFTP, FTPS...), `user`, `logon_type` in words and `password_stored`; and its
-`tabs` when it last closed (filezilla.xml): `host`, `connected`, `remote_path` (decoded from FileZilla's form, kept as
-`remote_path_raw` too) and `local_path`. A stored password's value is never given. On the Windows 10 image: John Doe's
-recent server 192.168.1.20:21 (FTP, user kali, the password asked for), and a connected tab in /home/kali/Documents.
-
-Its `queue` is what still waited to be transferred (queue.sqlite3): `transfers`, each with `host`, `port`, `protocol`,
-`user`, `password_stored`, `source_file`, `target_file`, `local_path`, `remote_path`, `size`, `errors` and `flags` (as
-written: which way a file goes is in them, not decoded), `count`, and `said`, the same in words. An empty queue is said
-too: `ever` is SQLite's own count of the rows its table was given, null where there is none, as where no row ever was
-(such a count can be deleted). `whole` is false where the table could not be read to its end: then nothing is said to be
-empty. A queue says nothing of the transfers done. On the Windows 10 image it is empty, with no such count.
-
-From the SYSTEM hive (in the control set `Select\Current` names): the computer name, the host name and domain, and
-for each adapter under `Services\Tcpip\Parameters\Interfaces` its connection name (`Control\Network`), its DHCP
-lease (address, mask, gateway, DNS servers, DHCP server, when the lease was obtained and when it ends, in UTC) or its
-static addresses, and on Windows 10 and later the earlier networks kept in the adapter's subkeys. Adapters with an
-address come first. From the SOFTWARE hive in the same folder, when there is one: each adapter's description
-(`NetworkCards`) and the networks Windows Vista and later remembered (`NetworkList`): their names, wired or wireless,
-public, private or domain, first and last connected, and the gateway MAC addresses seen. **NetworkList's dates are
-local time**, as Windows writes them; [`timezone`](#timezone) gives the offset. On Windows XP, which has no
-NetworkList, the wireless networks of Wireless Zero Configuration (`WZCSVC\Parameters\Interfaces\{GUID}`): each
-preferred network (`Static#0000`, `Static#0001`, ...) with its SSID, the access point's MAC (BSSID) and the mode
-(infrastructure, ad hoc or automatic), on the adapter of that GUID, and which one was last in use (`ActiveSettings`).
-
-In `--json` (and the API's `found`), a Windows finding has `artifact` (the SYSTEM hive), `software` (the SOFTWARE
-hive read beside it, or `software_error`), `computer_name`, `host_name`, `domain`, `control_set`, `adapters`,
-`profiles` and `notes`. Each adapter: `guid`, `key`, `written`, `connection_name`, `description`, `has_address`,
-`dhcp`, `addresses`, `subnet_masks`, `gateways`, `dns_servers`, `domain`, `dhcp_server`, `lease_obtained`,
-`lease_expires` (UTC), `earlier_dhcp_address` where a static adapter kept one, `notes`, and `earlier_networks` (each
-with `key`, `written` and the same address fields). Each profile: `source` (`NetworkList`, or `WZC` on XP), `name`,
-`description`, `guid`, `key`, `written`, `type`, `category`, `created_local`, `last_connected_local` (local time)
-and `signatures` (each `gateway_mac`, `dns_suffix`, `first_network` and `managed`); a WZC one `value`, `bssid`,
-`mode` and `active`.
-
-**Each MAC address** (an adapter's, a gateway's, an access point's) comes with what it says about itself, in
-`mac_info`, `gateway_mac_info` or `bssid_info` in `--json`, and beside it in the text:
-
-- **locally administered** (the second bit of its first octet): set by software, not assigned to a maker. Windows,
-  macOS, iOS and Android give a random address per network for privacy; virtual machines and containers make their
-  own. Such an address names **no vendor**, whatever its first three octets look like;
-- **group** (multicast), and the broadcast address, name no vendor either;
-- otherwise, **the vendor** its prefix was assigned to, from an OUI list: the IEEE's registry (`oui.txt` or
-  `oui.csv`), Wireshark's `manuf` (its /28 and /36 blocks included) or nmap's `nmap-mac-prefixes`. cdexp ships none.
-  It uses the file `CDEXP_OUI` names, else the first copy another tool installed (Linux's `hwdata` or `ieee-data`,
-  Wireshark, nmap; their usual places on Linux, macOS with Homebrew, and Windows). `vendor_from` says which list,
-  and which block, or why there is no vendor. A vendor is who the prefix was assigned to: a device can carry
-  another maker's adapter, and software can set any address.
-XP keeps no connection times or gateway MAC addresses there. The key (WEP key, protected key data) is never read.
-
-```
-  wireless network SpeedStream (WZC Static#0000, last in use): BSSID 00:c0:02:b9:00:78, infrastructure, on Wireless Network Connection; key written 2004-08-27T15:46:19Z
+```sh
+cdexp network web01
+cdexp network web01 --json
 ```
 
-An adapter with no `DhcpIPAddress` and the DHCP server `255.255.255.255` never recorded a lease: on NIST's Hacking
-Case both adapters are like that, and the laptop's address (192.168.1.111) is known only from Look@LAN's
-`irunin.ini`, not from the registry.
+#### Options of network
 
-**Linux.** A volume with a Linux root gives a finding of its own, from its files: the host name (`/etc/hostname`,
-or `HOSTNAME=` in `/etc/sysconfig/network`, or `/etc/HOSTNAME`); the interfaces as configured, each with the file and
-line it comes from: Debian's `/etc/network/interfaces` and `interfaces.d` (method, address, netmask, gateway, DNS,
-and whether `auto` or `allow-hotplug` brings it up), Red Hat's `/etc/sysconfig/network-scripts/ifcfg-*`, and
-NetworkManager's keyfiles in `/etc/NetworkManager/system-connections` (a Wi-Fi network's SSID). Settings are shown
-by a list of the ones known to hold no key or password (addresses, names, methods, SSIDs); any other setting is named
-with its value not shown, so a Wi-Fi key, a VPN secret or a MACsec key is never given. A hook's command (`up`,
-`pre-up`, ...) is shown as written, each one when a hook is given more than once, as that is where a planted command
-would be; hooks are kept whatever the number of settings, and a hook cut for its length (4,096 characters, 16 KiB
-for one kind of hook) ends with a mark that says so. When a command names a key or a password by a word such as
-key, pass, enc or auth (read as the shell reads it: quotes and backslashes out), the program of every command in it
-is still shown (after `;`, `&&`, `|` and the like, and inside `$( )`), with the plain absolute paths among its
-arguments, and the other arguments are withheld and counted: a planted command cannot hide itself by naming a key,
-or behind a harmless first command. A setting whose name is not a setting's (anything but lower-case letters,
-digits, `-` and `_`) is counted, not named, since a line broken oddly can put a key there. That check is a
-word list, not a guarantee, so read the file itself (`cat`) for a hook's exact text; interface names by MAC from udev's `70-persistent-net.rules`; resolvers and search domain
-from `/etc/resolv.conf`; and `/etc/hosts`. systemd-networkd's `.network` files are read too (the interface matched, DHCP or its addresses, gateway and DNS,
-under the same rule for values). netplan's YAML and systemd-networkd's `.netdev` and `.link` files are named in a note, not
-parsed. The configuration says what was to happen at boot. What addresses the machine had comes from the DHCP
-client's leases: dhclient's lease files in `/var/lib/dhcp`, `/var/lib/dhclient` and `/var/lib/NetworkManager`, one
-row per lease with its interface, address, mask, router, DNS, DHCP server, and renew, rebind and expire times (UTC,
-as dhclient writes them, or its `epoch N` form); `start` is the expiry less the lease time, as the start itself is
-not written. NetworkManager's own client's lease files (`internal-UUID-IFACE.lease`, `KEY=VALUE` lines) give one
-lease each, with no times: the file's modified time is when it was written. A folder of more than 64 files is read
-to 64, and a note says so. A
-`resolv.conf` that is a symbolic link into `/run` is said, not followed: `/run` is made at boot and is not in a disk
-image. On the OSDFCon 2019 web server: host name `VulnOSv2`, `eth0` on DHCP, and ten leases, one of 192.168.56.104 in
-2016 and nine of 192.168.210.135 from 09:41 to 11:54 UTC on 2019-10-05, the day of the attack.
+| Option | Meaning |
+|---|---|
+| `-v`, `--volume LABEL` | The volume |
+| `--clock-corrected` | Also judge the times against a wrong clock, as [`usb`](#usb) does |
+| `--json` | Print all the details as JSON |
 
-In `--json`, a Linux finding has `system` `linux`, `artifact`, `host_name` and `host_name_from` (the file), `interfaces`,
-`interface_names` (udev's: each `name` and `mac`), `leases`, `lease_addresses` (every address leased, sorted),
-`resolvers`, `search`, `hosts` (each `address`, `names` and `line`) and `notes`. Each interface: `name`, `source`
-(file) and `line`, `family`, `method`, `options`, and where its file gives them `address`, `netmask`, `gateway`,
-`dns`, `mac`, `at_boot`, `connection_type` and `ssid` (NetworkManager). Each lease: `source`, `interface`, `address`,
-`netmask`, `routers`, `dns`, `domain`, `host_name`, `server`, `lease_seconds`, `start`, `renew`, `rebind` and
-`expire` (a dhclient lease's other options are not kept).
+#### What network shows
 
-**macOS.** From `/Library/Preferences/SystemConfiguration/preferences.plist`: the computer name and local host name, and each network service in the order macOS tries them, with its interface, IPv4 and IPv6 methods, manual addresses, router and DNS servers (a hidden service is marked so: System Settings does not list it); each interface's MAC address (`NetworkInterfaces.plist`); and the DHCP leases in `/private/var/db/dhcpclient/leases` (the address, when the lease began and for how long, the router's address and MAC). Checked on a macOS 27.0.1 virtual Mac against `scutil`, `networksetup` and `ipconfig getpacket`. And the remembered Wi-Fi networks: from `/Library/Preferences/com.apple.wifi.known-networks.plist` (macOS 11 and later), each network's name, security, when it was added and updated, when it was last joined by the user and by the system, when it last disconnected (and the reason number), when a captive portal's login page was last completed, the private MAC address this Mac used on it and since when, its marks (hidden, captive portal, auto-join off, public, moving, managed by MDM), and its access points, each with its channel, when it was last joined and, when macOS recorded it, where the Mac was (latitude, longitude, accuracy, time). A Passpoint (Hotspot 2.0) profile has no SSID: it is named by its display name and domain, with its realms. Also, for each network: its roaming profile, `JoinedBySystemAtWeek`, backhaul state, when its private address was evaluated, the configuration profile that installed it, macOS's network ID, the other networks at the same place (`CollocatedGroup`), the networks it is seamless with, and `UserPreferredNetworkNames` (each a name and a time). Each access point also gives its DHCP server and IPv4 and IPv6 network signatures. Every other key Apple's CoreWiFi names for a network record is listed by its own name with the value found, such as `ReceivedFromDeviceName` (the device the network was shared from), `RemovedAt`, `NetworkOfInterestHomeState` and `TotalNetworkUsage`. A list gives its first 20 items, and a dictionary (such as enterprise `EAPClientConfiguration`) gives only its key names. The older list's settings are shown too: whether macOS remembers joined networks, whether changes need an administrator, and the private address mode. Its private address keys are shown by size only, never their bytes. `/Library/Preferences/SystemConfiguration/com.apple.wifi.message-tracer.plist`, where a Mac has it, gives per network how many times the Mac joined, roamed and failed to join (limit `macos-wifi-counts-unchecked`). It keeps counts for networks the Mac has since forgotten. macOS 27 keeps only the first 16 and the last 8 bytes of a name over 24 bytes there, so such a name is shown as its start ` ... ` its end, marked `shortened by macOS` with its length; from the older `/Library/Preferences/SystemConfiguration/com.apple.airport.preferences.plist` and its `.backup` copy, `KnownNetworks` with each network's place in `PreferredOrder` (`preferred #N`), when it was last connected or joined, and its access points, and the networks of each earlier version of that list kept in its `UpdateHistory` (archived when macOS upgraded the file), marked `from an earlier version of the list` with that version's number and when it was archived (the first 32 versions, sharing the file's caps). A name that is not UTF-8 is shown with its bytes in hex. A key the reader does not know is named on a `not read:` line. A network lists its first 100 access points, other access points and channels, and counts them all; one file lists 20,000 of them in all, and a record found under several keys is listed under each, its lists given with the first key only (a note says each). The names were checked on a real Mac running macOS 27.2.1 (`tools/mac-wifi-collector`): cdexp reads every network `networksetup -listpreferredwirelessnetworks` lists, byte for byte, and the one Passpoint profile it does not list. There macOS writes `Hidden` and a top-level `CaptiveProfile` where mac_apt documents `HiddenNetwork` and one in `__OSSpecific__`; both forms are read. No Apple tool shows the times, access points, places or private addresses, so they are read by key name and not checked, and a note says so (limit `macos-wifi-unchecked`). On the virtual Mac, which has no Wi-Fi, it reads the older list's 0 networks.
+| System | What |
+|---|---|
+| Windows | Computer name and domain; each adapter with its DHCP lease or fixed addresses; remembered wired and wireless networks, with first and last connection and gateway MAC address. Windows XP keeps no connection times |
+| Linux | Host name, configured interfaces, resolvers, `/etc/hosts`, and the DHCP leases that the system got |
+| macOS | Computer name, network services, adapters, DHCP leases, and remembered Wi-Fi networks |
 
-In `--json`, a macOS finding has `system` `macos`, `artifact`, `computer_name`, `local_host_name`, `host_name`,
-`services`, `interfaces`, `leases`, `wifi`, `wifi_files`, `wifi_settings` (`present`, `size`,
-`private_mac_rotation_key_time`, ...), `wifi_counts` (the message tracer's `file`, `counts`, `last_submitted`,
-`pending`, ...) and `notes`. Each service: `id`, `name`, `device`, `type`, `hardware`, `hidden`, `ipv4`,
-`ipv4_addresses`, `ipv4_masks`, `ipv4_router`, `ipv6`, `ipv6_addresses`, `dns` and `search`; each interface: `device`,
-`mac`, `name`, `type`, `builtin` and `hidden`; each lease: `interface`, `address`, `start`, `length` (seconds),
-`end`, `router`, `router_mac` and `file`. Each Wi-Fi network has `name` (or `ssid_hex`), `key`, `file`, `security`,
-the times (`added`, `updated`, `last_connected`, `last_auto_join`, `last_manual_join`, `last_disconnect`, ...), the
-marks (`hidden`, `captive`, `auto_join_disabled`, `public`, `moving`, `managed_by_mdm`, `passpoint`, ...), the private
-address (`private_mac`, `private_mac_evaluated`, `private_mac_updated`), `access_points` (each `bssid`, `last_associated`,
-`channel`, `channel_flags`, `latitude`, `longitude`, `location_accuracy`, `location_time`, `dhcp_server`,
-`dhcpv6_server`, `ipv4_signature`, `ipv6_signature` and `awdl_time`)
-and their count, `channels`, `collocated`, `seamless_ssids`, `other_bssids`, `user_preferred_names` and `realms`
-with counts, `preferred` and `from_update_history` from the older list, `same_record_as`, `more` (CoreWiFi's other
-keys by their own names) and `keys_not_read`.
+**The dates of remembered Windows networks are in local time.** Use [`timezone`](#timezone) to find the offset.
+
+cdexp never shows Wi-Fi keys or other secrets. On Linux, the settings that are not on a list of safe names are shown
+without their value. A command that a configuration runs (`up`, `pre-up`) is shown as written, because an attacker can
+put a command there; when it names a key, its other words are hidden. Read the file itself with [`cat`](#cat) for the
+exact text. This check is a word list, not a guarantee.
+
+For each MAC address, cdexp says if software set it (a random address) or gives the maker of the adapter, if you have a
+list of makers (the environment variable `CDEXP_OUI`, or a list from Wireshark or nmap). A device can use another
+maker's adapter, and software can set any address.
+
+#### FileZilla
+
+For each FileZilla profile, cdexp also shows the servers that were used and saved, the open tabs, and the files that
+waited for transfer. It never shows a stored password. An empty queue says nothing about finished transfers.
 
 ### usb
 
-The USB storage devices each Windows installation on a volume saw.
+Shows the USB storage devices that each Windows system on a volume saw.
 
 ```
 cdexp usb [-v LABEL] [--clock-corrected] [--json] DISK
 ```
 
-`--clock-corrected` (NTFS) lists every time in the finding at its end, each once: whether Windows wrote it on a wrong clock,
-the corrected or the estimated time where there is one, and the fields that hold it. In `--json` that is `clock_times`
-(`fields`, `time`, `verdict`, `corrected`, `estimated`, `note`; the verdicts are [`clock-changes`](#clock-changes)'), and
-the times themselves stay as recorded. A hive made elsewhere (a copied profile) keeps another computer's times. It reads
-`clock-changes` first.
+#### Examples of usb
 
-From the SYSTEM hive (the control set `Select\Current` names): each device under `Enum\USBSTOR` with its vendor,
-product, revision and serial (an instance whose second character is `&` has a serial Windows made: the device has
-none), its friendly name, its USB vendor and product IDs (`Enum\USB\VID_xxxx&PID_yyyy`), and the device property
-times under `Properties\{83da6326-97a6-4088-9453-a1923f573b29}`: installed (0064), first installed (0065), and on
-Windows 8 and later last arrival (0066) and last removal (0067). `MountedDevices`, each value decoded: a device path,
-an MBR disk signature with the partition's byte offset, or a GPT partition GUID. From SOFTWARE, the volume labels and
-serials ReadyBoost's `EMDMgmt` keeps. From every user's NTUSER.DAT (with several Windows installations on the volume,
-each finding has the users of its own, and a note where whose a profile is cannot be told), the volumes (and shares) their Explorer mounted
-(`MountPoints2`), with the key's last-written time and the drive letter where MountedDevices gives one. From
-`Windows/inf/setupapi.dev.log`, the start of each device's first install section, in the machine's local time; where
-there is none, Windows XP's `Windows/setupapi.log` (below).
-From SOFTWARE's `Windows Portable Devices\Devices`, the names Windows showed: a volume's label with its device's
-serial, and a phone or camera over MTP (which has no USBSTOR key) with its USB IDs, name and times from `Enum\USB`.
+```sh
+cdexp usb web01
+cdexp usb web01 --json
+```
 
-Each EMDMgmt volume is paired with a device where the registry allows it, and `paired_by` says how. Recorded: the
-EMDMgmt key names the device. Likely, not proven: exactly one device's portable-device entry has the volume's label
-(labels are not unique and can be changed, and a device whose entry is gone is not counted). Not proven: the
-volume's key was written within 5 seconds of one device's install or arrival. Two devices with the label are listed
-as `candidates`. A MountPoints2 key written within 5 seconds of the volume gives, not proven, its volume GUID, the
-user, and from MountedDevices its drive letter and disk (an MBR disk's signature and partition offset);
-`mount_paired_by` gives the gap. The device's own first sector, if it has that signature, confirms it. A volume left without a device says why (`unpaired`, and `not paired:` in the text): no label or no
-portable-device entry with it (or several), no device installed or arriving within 5 seconds (with the nearest gap),
-no MountPoints2 key within 5 seconds (or several), or MountedDevices naming no device for the volume mounted then.
-A label more than one volume serial number has is flagged (`label_shared_with`, and a note): two volumes, or one
-formatted again with its label (a new serial); on the Data Leakage PC, "IAMAN $_@" is 9E6A-5B82, then B4D8-5399.
+#### Options of usb
 
-Windows XP's `setupapi.log` is read from its documented format, checked on one real log (NIST CFReDS's Hacking Case,
-91 finished installs). **That log has no USB storage device**, so those lines were tested only on made-up ones. A time is
-taken only from a section (`[2004/08/19 22:35:04 672.4 Driver Install]`) that itself names the device instance.
-`setupapi_first_install_local` is the start of the first section saying its install finished successfully. Where an
-earlier section, or the only one, names an install of the device and does not say it finished,
-`setupapi_unfinished_local` is its start and `setupapi_unfinished` says `error line` (the section has an `#E` line,
-which need not be about this device) or `no success line`. Times are local, with no zone. XP can cap or trim the log,
-so "first" means the first the log still holds, and a device with no time may still have been installed. Sections
-that give only hardware IDs, and messages in a language other than English, are not matched.
+| Option | Meaning |
+|---|---|
+| `-v`, `--volume LABEL` | The volume |
+| `--clock-corrected` | NTFS: list the times that Windows wrote on a wrong clock, with a corrected or estimated time. The recorded times do not change |
+| `--json` | Print all the details as JSON |
 
-Each `MountedDevices` value is tied to its device too, and `tied_by` says how, strongest first:
+#### What usb shows
 
-1. Recorded: the value names the USBSTOR device, or on Windows XP holds the device's `ParentIdPrefix` (read as
-   practitioners document it; no Windows XP image with a USB device was there to check it on).
-2. The disk examined itself: its MBR signature, or a partition's GPT GUID, read from the disk, is the value's.
-   `this_disk_volume` names the volume, so no USB device is looked for. An EMDMgmt volume with the serial of one of the
-   disk's own volumes is said to be that, as ReadyBoost lists fixed volumes too.
-3. Not proven: a volume paired with a device was mounted from it, or a user's MountPoints2 key for it was written within
-   5 seconds of an event of exactly one device (its install, its last arrival, or the last write of its USBSTOR key; not the SetupAPI logs'
-   times, which are local with no zone).
-   Every value with one MBR disk signature is the same disk, so what ties one ties them all. Several devices are
-   listed as `candidates`.
-4. Elimination, not proven: one disk and one device are left. The device is in `candidates`, never in
-   `device_serial`, as a device whose key is gone is not counted.
+- Each device: vendor, product, serial, name, and when it was installed, last connected, and last removed. The last two
+  exist on Windows 8 and later.
+- The volumes that it connected: label, serial number, drive letter, and the users who opened them.
+- Phones and cameras that connect over MTP.
 
-An EMDMgmt volume left without a device takes its mount's (`paired_by` begins `signature, not proven`). Each mount point
-has its `device_serial` and `tied_by`. Windows 10 names a volume of an MBR disk by the signature and the partition's
-offset, `{b41f7a44-0000-0000-0000-300300000000}`: `volume_guid_is` says so, and the drive letter is matched by them.
+#### How sure the links are
 
-Cheap devices share serial numbers, so a serial alone does not name a device where several have it. A record that names
-one is matched by its class too (vendor, product and revision; `usbstor`), and gives its key as `device_key`. A record
-nothing tells apart has no `device_key`: `device_candidates` lists the key of each device it may be, and a note names the
-devices that share a serial. At most 8 are listed in this and in `candidates` and `usb_candidates`, and
-`device_candidates_more`, `candidates_more` and `usb_candidates_more` count the rest. The USB IDs (`vid`, `pid`) are those of the `Enum\USB` key with the device's serial; where
-several have it, the one with the device's `ContainerID`, which Windows 7 and later give to every key of one device, and
-where that does not tell either, `usb_candidates` lists them. A `MountedDevices` value cdexp cannot decode (kind `unknown`) is never
-taken for another value's volume.
+The registry does not record which volume belongs to which device. cdexp says for each link how it found it:
 
-A volume recorded by MBR disk signature is proven to be its device's by the signature in the device's own first sector
-(bytes 440 to 443). On CFReDS's Data Leakage PC: two SanDisk Cruzer Fit sticks (4C530012450531101593 and
-4C530012550531106501), the volumes "Authorized USB" (5C75-4D3E) and "IAMAN $_@" (9E6A-5B82, then B4D8-5399), and drive
-E: (signature e221034c, partition at 64 KiB) mounted by the user informant; rm#2's own first sector holds that
-signature, and its media serial is the second stick's. There `usb` pairs "Authorized USB" with the first stick and
-the first "IAMAN $_@" with the second, by time (1.5 and 0.8 seconds from each one's first install), and gives
-B4D8-5399 its mount: E:, signature e221034c, partition at 64 KiB, which is rm#2. The other signature, e22103d8, is
-tied to the first stick: informant's MountPoints2 key for it was written 0.2 seconds from that stick's last USBSTOR key
-write. Elimination then leaves e221034c to the second stick, as rm#2's own serial confirms. On the Africa DFIR 2021 Windows 10
-desktop, the portable devices are "HACKPLANET" (the LGE USB Drive AA00000000000873), "USB STICK" (a SanDisk Cruzer
-Blade) and "LG Q7", a phone over MTP (USB 1004:633E, serial LMQ725K2C1B72A).
+| Text | Meaning |
+|---|---|
+| Recorded | The registry names the device |
+| Likely | Exactly one device agrees, for example by its label. Labels can change |
+| Not proven | For example, times within 5 seconds, or only one device remains |
 
-In `--json` (and the API's `found`), a finding has `artifact` (the SYSTEM hive), `software` (or `software_error`),
-`setupapi`, `control_set`, `devices`, `mounted`, `volume_names`, `portable_devices`, `mount_points` and `notes`.
-Each device: `key`, `key_written`, `class`, `vendor`, `product`, `revision`, `vid`, `pid`, `serial`,
-`serial_from_device`, `friendly_name`, `installed`, `first_installed`, `last_arrival`, `last_removal`,
-`setupapi_first_install_local`, and where the log read is XP's also `setupapi_log` (`setupapi.log`),
-`setupapi_unfinished_local` and `setupapi_unfinished` (`setupapi` names the log's path); `usb_candidates`. Each mounted value: `name`, `kind` (`mbr`, `gpt`, `device` or `unknown`),
-`disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `usbstor`, `device_key`, `device_candidates`,
-`volume_guid`, `drive_letter`, `device_serial`, `tied_by`, `candidates` and `this_disk_volume`. Each volume name:
-`this_disk_volume`, `key`, `written`, `label`, `volume_serial`, `label_shared_with`, the pairing (`device_serial`, `device_key`, `device_candidates`, `usbstor`,
-`paired_by`, `candidates`, `unpaired`, `friendly_name`, `first_installed`, `installed`) and the mount (`volume_guid`,
-`drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `mount_paired_by`). Each portable device: `key`,
-`written`, `kind`, `friendly_name`, `device_description`, `device_serial`, `vid`, `pid`, `usb_key`, `usbstor`, `device_key`, `device_candidates` and
-its times. Each mount point: `user`, `key`, `written`, `volume_guid`, `volume_guid_is`,
-`share`, `drive_letter`, `device_serial`, `device_key`, `device_candidates` and `tied_by`.
+A volume with no device says why. **Cheap devices can have the same serial number**, so a serial number alone does not
+name a device. Proof comes from the device itself: examine its disk, when you have it.
 
-**macOS.** macOS keeps no registry of the USB devices it saw. On a Mac volume with no Windows on it the command says so, and that the unified logs ([`unified-log`](#unified-log)) are where a device's arrival is recorded.
+macOS keeps no such list. Use [`unified-log`](#unified-log) on a Mac.
 
 ### system
 
@@ -3075,117 +2868,84 @@ cdexp read usb -v 0 0x1a2000 4096 --fat-entries          # one 4 KiB cluster of 
 
 ### recycle-bin
 
-List what the Recycle Bin's own records say was deleted: the original path, when (UTC), the size, and whether the
-item is still kept beside the record.
+Lists what the records of the Windows Recycle Bin say was deleted: the original path, when, the size, and if the item is
+still there.
 
 ```
 cdexp recycle-bin [-v LABEL] [--contents-info] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-It reads every record file the index has, live or deleted: Windows XP and earlier's `INFO2` (one per user folder,
-`RECYCLER\<SID>\INFO2`, or `RECYCLED\INFO2` on FAT), and Windows Vista and later's `$I` files (one per item,
-`$Recycle.Bin\<SID>\$I...`, or `$RECYCLE.BIN\$I...` on a removable drive). Each row: `original_path`, `deleted`,
-`size`, `format` (`INFO2 v5`, `$I v1` to Windows 8.1, `$I v2` from Windows 10), `user` (the SID folder; none on a
-removable drive or XP's FAT, where the row's note says the account is not recorded on the volume and where it may
-be found: the computer that deleted it, whose drive letter `original_path` gives), `record` and `drive` (INFO2), `purged` (INFO2: restored or emptied since, its path's first byte
-zeroed; the UTF-16 copy of the path still names it; a `$I` record keeps no such flag, so for it `purged` is whether
-its `$R` contents are no longer a live file or folder on the volume, and its note says so), `removed` and
-`removed_how` (when an item whose contents are gone left the bin, which no record file keeps: on NTFS, from the
-change journal while it still holds the record, read once and only when some item's contents are gone. Purged is the
-contents' `FILE_DELETE`, the bin emptied or the item deleted from it; restored, or moved out, is their rename out of
-the bin, and `removed_how` names where to. A `$I` item found restored this way has `purged` false, which the missing
-`$R` alone had made true; an INFO2 item keeps its own flag. Empty when the journal no longer holds the record, or the
-volume has none, which a note says. In the same pass, `other_names`: the names the item's file had outside the
-bin while it lay there (a hard link), each with when it was last seen, from the journal's paths at that time, and a
-note saying so: such an item was not wholly recycled, and that name's own end is in `journal --lifecycles`. On the Data
-Leakage PC, 9 of the 16 items (eight sample pictures and the IE 11 installer, recycled from Burn\Burn on
-2015-03-24) also stood in Desktop\temp, where a wiper renamed each 7 or 8 times at 15:13:39 the next day, a minute
-before the bin was emptied (the MCP server's round r1205). On the Data Leakage PC all 16 items show one emptying of the bin, 2015-03-25T15:14:45.00 to .13Z, which matches the case's published timeline (the cdexp MCP server's run)), `contents` (where the item itself is: `Dc1.exe` beside an
-INFO2, `$R...` beside a `$I`) and `contents_kind` (`file`, `dir`, `file (deleted)`, or `not on the volume`),
-`record_file` and whether it is deleted. On NTFS, an item not on the volume is looked for in the volume's shadow
-copies (up to 16), and `contents_kind` names those that hold it and what it is there: `not on the volume; in shadow
-copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the
-path in it; read it with `-v 1@vss1` (the live volume does not have it, so `find` there finds nothing). A `$I` record does not say whether the item was a folder, and a
-folder's `size` is that of everything in it. Records (`$I`, `INFO2`) the volume no longer has but a shadow copy does
-are listed too, after the volume's: `record_file` is `LABEL@vssN:/path`, and a note says so. A record file that cannot be read is named in the notes.
+#### Examples of recycle-bin
 
-`--contents-info` reads each item's contents, a live file on the volume or else the first shadow copy that holds
-them, for `contents_type` (what the bytes are, as `file-types` gives it), `contents_type_mismatch` (when the original
-name's extension does not fit them: a `.doc` that is a JPEG), `contents_sha256` and `contents_read_from` (`the
-volume`, or the shadow copy's label). A folder's `contents_type` is `folder`, not hashed. Without the option these are
-empty, and nothing beyond the records is read. On the Hacking Case it types and hashes Mr. Evil's four installers
-(Windows executables) from the volume.
+```sh
+cdexp recycle-bin web01
+cdexp recycle-bin web01 --contents-info -o bin.csv
+```
 
-`folder_was_empty` says whether a recycled folder was empty when it was deleted, for a folder that is empty now or gone
-as much as for one that holds files. It starts with `no`, `yes` or `cannot be told`, and gives the basis:
+#### Options of recycle-bin
 
-- `no`: it holds files now or in a shadow copy; its `$I` record gives a size above 0 (the size of everything in it);
-  the change journal has files deleted from it, or moved out of it, after it was recycled and not put there after; or
-  `$LogFile` has such an entry taken out of its index.
-- `yes`: only from the change journal. It must have the folder's move into the bin, and nothing taken out of it from
-  then to the folder's own deletion, or, for a folder still there and empty, to the journal's end.
-- `cannot be told`: with what there is. A `$I` size of 0 alone does not say it, as empty files and folders have no
-  bytes. Names the folder held at some time (its index's slack, deleted files' records) are given, but not when they
-  left it. `$LogFile` never gives a `yes`: its older records have gaps.
+| Option | Meaning |
+|---|---|
+| `PATH ...` | Read record files anywhere, for example a `$I` or `INFO2` file that you copied or carved, or a folder |
+| `--contents-info` | Also read each item: its type, if the type agrees with the name, and its SHA-256 |
+| `--format csv\|json` | The format of the results |
+| `-o`, `--output FILE` | Write to a file |
+| `-v`, `--volume LABEL` | The volume |
 
-The work has limits, and an answer that one of them leaves open is `cannot be told`, with which one: 10,000 recycled
-folders and 200,000 files in them followed in the journal, a `$LogFile` of 128 MiB, and 4 MiB of one folder's index.
+#### What recycle-bin shows
 
-It is empty for a file, and for an item nothing on the volume says was a folder. The journal is read a second time
-only for a folder the sizes and contents do not settle. On the Data Leakage PC all five recycled folders are `no` by
-their sizes. With the sizes and shadow copies set aside, the journal alone gives `no` for the four recorded on the
-volume, naming 2, 4, 6 and 3 files. No image tested has a folder that was empty when recycled, so `yes` rests on
-built records.
+It reads all records, also deleted ones: `INFO2` of Windows XP and earlier, and `$I` files of Windows Vista and later.
+Times are in UTC.
 
-An item Windows 10 or later deleted from the bin is `purged`, though the journal has it first as a rename into
-`$Extend\$Deleted` (that read as moved out of the bin before 2026-12-23).
+| Column | Meaning |
+|---|---|
+| `original_path`, `deleted`, `size`, `user` | What was deleted, when, and by which account (by its SID). A removable drive or a FAT volume of XP does not record the account |
+| `purged` | The item was restored or removed from the bin |
+| `removed`, `removed_how` | On NTFS, when and how it left the bin, from the change journal, while the journal still holds it |
+| `contents`, `contents_kind` | Where the item is, or `not on the volume`. On NTFS, cdexp also looks in shadow copies, and tells you where to read it |
+| `folder_was_empty` | For a recycled folder: `no`, `yes`, or `cannot be told`, with the reason. `cannot be told` is not `yes` |
 
-A recycled folder's row gives `members`, its files on the volume (each `path` within the folder and `size`, at
-most 100), and `members_total`, how many there are; null for a file, or a folder not on the volume.
-
-`PATH` reads record files anywhere instead: a `$I` or `INFO2` file copied out of a bin or carved and saved, or a
-folder for every `INFO2` and `$I` file under it. A file named directly is read whatever its name: by its name if it
-is `INFO2` or `$I...`, otherwise as a `$I` file and then as `INFO2` (a note says when it is neither). A record outside
-a Recycle Bin folder has no `user`, and its note says so; `contents` is the `$R` file beside it (none for a renamed
-`$I` file, whose name no longer gives the `$R` one). With `PATH`, the shadow copies' own records are not listed.
-
-Verified on the Hacking Case's XP `INFO2` (four records, `Dc1.exe` to `Dc4.exe`), the 2012 NGDC usb-0716 drive's
-Windows 7 `$I` files (a document and a folder) and `$I` version 2 files Windows 11 wrote, with their deletion times
-within 0.11 s after the moment of each delete.
+Records that only a shadow copy still has are listed too. A record that cannot be read is named in the notes.
 
 ### tasks
 
-Scheduled tasks: every task's XML file (`/Windows/System32/Tasks`) and the Task Scheduler's registry copy of it
-(`TaskCache` in each SOFTWARE hive), side by side, with where they disagree.
+Lists the Windows scheduled tasks: each task file and its copy in the registry, and where they disagree.
 
 ```
 cdexp tasks [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `last_run`, `tree_written` and `stored`. `registration_date` and the triggers' times are the task's own text. It reads `clock-changes` first.
+#### Examples of tasks
 
-One row per task the files or the registry know: `path`, what its file says (`author`, `registration_date`, `user`,
-`run_level`, `enabled`, `hidden_setting`, `triggers` by kind, `actions`: each program with its arguments, or a COM
-handler), what the registry keeps (`last_run` and `last_result`, `stored`, `guid`, `tree_written`: when its Tree key
-was last written), `xml_file` (the task's XML file) and `software_hive` (the SOFTWARE hive its registry row came
-from), `hidden` and `xml_changed` (true or false; `xml_changed` empty when not compared), and these findings, each in
-`note`:
+```sh
+cdexp tasks web01
+cdexp tasks web01 -o tasks.csv
+```
 
-- **hidden**: its Tree entry has no `SD` value, so `schtasks` and the Task Scheduler do not list it (the "Tarrask"
-  technique deletes it).
-- **removed**: a Tree entry whose task is gone; the task's name and `tree_written` are left.
-- **xml_changed**: the file no longer matches the SHA-256 the Task Scheduler stored of it: edited after it was
-  registered. The hash (of the file without its byte-order mark) was checked on Windows 11 only; when no task's file
-  matches (three or more compared), a note says this Windows may hash another way and not to read it as editing.
-- a task registered without its file, or a file never registered.
+#### Options of tasks
 
-Checked on a Windows 11 (build 26200) VM, against Windows' own `Get-ScheduledTask` and `Get-ScheduledTaskInfo`: all 276
-tasks found, their actions the same, and the last run the same for 274 (the other two Windows shows as never run, its
-1999-11-30 placeholder, though the registry keeps a 2025 time); `last_result` matches Windows' except that a task never
-run is 0x00000000 here and 0x00041303 there. The stored hash matched the file for all 276. The VM held 34 removed
-tasks' names (left by Windows updates) and no hidden task; `stored` is a time Windows does not show, read as when the
-machine first stored the task (the same moment for every built-in one).
+| Option | Meaning |
+|---|---|
+| `-v`, `--volume LABEL` | The volume |
+| `--clock-corrected` | NTFS: also correct the times that Windows wrote on a wrong clock. Read [`clock-changes`](#clock-changes) |
+| `--format csv\|json` | The format of the results |
+| `-o`, `--output FILE` | Write to a file |
+
+#### What tasks shows
+
+For each task: its path, author, registration date, user, run level, triggers, and the programs that it runs. From the
+registry: when it last ran and the result.
+
+The `note` column shows these findings:
+
+| Finding | Meaning |
+|---|---|
+| `hidden` | The registry entry lacks a value, so Windows does not list the task. An attacker can use this |
+| `removed` | A registry entry remains, but the task is gone |
+| `xml_changed` | The file differs from the hash that Windows stored: it was edited after registration. This was checked on Windows 11 only. If no task file agrees, do not read it as an edit |
+| A task without a file, or a file without a task | The two disagree |
+
+`registration_date` and the times of triggers come from the text of the task.
 
 ### unified-log
 
@@ -7812,8 +7572,8 @@ verified: True
 
 #### What the result means
 
-`verified: True` means: no chunk is damaged, no stored hash is different, and the image stores at least one hash. If
-not, the command ends with exit status 1. Sectors that the acquisition could not read are reported, but they do not
+`verified: True` means: no chunk is damaged, no chunk table needed its second copy, no stored hash is different, and
+the image stores at least one hash. If not, the command ends with exit status 1. Sectors that the acquisition could not read are reported, but they do not
 fail the check.
 
 The report also gives SHA-256 and SHA-384 of the data. An E01 stores neither, thus these are not compared with anything.
@@ -7826,7 +7586,7 @@ A finding starts with `!`:
 | `damaged chunk` | The chunk failed its checksum or could not be read |
 | Sectors could not be read when the image was made | Stored as zeros |
 | The MD5 or SHA-1 differs | The image is not the one that was hashed when it was made |
-| A chunk table failed its checksum | cdexp used the second copy. The tables are damaged |
+| A chunk table failed its checksum | cdexp used the second copy. The tables are damaged. The image is not verified |
 
 Below a damaged place, `files:` names the files that are there.
 
@@ -7837,7 +7597,7 @@ show that nobody changed the image.
 
 `--sample 5` checks 5 % of the chunks. **It verifies nothing about the image as a whole**: no hash of all the data is
 computed, and `verified` is always `False`. Use it to find damage quickly, for example on a cloud disk. Then run the
-full check.
+full check. Exit status 0 of a sample means only that the chunks that were read showed no damage.
 
 ```
 $ cdexp check-image --sample 20 --seed 7 case.E01
