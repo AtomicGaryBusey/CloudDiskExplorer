@@ -3128,242 +3128,101 @@ With `--files`, the column `on_volume` says:
 
 ### persistence
 
-Persistence: what starts by itself. On macOS, with what macOS recorded about it (open the Data volume, or macOS as
-it boots); on a Linux root, its cron jobs, systemd units, init scripts and the like, and its SSH authorized keys
-(below).
-
-A background items store's fields are shown within bounds: each field to 65,536 characters, a store's fields to
-8 MiB of text in all, and 1 MiB for the text its URL references join into (a URL past that is given as `[cut: ...]`).
-A value nested deeper than 64 references is given as `[cut: nested deeper than 64 references]`, alone.
-At most 2,000,000 references are followed for one store; past that a value is given as `[cut: ...]`, and each
-record is still resolved with 2,000 of its own.
-Every record is still given: its numbers and dates whole, and at least 256 characters of each text field, whatever
-the records before it hold. A field cut short ends `[cut: ...]`, a record's arguments and items past 1,000 are
-counted (or all of them, once the store's 8 MiB is spent), a record the store names again is given once and
-the repeats counted, different records past the first 10,000 of a store are counted as NOT GIVEN, and a note names
-the file each time. The stores
-after it are still read.
+Shows what starts by itself on a macOS or Linux system, and who can log in without a password.
 
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
 
-It reads four sources and joins them:
+#### Examples of persistence
 
-- **launchd jobs**: the plists in `/Library/LaunchDaemons`, `/Library/LaunchAgents`, each user's
-  `~/Library/LaunchAgents` and root's: `label`, `program` (with its arguments, quoted as a shell would), `run_at_load`,
-  `keep_alive`, `schedule` (`StartInterval`, `StartCalendarInterval`, `WatchPaths`, `QueueDirectories`,
-  `StartOnMount`), and the plist's `created` and `modified` times. Apple's own, in `/System/Library` on the sealed
-  system volume, are counted and listed with `--all`.
-- **launchd's overrides** (`/private/var/db/com.apple.xpc.launchd/disabled.plist`, and `disabled.UID.plist` for a
-  user's agents), which `launchctl disable` and `enable` write and which win over a plist's own `Disabled` key:
-  `disabled` says which applied. An override of a job not listed (Apple's, such as `com.openssh.sshd`, the SSH server,
-  disabled on the VM) is a row of its own.
-- **Background Task Management** (macOS 13 and later), one store per account in
-  `/private/var/db/com.apple.backgroundtaskmanagement`: what Login Items & Extensions shows for each job
-  (`btm_state`: enabled or disabled, allowed or not, notified or not), its `btm_type`, `developer`, `team_id`, the
-  `executable` and its code `requirement`, and `last_used`, when it last ran. An agent in `/Library/LaunchAgents` has
-  a record per user who logged in. The system's daemons are in the store of uid -2. A record with no plist on the
-  volume is a row of its own, a `background item`: login items and apps, and jobs whose plist is gone (the record
-  stayed after its plist was deleted, on the VM; not checked across a restart), which the `note` points out.
-- The **login hook** and **logout hook** in root's `com.apple.loginwindow` preferences.
-- **cron, at and periodic**, after the launchd rows:
-  - **cron job**: each line of `/etc/crontab` (its USER field is `user`) and of each user's crontab in
-    `/usr/lib/cron/tabs` (`/private/var/at/tabs`, the file named for the user), read as on Linux (above). macOS's
-    cron has no `cron.d`.
-  - **at job**: each job queued in `/usr/lib/cron/jobs` (`/private/var/at/jobs`): `label` its number and queue,
-    `schedule` the one time it runs (UTC, from the file's name), `user` from the file's `# atrun uid=` line. `disabled`
-    says whether atrun, which runs the jobs, is enabled: launchd's override of `com.apple.atrun`, else its plist's
-    `Disabled` key (Apple's plist disables it). A file not named as at names a job is a row too, which atrun does
-    not run. Its commands are the file's last lines: read it with `cat`. The `note` gives the login that queued it,
-    from at's `# mail` line: a job queued with `sudo at` has `user` root and names the person who typed it. On APFS
-    and HFS+, a job whose owner's execute bit is off was started by atrun, which clears it at the start. An
-    upper-case queue, and `b`, are batch: `schedule` says it runs once the load average is under 1.5.
-  - **crontab**: each user's tab, with what it was installed from (`label`: `-` for piped in,
-    `/tmp/crontab.*` for `crontab -e`, else that file) and when, from the comment lines crontab writes at its top.
-    The time is the Mac's local clock, with no zone in the file. The row also says when no local account has the
-    tab's name, so cron does not run it. A tab left in `/usr/lib/cron/tmp` was not finished installing, and cron does
-    not read it.
-  - **at counter**: `.SEQ`, the last job number at gave. **at output**: each job's output in `/usr/lib/cron/spool`,
-    kept while it runs.
+```sh
+cdexp persistence web01
+cdexp persistence mac -o persistence.csv
+```
 
-  On newer macOS, cron and at run a job only when Background Task Management has cron enabled: System Settings >
-  General > Login Items & Extensions > **Legacy Background Tasks**. macOS 27.2.1 keeps the switch in uid −2's Background Task Management store
-  (`BTMSubsystemCron`), not in `sfltool dumpbtm`'s listing. A note gives its value. When it is off, each cron and at
-  job's `disabled` says so. Both values were checked on a Mac with macOS 27.2.1, with the switch on and off (research
-  log 103). Without the setting, a note says that
-  whether the jobs run is not shown. The header, the `# mail`
-  login, the batch queue and `.SEQ` were checked on a real Mac running macOS 27.2.1 against `crontab -l` and `atq`.
-  - **periodic script** (older macOS; the macOS 27 VM has no `periodic`): each script of `/etc/periodic/daily`,
-    `weekly` and `monthly`, and of the folders `local_periodic` names (`/usr/local/etc/periodic` by default;
-    `/etc/periodic.conf` can name others). **periodic setting**: each setting of `/etc/periodic.conf` and
-    `periodic.conf.local`, which change Apple's defaults.
+#### Options of persistence
 
-  - **cron allow**, **cron deny**, **at allow**, **at deny**: each user named in `/usr/lib/cron/cron.allow`,
-    `cron.deny`, `at.allow` and `at.deny`. With an allow file, only the users it names may use that tool, and its
-    deny file is not in effect (the row says so). Without one, every user the deny file does not name may. With
-    neither, only root may use at, and for cron it is site-dependent. A line counts only when it holds the name alone:
-    any other is a row that says so. A note sums up who may use each. macOS ships `cron.deny` naming `Guest` and an
-    empty `at.deny`, and the note says when the files are as shipped.
+| Option | Meaning |
+|---|---|
+| `--all` | Also list Apple's own jobs (macOS), or every unit of the packages (Linux) |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-  cron and at were checked on a Mac running macOS 27.2.1, against Apple's own `crontab -l`, `atq` and `at -c`, with a
-  test crontab and two at jobs (research log 101). periodic is not checked, since macOS 27 has none: a note says so
-  whenever a periodic row is listed.
+#### What persistence shows on macOS
 
-Checked on a macOS 27.0.1 VM: every field of the 10 Background Task Management records (name, developer, team,
-type, flags, disposition, identifier, URL, executable, generation, last use, bundle, parent, grouped items) the same
-as `sfltool dumpbtm` printed it; the overrides as `launchctl print-disabled` listed them; a daemon, two agents (one a
-binary plist) and a login hook made there, read back. Types, flags and dispositions are named where `sfltool` named
-them on the VM (app, agent, daemon, developer, legacy; legacy and sandboxed; enabled, allowed, notified); other bits
-are given as numbers. Configuration profiles and the login items of macOS 12 and earlier are not read yet.
+Open the Data volume, or macOS as it boots.
 
-**Linux.** On a volume with a Linux root and no macOS one, the rows are what that system starts by itself and who
-may log in without a password, in the same columns:
+| What | Details |
+|---|---|
+| Launch agents and daemons | Program and arguments, when it runs, if it is disabled, and the times of its file |
+| Background items (macOS 13 and later) | What Login Items & Extensions shows: state, developer, team, and last use. An item whose file is gone is marked |
+| Login and logout hooks | Scripts that run at login or logout |
+| cron, at, and periodic jobs | The command, the user, and the time. Also who may use cron and at |
 
-- **cron setting**: an environment setting of a crontab that changes what its jobs run (`SHELL` other than
-  `/bin/sh` or `/bin/bash`, `LD_PRELOAD`, `BASH_ENV` and any other but the usual `PATH`, `MAILTO`, `HOME` ...).
-- **cron job**: each line of `/etc/crontab` and `/etc/cron.d/*` (their USER field is `user`), of users' crontabs in
-  `/var/spool/cron/crontabs` or `/var/spool/cron` (the file's name is the user); `schedule` is the five time fields
-  or `@reboot` and the like, `program` the command, `path` the file and line. Only a line whose five time fields are
-  cron's is a job. Which cron reads the image is not known, so every file of `cron.d` is read: one Debian's cron
-  would not run (a name with anything but letters, digits, `_` and `-`), or Red Hat's cronie would not (ending in
-  `~`, `.rpmsave`, `.rpmorig`, `.rpmnew`), says so in its rows' note. **anacron job** (`/etc/anacrontab`), **cron script** (each file of
-  `/etc/cron.hourly`, `.daily`, `.weekly`, `.monthly`) and **at job** (queued, named only).
-- **systemd unit**: the unit files of `/etc/systemd/system` and of users' `~/.config/systemd/user`: `program` is
-  its ExecStart lines (a line continued with a backslash joined) and its other Exec settings by name
-  (`ExecStop=...`), `user` its `User=`, `schedule` its WantedBy, and `disabled` whether a link in a `.wants` or
-  `.requires` folder enables it, or that it is masked (a link to `/dev/null`). A unit that is a link to a file
-  elsewhere is a row, its file not read. **systemd drop-in**: each `UNIT.d/*.conf`, which adds settings to the unit
-  of that name, a place to add a command to a package's unit. An enabled unit whose file is a
-  package's (`/lib/systemd/system`) is read by its link, absolute or relative: the row is the link's (its path and
-  times, when the unit was enabled), the settings the file's, its note naming the file. Scope `package` only for a
-  file in `/lib/systemd/system` or `/usr/lib/systemd/system`; a file elsewhere keeps the link's scope and its note
-  says it is outside them. A link whose file is not on the volume says so. `--all` adds every unit of the packages in
-  `/lib/systemd/system` and `/usr/lib/systemd/system`, enabled or not (scope `package`). A note beginning `checked:`
-  says what was looked at, found or not: `/etc/ld.so.preload` present or absent, how many authorized keys for how
-  many of the homes looked in, and which unit folders.
-- **init script** (`/etc/init.d/*`: `schedule` the runlevels with an `S` link in `/etc/rcN.d`, `disabled` when
-  none; and an `S` entry of `rcN.d` that is a file put there, or a link to a script outside `init.d`, which runs at
-  boot all the same) and **upstart job** (`/etc/init/*.conf`: its `exec` lines, `pre-start exec` and the like, and
-  `start on`).
-- **rc.local command**: each command line of `/etc/rc.local`, not comments or `exit 0`.
-- **ld.so preload**: each library in `/etc/ld.so.preload`, loaded into every program: seldom used at all, and a
-  known place for a rootkit's library.
-- **web script**: a script file (PHP and its variants, SSI, ColdFusion, JSP, ASP, CGI, Perl, Python, shell) under a
-  web root, the extension anywhere in the name (`shell.php.jpg` runs as PHP where Apache maps `.php` by `AddHandler`),
-  and every `.htaccess` and `.user.ini` there (they change what the server runs). The roots: `/var/www`, `/srv/www`,
-  `/srv/http`, `/usr/share/nginx/html`, and each `DocumentRoot` (Apache) and `root` (nginx) the enabled configuration
-  names, read through links (Debian's `sites-enabled` are links, and the folder can be one), a linked root followed to
-  its folder, and a link under a root that leads to a folder elsewhere searched as a root too (the server follows it).
-  Each root's scripts are counted first, so a folder with none takes no place; at most 32 roots with scripts are
-  listed, and any past that are named in a note with their counts. A web shell is a script the server runs on request, persistence that cron and
-  systemd do not show. Per root, the 25 most recently changed are listed, by the inode's change time (which a copy or
-  `touch` does not set back), and the note counts them all; the rows of all roots are given newest change first: on the
-  OSDFCon webserver image, its web shell `/var/www/html/jabc/scripts/update.php` (changed 2019-10-05) comes first. Its content is not judged: read it, or
-  run `yara` over the root.
-- **authorized key**: each key of `~/.ssh/authorized_keys` and `authorized_keys2` of root, every `/home` folder,
-  and every `/etc/passwd` account whose home is elsewhere (a service account's `/var/www`): `program` is its type
-  and SHA-256 fingerprint as `ssh-keygen -l` gives it, `label` its comment, `schedule` its options
-  (`command="..."`, `from="..."`). The key is the first key type outside double quotes, as sshd reads the line: an
-  option's value can hold another key's text. An OpenSSH certificate (`ssh-ed25519-cert-v01@openssh.com` and the
-  others) is said to be one; a `cert-authority` line is said to let in any certificate that authority signed for the
-  account's names. A key type this reader does not list is still read when the key's own body names the same type
-  (SSH keys begin with their type), and said to be one it does not list: a newer or post-quantum type, or one a
-  modified sshd accepts; a line whose body names another type stays `not in a known form`.
-- **shell start file**: each of `/etc/profile`, `/etc/profile.d/*`, `/etc/bash.bashrc`, `/etc/bashrc`,
-  `/etc/environment`, `/etc/zshrc` and each account's `~/.bashrc`, `~/.bash_profile`, `~/.bash_login`, `~/.profile`,
-  `~/.bash_logout`, `~/.zshrc`, `~/.zprofile`: one row for the file, whose times are what to look at.
-- **shell start line**: a line of one of them that starts something a start file seldom needs to: a download run or
-  kept, a decoded payload, a network connection (`nc`, `/dev/tcp`), `eval`, `LD_PRELOAD`, `PROMPT_COMMAND`, a
-  `trap`, a common command (`sudo`, `ssh`, `ls`, `ps` ...) replaced by an alias or function, or a program put in the
-  background, or quotes that do not close on the line. `note` says which. These are patterns, so they flag lines
-  to read and prove nothing: shell is a large language, and a determined writer can say the same thing in a form no
-  pattern here knows. Known not to be read exactly: quotes nested inside a command substitution that is itself in
-  double quotes, and `$$'...'`; a line using them can hide a background `&` (reporting every such line flagged
-  Ubuntu's stock `alert` alias, so it is not done). The file's other lines are not listed: read the file. `eval` is passed over only in an exact
-  list of stock lines (Debian's and Ubuntu's `lesspipe` and `dircolors`, `ssh-agent`, `brew shellenv`, `pyenv` and
-  `rbenv init`, the `direnv`, `starship` and `zoxide` hooks), each a whole command.
-- **PAM line**: a line of `/etc/pam.d/*` that runs a program (`pam_exec`, `pam_script`), loads a module by its full
-  path from outside the system's module folders, or puts `pam_permit` in an `auth` stack (the step passes whatever is
-  typed).
-- **setuid file**, **setgid file**: every live file whose mode has the setuid or setgid bit (the index keeps ext's
-  and XFS's modes from 2026-12-06, as the other Unix file systems'), with its mode, and for setuid the owner it runs
-  as (`user`, named from `/etc/passwd`). All are listed, wherever they are: one outside the folders a distribution
-  keeps its own in (directly in `/bin`, `/sbin`, `/usr/bin` or `/usr/sbin`, or anywhere under `/usr/lib*`,
-  `/usr/libexec`, `/lib*` or `/snap`) is flagged in `note`, a known way to keep root; `/usr/local` is the
-  administrator's, so flagged too. A name or folder alone is no proof either way. Flagged files are listed first, so
-  the cap (5,000) never leaves one out for files in the system folders, and a note counts them.
-- **file capabilities**: on ext, XFS, Btrfs, F2FS and EROFS, every live executable file with a `security.capability` attribute, which lets it do
-  part of what root may for whoever runs it. It has no setuid bit, so `ls -l` and `find --mode setuid` show nothing. `note`
-  gives the capabilities as `getcap` does, names those that can be made into all of root's rights (`cap_setuid`,
-  `cap_dac_override`, `cap_sys_admin` and others), and flags a file outside the folders above. Distributions give some of their
-  own programs capabilities (`ping`, `mtr-packet`). They are read from each file's inode: a note says how many were looked at,
-  and how many could not be read. A file with no execute bit is not looked at.
+Configuration profiles, and the login items of macOS 12 and earlier, are not read.
 
-Commands are given as written, whole: a password or token typed on a cron line, a unit's `ExecStart` or an
-authorized key's `command=` is in the output, in clear. That is on purpose (the command is the evidence, and a
-pattern would hide some real ones and miss others; the owner's decision, 2026-11-12), unlike `network`, which never
-shows a Wi-Fi or link key. Handle the output as you would the image.
+#### What persistence shows on Linux
 
-`created` and `modified` are each file's own times, UTC: look first at entries written at the time of an
-intrusion. Udev rules and kernel modules are not read here, nor PAM's and the shell start files'
-ordinary lines, which a note says. On the OSDFCon 2019 web server: 215 rows (86 upstart jobs, 45 init scripts, 38 setuid or
-setgid files, all in the system folders, 18 cron scripts, 16 shell start files, 6 cron jobs, 6 systemd units), no
-authorized key, no `ld.so.preload`, an empty
-`rc.local`, no shell start line and no PAM line flagged (its stock Ubuntu start files and Debian PAM files have none
-of the patterns once the distributions' own lines are left out), and none written on the day of the attack.
+| What | Details |
+|---|---|
+| cron, anacron, at, and cron scripts | The command, user, and schedule |
+| systemd units and their additions | The commands, and if the unit is enabled or masked |
+| init and upstart scripts, `rc.local` | What runs at boot |
+| `/etc/ld.so.preload` | Libraries that load into every program. An attacker can use this |
+| SSH authorized keys | Type, fingerprint, comment, and options of each key |
+| Shell start files, and suspicious lines in them | A download, a hidden background program, a replaced command, and more |
+| PAM lines | Lines that run a program, or let any password pass |
+| Setuid and setgid files, and files with capabilities | Files outside the usual system folders are listed first and flagged |
+| Web scripts in the web folders | Possible web shells. The 25 newest in each folder |
 
-Columns not named above: `kind` (the row's source, such as **cron job** or **at job**); for Background Task Management items, `btm_user`, `btm_flags` and `btm_name`.
+**A flag or a suspicious line is a reason to read the file, not a proof.** The patterns cannot see every way to write a
+command. Files with no flag are not proven clean: read the files themselves. Udev rules and kernel modules are not read.
+
+A note that begins with `checked:` says what cdexp looked at.
+
+**The output holds commands as written.** A password or token on a command line is in the output, in clear text. Protect
+the output as you protect the disk image.
+
+`created` and `modified` are the times of each file, in UTC. After an intrusion, look first at entries written at that
+time.
 
 ### fsevents
 
-macOS FSEvents: the file-system change history `fseventsd` keeps in each volume's `/.fseventsd` folder. Names of
-files long deleted are often only here. Open the Data volume for the user's files (macOS as it boots shows the system
-volume's), or an external drive's volume: macOS keeps a history on the volumes it mounts, and `fsevents` reads one on
-any file system. Page files reach the disk when a page fills and at a clean shutdown: after a power cut, the VM's
-`/.fseventsd` held only its `fseventsd-uuid`.
+Shows the history of file changes that macOS keeps on each volume. **Names of files deleted long ago are often only
+here.** Open the Data volume for the files of the users, or the volume of an external drive.
 
 ```
 cdexp fsevents [-v LABEL] [--path FOLDER] [--grep TEXT] [--flag FLAG]... [--format csv|json] [-o FILE] DISK
 ```
 
-One row per record, in event ID order: `event_id`, `path` (from the volume's root), `flags`, `kind` (`file`,
-`folder`, `symlink`, and `(hard link)` for an item with more than one name), `node` (the inode; APFS's file ID),
-`rename_pair`, `previous_page_written`, `page_written`, `page_file`, `flags_hex` and `version` (the page's, `1SLD`,
-`2SLD` or `3SLD`). `--grep` keeps the paths holding a text (any case); `--flag` the records with any of the flags
-named (repeatable); `--path` reads another folder of page files, such as a copy kept on the volume.
+#### Examples of fsevents
 
-What a record is:
+```sh
+cdexp fsevents mac --grep secret
+cdexp fsevents usb --flag removed -o removed.csv
+```
 
-- **One path, one page.** A record holds every change to one path while its page was open, its flags ORed together,
-  under the event ID of the last change. A file created, written and renamed away is one record: `created, renamed,
-  modified`. The order of those changes is not kept.
-- **The flags**, as Apple's FSEvents API reports them: `created`, `removed`, `renamed` (on both names), `modified`
-  (contents written), `inode-metadata` (such as times set), `mode-or-owner` (chmod, chown), `xattr-modified`,
-  `xattr-removed`, `finder-info`, `cloned` (an APFS clone, both sides), `mount-or-unmount` (on the volume's root, at
-  each boot). A bit with no name is shown as its value (`0x20000000`, on the record ending each session's
-  shutdown file).
-- **No times.** `page_written` is when the record's page file was written (its modification time): the changes came
-  before it. `previous_page_written` is when the page file before it was: the changes came after it, or a few
-  seconds before, while that page was still being written. Both are the files' own times, which anyone able to write
-  the volume can change. A page file holds hours or days of changes on a quiet machine.
-- **`rename_pair`** is the other name of a rename, where its two records are adjacent: both renamed, the same node,
-  event IDs one apart. In the VM's test the lower event ID's was the old name. Most renames are not paired: their
-  records took later changes.
-- **0 rows** are said to be one of four things, first in the notes and in the summary's `no_rows`: `not found` (no such
-  folder, or the folder there with no page file; deleted page files listed in it are counted), `not read` (page files
-  damaged or not readable, or a folder that could not be read when the volume was indexed), `empty` (page files read
-  whole, holding no record) and `left out` (records read, none with the path or flags asked for).
-- The notes give the folder's `fseventsd-uuid`, which names the history the event IDs belong to.
+#### Options of fsevents
 
-Checked on a macOS 27.0.1 VM against Apple's own API: replaying the volume's history with
-`FSEventStreamCreate` (since event 0, file events), the API gave 63,674 of the same event IDs, with the same paths and
-file IDs, and flags agreeing with these names for all but one (a Finder-info change, which the API also calls an
-extended attribute change). A second run told apart the bits the API reports as one (`mode-or-owner`,
-`xattr-modified` and `xattr-removed`). Each of 1,755 creations whose file was still there, at the same path, had a
-creation time before its `page_written`; some were up to 15 seconds before their `previous_page_written`. The VM
-wrote only `1SLD` and `3SLD` pages; `2SLD` (older macOS) is read as others describe it, with no sample. The program
-that replays the history is `tools/oracles/fsevents-history.c`.
+| Option | Meaning |
+|---|---|
+| `--grep TEXT` | Only paths that contain the text |
+| `--flag FLAG` | Only records with this flag, for example `removed` or `renamed`. Can be repeated |
+| `--path FOLDER` | Read another folder of history files, for example a copy |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What a record means
+
+- One record holds all changes to one path in one period, with all their flags. The order of the changes is not kept.
+- **A record has no time.** `page_written` is when the history file was written: the changes came before it.
+  `previous_page_written` is the file before: the changes came after it, or a few seconds before. A person who can write
+  to the volume can change these times.
+- `rename_pair` is the other name of a rename, when cdexp can pair the two.
+
+If there are no rows, a note says why: no history was found, it could not be read, it is empty, or your filters removed
+all rows.
 
 ### quarantine
 
@@ -3389,99 +3248,113 @@ the event's; their URLs were only in `kMDItemWhereFroms` (Safari left the event'
 
 ### biome
 
-macOS Biome (macOS 14 and later): the event streams macOS keeps of what was used and when. Biome took over
-KnowledgeC's app usage (on a macOS 27 VM, `knowledgeC.db` held only 34 rows). Open the Data volume, or macOS as it
-boots.
+Shows the records that macOS 14 and later keeps of what was used, and when: apps in use, web pages, and menu items. Open
+the Data volume, or macOS as it boots.
 
 ```
 cdexp biome [-v LABEL] [--stream NAME]... [--format csv|json] [-o FILE] DISK
 ```
 
-It reads every stream's SEGB segments, the machine's (`/private/var/db/biome/streams`) and each user's
-(`~/Library/Biome/streams`), retired ones (`local/tombstone`) too, in either SEGB layout (version 2 from macOS 14;
-version 1 as described by CCL's ccl-segb, with no real sample checked). One row per record: `stream`, `owner`
-(`system` or the user's folder), `state` (`written`; `deleted`, whose bytes Biome cleared), `written` (when Biome
-wrote it), `crc_ok`, the segment and record, and `fields`: the record's protobuf decoded without a schema
-(`[[field, value], ...]`; a double is often a Cocoa time, seconds from 2001; some streams keep Unix seconds). For
-these streams `time`, `end`, `app`, `event` and `detail` are named:
+#### Examples of biome
 
-| Stream | event | detail |
-|---|---|---|
-| `App.InFocus` (a user's) | `came into focus`, `left focus` | the app's version (build) |
-| `_DKEvent.App.InFocus` (the machine's) | `in focus`, from `time` to `end` | |
-| `App.WebUsage` | `active`, `inactive`, `left` (inferred, see below) | the URL |
-| `_DKEvent.Safari.History` | `visit` | the URL |
-| `App.MenuItem` | `menu item` | the menu item's title |
+```sh
+cdexp biome mac --stream App.InFocus
+cdexp biome mac -o biome.csv
+```
 
-`--stream` (repeatable, any case) reads only those streams.
+#### Options of biome
 
-Checked on a macOS 27.0.1 VM (Parallels): 1,618 records of 46 streams, every CRC good but those of the four deleted
-records (their bytes cleared). 55 of the machine's 64 focus intervals match the user stream's came/left pairs within a
-second (the rest `loginwindow`, outside the user's session, or a few seconds apart). Every `App.WebUsage` page load is
-within 0.15 s of the visit in Safari's `History.db` (`browser-history`); its states are named from that VM: 3
-`active` (a page loaded, or the browser back in focus), 1 `left` (the next page began), 2 `inactive` (three of four
-within 10 ms of Safari leaving focus). Apple documents none of this.
+| Option | Meaning |
+|---|---|
+| `--stream NAME` | Read only this stream. Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What biome shows
+
+For every stream of the system and of each user: stream, owner, time written, and the data of the record. Records that
+macOS removed show as `deleted`. For these streams, the data has names:
+
+| Stream | What |
+|---|---|
+| `App.InFocus`, `_DKEvent.App.InFocus` | Which app was in front, and when |
+| `App.WebUsage` | Web pages that were in use |
+| `_DKEvent.Safari.History` | Visits in Safari |
+| `App.MenuItem` | Menu items that were used |
+
+Apple does not document these records. The names of the web states come from tests.
 
 ### tcc
 
-macOS privacy grants (TCC, "Transparency, Consent and Control"): which apps and programs the system or a user
-allowed, or denied, Full Disk Access, Accessibility, Screen Recording, the camera, the microphone, control of another
-app (Automation) and the rest, and when. Open the Data volume, or macOS as it boots (`info` lists both).
+Shows the macOS privacy permissions: which apps were allowed or denied things such as Full Disk Access, screen
+recording, the camera, or control of another app, and when. Open the Data volume, or macOS as it boots.
 
 ```
 cdexp tcc [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-It reads every `TCC.db` with its `-wal`: the machine's (`/Library/Application Support/com.apple.TCC`) and each
-user's, in the home folder's `Library/Application Support/com.apple.TCC`, or on macOS 27 in a tccd container
-(`/private/var/containers/Data/ProtectedSystem/UUID/Data/Library/...`), whose metadata names its user by uid; the
-uid is named from the local accounts (`/private/var/db/dslocal`). One row per grant (`table` `access`) and per lapsed
-one (`expired`, with `expired_at`):
+#### Examples of tcc
 
-- `scope` (`system` or `user`), `user`, `service` (`kTCCService...`) and `what` (its name in System Settings);
-- `client`: a bundle ID, or a program's path (`client_type`); `indirect_object`: for Automation, the app controlled;
-- `access` (`denied`, `unknown`, `allowed`, `limited`) and `reason` (`user consent`: a prompt answered, `user set`,
-  `system set`, `service policy`, `MDM policy` with `policy` naming the profile, ...). The reason names follow public
-  research: Apple does not document them;
-- `requirement`: the code requirement the grant was given to, as `csreq -t` prints it (so a grant to
-  `com.apple.Terminal` names Apple's signature, and an impostor with that bundle ID does not match it);
-- `last_modified`, `last_reminded` (UTC), `auth_version`, `flags`.
+```sh
+cdexp tcc mac
+cdexp tcc mac -o tcc.csv
+```
 
-Checked on a macOS 27.0.1 VM (Parallels): its three databases' 66 grants as `sqlite3` lists them, both tccd
-containers' users named (`_mbsetupuser`, uid 248, and the user, uid 501), and every code requirement the same as
-`csreq -t` prints it (and 15 more compiled with `csreq -b`).
+#### What tcc shows
 
-Columns not named above: `database` (the TCC.db the grant is in).
+One row for each permission, and for each permission that expired:
+
+| Column | Meaning |
+|---|---|
+| `scope`, `user` | For the whole system, or one user |
+| `service`, `what` | The permission, and its name in System Settings |
+| `client` | The app or program. For control of another app, `indirect_object` names that app |
+| `access` | `allowed`, `denied`, `limited`, or `unknown` |
+| `reason` | For example, the user answered a question, or a management profile set it |
+| `requirement` | The signature that the permission was given to. An app that only has the same name does not match it |
+| `last_modified` | When it last changed (UTC) |
+
+Apple does not document the names of the reasons.
 
 ### srum
 
-SRUM, the System Resource Usage Monitor (Windows 8 and later): per program and user, about once an hour and for
-weeks back, what each did. Often the only record on disk of how much data a program sent.
+Shows the Windows record of resource use (Windows 8 and later): for each program and user, about once an hour, for some
+weeks. **It is often the only record of how much data a program sent.**
 
 ```
-cdexp srum [-v LABEL] [--table network|app|connectivity ...] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp srum [-v LABEL] [--table network|app|connectivity ...] [--clock-corrected] [--format csv|json] [-o FILE]
+           DISK [PATH ...]
 ```
 
-`PATH` is an `SRUDB.dat`, or a folder for every one under it (default `/Windows/System32/sru/SRUDB.dat`). One row per
-SRUM row: `database`, `table`, `time` (UTC: the hour SRUM wrote it), `app` and `app_kind` (a program's path as Windows
-names it, `\Device\HarddiskVolumeN\...`, a service, or a packaged app's ID; `#N` where SRUM's ID table has no name),
-`user` (a SID; `cdexp accounts` names local ones), and the table's own figures:
+#### Examples of srum
 
-- **network** (Network Data Usage): `bytes_sent`, `bytes_received`, `interface` (Ethernet, Wi-Fi, mobile broadband...,
-  and its LUID) and `profile_id` (a Wi-Fi profile's number, 0 for none).
-- **app** (Application Resource Usage): `foreground_cycles`, `background_cycles`, and bytes read and written in the
-  foreground and the background.
-- **connectivity** (Network Connectivity): `interface`, `connected_seconds` and `connected_since`. Its `app` and `user`
-  are not a program's or an account's.
+```sh
+cdexp srum web01 --table network -o srum.csv
+```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `time` and `connected_since`; `time_corrected` is of `time`. A row adds up what was used before its time: where the
-clock was changed within that hour, part of it was used on the other clock. It reads `clock-changes` first.
+#### Options of srum
 
-A database copied from a running Windows was not shut down cleanly: it is read as its pages are, and rows held only
-in its transaction logs (`SRU*.log`) are not applied; a note says so. Checked on a Windows 11 (build 26200) VM: its
-SRUDB.dat (copied with `esentutl /vss`) against Windows' own `powercfg /srumutil` export of its energy table (the same
-app, user and time in 7,208 of its 7,358 rows), and its newest rows were UTC, not local time.
+| Option | Meaning |
+|---|---|
+| `PATH` | A `SRUDB.dat` file, or a folder that holds them (default: the usual location) |
+| `--table` | `network`, `app`, or `connectivity`. Can be repeated |
+| `--clock-corrected` | NTFS: also correct times that Windows wrote on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What srum shows
+
+| Table | What |
+|---|---|
+| `network` | Bytes sent and received, and the network interface |
+| `app` | Processor use, and bytes read and written, in the foreground and background |
+| `connectivity` | How long each network connection lasted |
+
+The time is the hour when Windows wrote the row, in UTC. A row adds up the use before that time. A user shows as a SID:
+[`accounts`](#accounts) names the local ones.
+
+A database copied from a running Windows was not closed cleanly. Rows that are only in its log files are missing, and a
+note says so.
 
 ### search-index
 
