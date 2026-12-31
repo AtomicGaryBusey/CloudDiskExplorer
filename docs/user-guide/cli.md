@@ -3369,48 +3369,41 @@ note says so.
 
 ### search-index
 
-List what Windows Search indexed: every item in its database, with the properties Windows read and the text it
-indexed.
+Lists what Windows Search indexed: files, mail, and more, with their details and the text that was read from them.
+**It keeps items after they are deleted**, until the index is updated.
 
 ```
 cdexp search-index [-v LABEL] [--store NAME ...] [--grep REGEX] [--text] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-The default PATHs are `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb` (Windows Vista to 10,
-an ESE database) and `Windows.db` beside it (Windows 11, SQLite); a folder gives every `Windows.edb` and `Windows.db`
-under it. Windows 11's is read from the image as it is, streamed (a desktop's ran to 14 GB): each item is one
-`WorkId` of its `SystemIndex_1_PropertyStore` table, each property named by `SystemIndex_1_PropertyStore_Metadata`,
-the same properties as the older index's; a `Windows.db-wal` beside it is applied, said in a note. One larger than 1 GiB, whose header is not a write-ahead log's or whose page size SQLite cannot have, or with which the database cannot be read, is left out and said, and the database read without it. Its layout is as
-Stroz Friedberg's sidr, dissect.target and SQLECmd's map read it. Checked on a real Windows 11 desktop's index
-(2026-12-14, 14 GB, read through a shadow copy, counts only): 1,345,759 items, 97% with a path, the times on nearly
-all, 242,394 from Outlook (`mapi16`) and 637,950 with indexed text, its `-wal` applied, in 48 minutes with no note
-(feature `search-index-windows-db`). The index holds
-files and folders (`store` `file`), Outlook folders, messages and attachments (`mapi15`), Internet Explorer history
-(`iehistory`), Sticky Notes and offline files (`csc`), and keeps an item after it is deleted from the volume or the
-mail store, until the index is updated: on the Data Leakage PC it holds the message "RE: Last request" from spy
-("No problem. U can directly deliver storage devices that stored it."), which is no longer in the mailbox, and both
-of informant's replies to it.
+#### Examples of search-index
 
-One row per item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`,
-`accessed`, `indexed` (when Windows Search read it), `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`,
-`attachments`, `ie_title`, `ie_visit_count`, `deleted`, and the indexed text's `text_length` and `text_preview` (its
-first 120 characters); `--text` adds the whole text in `text`; and for a file item, `on_volume`: `live` (a live entry at its path
-on this volume), `deleted` (only a deleted entry there), `missing` (nothing there: a file the index still knows after
-it was deleted, moved or renamed), or empty on another drive. `live` and `missing` mean the same in `spotlight`'s and
-`installs`' `on_volume` (there by inode, and by a package's path). It is looked up by the item's `url`, its path on the volume
-(`path` is the display path, whose names Windows localizes: `Chess.lnk` shows as "Chess Titans.lnk"); a drive letter
-counts as this volume's once one of its paths is found here. Rows wait for that at most 1,000 at a time; past that
-the letter is taken as another drive's, and a note names it, since a path found later would have placed those
-rows. On the Data Leakage PC: 333 yes, 2 deleted, 29 no, among
-them the Desktop's `S data/Secret Project Data` documents and `temp` folder. `--store` keeps the items of one store (repeatable),
-`--grep` those whose path, URL, subject or text matches, in any case. Times are UTC.
+```sh
+cdexp search-index web01 --grep invoice
+cdexp search-index web01 --text --format json -o index.json
+```
 
-The database is ESE, read with dissect.database: Windows 7 keeps its items in `SystemIndex_0A`, its dates and sizes
-big-endian, its indexed text scrambled and compressed (XPRESS Huffman, or UTF-16 in runs), as libyal's libesedb reads
-it; Windows 10 in `SystemIndex_PropertyStore`, little-endian, its text plain. A database Windows Search was still
-writing (a running system's) is read as its pages are, without its transaction logs, and a note says so. On the Data
-Leakage PC (Windows 7) and the Africa DFIR 2021 Windows 10 desktop, each item checked had the size and modified time
-of the file itself.
+#### Options of search-index
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Index files (`Windows.edb` or `Windows.db`) or a folder. Default: the usual location |
+| `--store NAME` | Only items of this store, for example `file` or `mapi15` (Outlook). Can be repeated |
+| `--grep REGEX` | Only items whose path, address, subject, or text matches |
+| `--text` | Also the whole indexed text |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What search-index shows
+
+Path or address, type, size, dates, owner, mail fields (subject, from, to, sent, received), web history, and the first
+characters of the indexed text. Times are UTC.
+
+The column `on_volume` says whether a file item is still there: `live`, `deleted` (only a deleted entry remains),
+`missing` (deleted, moved, or renamed), or empty (another drive).
+
+**A large index takes a long time.** One index of 14 GB took 48 minutes. An index that a running system was writing is
+read without its transaction logs, and a note says so.
 
 ### hashset
 
@@ -3563,234 +3556,134 @@ less. The API's `hashset` analysis takes `sets` (the names of registered sets, r
 
 ### burns
 
-Disc burns that left staging files: the `DAT#####.tmp`, `FIL#####.tmp` and `POST#####.tmp` files a burn writes and
-then deletes (one number for a FIL/POST pair; in the user's Temp folder on Windows 7), taken from the change journal
-and grouped into burns by time, with the cdrom driver's events (133, and 113) from System.evtx at the same time. NTFS
-only (the journal). The burn type is not inferred from them: see below.
+Finds disc burns from the temporary files that they leave in the NTFS change journal, with the events of the disc drive
+at the same time.
 
 ```
 cdexp burns [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per likely burn (a group of staging files close in time: an inference from their names and times, not a
-record of a burn): `session`, `started` and `ended` (UTC, from the staging files' first and last journal records),
-`staging_files`, `folder`, `burn_numbers` (the FIL/POST number), `queued_files` (files deleted from a user's Burn
-folder, "Files Ready to Be Written to the Disc", during the burn or within 120 s of it: Windows removes them once
-written, so likely what the burn wrote, an inference by time), `queued_detail` (the same as a JSON list, each with
-its deletion record: `name`, `deleted`, `file` (MFT segment and sequence) and `folder`, so a name used again by
-another file is told apart; `staged`, when that file was created in the Burn folder, while the journal still holds
-it; and `earlier_copy_binned` (`at`, `file`) when another file of the same name had been moved from the Burn folder
-to the Recycle Bin before it was staged: a second copy, staged again. On the Data Leakage PC, burn 4's de, pd, prog,
-prop and tr were staged at 20:40:55 and deleted at 20:43:20, and the Recycle Bin's 19:51:47 for those names is the
-first copies', de's being file 23461-21), `in_folder_at_start` (what the Burn folder held as the burn began, at
-its top, a folder counted once: each item the journal saw arrive, made there or moved in, renames within the folder
-followed, with when and how it left: `deleted` as Windows clears what it wrote, `recycled` or `moved out` by someone,
-or `still there, or gone with no record`; on the Data Leakage PC, burn 1's five folders, staged at 19:46 and recycled
-at 19:51:47, two minutes after it, so never among its queued files), `drive_events` (`TIME event 133 (record N)`)
-and a
-`note` (every staging file deleted by its end; or no FIL/POST pair among them). A cdrom event with no staging files
-near it gets a row of its own. Event 133 is the drive taken for exclusive use; `evtx`'s `decoded` column names the
-caller that asked ("Windows" suggests Windows' own burning, an inference). The burn type is not inferred: these are
-burns that left staging files. On the CFReDS Data Leakage PC they are the four burns of 2015-03-24 that NIST's key
-calls mastered ("with a CD/DVD player"), with events 133 at 19:47:47, 19:56:11, 20:24:46 and 20:41:21 UTC (the key
-names the event 113; the image logs 133). Whether a Live File System ("like a USB flash drive") write leaves such files
-has not been tested (it needs a disc recorder), so this says neither way; [`udf-history`](#udf-history) reads such a
-disc itself.
+#### Examples of burns
+
+```sh
+cdexp burns web01
+cdexp burns web01 -o burns.csv
+```
+
+#### What burns shows
+
+One row for each likely burn: start and end (UTC), the temporary files, the folder, the files that were waiting in the
+Burn folder (likely what was written), and the events of the drive.
+
+**A row is an inference from names and times, not a record of a burn.** cdexp does not say which type of burn it was.
+It is not known if a disc written like a USB drive leaves these files: [`udf-history`](#udf-history) reads such a disc.
+It works on NTFS only.
 
 ### clock-changes
+
+Finds when the clock of a Windows system was changed, and which times were written on a wrong clock.
 
 ```
 cdexp clock-changes [-v VOLUME] [--check-time TIME]... [--format csv|json] [-o FILE] DISK
 ```
 
-`--check-time` (repeatable, at most 200) says of a time from anywhere (a registry key's, a file's, a mail's) whether this
-Windows wrote it on a wrong clock, by the rules `--clock-corrected` follows. The time is ISO 8601, read as UTC unless it
-gives an offset. The answers are the first messages, and `summary.checked_times` (each `time` as given, `utc`, `verdict`,
-`corrected`, `estimated`, `note`). The verdicts:
+#### Examples of clock-changes
 
-| Verdict | Meaning |
+```sh
+cdexp clock-changes web01
+cdexp clock-changes web01 --check-time 2026-03-22T14:05:00Z
+```
+
+#### Options of clock-changes
+
+| Option | Meaning |
 |---|---|
-| `corrected` | on a clock a logged change set right; `corrected` is the time without that error |
-| `after_correction` | after a logged change set the clock, before the next boot or change: no correction applies, if that change set it right |
-| `ambiguous` | the clock ran that stretch twice, so the time may be right or wrong; not corrected |
-| `inferred` | in a stretch only the logs' record order shows, with no change logged; not corrected |
-| `slow` | on a clock a logged change set forward; not corrected, as an earlier session can have written the same time |
-| `measured` | in an inner image's last session: the offset at its shutdown; `estimated` is the time by it, never `corrected` |
-| `estimated` | in a session with no correction logged: the other sessions' offset, to within the seconds `note` says; `estimated` is the time by it, never `corrected` |
-| `not_known` | nothing covers the time, and the clock was off elsewhere, or a log is not there or was not read whole; `note` gives what is known: the most the clock can have been fast, or why a time is not judged as the session table reads (a clock set forward may have stopped before that, rather than been slow since the boot) |
-| `not_checked` | the check itself failed, for the reason in `note`; the rows are given all the same |
-| `no_wrong_clock_shown` | the logs show no wrong clock at all, which does not prove it was right |
+| `--check-time TIME` | Say if Windows wrote this time on a wrong clock. ISO 8601, UTC unless it has an offset. Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume VOLUME` | The volume |
 
-Only a time this Windows wrote can be judged so: not one from another machine, such as a mail server's.
+Only a time that this Windows system wrote can be checked. A time of another computer, such as a mail server, cannot.
 
-Each change of the system clock Windows logged: the System log's Kernel-General event 1 (old time, new time, reason)
-and the Security log's event 4616 (also the process and account that changed it). `jump_seconds` is new minus old;
-`large` marks a jump of more than 60 s. Windows Time's corrections are fractions of a second. A clock set wrong at
-boot, or set by hand, jumps by minutes, hours or days, and timestamps written before such a jump are in the old,
-wrong time. On the Data Leakage PC, setup (`msoobe.exe`) set the clock back 2.8 days on 2015-03-22, and the clock
-jumped forward 674 s on 2015-03-23 and 2,640 s on 2015-03-25: a guest resumed with its clock stopped.
-`events_in_window` lists the logons, logoffs, startups and shutdowns (Security 4624, 4634, 4647, 4608, 4609; System
-6005, 6006, 6008, 1074, Kernel-General 12 and 13, Kernel-Power 41) logged with times between a large jump's old and
-new time: set back, the clock ran those times twice, so such an event may come from before or after the change; set
-forward, it never showed them. On the Data Leakage PC, the 2.8 days setup set back hold 172 of them. A logon
-Windows logged twice, for its two sessions (`evtx`'s `linked_logon`), counts as one event; its
-second record is still listed, as `logon, second record`.
+#### The answers of --check-time
 
-`wrong_since`, for a clock set back, is when it had gone fast if the change set it right: the last boot logged before
-the change (a clock set wrong at boot from the hardware clock), or the last large change before it. This is an
-inference. A clock set forward gets none: it had most often stopped while the machine slept or a VM was paused, a
-moment nothing logs. `logged_again` counts the records the same log wrote after the change with times in that
-stretch: 0 means the clock did not run it again while the log was kept, so a time in it was written on the fast clock.
-`timeline --clock-corrected` corrects those times (below). On a Windows 11 VM in Parallels, 16 of 898 large changes
-were set back (Windows Time and Parallels Tools, by an hour to 12 days, about a minute after a boot), none run again;
-the 882 forward ones were resumes.
+| Answer | Meaning |
+|---|---|
+| `corrected` | A logged change fixed the clock later. The time without the error is given |
+| `after_correction` | After a logged change. No correction applies |
+| `ambiguous` | The clock ran this period twice. The time can be right or wrong |
+| `slow`, `inferred` | The clock was probably wrong, but the time is not corrected |
+| `estimated`, `measured` | An estimate is given. It is not a correction |
+| `not_known`, `not_checked` | cdexp cannot say. The note gives the reason |
+| `no_wrong_clock_shown` | The logs show no wrong clock. **This does not prove that the clock was right** |
 
-A clock set forward over times the same log had already written is another case. `already_past_old` counts the
-records the log wrote before the change with times after its old time. When there are any, the clock had been set
-back with no change logged, most often at boot from a hardware clock kept in another zone (local time read as UTC, or
-the reverse), and this change set it right. Only records since the log's last large change before this one are
-counted: before it the clock was another one (a fast clock that a logged change set back leaves such records too).
-`slow_since` is then the first boot the log wrote after those records and before the change (its time on the slow
-clock; empty when there is none), and `stamped_early` counts the records from that boot to the change with times up
-to `old_time`, each stamped about `jump_seconds` early; the records counted in `already_past_old` are on the right
-clock. `logged_again` is counted for every clock set back that has a `wrong_since`, however long the log and however
-many set-backs it holds (before 2026-11-20 it was left empty past a budget of records looked at, which `timeline
---clock-corrected` takes as "may have run again"). `past_old_by` names a large set-back logged in another log (most
-often Security's 4616, when System's own record of it has rolled over) that reached past those records and came back
-before `old_time`: a fast clock it set right can have written them, so no `slow_since` is inferred.
-This is an inference too, and `timeline --clock-corrected` does not correct these times: the earlier session can
-have written the same times rightly. On the Windows 10 desktop the MCP server examined, a jump from 19:58 to 00:58
-came after records of 00:17 and 00:46.
+#### What the rows show
 
-One change logged by both logs (the System log's Kernel-General 1 and the Security log's 4616, their old and new times
-within 2 s of each other) keeps both rows, each naming the other in `also_in`; `summary.changes_distinct` counts it
-once. Neither row's process or account is taken for the other's: a record can be written by whoever controls the
-machine, so compare them.
-`summary.sessions` is the plain reading, one row per session from a boot to the next (a boot's several start
-events are one). The rows are in the order the logs' records have the boots, not by time: a boot on a wrong clock has a
-time before or after its neighbours'. Each has `boot`, `until` (the next boot by its own clock, so it can read earlier
-than `boot`: `until_earlier_seconds` is then there, by how much), `last_logged` (the last time its records show on the clock it ended on, where known), the `corrections` logged in it (when, how many seconds, whether the
-clock was fast or slow, by which record) and `offset_at_boot`, the first correction's offset, or "not known" where none
-was logged. Where two or more corrected sessions agree to within a minute, a session with none logged has an `estimate`
-of that offset, labelled as not measured there, `estimate_seconds` (positive: the clock was fast) and
-`estimate_within_seconds`, how far those sessions differ from it (at least 1). No estimate is given where it would put the
-boot before a time that a clock already set by a logged change had reached, by the log's record order: the session then has
-that time as `set_clock_read`, and `most_fast_seconds`, the most its clock can have been fast (negative: the least it was
-slow). On the Windows 10 image four of the five sessions with no correction logged are such, each booted 53 to 1,700 s after a set
-clock, where the others' 7,198 s had been given before. Each session has one `verdict` in a few words, and the first note gives
-them as a table, a line a session, before the prose: `set forward|back N s at boot (T)` where its first correction came
-within two minutes of the boot (its times after that on the corrected clock), `N s fast|slow from boot until T, then
-corrected`, `estimated about N s fast|slow (no correction logged)`, `unknown: no correction logged, at most N s fast by the clock set
-before it`, or `unknown: no correction logged`. On the Windows
-10 image the 04-29 19:58 session reads `set forward 18002 s at boot`.
+One row for each change of the clock: old time, new time, reason, size of the jump, and for the Security log, the
+program and account. A row from the log's own order, with no logged change, also shows.
 
-`summary.last_session` is the last boot by the log's own record order (`boot`), not by its time, which a clock running
-fast puts too late, with the last time the clock was set in that session (`clock_set`: a large change, or a step back no
-change logged; empty when none), the shutdown logged after both (`shutdown_logged`), a clock change only another log has
-that may fall in it (`clock_set_elsewhere`), the logs not there, not read, or read in part (`logs_not_read_whole`), and the `log`. For a virtual disk inside another image, the offset `system`'s
-guest clock measures at the shutdown holds from there on, and `--clock-corrected` offers it beside times from there to the
-shutdown. It is not offered, and the messages say why, where that log has no shutdown at the SYSTEM hive's `ShutdownTime`
-(the machine crashed later, or was imaged running), where `clock_set_elsewhere` names a change, or where a log is not
-there or was not read whole. `summary.guest_clock`, and one of the first messages, give that offset with the times it stands
-for: `offset_seconds` (the guest's clock less the host's), `guest_shutdown`, `host_modified`, `host_file`, `from` and
-`until`, or, where it stands for no session's times, the reason in `not_offered`.
+The column `basis` says how strong a row is:
 
-`summary.affected_windows` lists each large change's window: `from` its new time `until` the next large change's old
-time (empty for the last), `clock_moved_seconds` (how far the change moved the clock, not how wrong the window's times are:
-`summary.sessions` says that, as far as it is known), and the change's record: a
-time recorded inside a window was written on the clock that change set. Which clock was right is what
-`wrong_since`, `already_past_old` and `stamped_early` weigh; the windows only say which times one change touched.
+| Value | Meaning |
+|---|---|
+| `logged` | A log recorded the change |
+| `record order` | Times in a log go back, so the clock was set back, but no record says so. An inference |
+| `before first boot` | Such a step that cdexp cannot judge |
+| `written late` | Not a clock change: records were written late at startup |
 
-**Set-backs no change logged.** A log writes its records in order, so a later record stamped more than two minutes
-before the one written just before it means the clock was set back between them, and no change says so. Where no
-logged set-back (a large change to an earlier time) fits it, setting the clock to within two minutes of the later
-record's time by a jump within two minutes of the step's (each change fitting one step at most, and at most 64 looked
-at for one step, said when that is reached), each such step is a row of its own, after the logged ones: `source` `no change logged: the log's own records step
-back`, `old_time` and `new_time` the two records' times, `record` empty and
-`reason` naming both records. **Records written late at a boot** also step back, and are no clock change: the event log
-service writes its own start (6005), then the last records of the session before, which waited for it, then the boot's
-start (Kernel-General 12), stamped just before its own. Such a step has the `source` `not a clock change: records written
-late at a boot`, is counted in `summary.steps_written_late` alone, and says nothing of the session before (all 12 on the
-2012 USB scenario's virtual machine that no logged change made, and 6 of the Data Leakage PC's 8). In a
-log that begins at that boot there is no session before to compare with: the `source` is then `not known: records stamped
-before the log's first boot`, counted in `summary.unlogged_steps`, and no other time is flagged for it (on the Data
-Leakage PC, the installed image's records of 2010). At a boot (an `event log started` within the next few records), when a large forward
-correction logged in the same log after the boot and before that log's next boot, within a day, is at least the step and no more than a day over it, the reason says the
-session the boot starts began slow, names that correction, and gives how long the machine was off between them (the
-correction less the step): on the Windows 10 image, the 04-30 boot's step of 17,554 s is that session's slow start,
-set forward 18,002 s at 00:58:42, the machine off about 448 s. Otherwise it says the session before ran fast and was
-set right as it started, or the one it starts began slow with no correction logged, and that which is not known (a
-virtual machine's time sync does either). Each is an inference from record order. They count in `summary.unlogged_steps` and are
-listed apart in `summary.inferred_windows` (`from`, `clock_moved_seconds`, `log`, and `explained_by`), never in the
-logged changes' windows. A step a logged set-back explains is listed too, its `source` naming that change's record,
-so a crafted change record cannot make a step disappear unseen; a change whose jump is not the step's explains
-nothing. At most 200 steps of each kind a log are listed, a note counting the rest;
-`summary.unlogged_steps` counts every unexplained one, listed or not.
+A person who controls the computer can write a false record. Compare the logs.
 
-**What a row rests on.** `basis` is `logged` (a change that a log recorded), `record order` (a step back in a log's own records),
-`before first boot` (such a step that nothing can judge) or `written late` (no clock change). Count the clock changes by the rows with
-`logged`, and `summary.changes_distinct` where both logs have one. On a step that a logged set-back explains, `explained_by`,
-`explained_record` and `explained_log` name that change's source, record and log: the step is that change seen again, not a second one.
-
-`summary.verdicts` has a sentence for each stretch of times written on a wrong clock. `summary.stretches` has the same stretches, in the
-same order, in fields: `from`, `until`, `clock_off_seconds` (positive: fast), `basis`, `logged_again` and `verdict`, a few words. Where
-`verdict` starts with `perhaps` or `most likely not`, only the record order shows the stretch.
-
-Columns not named above: `logged`, `new_time`, `source`, `user`, `log` and `record` beside `old_time`, `reason` and `process`.
+The summary gives one line for each session between startups (`sessions`), and each period of wrong times (`stretches`).
+Then [`timeline --clock-corrected`](#timeline) applies the corrections.
 
 ### packages
 
-List a Linux system's packages: what is installed, and when each was installed, upgraded or removed.
+Lists the packages of a Linux system: what is installed now, and when each was installed, upgraded, or removed.
 
 ```
 cdexp packages [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per record: `source`, `time` (UTC), `time_local`, `action`, `package`, `arch`, `version`, `old_version`,
-`status`, `installed_now` (whether dpkg's status has that package, of that architecture, installed; an "all"
-package apt logs under the system's own architecture is found too), `commandline`, `requested_by`, `by_hand` (true for a command run outside the installer, false for
-the installer's own, empty where no command line was recorded), `note`. From `/var/lib/dpkg/status`, what is installed now (`installed
-now`, a package with triggers still to run too, or `listed (deinstall ok config-files)` and the like), with the changes an interrupted dpkg left
-in `/var/lib/dpkg/updates` read over it, as dpkg does (`source` names the file, `note` what status says); from `/var/log/dpkg.log` and its rotated and `.gz`
-copies, each `install`, `upgrade`, `remove`, `purge` and `disappear` (a package dpkg dropped as another took over
-all its files), its lines not in dpkg's form counted in a note; from `/var/log/apt/history.log` and its copies, each package
-of each apt run, with the run's command line and who asked (`Requested-By`), a dependency noted as `automatic` and a run apt ended with an
-`Error` noted on its rows; from
-`/var/lib/rpm/rpmdb.sqlite` (RHEL 9, Fedora 33 and later), each package's header: name, version and release,
-architecture and `INSTALLTIME`. dpkg's and apt's logs record local time: it is converted with the volume's zone, as
-`timezone` finds it. rpm's older Berkeley DB `Packages` file is not read (a note says so). On the OSDFCon 2019
-webserver, `eggdrop` (an IRC bot) was installed at 2016-05-04 15:44:58 UTC by `apt-get install eggdrop`.
+#### Examples of packages
 
-**Installs run outside the installer** (typed by hand, or run by a script). apt's history keeps each run's
-command line. The installer runs apt with
-`-o APT::Status-Fd=N` (its progress pipe); a command a person typed has none. Rows installed by such a command say so
-in `note`, and a note lists every install command run outside the installer (typed by hand, or run by a script), oldest first, with its time, who asked (`Requested-By`, when
-apt recorded it), how long after the installer's last run, and the packages it installed (`summary.installs_by_hand`
-counts them). On the webserver image the last three, 31 days after the installer, are `apt-get install ngircd`,
-`apt-get install tcl tcl-tclreadline` and `apt-get install eggdrop`, within a minute of each other on 2016-05-04: an
-IRC server and an IRC bot, among 2,066 rows.
+```sh
+cdexp packages web01
+cdexp packages web01 -o packages.csv
+```
 
-**Packages not installed now.** Each package dpkg's log or apt's history shows that dpkg's status does not list as
-installed gets one more row for each architecture of it, `source` `(dpkg's status and the logs)`, `action` `state now: ...`: `removed, its
-configuration files kept`, `purged`, or `not in dpkg's status (purged, or its record lost)`, with `time`, `version`
-and `note` from the logs' last record of it (`summary.not_installed_now` counts them). So a package installed and
-later removed reads as such, not as one that was never there.
+#### What packages shows
+
+It reads dpkg and apt (Debian, Ubuntu), and the rpm database of RHEL 9 and Fedora 33 and later. For each record: time,
+action, package, version, and the command and user that did it.
+
+- The column `by_hand` is true for a command that a person typed, or a script ran, and not the installer. **Install
+  commands of this kind are listed together, oldest first.** An intruder's tools often appear here.
+- A package that was removed gets a row `state now: ...`, so it does not look as if it was never there.
+- The times of dpkg and apt logs are local. cdexp converts them with the [time zone](#timezone) of the volume.
+
+The older database format of rpm is not read, and a note says so.
 
 ### zfs-history
+
+Shows the history of a ZFS pool, as `zpool history -il` does.
 
 ```
 cdexp zfs-history DISK -v PART:zfsID [--format csv|json] [-o FILE]
 ```
 
-A ZFS pool's history, as `zpool history -il` shows it, read from the pool itself (any dataset's volume of the pool
-names it): one row per record, `time` (UTC: the pool records seconds since 1970), `txg`, `kind` (`command`, a
-`zpool` or `zfs` command as typed, or `internal`, ZFS's own event), `command`, `event` and `detail` (an internal
-event's name and text), `dataset`, `dataset_id` (a dataset destroyed and made again under its name has another),
-`hostname`, `uid` and `zone`. Whatever else a record holds is in `detail`, as JSON. A call a program made to ZFS, by the `zfs` command
-or by any other program, is an internal event named `ioctl create`, `ioctl snapshot` and so on, with the `uid`, the
-host and, as `detail`, its arguments (JSON): a dataset or snapshot made without the `zfs` command shows there. The records of the pool's creation are kept for
-good; later ones are a ring, and records the ring overwrote are counted in the notes. Checked on the fixture pools:
-the commands the script that made them ran, in order, with the VM's host name.
+#### Examples of zfs-history
+
+```sh
+cdexp zfs-history nas -v 1:zfs0 -o history.csv
+```
+
+Any volume of the pool names the pool. [`info`](#info) shows the labels.
+
+#### What zfs-history shows
+
+One row for each record: time (UTC), the command as it was typed or the internal event, dataset, host name, and user ID.
+A change that a program made without the `zfs` command shows as an internal event, with the user and its arguments.
+
+The records of the creation of the pool stay. Older later records can be overwritten: a note counts them.
 
 ### crypto-inventory
 

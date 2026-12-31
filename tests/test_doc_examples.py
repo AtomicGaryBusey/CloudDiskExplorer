@@ -61,6 +61,7 @@ SKIP = [
     (r"postgresql://|--set nsrl ", "needs a PostgreSQL database (test_hashset_pg.py covers it)"),
     (r"^cdexp carve ", "needs PhotoRec"),
     (r"^cdexp unified-log ", "no unified logs among the fixtures"),
+    (r"^cdexp zfs-history ", "no saved ZFS disk among the fixtures"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 
