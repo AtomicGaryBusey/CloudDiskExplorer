@@ -849,7 +849,7 @@ you what that is.
 the notes, and the rows in pages of 500.
 
 - **Save as** writes the results in each of the formats of the command. The file is the same, byte for byte, as the output of the
-  command line with the same options. The GUI runs the same code, and `tests/test_gui_parity.py` checks every format.
+  command line with the same options.
 - Beside that file, the browser saves `NAME.provenance.json`, as the CLI writes beside an `--output` file. It gives the analysis,
   the volumes that it read, the exact build, and the SHA-256 and size of the file.
 - To open the tab again, use **Open results** in Activities.
@@ -1024,7 +1024,7 @@ record.
 
 **While a case is open,** click **Case: NAME · recording** for these commands:
 
-- **Notes and bookmarks…** (see below)
+- **Notes and bookmarks…** (see [Case notes and bookmarks](#case-notes-and-bookmarks))
 - **Set the authority…**: the authority is recorded with each action from that line on. Earlier lines keep what they had.
 - **Check the record…**: compares each line with the one before it, as `cdexp case verify` does, and shows the last hash of the record.
 - **Draft report (Markdown)** / **(JSON)**: the draft sections of `cdexp case report`. The browser saves them where you choose. **It is

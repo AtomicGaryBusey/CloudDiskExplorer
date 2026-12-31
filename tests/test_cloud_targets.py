@@ -1,4 +1,4 @@
-"""The AWS and Google Cloud artifact sets of `collect` (sources: docs/forensics/aws-gcp-artifacts.md)."""
+"""The AWS and Google Cloud artifact sets of `collect` (sources: docs/forensics/guest-artifacts.md)."""
 
 from types import SimpleNamespace
 
@@ -8,7 +8,7 @@ from cdexp import cli, ops, targets
 import fixturecopy
 
 # Paths the vendors' documentation or agent source gives, as they appear on a disk (one or more per row). Those
-# marked "seen" were on the real guests checked on 2026-10-16 (docs/forensics/aws-gcp-artifacts.md).
+# marked "seen" were on the real guests checked on 2026-10-16 (docs/forensics/guest-artifacts.md).
 EXPECTED = {
     "aws-windows": [
         "/ProgramData/Amazon/SSM/Logs/amazon-ssm-agent.log",

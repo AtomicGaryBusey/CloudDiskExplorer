@@ -49,10 +49,12 @@ def test_every_command_has_its_own_page(staged):
 
 def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
-    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"})
+    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"}) | {"index", "reference/credits"}
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
-    others = {p for p in on_site if not p.startswith("cli/")}
+    cut = ("cli/", "gui/", "reference/gui-api/")            # the pages of the files in CUT
+    others = {p for p in on_site if not p.startswith(cut)}
     assert others == listed
+    assert all(any(p.startswith(c) for p in on_site) for c in cut)
     text = "\n".join(p.read_text(encoding="utf-8") for p in docs.rglob("*.md"))
     for internal in ("research-log", "docs/findings/", "docs/upstream/", "OPERATOR-BACKLOG"):
         assert f"]({internal}" not in text and f"/{internal}" not in re.findall(r"\]\(([^)]+)\)", text)
@@ -192,3 +194,171 @@ def test_the_generated_tables_name_each_column(staged):
         lines = (docs / page).read_text(encoding="utf-8").splitlines()
         heads = [a for a, b in zip(lines, lines[1:]) if re.fullmatch(r"\|(?:-+\|)+", b)]
         assert heads and all(cell.strip() for head in heads for cell in head.strip("|").split("|")), page
+
+
+def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
+    """The two guides and the API reference are cut into pages: no section is lost or shown twice."""
+    from collections import Counter
+
+    site, docs = staged
+    for source, cut in site.CUT.items():
+        text = (ROOT / source).read_text(encoding="utf-8")
+        pages = cut(text)
+        assert len({page for page, *_ in pages}) == len(pages), source
+        whole = Counter(t for _, _, t in site.headings(text.splitlines()))
+        parts = Counter(t for *_, body in pages for _, _, t in site.headings(body.splitlines()))
+        assert not whole - parts, source
+        assert all(whole[t] in (0, n) for t, n in parts.items()), source        # only added titles are not in the file
+        # and no line of the text is lost
+        lines = Counter(line for line in text.splitlines() if line.strip() and not site.HEADING.match(line))
+        lost = lines - Counter(line for *_, body in pages for line in body.splitlines())
+        if source == site.README:                       # but its install commands, which the site's install pages have
+            install = text.split("\n## Install\n", 1)[1].split("\n## ", 1)[0]
+            lost -= Counter(line for line in install.split("```")[1].splitlines() + ["```", "```sh"] if line.strip())
+        assert not lost, source
+
+
+def test_each_page_has_one_title(staged):
+    site, docs = staged
+    for page in docs.rglob("*.md"):
+        levels = [level for _, level, _ in site.headings(page.read_text(encoding="utf-8").splitlines())]
+        assert levels.count(1) == 1 and levels[0] == 1, page.relative_to(docs)
+
+
+def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
+    import json
+    from collections import Counter
+
+    site, docs = staged
+    grouped = Counter(c for _, commands in site.COMMAND_GROUPS for c in commands)
+    assert set(grouped.values()) == {1}
+    assert not set(grouped) - _commands(), "COMMAND_GROUPS names a command that cdexp does not have"
+    with pytest.raises(SystemExit, match="telltale"):
+        site.command_groups(["ls", "telltale"])
+    with pytest.raises(SystemExit, match="telltale"):
+        site.cut_api((ROOT / site.API).read_text(encoding="utf-8").replace("### GET /api/limits", "### GET /api/limits\n\n### telltale"))
+
+    def pages(items):
+        for item in items:
+            if isinstance(item, str) or item["type"] == "doc":
+                yield item if isinstance(item, str) else item["id"]
+            else:
+                yield from [item["link"]["id"]] if "link" in item else []
+                yield from pages(item["items"])
+    menus = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))
+    assert set(menus) == {"guides", "api", "releases"}
+    assert all(p.startswith("reference/gui-api/") for p in pages(menus["api"]))
+    assert all(p.startswith("release-notes/") for p in pages(menus["releases"]))
+    command_line = next(i for i in menus["guides"] if isinstance(i, dict) and i["label"] == "Command line")
+    commands = command_line["items"][-1]["items"]
+    assert commands[0] == "cli/commands/index"
+    assert [c["label"] for c in commands[1:]] == [group for group, _ in site.COMMAND_GROUPS]
+    start = next(i for i in menus["guides"] if isinstance(i, dict) and i["label"] == "Start here")
+    install = next(i for i in start["items"] if isinstance(i, dict) and i["label"] == "Install")
+    assert install["link"]["id"] == "install" and install["items"] == ["install-mac", "install-linux", "install-windows"]
+    shown = Counter(p for menu in menus.values() for p in pages(menu))
+    assert set(shown.values()) == {1}
+    assert set(shown) == {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
+    assert set(shown) == {p.relative_to(site.OUT / "static" / "md").with_suffix("").as_posix()
+                          for p in (site.OUT / "static" / "md").rglob("*.md")}      # for "Copy as Markdown"
+
+
+def test_the_output_folder_is_the_named_one_and_no_other_folder_is_emptied(tmp_path):
+    spec = importlib.util.spec_from_file_location("docs_site_out", ROOT / "tools" / "docs_site.py")
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
+    assert site.OUT == ROOT / "website" / "build-input"
+    for _ in range(2):                                   # an earlier stage is replaced
+        assert site.main(["--out", str(tmp_path / "stage")]) == 0
+        assert (tmp_path / "stage" / "docs" / "index.md").is_file()
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "keep.txt").write_text("kept", encoding="utf-8")
+    with pytest.raises(SystemExit, match="did not write"):
+        site.main(["--out", str(other)])
+    assert (other / "keep.txt").read_text(encoding="utf-8") == "kept"
+
+
+def test_each_endpoint_has_a_page_with_its_methods_in_the_menu(staged):
+    """GET, POST and DELETE beside each endpoint in the menu (the owner's choice, 2026-12-30): from the headings."""
+    import json
+
+    site, docs = staged
+    shown = {}
+
+    def walk(items):
+        for item in items:
+            if isinstance(item, dict) and item["type"] == "doc":
+                shown[item["id"].removeprefix("reference/gui-api/")] = item["customProps"]["methods"]
+            elif isinstance(item, dict):
+                walk(item["items"])
+    walk(json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))["api"])
+    assert shown["disks/list-disks"] == ["GET"] and shown["disks/save-a-disk"] == ["POST"]
+    assert shown["disks/remove-a-disk"] == ["DELETE"] and shown["system-information/zone-of-record"] == ["GET", "POST"]
+    text = (ROOT / site.API).read_text(encoding="utf-8")
+    endpoints = [t for _, level, t in site.headings(text.splitlines()) if level == 3 and site.METHOD.match(t)]
+    assert len(endpoints) > 40
+    for heading in endpoints:                            # each under a title in words, with its own tags
+        [page] = [p for p in (docs / "reference" / "gui-api").rglob("*.md")
+                  if f"\n## {heading}\n" in p.read_text(encoding="utf-8")]
+        name = page.relative_to(docs / "reference" / "gui-api").with_suffix("").as_posix()
+        assert shown[name] == list(dict.fromkeys(site.METHOD.findall(heading))), name
+
+
+def test_the_readme_is_a_short_front_page_and_its_credits_a_page_of_their_own(staged):
+    """The owner's request of 2026-12-30: the front page was the whole README, 1,265 lines."""
+    site, docs = staged
+    front = (docs / "index.md").read_text(encoding="utf-8")
+    assert len(front.splitlines()) < 100 and "Credits and acknowledgements" not in front
+    assert "Independence and trademarks" in (docs / "reference" / "credits.md").read_text(encoding="utf-8")
+
+
+def test_githubs_alerts_are_boxes_on_the_site(staged):
+    site, docs = staged
+    assert site.boxes("a\n\n> [!CAUTION]\n> One.\n>\n> Two.\n\nb\n") == \
+        "a\n\n:::danger[Caution]\n\nOne.\n\nTwo.\n\n:::\n\nb\n"
+    assert site.boxes("> [!NOTE]\n> Last.") == ":::note\n\nLast.\n\n:::\n"
+    kept = "```\n> [!NOTE]\n```\n\n> a quotation\n"
+    assert site.boxes(kept) == kept
+    left = [p.name for p in docs.rglob("*.md") if any(site.ALERT.match(x) for x in p.read_text(encoding="utf-8").splitlines())]
+    assert not left
+
+
+def test_the_guides_are_for_people_who_use_cdexp(staged):
+    """The owner's request of 2026-12-30: what only helps to develop cdexp is in the repository, not on the site."""
+    import re
+
+    site, docs = staged
+    gone = ["CHANGELOG.md", "docs/architecture.md", "docs/platforms.md", "docs/forensics/parser-sources.md"]
+    assert not {source for source, *_ in site.PAGES} & set(gone) and not set(site.CUT) & set(gone)
+    inside = re.compile(r"\btests/(?!fixtures/|blackbox)\w|\btest_\w+\.py|\bmake-[\w-]+\.sh|\bround \d|the owner's choice|the test suite")
+    # the command-line guide is being rewritten, a command at a time; the credits name test data on purpose
+    pages = [p for p in docs.rglob("*.md") if not p.relative_to(docs).as_posix().startswith(("cli/", "reference/"))]
+    found = [f"{p.relative_to(docs).as_posix()}: {m.group()}" for p in pages
+             if (m := inside.search(p.read_text(encoding="utf-8")))]
+    assert len(pages) > 50 and not found
+
+
+def test_the_mcp_guide_is_staged_from_its_own_repository(staged, tmp_path):
+    import json
+
+    site, _ = staged
+    guide = tmp_path / "docs" / "guide"
+    guide.mkdir(parents=True)
+    for name in site.MCP_PAGES:
+        (guide / f"{name}.md").write_text(f"# {name}\n\n[a](tools.md) [b](README.md) [c](../stable-builds.md#x)\n",
+                                          encoding="utf-8")
+    pages = {page: text for page, _, _, text, _ in site.mcp_pages(tmp_path)}
+    assert pages["mcp/setup"].endswith(f"[a](/mcp/tools) [b](/mcp) [c]({site.MCP_REPOSITORY}/blob/main/docs/stable-builds.md#x)\n")
+    menus = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))
+    assert not [i for i in menus["guides"] if isinstance(i, dict) and not i["items"]]
+    (guide / "tools.md").unlink()
+    with pytest.raises(SystemExit, match="tools"):
+        site.mcp_pages(tmp_path)
+
+
+def test_the_two_public_sites_link_to_each_other_by_full_address(staged):
+    site, _ = staged
+    text = "[a](/reference/gui-api/disks) [b](/first-steps#x) [c](https://example.org/)"
+    assert site.across(text, "docs") == f"[a]({site.SITES['api']}/reference/gui-api/disks) [b](/first-steps#x) [c](https://example.org/)"
+    assert site.across(text, "api") == f"[a](/reference/gui-api/disks) [b]({site.SITES['docs']}/first-steps#x) [c](https://example.org/)"

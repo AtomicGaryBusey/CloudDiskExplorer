@@ -14406,7 +14406,7 @@ program a hook runs is always shown, only its arguments withheld.
   Application event log, and the metadata server's mTLS key. Added from what was there: SSM's `runtimeconfig` and
   update records and AWS's image-build logs (Windows), the journal and every `sshd_config.d` file (Linux), and
   `C:\Windows\SystemTemp\metadata-scripts*`, where Google's runner puts scripts on Server 2022. Details in
-  [docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md#checked-on-real-guests).
+  [docs/forensics/guest-artifacts.md](docs/forensics/guest-artifacts.md#checked-on-real-guests).
 
 ### FAT short names in lower case
 - A FAT name such as `agent.log` or `config` that fits 8.3 gets no long name: Windows stores it in capitals and
@@ -14421,7 +14421,7 @@ program a hook runs is always shown, only its arguments withheld.
   Connect, CloudWatch agent, AWS CLI credentials), and `gcp-windows` and `gcp-linux` (guest agent configuration and
   state, accounts made from `ssh-keys`, OS Login, startup scripts and their output, OS Config, Ops Agent, gcloud
   credentials). Every path is cited to the vendor's documentation or agent source in
-  [docs/forensics/aws-gcp-artifacts.md](docs/forensics/aws-gcp-artifacts.md); the few that are inferred say so.
+  [docs/forensics/guest-artifacts.md](docs/forensics/guest-artifacts.md); the few that are inferred say so.
 - The default targets now include every cloud's set, since a disk image does not always say where it came from.
   ReFS volumes get the Windows defaults, and `collect` matches ReFS paths case-insensitively, as it does on NTFS.
 - A URL signed for `GET` only (a presigned Amazon S3 URL) refuses `HEAD`, which Cloud Disk Explorer used to learn

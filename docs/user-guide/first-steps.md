@@ -3,47 +3,10 @@
 On this page you install Cloud Disk Explorer, open a disk image, and copy files out of it. You use the command line
 first, and then the graphical interface. A cloud account is not necessary: the practice image is in the repository.
 
-Python 3.11 to 3.14 and Git are necessary. To find the best Python build for your system, read
-[Install](../../README.md#install) in the README. That section also tells you
-which other items are necessary on Windows.
-
 ## 1. Install Cloud Disk Explorer
 
-Install Cloud Disk Explorer from a copy of its repository. It is not on PyPI.
-
-On macOS and Linux, type these commands:
-
-```sh
-git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git && cd CloudDiskExplorer
-python3 -m venv .venv
-.venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock
-.venv/bin/pip install --no-deps -e .
-. .venv/bin/activate
-```
-
-On Windows, type these commands in PowerShell:
-
-```powershell
-git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
-cd CloudDiskExplorer
-python -m venv .venv
-.venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
-.venv\Scripts\pip install --no-deps -e .
-Set-Alias cdexp "$PWD\.venv\Scripts\cdexp.exe"
-```
-
-The last command lets you type `cdexp` in this terminal. If you open a new terminal, go to the `CloudDiskExplorer`
-folder and type the last command again.
-
-Then examine the installation:
-
-```sh
-cdexp doctor
-```
-
-This command shows the Python build, the libraries and the other programs that Cloud Disk Explorer can use. The word
-`MISSING` is not an error. The line below it tells you what you cannot do without that part. For this page, the parts
-that are `MISSING` below `extras` or `programs` are not necessary.
+Do the steps on the page for your system: [Mac](install-mac.md), [Linux](install-linux.md) or [Windows](install-windows.md).
+Then continue here, in the same terminal and in the `CloudDiskExplorer` folder.
 
 ## 2. Open the practice image
 
@@ -105,7 +68,7 @@ has one line for each file. The line includes this data:
 
 - The path of the file in the image
 - The times of the file
-- The MD5, SHA-1 and SHA-256 hashes.
+- The MD5, SHA-1, SHA-256 and SHA-384 hashes.
 
 **For a deleted file, always read the `notes` column of the manifest.** Other files can use the space of a deleted file.
 Thus, the copy is possibly not the same as the initial file. In this example, the note tells you that most of the space
