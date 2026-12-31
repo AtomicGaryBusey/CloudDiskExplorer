@@ -173,7 +173,7 @@ def test_a_link_to_a_heading_finds_it_on_its_page(staged):
                 checked += 1
                 if anchor not in held[page]:
                     lost.append((name, target))
-    assert not lost and checked > 200
+    assert not lost and checked > 100       # a floor, so that a checker that reads no link fails
 
 
 def test_a_colon_before_a_name_and_a_bracket_stays_text(staged):

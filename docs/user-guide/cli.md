@@ -174,107 +174,54 @@ Commands that need the index build it on first use and reuse it afterwards. See
 
 ### The DISK argument
 
-Most commands take a `DISK` argument. Cloud Disk Explorer resolves it in this order:
+Most commands take a `DISK` argument. It can be:
 
-1. `-`: read the URL from the `CDEXP_URL` environment variable. If the variable is unset or empty,
-   the command fails with `CDEXP_URL is not set`.
-2. A name saved with [`add`](#add) or [`azure open`](#azure-open). If the saved value is
-   `@/path/to/file`, Cloud Disk Explorer reads the URL from that file each time, so a renewed SAS is used
-   automatically.
-3. A string that starts with `http://` or `https://`: used as the URL. Any server that answers `HEAD`
-   with a `Content-Length` and honours `Range` requests works, not only Azure blobs (for example a
-   distribution's ISO on its download server). Presigned Amazon S3 URLs and signed Google Cloud Storage
-   URLs work too. A presigned S3 URL names its HTTP method in the signature, so one made for `GET` refuses
-   `HEAD` (HTTP 403). When `HEAD` is refused with 403, 405 or 501, Cloud Disk Explorer asks for the first
-   byte with a ranged `GET` and takes the size from the total in its `Content-Range`. The audit log records
-   both requests. A signed Cloud Storage URL made for `GET` answers `HEAD` as well. The signature, the access key ID and any other
-   `X-Amz-*` or `X-Goog-*` query parameter never reach messages, logs or the cache's name. Save such a URL
-   with `cdexp add NAME @FILE` or `-`, as for a SAS URL.
-4. An existing local path: a raw disk image (including a floppy dump such as `.img`, `.ima` or `.vfd`, an
-   ImageDisk `.imd` or Teledisk `.td0` file, and DOS 1.x floppies without a BIOS parameter block; see
-   [Floppy images](#floppy-images)), a VHD
-   (fixed, dynamic or differencing), a VHDX (see [VHD and VHDX](#vhd-and-vhdx)), or an
-   optical or Apple image (ISO, UDF, BIN, MDF, IMG, NRG, DMG; see
-   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images)), an EnCase image (`.E01`, with
-   its `.E02`, ... beside it; see [EnCase images (E01)](#encase-images-e01)), or an archive (zip, tar,
-   tar.gz/.bz2/.xz, a .gz/.bz2/.xz file, 7z, cab, RAR, WIM; see [Archives](#archives)). URLs can point at any of these too.
-5. `spaces:DISK1+DISK2[+...]#NAME`: the Windows Storage Spaces virtual disk `NAME`, reassembled
-   from the member disks `DISK1`, `DISK2`, ... Each member is itself a `DISK` argument, usually a
-   saved name (or a VHD or VHDX). Simple, mirror and parity spaces are supported; `#NAME,copy=N` reads one copy
-   of a mirror, or of a parity column a repair left in two copies. See [Storage Spaces](#storage-spaces).
-6. `chain:CHILD+PARENT[+GRANDPARENT...]`: a differencing VHD or VHDX and its parents, child first, each a
-   `DISK` argument. Needed only when the parents are not beside the child. See [VHD and VHDX](#vhd-and-vhdx).
-   `parents:DIR[+DIR...]#CHILD` instead names folders (paths or URLs) to look for the parents in, by the file
-   names their locators give, so a whole chain kept elsewhere is found without naming each disk.
-7. `optical:DATA[+DESCRIPTOR][#TRACK]`: a raw CD image and its CUE sheet, MDS or CCD descriptor, each
-   itself a `DISK` argument (saved name, URL or path). See
-   [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images).
-8. `ebs://SNAPSHOT?region=REGION&profile=PROFILE`: an Amazon EBS snapshot, read through the EBS
-   direct APIs. [`aws open`](#aws-open) saves such sources for you.
-9. `gcp://PROJECT/ZONE/VM/DEVICE?snapshot=ID`: a Google Cloud snapshot served by a reader VM. Only
-   [`gcp open`](#gcp-open) creates these, because it holds the reader's token; `add` accepts them but
-   cannot make one work by itself.
-10. `inner:SOURCE#[VOLUME:]PATH`: the file at `PATH` inside another `DISK` argument, opened as a disk: a disk
-    image in an archive, or an archive or image on a file system. `VOLUME` picks the outer volume (default:
-    `auto`). See [A file inside another source](#a-file-inside-another-source).
-11. `parts:FIRST+SECOND[+...]`: a split archive or image, its parts in order, each a `DISK` argument. Rarely
-    needed: a set is found from its first part (see [Split sets](#split-sets)).
-12. `raw:PATH`: a local image file's own bytes as the disk, whatever container they look like (a VHD, an E01, a DMG):
-    to look at the container itself, or at a disk that only looks like one.
-13. `snapshot:ID#IMAGE`: a qcow2 image as it was at one of its internal snapshots. See
-    [Internal snapshots of a qcow2 image](#internal-snapshots-of-a-qcow2-image).
+| You give | What it is |
+|---|---|
+| A name | A disk that you saved with [`add`](#add) or a cloud `open` command. A saved name wins over a file of the same name |
+| A path | An image file: raw, VHD, VHDX, E01, ISO, DMG, a floppy image, or an archive such as zip or 7z |
+| A URL | `http://` or `https://`, also signed URLs of Azure, Amazon S3, and Google Cloud Storage. The server must answer range requests |
+| `-` | The URL from the `CDEXP_URL` environment variable |
+
+If a saved value is `@/path/to/file`, cdexp reads the URL from that file each time, so a renewed SAS is used at once.
+
+For disks that need more than one file, or a special way to open:
+
+| You give | What it opens |
+|---|---|
+| `spaces:DISK1+DISK2#NAME` | A Windows [Storage Spaces](#storage-spaces) disk, from its members |
+| `chain:CHILD+PARENT` or `parents:DIR#CHILD` | A differencing [VHD or VHDX](#vhd-and-vhdx) with its parents |
+| `optical:DATA+DESCRIPTOR` | A raw CD image with its CUE, MDS, or CCD file |
+| `ebs://SNAPSHOT?region=REGION` | An Amazon EBS snapshot. [`aws open`](#aws-open) saves these for you |
+| `gcp://PROJECT/ZONE/VM/DEVICE` | A Google Cloud snapshot. Only [`gcp open`](#gcp-open) can make it work |
+| `inner:SOURCE#PATH` | [A file inside another source](#a-file-inside-another-source) |
+| `parts:FIRST+SECOND` | A [split set](#split-sets) that is not found from its first part |
+| `raw:PATH` | The bytes of the file itself, not the disk that it holds |
+| `snapshot:ID#IMAGE` | An [internal snapshot of a qcow2 image](#internal-snapshots-of-a-qcow2-image) |
+
+> [!CAUTION]
+> A SAS URL on the command line stays in your shell history, and other users of the computer can see it in the process
+> list. Use `cdexp add NAME -` (reads the URL from the input), `cdexp add NAME @FILE`, `cdexp azure open`, or
+> `CDEXP_URL`.
 
 #### A disk that starts as two things
 
-A file system does not use all of its first bytes: ext4 leaves the first 1024 alone, Btrfs and ReiserFS the first
-64 KiB. What an earlier use of the disk wrote there stays, such as the start of a tar or a CD image's descriptors at
-32 KiB. On a disk with no partition table cdexp lists both, says so in volume `0`'s description, and says that it
-cannot tell which of the two is the present one:
+A file system does not use all of its first bytes, so data from an earlier use of a disk can stay there, for example the
+start of an archive or a CD image. On a disk with no partition table, cdexp then lists both and says that **it cannot
+tell which one is the present one**. The volume that opens is `0`; the others have labels such as `0:tar` or `iso`, and
+you must name them with `-v`. `info` also says when part of the start could not be read.
 
-- The volume that opens (a file system, an encrypted volume, a swap area, a RAID, LVM or ZFS member) is volume `0`.
-- A CD image's trees are `iso`, `iso:joliet`, ... beside it. If their folders were written over, only the description
-  names them.
-- An archive is `0:tar`, `0:gzip`, `0:7z`, ...; Amiga partitions are `0:rdb0`, `0:rdb1`, ...; a raw CD image is `rawcd`.
-- A disc with HFS+ and ISO 9660 (made for both Macs and PCs) keeps its trees as `0`, `0:joliet`, ..., and the HFS+
-  file system is `0:fs`. The same holds for a file system that cdexp only knows by its signature.
-- A FAT32, exFAT or NTFS volume whose boot sector is gone, and which opens by the copy it keeps of it, can be the volume
-  from before a later use. It is volume `0` all the same, and an archive over its start is beside it (`0:zip`, whole or
-  cut short; `0:tar`, ...). The volume's note, which the commands show too, says both.
-- An archive at the start of a CD image is `0:tar` beside the image's trees.
-
-Without `-v`, commands never choose the volumes listed beside volume `0`.
-
-When part of the start cannot be read and no volume is found there, the description says that it is not known whether
-the disk starts with a volume too, and which bytes could not be read.
-
-A disk can also start with the first bytes of a disk image (a VHDX, an E01, a qcow2, ...). When that image does not
-open, or holds nothing cdexp knows, and the disk starts with a volume of its own, the disk is read as it is, and the
-`image` line of `info` says so. When the image opens and holds a volume, it is opened, and the same line says that
-`raw:PATH` opens the file as it is.
-
-An archive or a CD image written over the start of a partitioned disk leaves the backup GPT at the disk's end. The
-archive is volume `0`, and its description says how many partitions that GPT lists and where the first starts;
-`-v at:OFFSET` opens one. A ZIP that is cut short there is not taken for the disk: the partitions are listed.
+A disk image that does not open, on a disk with its own volume, is read as it is. `info` says so, and `raw:PATH` opens
+the file as it is.
 
 #### VHD and VHDX
 
-A VHDX (it starts with `vhdxfile`) or a dynamic or differencing VHD (its footer says so, or the footer's copy at the
-start where the end was cut off and the header and block table it leads to are whole, which `info` says) is opened as the disk inside it, through its block allocation table: only the blocks a read touches are fetched, and blocks never
-written read as zeros. Fixed, dynamic and differencing VHDX with 512-byte or 4 KiB sectors are read; `info` and
-the GUI show which (`image: VHDX, differencing, 1.00 GiB, 2 MiB blocks, 512-byte sectors, 2 parents`).
+VHD and VHDX disks, fixed, dynamic, or differencing, are opened as the disk inside them. Blocks that were never written
+read as zeros. A Hyper-V VHD Set (`.vhds`) is opened through the file that it names; `info` lists its checkpoints and the
+file that holds each one.
 
-The footer and a DMG's trailer are the last 512 bytes of their file, so a disk whose last file is a VHD or a DMG can
-end with one too. When what it places is not there and the disk starts with partitions or a volume of its own, the disk
-is read as it is, and the `image` line of `info` names the file at its end.
-
-A differencing disk (a Hyper-V checkpoint's `.avhdx`, a child VHD) holds only what changed; the rest comes from
-its parent. The parent is looked for where the child's relative locator points: beside a local file, or beside
-the child's blob in the same container, with the same SAS query. The locators come from the evidence, so an
-absolute locator path is never followed, a local parent must be a regular file, and a chain stops at 64 disks
-or at a disk that is already in it (the locators loop). When the relative path misses, the file name each locator
-gives (relative, `absolute_win32_path`, `volume_path`, a VHD's parent name) is tried beside the child: a chain copied
-flat into one folder opens as it is. Only that file name is taken from an absolute path, never the path, which names
-the machine the disk came from. If the parents are in another folder, name it, or name the chain:
+A differencing disk holds only what changed. cdexp looks for its parent beside it. If the parents are in another folder,
+name the folder, or name the chain, child first:
 
 ```sh
 cdexp add vm "parents:/cases/42/vms#checkpoint.avhdx"          # look there too (each parent and grandparent)
@@ -284,386 +231,133 @@ cdexp add vm "chain:checkpoint.avhdx+vm.vhdx"                  # paths, URLs or 
 cdexp add vm "chain:child-blob+parent-blob"
 ```
 
-A parent found this way is checked as any other: it must be the child's parent by identity (below).
+**A parent that does not match what the child recorded is refused**: it was changed after the child was made, or it is
+another disk.
 
-A **Hyper-V VHD Set** (`.vhds`, the shared disk of a guest cluster) holds no data itself: it names the `.avhdx` that
-does, beside it (locally, or at the same URL with the same query), and that file is opened as above, with its parents
-if checkpoints were taken. `info` shows `image: Hyper-V VHD Set, current file NAME.avhdx, N snapshots; VHDX, ...`
-and a `snapshot:` line for each checkpoint: its ID (as `Get-VHDSet` lists it), when it was taken, and the `.avhdx`
-that holds it. Open that file (with its parents beside it) to read the disk as it was at that checkpoint. Names come
-from the evidence, so each must be a plain `.avhdx` or `.vhdx` file name: a path, `..` or a drive is refused. The
-set's two headers are checked (CRC-32C) and the newer valid one is used; a damaged snapshot record is reported
-(`snapshots: unreadable`) without stopping the set's disk from being read. Checked on sets Windows 11 made (no
-checkpoints: Windows 11 cannot share a set's disk) and on sets with two checkpoints that Windows Server 2022 and 2025
-made: every step and every snapshot read as Windows saw them.
+A VHDX that was not closed cleanly can hold changes in its log. cdexp applies them in memory, and `info` says how many.
+The image does not change. Data that Windows had not written yet is not in such a copy.
 
-A parent whose identity does not match the child's record of it (the VHDX DataWriteGuid, the VHD unique ID)
-is refused: the parent was changed after the child was made, or it is another disk. A differencing VHDX whose
-locator has no `parent_linkage` is refused too, even in a `chain:`, since no parent can be checked against it.
-
-A VHDX that was not closed cleanly (copied while a VM or Windows had it attached, or from a host that
-crashed) can hold metadata updates in its log that were never applied. The VHDX specification requires
-replaying them before reading; Cloud Disk Explorer replays them in memory and never writes to the image
-(`info` says `N log entries replayed in memory`). Data Windows had not written yet is not in the copy: such a
-copy is crash-consistent at best.
-
-A DMG (Apple disk image) is recognized by the `koly` trailer at its end, whatever its source, and the
-disk inside it is opened instead. A file named `.dmg` that has no trailer and nothing known in it is said to be cut short, most likely: the
-trailer tells where the disk lies, so without it the disk cannot be read. An encrypted DMG, sparse image or sparse bundle stops the command with
-`an encrypted Apple disk image (AES-256): unlock it with ...`, naming the `cdexp unlock NAME -v image` command, until
-its password is saved (see [unlock](#unlock)); then it opens like an unencrypted one.
-
-Otherwise the command fails with `unknown disk 'NAME'; add it with ...`.
-
-Saved names win over everything except `-`. If a saved name happens to match a local file name,
-the saved entry is used.
-
-> [!CAUTION]
-> Passing a SAS URL directly on the command line puts the SAS token in your shell history and in
-> the process list, where other local users can see it. Prefer `cdexp add NAME @FILE`,
-> `cdexp add NAME -` (reads stdin), `cdexp azure open`, or `CDEXP_URL` with `-`.
+An encrypted DMG needs a password first: see [unlock](#unlock).
 
 #### Internal snapshots of a qcow2 image
 
-A qcow2 image can hold earlier states of its disk (`virsh snapshot-create`, `qemu-img snapshot -c`). cdexp reads the
-current state unless told otherwise. `info` lists the snapshots, one line each: the ID, the name, when it was taken (by
-the host's clock), how much of the machine's memory was kept with it, and how to open it:
+A qcow2 image can hold earlier states of its disk. cdexp reads the present state. `info` lists the snapshots and how to
+open each one:
 
     cdexp info web01.qcow2
     cdexp add web01-before "snapshot:1#web01.qcow2"
     cdexp diff web01-before web01.qcow2
 
-`IMAGE` is any `DISK` argument that leads to a qcow2 image: a path, a URL, a saved name, `inner:SOURCE#PATH`, or
-`parents:DIR#IMAGE` when its backing file is elsewhere. In place of the ID a name will do when only one snapshot has it,
-and `@N` is the Nth in the list. The snapshot has an index of its own. Its disk has the size that it had then.
-The machine's memory is not read. Checked against qemu-img: a copy of each image taken back to each snapshot
-(`tests/fixtures/make-qcow-snapshots.sh`).
+In place of the ID you can give the name, if only one snapshot has it. The memory of the machine is not read.
 
 ### Volume labels
 
-`cdexp info` lists the volumes on a disk. Commands that work on files take `-v LABEL` to choose
-one.
+`cdexp info` lists the volumes of a disk. Commands that work on files take `-v LABEL`.
 
 | Label | Meaning |
 |---|---|
-| `0`, `1`, `2`, ... | A partition (MBR or GPT), numbered from 0 in the order `dissect.volume` reports them. When the first copy of a GPT is damaged or gone (its CRC-32s are checked), the partitions come from the backup copy at the end of the disk, and partition `0`'s description says so. What the table names beyond those is numbered after them: see [Odd partition tables](#odd-partition-tables). |
-| `0` (description `whole disk`) | The disk has no partition table, or one that could not be read whole, or whose sector also reads as a file system's boot sector (its partitions then follow as `1`, `2`, ...), so the whole disk is treated as one volume. |
-| `0:zip` | A ZIP archive near the end of a disk with no partition table, beside the volume the disk starts with: usually a file of that volume (a ZIP or an Office document in the last 64 KiB). See [Archives](#archives). |
-| `iso`, `iso:TREE`, `0:fs` | On a disk with no partition table that is a CD image and a file system at once. See [A disk that starts as two things](#a-disk-that-starts-as-two-things). |
-| `0:tar`, `0:gzip`, ..., `0:rdbN`, `rawcd` | An archive, an Amiga partition or a raw CD image that the first bytes of such a disk belong to, beside the volume the disk starts with. See the same section. |
-| `lvm:VG/LV` | An LVM2 logical volume `LV` in volume group `VG`, found inside a partition. When a second partition has a volume of the same name (a cloned disk), that one is `lvm:VG/LV@pN`, `N` being its partition; the description says so. |
-| `LABEL@vssN` | Volume Shadow Copy `N` of the NTFS volume `LABEL`, numbered from 1 (the oldest). `info` lists them. |
-| `LABEL@replayed` | The ext3, ext4, XFS or Btrfs volume `LABEL` with its journal (Btrfs: log tree) replayed in memory: what Linux would show after its next mount. Listed by `info` only where that differs. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed). |
-| `0`, `0:rockridge`, `0:joliet`, `0:iso9660` | The directory trees of an optical image with no partition table: the richest tree (UDF, then Rock Ridge, then Joliet) is `0`, the others `0:TREE`. Joliet comes before a Rock Ridge tree that has the Rock Ridge mark but no names, as macOS's `hdiutil` writes it: that one has only the short upper-case names of ISO 9660. |
-| `iso`, `iso:joliet`, ... | The same, for a hybrid ISO that also has an MBR or GPT (most Linux install media); its partitions are listed too. |
-| `LABEL:apfsN` | Volume `N` inside the APFS container in partition `LABEL` (a Mac disk usually has several: Macintosh HD, Data, Preboot, Recovery, VM). The description gives its name. |
-| `LABEL:md` | The Linux MD RAID1 array partition `LABEL` is a member of, read from that member alone. The description says when this member was last written: one that dropped out of the mirror holds old data, and only the others tell. |
-| `LABEL:md:N`, `LABEL:md:lvm:VG/LV` | A partition or an LVM volume inside that array. |
-| `lvm:VG/LV:md` | The same, where the member is itself an LVM logical volume. `md:DISK` also finds members among the logical volumes of a disk, where the disk has no other member, or none of the array named with `#NAME` (an array on the disk itself comes first where both have the name). |
-| `LABEL:ldmN` | A Windows dynamic volume readable from the dynamic disk alone (simple; spanned or striped wholly on it; one side of a mirror). `N` is its place among the disk group's volumes by name; the description gives its name. The dynamic disk's own partition (`LABEL`, MBR type 0x42 or GPT's LDM data partition) is still probed: a file system found where it begins is listed, flagged as possibly only the first part of a spanned, striped or RAID-5 volume. Volumes that need other disks are named in `info`: open them with `ldm:DISK1+DISK2[#VOLUME]`; for a mirror with both disks given, `#VOLUME:N` reads side N (by default the first, and the description says which side was read). Where the disk's private header is damaged, or its first sectors are wiped, the copies at its end are used, which is said |
-| `at:OFFSET`, `at:OFFSET:SIZE` | A file system the partition table does not list, at byte `OFFSET` of the disk (to its end, or for `SIZE` bytes). See [A file system at an offset](#a-file-system-at-an-offset). |
-| `at:OFFSET:apfsN`, `at:OFFSET:zfsID` | A volume of the APFS container, or a dataset of the ZFS pool, at that offset (`at:OFFSET:SIZE:apfsN` with a size), numbered as in a listed partition; `@snapN` and `@txgN` follow it as there. |
-| `auto` | The default. See below. |
+| `0`, `1`, `2`, ... | A partition, numbered from 0. `0` is the whole disk when there is no partition table that can be read |
+| `lvm:VG/LV` | A Linux LVM volume. A second one of the same name ends in `@pN` |
+| `LABEL@vssN` | A Volume Shadow Copy of an NTFS volume. 1 is the oldest |
+| `LABEL@replayed` | The volume with its journal applied. See [A volume with its journal replayed](#a-volume-with-its-journal-replayed) |
+| `LABEL:apfsN` | A volume in an APFS container, for example the data volume of a Mac |
+| `LABEL:md` | A Linux RAID1 array, read from this member alone. A member that left the array holds old data |
+| `LABEL:ldmN` | A Windows dynamic volume. For volumes over several disks, use `ldm:DISK1+DISK2`; `info` says which |
+| `iso`, `iso:joliet`, `0:joliet` | The folder trees of an optical disc image |
+| `0:zip`, `0:tar`, `rawcd`, ... | An archive or other data beside the volume that the disk starts with |
+| `at:OFFSET[:SIZE]` | A file system that the partition table does not list. See [A file system at an offset](#a-file-system-at-an-offset) |
+| `auto` | The default: cdexp chooses |
 
 ### Odd partition tables
 
-Everything a partition table names is listed, or named in the description of volume `0` with the reason it cannot be.
-A volume keeps the number it had in earlier versions, as its index and saved key hang on it, so what those did not
-list comes after the others: the partitions of a second extended partition, a BSD slice itself (the volumes before it
-are its own partitions), and an entry that says it is unused but still gives a place. Where the table could not be
-followed whole (an extended partition past the disk's end, a GPT with a BSD partition that holds no disklabel),
-volume `0` is still the whole disk, and the partitions are `1`, `2`, ...
-
-Sector 0 can also read both ways, as a partition table and as the boot sector of a file system on the whole disk: both
-end in the same two bytes, and the file system's name is eight bytes anyone can write. Volume `0` is then the whole
-disk, and the entries are listed after it when a known file system, container or extended boot record starts where one
-of them says, or when every entry fits the disk, none overlaps another, and the file system sector 0 describes is not
-where it says. Boot code that only happens to read as entries is not listed.
-
-The description says what is odd about one:
+cdexp lists everything that a partition table names, or says why it cannot. Read the description of each volume in
+`info`. It says, for example:
 
 | It says | What it means |
 |---|---|
-| `starts past the end of the disk`, `runs past the end of the disk, which holds N of its M bytes` | The image was cut short, or the table is wrong. What is there is read |
-| `the file system says it is N bytes and M are here: what lay in the last K is missing` | The file system is larger than its volume by its own record: the image was cut short, the partition was made smaller, or the number is wrong. What is there is read. Not said of QNX4, JFFS2 and write-once UDF discs, which record no such size; an APFS container has a sentence of its own |
-| `overlaps volume N` | Two entries give the same bytes; both are read as the table has them |
-| `in a second extended partition, which fdisk ignores` | Linux reads it; `fdisk` and `sfdisk` list only the first one's |
-| `listed by an extended boot record with no 55 AA signature` | Linux does not read such a record; what it lists was there once, or was put there |
-| `an entry of type 0 ...`, `its type is all zeros ...` | The table marks the entry unused. `check-disk` still reports what is written there |
-| `its entry starts at LBA 0 ...` | No partition can start where the table is; the volume is what the entry says |
-| `it ends before it starts ...` | The volume has no size: `at:OFFSET` opens what is there |
-| `partition a of the BSD slice at byte N` | One of the slice's own partitions. A disklabel does not say whether it counts from the slice's start or the disk's: the slice's description says which was taken and why, and gives the other places where a file system is there too, or where nothing confirms the choice |
-| `counted in 4096-byte sectors one does: try at:OFFSET` | An MBR does not say its sector size. The volumes are listed as 512-byte sectors put them; the file systems are where 4096-byte ones do |
-| `sector 0 reads both ways: as a FAT boot sector and as a partition table ...` | The partitions follow volume `0`. With `whose file system is not where it says`, the name in sector 0 is most likely all there is of that file system |
-| `sector 0 also reads as a partition table, but nothing known starts where its entries do: at:N, ...` | Not settled, so not listed: `at:OFFSET` opens what is at each place |
-| `(MBR, slot N) makes no sense as a partition ...` | An entry of such a sector 0 with an impossible boot flag or place; the others are listed |
-| `a GPT at byte N lists M partitions, most likely from before this file system` | The file system on the whole disk is there, and so is a GPT that nothing in sector 0 points to |
-| `a Sun disk label ...`, `a BSD disk label at byte 64 ...` | A table cdexp does not read as partitions; `at:OFFSET` opens what it lists |
+| Starts or runs past the end of the disk | The image was cut short, or the table is wrong. What is there is read |
+| The file system says it is larger than what is here | **Data at the end is missing** |
+| Overlaps another volume | Two entries name the same bytes |
+| Listed only by a second or unsigned extended table | Some systems do not read these; the data was there once, or someone put it there |
+| An entry that is marked unused | [`check-disk`](#check-disk) still reports what is written there |
+| Sector 0 reads both as a file system and as a partition table | cdexp cannot settle it. It lists both, or names the offsets to open with `at:OFFSET` |
+| 4096-byte sectors | The table counted in another sector size. Try `at:OFFSET` |
+
+When the first copy of a GPT is damaged, the backup copy at the end of the disk is used, and the description says so.
 
 ### Parts of the image that cannot be read
 
-A damaged part of an image (a changed entry in a qcow2, VHDX or VDI block table, a DMG chunk that does not decompress, a
-bad sector of a local drive) costs only what lies in it: the other volumes are listed and read. What could not be read
-is said where it matters, with its place on the disk and the reason, and is never read as zeros:
+A damaged part of an image costs only what is in it: the other volumes are listed and read. **What could not be read is
+said, with its place and the reason, and is never read as zeros.** So "what it holds is not known" does not mean "no file
+system". A network fault or an expired link is not damage: the command stops with that error.
 
-| It says | What it means |
+#### Which volume is chosen
+
+`auto` takes the largest volume that has a file system cdexp knows. A locked encrypted volume counts only when its key is
+saved with [`unlock`](#unlock). If there are only locked volumes, the command tells you to unlock one.
+
+#### File systems that are read
+
+| File system | Limits that matter |
 |---|---|
-| `not all of the disk could be read: N bytes at byte X (REASON); what is there of its volumes is not known` | On the first volume of the list. A backup partition table, a VHD footer or the like may be there and is not in the list |
-| `not all of it could be read: ...` | The same of one volume, whose file system was found all the same: a RAID, LVM or ZFS label there would not be seen |
-| `what it holds is not known: ...` | The volume's first sectors could not be read. That is not "no file system" |
-| `no file system found in what could be read; ... could not` | The start was read and shows nothing known; the part named could not be asked |
+| NTFS, ext2/3/4, XFS, FAT, exFAT, HFS+, APFS, ISO 9660, UDF | |
+| ReFS 3.4 to 3.14, ReFS 1.x | 1.1 and 3.2 are checked on one sample each |
+| Btrfs | All subvolumes. Damaged copies are replaced by good ones; where none is good, cdexp says which files and sectors |
+| ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. Some gang block headers are not checked |
+| ReiserFS 3.6 and 3.5 | 3.5 is checked only on empty volumes and test data |
+| F2FS, EROFS, SquashFS, CramFS | F2FS contents in encrypted folders are shown as stored. EROFS extra devices are not read |
+| JFFS2 | Deleted files can have a name and no contents. A damaged file can read older data or zeros, and cdexp says so |
+| VMFS 5 and 6, UFS1 and UFS2 | |
+| QNX4, QNX6 | Checked only on test images, not on a volume from a real device. Deleted files go back one snapshot at most |
 
-A source that does not answer (a network fault, an expired link) is not damage: the command stops with that error, or
-tries again, as elsewhere.
+UBI, UBIFS, and Reiser4 are named but not read. A volume that cannot be read says why in `info`.
 
-`auto` selects the largest volume with a recognized filesystem. An encrypted volume counts if a key
-is saved for it (see [`unlock`](#unlock)). If the only candidates are locked encrypted volumes,
-`auto` picks the largest one and the command stops with a message that tells you to unlock it. A
-detached-header LUKS volume (see below) is not a candidate until [`unlock`](#unlock) has saved a
-key for it.
+Btrfs keeps no checksums for files written with `chattr +C`, such as databases and VM disks, so cdexp cannot check them.
+Checksums are checked only for what is read; [`check-volume --integrity`](#on-btrfs) reads all of it.
 
-Recognized filesystems are NTFS, ext2/3/4, XFS, FAT, exFAT and HFS+ (tried in that order), plus ISO
-9660 (with Joliet and Rock Ridge), UDF and APFS on the volumes described above. ReiserFS 3.5 and 3.6 are read by Cloud
-Disk Explorer's own reader (`reiserfs.py`: the whole tree from its root, stat data, directories, direct and indirect
-items; deleted files from the journal's copies of leaves with `reiserfs-deleted`). It is checked on a ReiserFS 3.6 image Linux 6.1 wrote (every one of its
-305 files and links read as Linux read them back: `tests/fixtures/make-reiserfs.sh` makes it); 3.5 only on
-mkreiserfs's own empty volume and the tests' writer, as Linux 6.1 no longer mounts the 3.5 format. F2FS (Android's
-userdata on many phones) is read by its own reader too (`f2fs.py`: the checkpoint, the node address table with the
-checkpoint's journal over it, inodes with inline data and inline folders, and direct, indirect and double-indirect
-nodes), checked on two images Linux 6.1 wrote (mkfs.f2fs's defaults, and Android's features: extra attributes,
-creation times, flexible inline xattrs, checksums), every file identical. Compressed files are read decompressed:
-LZO, LZO-RLE, LZ4 and Zstandard (Zstandard needs the `zstandard` module), with each cluster's checksum checked where
-the file keeps one (a mismatch is a note, and the cluster is read all the same, as Linux does); checked on four
-images Linux 6.1 wrote, one per algorithm (`make-f2fs-compressed.sh`), 28 of 28 files identical. Deleted files
-come from older node copies left in its log ([`f2fs-deleted`](#f2fs-deleted)). In an fscrypt-encrypted folder
-(Android's file-based encryption), names are shown as Linux shows them without the key (its no-key names: base64url
-of the entry's hash and the encrypted name, or of the name's first 149 bytes and a SHA-256 of the rest), and so are
-encrypted symlinks' targets; checked against Linux 6.1's own listing without the key (`make-f2fs-encrypted.sh`), 9 of
-9 names identical. `f2fs-deleted` names a deleted file of an encrypted folder the same way: its inode keeps its
-encrypted name, and F2FS's dentry hash of it (checked against all 645 dentries of the Linux-written fixtures) gives
-the no-key name (the fixture's `gone.txt`, deleted by that name, identical). Contents are not decrypted: they are
-listed as stored, with a note. EROFS (Android 10 and later system partitions) is read too (`erofs.py`:
-compact and extended inodes; flat, inline-tail and chunk-based data; LZ4, LZMA (MicroLZMA), DEFLATE and Zstandard
-(with the `zstandard` module) with compact or
-full indexes; big physical clusters, compressed tails inline in the inode (ztailpacking), fragments in the packed
-inode, and interlaced uncompressed clusters), checked on four images mkfs.erofs 1.5 built and Linux 6.1 read back and
-six that mkfs.erofs 1.8 built (LZMA, DEFLATE, `-C 65536`, ztailpacking, fragments, and all at once) and Linux 6.12 read
-back, and two Zstandard images (mkfs.erofs 1.8's defaults, and `-C 65536` with ztailpacking and fragments) that Linux
-6.12 read back, every file identical; not read: extra devices (a file using one says so). JFFS2 and CramFS, the flash
-file systems of older embedded devices, are read by cdexp's own readers, in either byte order (a JFFS2 NAND
-dump with each page's out-of-band bytes after it, as `nanddump --oob` or a chip-off read gives it, is found and read
-without them: `volinfo` says the page and out-of-band sizes): JFFS2's nodes resolved
-as the kernel does (the newest version of each name and each byte range), its CRCs checked, and deleted files listed
-from what the flash still holds: a deleted name with the inode it named, read from that inode's nodes (`stat`'s
-`recovered` says which inode, how many nodes, and the deleting entry's version and time; on NOR flash Linux writes no deleting entry but marks
-the nodes as no longer used, so when the file was deleted is not known, and a number Linux may have given to a second
-file is said), a deleted folder's names
-under it, an earlier file of a name now another file's, and an inode no entry names any more at the root as
-`(inode N)`; a name deleted while its file lives on (one name of a hard-linked file, a renamed file's old name) is
-listed as a name whose note gives the live file's path; names whose folder nothing on the flash reaches any more are
-listed under `/(inode N)`, not as deleted, since that is not known; extended attributes are listed as the file's streams
-(`ls -l`'s `[+N streams]`, `stat`'s `stream :NAME`) and read with `cat PATH:NAME`, a deleted file's too, and a value
-since changed or an attribute since removed, which JFFS2 leaves on the flash, is `stat`'s `earlier attribute`
-(the API's `attribute_history`); a deleted file whose nodes garbage collection partly erased says which bytes no node left covers (they read as
-zeros), and how many of its versions are in no node left; a deleted file's nodes are obsolete, and the kernel's garbage collection erases them in time, so a
-deleted name may come with no contents ("the name only"). Indexing reports how many nodes there are, how many are
-obsolete and how many have a wrong CRC. CramFS is read with its CRC (no times: it
-keeps none; group IDs only to 8 bits; images made to be run in place, whose block pointers say where a block
-starts, are read too, except a file's stored last block of that kind when its size is a whole number of 4 KiB
-blocks, which Linux reads as zeros: `cat` says where the named bytes are. A patched kernel's block that starts
-with XZ's magic is read as XZ; its LZO and LZ4 blocks carry no mark of what they are and are refused). QNX4 and QNX6 (Power-Safe), the file systems of QNX devices (car head
-units, industrial and medical controllers), are read too (`qnxfs.py`, with `dissect.qnxfs`'s structures): files,
-folders, times, owner, mode, symlinks and long names, QNX6 in either byte order. cdexp walks their extent chains,
-block trees and directories itself, as dissect.qnxfs 1.2 reads no QNX4 file of more than one extent and ends a QNX6
-listing at a cleared slot. Deleted files: on QNX6, Power-Safe keeps the tree one snapshot back under its other
-superblock, and what that tree holds that the current one does not is listed as deleted (with its contents, read
-from that tree; `stat`'s `recovered` says how many of its blocks the current snapshot uses again, and where its inode
-is now when it was moved), as is an inode marked deleted that no name reaches, at the root as `(inode N)`; on QNX4, an
-entry not in use that still holds its name and extents, its blocks looked up in the volume's bitmap (`/.bitmap`;
-`stat`'s `recovered` says how many are in use, or that it is not known: no bitmap, one that cannot be read, does not
-cover the blocks, or has its own blocks as free). On QNX6, a directory slot cleared but still holding a name is
-listed too, as that name alone (kind `other`, size 0, no times; `cat` refuses): which inode it named and what it held
-are not known. A long name's slot holds no name itself and is not listed, and nor is a name already listed as deleted
-with its contents. Only one snapshot back is kept, so a file made and deleted
-before the last snapshot is gone. How QNX itself clears a deleted entry or inode was not seen on a volume it wrote:
-the test images hold no deleted file (their earlier snapshot is the volume as formatted), so these are tested on
-edited copies. Checked on Fox-IT's dissect.qnxfs test images only, not yet on a volume from a QNX device. SquashFS (gzip and XZ), Btrfs (every subvolume: those a folder leads to in place, the others, such as the top level when another is
-the default and snapshots no folder leads to, under `/(subvolume ID)`, or `/(deleted subvolume ID)` with their entries
-marked deleted when one was deleted and not yet cleaned up (no references, and the orphan item the kernel adds on
-deletion; a subvolume a folder of it leads to keeps its own state); when a real folder already has that name, the
-subvolume is listed beside it as `/(subvolume ID) #2` and a note says so; `info` counts them, read-only ones too), VMFS 5 and 6, and
-UFS1 and UFS2 are read through `dissect.squashfs`, `dissect.btrfs`, `dissect.vmfs` and `dissect.ffs`.
+#### Encrypted volumes
 
-On a JFFS2 volume that is damaged, a file that lost part of its data says so: `4 of its 12 bytes are in no node left (a node of it is
-damaged or lost) and read as zeros: bytes 4-7`, or `1 of its nodes are damaged (a wrong checksum), so what they wrote is given as it was
-before, or as zeros`. The manifest's `not_whole` has it too. Where a node is lost whole, only the volume can say it: `N bytes in M places hold
-neither a whole node nor erased flash`. Any file on it can then be an older state of itself. A file with no node left is refused.
+BitLocker and LUKS are unlocked with [`unlock`](#unlock), including Azure Disk Encryption. For Azure Disk Encryption on a
+Linux system disk, the header is on a small boot partition; cdexp finds it, and `info` shows it. If the first copy of a
+LUKS2 header is damaged, the second copy is used, and the description says so.
 
-Each of Btrfs' tree blocks, which hold its folders, names, times and the places of its files, is checked as Linux checks it:
-its checksum (CRC32C, XXH64, SHA-256 or BLAKE2b), its address, the file system's ID and its generation. Where the first copy is
-wrong or cannot be read and there is another (the `DUP` and `RAID1` profiles), that one is read, and the index and `volinfo` say
-how many blocks and what was wrong. A block that is damaged in every copy is still read as far as it goes. Then the folders read
-through it are among the unreadable ones ("in part"), and `cat`, `stat`, `hash` and an export say it of each file whose size or
-place it holds.
+Native ZFS encryption is opened with the passphrase or the key file of the dataset:
+`cdexp unlock DISK -v PART:zfsID --password-file FILE` or `--keyfile FILE`.
 
-The contents of files are checked too, each sector as it is read, against the volume's checksum tree. Where a sector fails and
-there is another copy whose checksum is right, that copy is read. Where there is none, Linux gives an I/O error. `cat`, `hash` and
-an export give the bytes that are there and say how many sectors fail and where: they are damaged, or somebody changed them outside
-the file system. This is known only of what was read, so `stat` does not say it;
-[`check-volume --integrity`](#on-btrfs) reads it all. A file written without checksums (`chattr +C`, as
-is usual for databases, VM disks and systemd's journals) cannot be checked: `stat`, the GUI's details and the notes of an export say
-that Btrfs keeps no checksums of it.
+#### Volumes over more than one disk
 
-ZFS is read by cdexp's own reader (`zfs/`): each dataset and each snapshot of a pool is a volume of its own,
-`PART:zfsID` (ID the dataset's object number, as `zdb` gives it), and the pool's partition names the pool, its
-last transaction group and when it was written, and the host that last imported it. Files, folders, symlinks,
-times to the nanosecond, owner and mode are read, with every block's checksum checked (a damaged copy is passed
-over for another); LZ4, zstd, gzip, LZJB and ZLE blocks are decompressed. Checked on two pools OpenZFS 2.2.2 made
-(`tests/fixtures/zfs`): every file of every dataset and of a snapshot reads to the SHA-256 the VM recorded. A dRAID vdev
-is read when an OpenZFS is installed on this machine: its permutation maps are OpenZFS's (CDDL), so cdexp ships
-none, and reads them from that OpenZFS's `libzpool` or `zfs.ko` (or the file `CDEXP_ZFS_DRAID_MAPS` names),
-using a map only when it regenerates to the checksum OpenZFS gives it; the partition's description names the file.
-Without one the pool is named and refused, saying so (docs/design/zfs-draid.md). A dataset with native encryption is listed locked (`zfs (locked)` in `info`)
-until its passphrase is given: `cdexp unlock DISK -v PART:zfsID --password-file FILE` (or `--password-stdin`, or
-Unlock… in the GUI) checks it and saves it, and the dataset then reads as any other. The passphrase's key is
-unwrapped as OpenZFS does (PBKDF2-HMAC-SHA1, then AES-GCM), each block decrypted with its own key (HKDF-SHA512 of
-the master key and the block's salt) and its GCM tag checked, a dnode block's over its encrypted bonus areas and
-the authenticated rest of its dnodes, rebuilt as OpenZFS builds them: a block whose tag fails is refused, and so is
-a block of an encrypted type stored unencrypted, which OpenZFS never writes. The tree of pointers is authenticated
-from the key down, as OpenZFS does it: the object set's two HMACs (with the dataset's HMAC key) before any pointer in
-it is followed, each indirect block's MAC of the blocks below it before any of them is, and each authenticated block's
-HMAC, so nothing is read that the key does not vouch for. Keys of version 0 (OpenZFS's first encryption releases) and
-big-endian encrypted pools are refused by name. A key asking for more than 10,000,000 PBKDF2 iterations (OpenZFS
-writes 350,000) is not tried. AES-GCM with a passphrase is
-read (OpenZFS's default), and so is AES-CCM; a dataset whose key is a raw or hex key file (keyformat=raw or hex)
-opens with that file: `cdexp unlock DISK -v PART:zfsID --keyfile FILE` (or `keyfile_base64` in the GUI's Unlock),
-the file saved as a LUKS key file is. Checked on an AES-256-GCM dataset
-OpenZFS 2.2.2 made: every file identical. One disk of a mirror is read alone (each side holds every
-block), and the partition says which side it is; checked on both sides of a two-way mirror OpenZFS made, every file
-identical. Extended attributes are listed as each file's and folder's streams (`ls -l`'s `[+N streams]`, `stat`'s
-`stream :NAME`) and read with `cat PATH:NAME`, from both places ZFS keeps them: the packed list in the file's system
-attributes (`xattr=sa`) and the hidden attribute directory (`xattr=dir`, and any too large for the system attributes);
-a name in both gives the system attribute's value, as ZFS does, and is said. Checked on a pool with both settings,
-every value (empty, binary, 40 KB) identical. Earlier pool states: ZFS writes each transaction group's new blocks elsewhere and its labels keep the
-uberblocks of recent txgs, so the pool as it stood then often still reads, files since deleted or changed
-included. The pool's partition names the txgs kept (`earlier pool states kept: txg 30, 24, ...`), and a dataset as
-it stood at one opens as volume `LABEL@txgN` (`cdexp ls DISK -v 0:zfs274@txg22 /`), with every command; a txg not
-kept, or a dataset made after it, is said. The older a state, the likelier its blocks were reused: an unreadable one
-says so. Checked on tank1: the dataset at the txg of its snapshot is the snapshot exactly, a file deleted the txg
-after included. Gang blocks (a block ZFS split into pieces when free space was fragmented, their pieces perhaps gangs
-again) are read through their headers and checked by the block's own checksum over the joined pieces; the
-headers' own checksums are not verified yet, and a volume holding one says so. Checked on a pool written with every
-large block forced to gang, every file identical. A RAID-Z pool's disks are named together as one source, `zpool:DISK1+DISK2+DISK3` (saved names, paths or
-URLs, in any order: each disk's place comes from its own label), and disks left out are rebuilt from parity (the
-partition says which): one on RAID-Z1, two on RAID-Z2, three on RAID-Z3
-(from P, Q and R). A RAID-Z disk named alone says to name them all. A pool of several top-level vdevs (a stripe, or several
-mirrors or RAID-Zs) is read the same way, each block from the vdev its pointer names; with a vdev not given, the
-tree is still listed (ZFS keeps metadata's copies on different vdevs), the files whose blocks are all on given
-vdevs read, and each other one fails naming the vdev it needs, never giving wrong bytes. A clone says whose clone
-it is (`a clone of 'pool/fs@snap'`). Checked on pools OpenZFS made: RAID-Z1 over three disks, RAID-Z2 over three
-disks and over five files (every way of leaving two out), RAID-Z3 over six files (three left out), a two-disk stripe whole and by halves, and a clone of a
-snapshot, every file identical. A file's runs are not given, as a ZFS block holds its bytes compressed and checksummed. UBI and UBIFS are named but not read. Reiser4 is named, "recognised by its superblock", but not read. A volume that is
-recognized but cannot be read says why in `info`. ReFS 3.4 to 3.14 and ReFS 1.2 (also 1.1 and 3.2, each checked on one published sample: Willi Ballenthin's 2012 images and Nordvik et al.'s 2018 image) are
-browsed with Cloud Disk Explorer's own readers (`refs 3.14`, `refs 1.2` in `info`; on 1.x, `mlog` explains that there is no metadata log: a ReFS 1.2 volume has none, and its change
-journal is read by `journal`); a ReFS volume whose metadata cannot be
-read is listed with the reason, for example `ReFS 3.7, 64 KiB clusters, serial ...: metadata unreadable (...)`,
-and can still be exported raw. Encrypted
-volumes are BitLocker (including Azure Disk Encryption on Windows) and LUKS (including Azure Disk
-Encryption on Linux). Cloud Disk Explorer records the detected kind of each volume it probes in `volumes.json` in
-the disk's cache directory (remote disks only), so `auto` does not probe every partition on every
-command.
-A pool whose start was damaged or wiped is read by the two labels at the end of its volume; where something else starts the volume
-now, the pool is listed all the same, as one that can be left from an earlier use.
+| You have | Use |
+|---|---|
+| Linux RAID | `md:DISK1+DISK2` |
+| LVM over several disks | `vg:DISK1+DISK2#VG/LV`. **If the disks disagree, cdexp refuses to choose** |
+| LVM inside LUKS | Unlock it, then `vg:DISK#VG/LV` |
+| LVM on RAID | `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV` |
+| A ZFS RAID-Z or several vdevs | `zpool:DISK1+DISK2+DISK3`. Disks that are left out are rebuilt from parity where possible |
 
-Azure Disk Encryption on a Linux **OS disk** uses LUKS with a *detached header*: the encrypted root
-partition has no LUKS header of its own. ADE adds a small (256 MiB) ext2 boot partition that holds
-a 32 MiB LUKS2 header in the file `/luks/osluksheader`. Cloud Disk Explorer finds that header automatically: a
-volume larger than 2 GiB with no recognized filesystem and no BitLocker or LUKS signature is
-treated as LUKS if a volume of at most 2 GiB on the same disk (ext or FAT) contains
-`/luks/osluksheader`. `info` shows such a volume as `luks, header LABEL:/luks/osluksheader`. ADE
-**data disks** use ordinary LUKS volumes with the header in place.
-
-A logical volume in one piece gets an absolute disk offset, so the metadata prefetch described in
-[The index](#the-index) works for it. The others are read without the prefetch: striped ones, those in several
-segments, thin volumes and their snapshots, classic snapshots, mirrors, RAID volumes (every type `lvcreate` makes), and
-volumes behind a cache or a write cache, whose newer blocks are read from it. Each is read as Linux would read it; what
-that needs saying of (an image of a RAID that is stale and left out, a volume caught in a `pvmove`) is in its
-description. So is what Linux itself would not use: a thin pool that is not at the group's transaction, metadata that
-contradicts itself, a disk that the group has as missing. A volume that cannot be read (VDO, a snapshot whose store ran
-out, a RAID stopped halfway through a reshape, a physical volume that is not on this disk) is listed with the reason. In
-one with an `error` segment (what `vgreduce --removemissing` leaves of a lost disk) only the reads of that part fail.
-
-A volume group on several disks or partitions is opened by naming them, in any order: `vg:DISK1+DISK2#VG/LV`. The
-newest metadata on any of them counts, as in Linux: a disk that was away while the group was changed holds an old copy.
-Where two disks have different metadata with the same number, each was changed without the other: `vg:` refuses to choose,
-and says which disks disagree.
-Two different groups can have the same name (two installations, a system made anew on another disk): then the name is
-refused, and the group's id chooses, as the message says: `vg:DISK1+DISK2#VGID/LV`. Without `#VG/LV` the only volume that
-opens is taken, and those that did not are named.
-
-A LUKS2 volume has two copies of its header. Where the first is written over, cleared or cannot be read, and there is no
-file system on the volume, Cloud Disk Explorer looks for the second (16 KiB to 4 MiB from the volume's start), whose place,
-size and checksum have to be right. The volume is then `luks`, its description says by which header it is known, and
-`unlock` opens it as usual, if the key slots after the headers are still there. A volume formatted since is listed as the
-file system it holds now. Where something else cdexp knows is there (a swap area, a physical volume of LVM, a RAID member,
-the mark of a file system too damaged to open), the volume is not taken for LUKS, as `cryptsetup` does not either, and its
-description says that a second header is there.
-
-Where both headers are there and one is damaged, `unlock` goes by the one that is whole and says so. Where both are whole, it goes by
-the newer, as Linux's `cryptsetup` does. `crypto-inventory` reads by the same header and has the same note.
-
-LVM inside LUKS, which the installers of Debian, Ubuntu and Fedora make of an encrypted disk, is opened the same way once
-the LUKS volume's key is saved: `cdexp unlock DISK -v 2 ...`, then `vg:DISK#VG/LV`. `unlock`, and `info` from then on,
-name each volume of the group as it is opened.
-
-LVM on a RAID array is opened through a saved name of the array: `cdexp add arr md:DISK1+DISK2`, then `vg:arr#VG/LV`.
-`cdexp info md:DISK1+DISK2` lists the group's volumes too, each opened with `-v lvm:VG/LV`.
-
-A whole disk that is a member of a Linux RAID (metadata 0.90 or 1.0, which is at the disk's end) can begin with the
-array's partition table, which looks like the disk's own. `info` then says on the first partition that the disk is a
-member and what the partitions are worth: in a mirror they hold what this disk last held, in the other levels only a
-part of their data, and the array is opened with `md:DISK1+DISK2+...`.
+A disk that was away while a group or pool changed holds old data. One side of a RAID1 or ZFS mirror can be read alone, and
+`info` says which side it is. A volume that was caught halfway, or that needs a disk you did not give, is listed with the
+reason.
 
 #### Volume Shadow Copies
 
-`info` lists the shadow copies of each NTFS volume it can read (an encrypted volume needs a saved
-key) as extra volumes, with their creation times:
+`info` lists the shadow copies of each NTFS volume as extra volumes, with their times. Every command accepts such a label.
+A shadow copy shows the volume as it was then, with files deleted since. Use [`diff`](#diff) to compare.
 
 ```
   [1@vss1] Volume Shadow Copy 1 of volume 1, created 2026-10-12T10:39:05Z
 ```
 
-Every command accepts such a label: `ls`, `cat`, `cp`, `collect`, `timeline`, and so on. A shadow
-copy shows the volume as it was when the copy was taken, including files deleted since then. Use
-[`diff`](#diff) to see what changed. Shadow copies get their own index, built on first use.
-
 #### A file system at an offset
 
-A deleted or overwritten partition, a damaged partition table, or a second file system that a tool wrote after the
-first, is not in `info`'s list, but it can be opened where it is: `-v at:OFFSET` reads a file system at byte `OFFSET`
-of the disk, to the end of the disk, and `-v at:OFFSET:SIZE` limits it to `SIZE` bytes. Both numbers are bytes in
-decimal without leading zeros (a partition at sector 63 is `at:32256`), so one place always has one spelling and one
-index. Every command that takes `-v` accepts it, including `@vssN` after it; the index is built on first use, as for
-any volume. Find the offset with [`read`](#read) (a boot sector, a superblock) or another tool.
-
-An APFS container or a ZFS pool at an offset holds volumes of its own, as one in a partition does:
-`cdexp info DISK -v at:OFFSET` lists them below the disk's, each with its label (`at:1048576:apfs1`,
-`at:1048576:zfs68`), its file system and whether it is locked, and that label is what `-v` takes. `at:OFFSET` alone is
-the container: a command that needs a file system names the volumes in it. One whose checksums fail or that cannot be
-listed says so, with the reason, and so does an APFS container longer than the room it has there.
-
-A label that does not fit the disk, or a place where no file system is recognized, is refused with the reason. An
-encrypted volume found this way is unlocked like a partition's: `cdexp unlock DISK -v at:OFFSET` with a BitLocker or
-LUKS volume's key, and `cdexp unlock DISK -v at:OFFSET:apfsN` or `at:OFFSET:zfsID` with an APFS volume's password or
-a ZFS dataset's passphrase or key file (and the API's volume `unlock` route with the same label). The key is saved
-under that label and opens that volume only: not one at another offset, nor the same place given with a `SIZE`.
-Checked on an encrypted APFS container macOS made and two encrypted OpenZFS pools, written at offsets no partition
-table lists: every file identical, and each analysis the same as on the listed volume.
+A deleted partition, or a damaged table, can leave a file system that `info` does not list. Open it with `-v at:OFFSET`
+or `-v at:OFFSET:SIZE`, in bytes, without leading zeros. Find the offset with [`read`](#read). It works with every command
+that takes `-v`. For an APFS container or ZFS pool there, `cdexp info DISK -v at:OFFSET` lists its volumes. An encrypted
+volume found this way is unlocked with the same label.
 
 #### Storage Spaces
 
-A Windows Storage Spaces pool spreads a virtual disk over several physical disks. In Azure these
-are data disks of one VM, so take a snapshot of every member disk, save each one, and combine them:
+A Windows Storage Spaces pool spreads a virtual disk over several disks. In Azure, take a snapshot of **every** member disk,
+save each one, and combine them:
 
 ```sh
 cdexp add data1 "@data1.sas"
@@ -672,49 +366,21 @@ cdexp add pool "spaces:data1+data2#SqlData"
 cdexp info pool
 ```
 
-`NAME` is the friendly name of the storage space. If it is wrong or missing, the error lists the
-spaces in the pool. Cloud Disk Explorer reads the pool metadata from the members, then checks the interleave
-against the filesystem it finds in the space (see
-[findings/storage-spaces.md](../findings/storage-spaces.md)). If no interleave checks out, or more
-than one does, the command stops: Cloud Disk Explorer never guesses.
+`NAME` is the name of the storage space; a wrong one lists the names. cdexp never guesses the layout: if it cannot confirm
+it, the command stops. Simple, mirror, and parity spaces are read, with their write-back caches. A missing member can be
+rebuilt where the layout allows it; `info` says RECONSTRUCTED.
 
-Simple and mirror spaces are read (two-way mirrors tested; a three-way mirror uses the same records but
-has not been tried). A mirror reads with a member disk missing, as long
-as every slab still has a copy (`info` says how many members are missing). The copies of a mirror can
-disagree: `check-disk` compares them and marks each range where they differ, and `#NAME,copy=N` reads one
-copy only, to see both versions:
+**What can mislead you:**
+
+- The copies of a mirror can differ. `check-disk` marks where; `#NAME,copy=N` reads one copy.
+- Rebuilt data can be wrong in rows that the parity journal marks as written. `info` says how many.
+- A member that missed writes can return old data. `check-disk` compares the stripes and says which disk to read. See
+  [Storage Spaces parity](../forensics/storage-spaces-parity.md).
 
 ```sh
-cdexp check-disk pool                                          # "mirror copies: 1 range(s) differ"
+cdexp check-disk pool
 cdexp add pool-c1 "spaces:data1+data2+data3+data4#SqlData,copy=1"
 ```
-
-A mirror imaged while Windows repairs it (a member brought back, or the space moved onto a new disk) holds marked
-copies: the returning or lost disk's, marked stale, and a new one on another disk, marked as being regenerated.
-Cloud Disk Explorer reads the copy that is not marked (the stale one missed the writes made while its disk was
-away), or with only marked copies given, the one being regenerated; `info` names the marked copies, and
-`#NAME,copy=N` reads copy N where a slab has one.
-
-Parity spaces (single parity, dual parity and dual parity with local reconstruction codes) are read too, with their
-write-back caches, and with one member missing (two for dual parity) the missing column is rebuilt from parity:
-`info` says RECONSTRUCTED, and how many rows the space's parity journal marks as written since it was last cleared,
-the only rows where the rebuilt data can be wrong. `check-disk` compares every stripe with its parity: a member that
-missed writes shows there (see [docs/forensics/storage-spaces-parity.md](../forensics/storage-spaces-parity.md)).
-
-A pool imaged while Windows was repairing a parity space holds two copies of the column being moved: the lost
-disk's, marked stale, and the new disk's, marked as being regenerated. Windows reads neither, but rebuilds the column
-from parity, and so does Cloud Disk Explorer; `info` names both copies, and `#NAME,copy=N` reads copy N instead (the
-stale one holds the data from before its disk was lost, the other only what the repair reached). A pool stopped
-while Windows brought a returning member up to date marks nothing on its extents: read with every member, that
-member's column returns older data. `info` warns where the parity journal shows a repair had begun; run
-`check-disk`, which says which source to read.
-
-A simple or mirror space of several columns is opened only when a volume inside (NTFS or BitLocker on a GPT)
-confirms the stripe size, since a wrong one would read as scrambled data. A space of one column has no stripe size to
-get wrong, so it is opened whatever it holds (ReFS, a raw volume, an MBR table, nothing): when no such volume
-confirms it, `info` says the layout was not checked against a volume inside.
-
-Members can be VHD or VHDX files as well as disks.
 
 ### Optical disc and Apple disk images
 
@@ -2075,10 +1741,11 @@ Offsets are east of UTC: `UTC-05:00` is five hours behind.
 
 #### Warnings
 
+- The zone is the last one that was set. At an earlier event, the system can have had a different one.
 - A phone that was set up before it got the time can write dates in 1970 or 2000. cdexp says so.
 - A FAT card or drive keeps local times with no offset. It cannot say its zone.
 - **macOS writes the offset on exFAT with the wrong sign.** cdexp corrects it where it can tell that macOS wrote the file,
-  and says so. Access times that only macOS wrote are weak evidence.
+  and says so. A recorded `+04:00` can come from a Mac at UTC-04:00. The UTC times that cdexp shows are right. Access times that only macOS wrote are weak evidence.
 - Times before NTFS existed, and accessed or changed times before the file was made, are flagged.
 - An earlier zone can show as `earlier`, from what is left after a shorter name. The history lines from the event log show
   zones over time. When the clock was wrong, their order can be wrong too.
@@ -2363,11 +2030,13 @@ cdexp reg web01 /Windows/System32/config/SYSTEM Select
 | `KEY` | The key, with `\` or `/`. Without it, the root |
 | `--segment NAME` | One part of a key name that has `\` or `/` in it. Use once for each part, in place of `KEY` |
 | `--apply-unordered-logs` | Apply logs that do not continue the hive. The result is unverified |
-| `--clock-corrected` | NTFS: say for each key time whether Windows wrote it on a wrong clock |
+| `--clock-corrected` | NTFS: say for each key time whether Windows wrote it on a wrong clock. It can take some minutes. A registry file that was made on another computer keeps the times of that computer |
 | `--json` | Print the details as JSON |
 | `-v`, `--volume LABEL` | The volume |
 
 #### How values show
+
+The time belongs to the key, not to one value: it shows when something in the key last changed.
 
 Text and numbers as they are, other data as hex. A note says when text holds more than it shows, when 8-bit text was stored
 where Windows shows other characters, when a number has the wrong size, and when the key is damaged. **A damaged hive gives
@@ -2722,6 +2391,9 @@ Without `-v`, the offset counts from the start of the disk in the image. Raw byt
 them to a file or a pipe.
 
 #### FAT folder entries
+
+The times are the local time of the device that wrote them. FAT records no zone. On FAT32, Windows clears a part of the first
+cluster number when it deletes a file, so the number of a deleted entry can be wrong. Such entries are marked.
 
 `--fat-entries` needs no file system: use it for a folder found in free space or a damaged volume. It shows live, deleted,
 and unused entries with their names, times, size, and first cluster. A lost first letter is shown as `?` when the long name
