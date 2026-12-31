@@ -955,9 +955,10 @@ name the zone without the registry. `cdexp timezone` reads it, and `cdexp reg` r
   showed 2 that were gone, and had 17 old key times; SYSTEM (8612 and 8611, entries 8697 to 8705) had 3 old key times. With all entries
   applied, the names and times were Windows' own. Nothing in the base blocks says that the entries had reached the file. Until this
   day cdexp applied none of them.
-  - **The rule.** The logs are newer where a page of theirs holds a key written after every key of the hive. That the newest key does
+  - **The rule.** The logs are newer where they bring a key written after every key of the hive. That the newest key does
     not get older is not enough: a newest key on a page that no log has is still there after a roll back. The Magnet image above fails
     the test, as it must. Only the last run of entries without a gap is applied: after its new entries, a log can still have older ones.
+    Where a key that the hive counts cannot be found, before or after, nothing is applied: the lost one can be the newest.
   - **Not known:** a hive and logs copied from a running system at different moments, on a computer whose clock was set back in
     between, can pass the test and be rolled back. The note gives both times.
 - **exFAT records a UTC offset per timestamp.** On the NGDC 2012 "Tracy external" drive (Washington DC, July 2012)

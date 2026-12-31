@@ -701,7 +701,7 @@ def test_the_bounds_are_the_documented_ones():
     assert (P.MAX_FIELD_TEXT, P.MAX_FILE_TEXT, P.MAX_ARCHIVE_TEXT) == (65_536, 8 << 20, 1 << 20)
     assert (P.MIN_FIELD_TEXT, P.MAX_BTM_RECORDS, P.MAX_LISTED) == (256, 10_000, 1000)
     guide = (Path(__file__).resolve().parent.parent / "docs" / "user-guide" / "cli.md").read_text(encoding="utf-8")
-    assert "each field to 65,536 characters, a store's fields to\n8 MiB of text in all" in guide
+    assert "each field to 65,536 characters, and all fields of a store to 8 MiB of text" in guide
 
 
 def test_every_program_argument_keeps_its_place():

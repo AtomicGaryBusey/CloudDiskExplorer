@@ -188,18 +188,16 @@ def test_a_hive_is_shown_as_windows_shows_it(case, applied, unordered):
 
 def test_log_entries_that_do_not_follow_are_not_applied_unless_shown_to_be_newer():
     """A hive that is newer than its logs would be rolled back. Its newest key can be on a page that the logs do not have, and is
-    then still there after it: only a newest key on a page of the logs shows that they are the newer ones."""
+    then still there after it: only a key that is newer than all of the hive's shows that the logs are the newer ones."""
     primary, logs, _windows = _windows_hive("unordered-newer")
     (entry2,), (entry3,) = ([bytes(log[512:512 + struct.unpack_from("<I", log, 516)[0]])] for log in sorted(logs, key=lambda log: log[524]))
     head = logs[0][:512]
-    times = dict(registry._key_times(primary))
-    assert len(times) == 5 and registry.open_hive(primary, [head + entry2 + entry3])[1].applied == 2       # both in one log
+    assert registry.open_hive(primary, [head + entry2 + entry3])[1].applied == 2       # both in one log
 
     def applied(hive=primary, *entries):
         return registry.open_hive(hive, [head + b"".join(entries or (entry2, entry3))])[1]
 
-    newest = max(times.values())
-    logged = max(time for _at, time in registry._key_times(registry.open_hive(primary, logs)[0].fh.getvalue()))
+    newest, logged = registry._newest_key(primary), registry._newest_key(registry.open_hive(primary, logs)[0].fh.getvalue())
     for time, want in (newest, 2), (logged - 1, 2), (logged, 0), (logged + 10**9, 0):       # as a hive written later than its logs has it
         hive = bytearray(primary) + bytes(4096)                                             # on a page of its own, which no log has
         place = len(hive) - 4096
@@ -216,6 +214,8 @@ def test_log_entries_that_do_not_follow_are_not_applied_unless_shown_to_be_newer
         struct.pack_into("<I", hive, 40, len(hive) - 4096)
         report = registry.replay(bytes(hive), [head + entry2 + entry3])[1]
         assert report.applied == want, (time, newest, logged)
+        struct.pack_into("<I", hive, listed + 8, 0x7FFFFFF8)                                # a list that is damaged: the newest key can be lost
+        assert registry.replay(bytes(hive), [head + entry2 + entry3])[1].applied == 0
         assert want or any("do not follow" in note for note in report.notes) and "newest changes are missing" in report.warnings[0]
     # a gap: only the run that ends with the newest entry is used; and an entry with a bad hash ends a log
     def numbered(entry, number):
@@ -243,7 +243,7 @@ def test_the_times_of_keys_are_read_of_any_bytes():
         for _ in range(chance.randrange(1, 30)):
             data[chance.randrange(36, len(data))] = chance.choice((0, 1, 8, 32, 255, chance.randrange(256)))
         data = data[:chance.randrange(4096, len(data) + 1)] if chance.random() < .3 else data
-        assert len(list(registry._key_times(data))) <= len(data) // 8
+        registry._newest_key(data)
         if data[:4] == b"regf":
             registry.replay(bytes(data), logs)
     assert registry._filetime_text(2**64 - 1).startswith("at a time out of range")

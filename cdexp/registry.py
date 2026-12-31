@@ -260,8 +260,8 @@ def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: 
     starts the other log again, over entries that the hive already has: from then on no entry follows the hive's number, and
     the newest changes are only in the logs (measured 2026-12-31, and Windows shows them). Files can also be the other way
     round, with a hive newer than its logs, which would roll it back. A change to a key sets that key's time and logs its
-    page. So the logs are the newer ones where a page of theirs has a key that was written after every key of the hive. A
-    newest key on a page that is not theirs says nothing: it would still be there after a roll back."""
+    page. So the logs are the newer ones where they bring a key that was written after every key of the hive. That the newest
+    key is as new as before is not enough: it can be on a page that no log has, and is then still there after a roll back."""
     first = last = order[-1]
     while first - 1 in entries and first - 1 >= order[0]:       # a log that was started again can still have older entries after
         first -= 1                                              # its new ones: only the last run without a gap is used
@@ -269,11 +269,8 @@ def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: 
     hive, applied = _apply(primary, entries, first, limit, trial)
     if applied != last - first + 1:
         return None
-    blocks = {block for seq in range(first, last + 1) for offset, data in entries[seq][2]
-              for block in range(offset // 512, -(-(offset + len(data)) // 512))}
-    alone = max((time for _at, time in _key_times(primary)), default=0)
-    logged = max((time for at, time in _key_times(hive) if at // 512 in blocks), default=0)
-    if logged <= alone:
+    alone, logged = _newest_key(primary), _newest_key(hive)
+    if alone is None or logged is None or logged <= alone:
         return None
     report.applied, report.sequence, report.out_of_sequence = applied, trial.sequence, True
     lost = report_from, first - 1
@@ -292,26 +289,30 @@ def _filetime_text(value: int) -> str:
         return f"at a time out of range ({value})"
 
 
-def _key_times(data: bytes | bytearray):
-    """(where its time is in the hive bins, that time as a FILETIME) of each key that the root leads to. What is damaged is left
-    out. Each cell is looked at once, and no more list entries than the hive has room for."""
+def _newest_key(data: bytes | bytearray) -> int | None:
+    """When the newest of the keys that the root leads to was written (a FILETIME). None where not every key is found that the
+    keys count, as with a damaged list: the newest can be a lost one. Each cell is looked at once, and no more list entries than
+    the hive has room for."""
     size, room = len(data) - BASE_BLOCK, len(data) // 4
-    cells, seen = [struct.unpack_from("<I", data, 36)[0]], set()
+    cells, seen, newest, found, counted = [struct.unpack_from("<I", data, 36)[0]], set(), 0, 0, 1
     while cells:
         at = cells.pop()
         if at in seen or at % 8 or at + 8 > size:
             continue
         seen.add(at)
-        kind, start = bytes(data[BASE_BLOCK + at + 4:BASE_BLOCK + at + 6]), BASE_BLOCK + at + 4
+        start = BASE_BLOCK + at + 4
+        kind = bytes(data[start:start + 2])
         if kind == b"nk" and at + 36 <= size:
-            yield at + 8, struct.unpack_from("<Q", data, start + 4)[0]
-            if struct.unpack_from("<I", data, start + 20)[0]:
+            newest, found = max(newest, struct.unpack_from("<Q", data, start + 4)[0]), found + 1
+            if subkeys := struct.unpack_from("<I", data, start + 20)[0]:
+                counted += subkeys
                 cells.append(struct.unpack_from("<I", data, start + 28)[0])
         elif kind in (b"li", b"ri", b"lf", b"lh"):
             step = 4 if kind in (b"li", b"ri") else 8
             count = min(struct.unpack_from("<H", data, start + 2)[0], (size - at - 8) // step, room)
             room -= count
             cells.extend(entry[0] for entry in struct.iter_unpack("<I4x" if step == 8 else "<I", data[start + 4:start + 4 + step * count]))
+    return newest if found == counted else None
 
 
 def _adds_nothing(primary: bytes, entries: dict, order: list[int]) -> bool:

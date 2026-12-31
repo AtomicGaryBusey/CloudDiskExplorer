@@ -1340,8 +1340,8 @@ If the first block of the hive is damaged, cdexp reads the hive with the copy of
 number. Then it uses a log again, from its start. From that moment until the hive is closed, the newest changes are only in logs that
 do not continue the hive. In a test on a running Windows 11, its own SOFTWARE and SYSTEM hives were in this state.
 
-- If the logs are newer than the hive, cdexp applies them, as Windows does. It takes them as newer only when a page in the logs has a
-  key that was written after each key of the hive. A note says so, and gives the two times.
+- If the logs are newer than the hive, cdexp applies them, as Windows does. It takes them as newer only when they have a key
+  that was written after each key of the hive. A note says so, and gives the two times.
 - If not, cdexp does not apply them, and a note says so. They can be older than the hive.
 
 > **Warning.** Version 0.1.1 and earlier never apply such logs. For a computer that was on, or that lost its power, they can thus
@@ -2201,6 +2201,10 @@ Open the Data volume, or macOS as it boots.
 | cron, at, and periodic jobs | The command, the user, and the time. Also who may use cron and at. A listed job does not always run: read `disabled` and the note |
 
 Configuration profiles, and the login items of macOS 12 and earlier, are not read.
+
+**Limits:** of a store of background items, cdexp shows each field to 65,536 characters, and all fields of a store to 8 MiB of text.
+What is left out is given as `[cut: ...]`. Each record is still listed, with its numbers, its dates, and at least 256 characters of
+each text.
 
 #### What persistence shows on Linux
 
@@ -3241,6 +3245,16 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 | `--clock-corrected` | NTFS: also correct times written on a wrong clock |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
+
+**What `--no-ad-hosts` leaves out:** visits to the domains below and to hosts under them. A note and `summary.ad_hosts_left_out`
+count what was left out, by domain. A search or a download is always given. A click on an advertisement goes through such a site,
+so look at these visits too before you draw a conclusion.
+
+`2mdn.net`, `2o7.net`, `ad.turn.com`, `adnxs.com`, `adsafeprotected.com`, `adsrvr.org`, `agkn.com`, `amazon-adsystem.com`,
+`atdmt.com`, `betrad.com`, `bluekai.com`, `casalemedia.com`, `cdn.turn.com`, `criteo.net`, `demdex.net`, `doubleclick.net`,
+`everesttech.net`, `google-analytics.com`, `googleadservices.com`, `googlesyndication.com`, `googletagmanager.com`,
+`googletagservices.com`, `mathtag.com`, `moatads.com`, `omtrdc.net`, `openx.net`, `quantserve.com`, `rubiconproject.com`,
+`scorecardresearch.com`, `serving-sys.com`, `sitescoutadserver.com`, `smartadserver.com`, `trc.taboola.com`.
 
 #### What browser-history shows
 
