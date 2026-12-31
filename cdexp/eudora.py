@@ -42,7 +42,7 @@ def _still_encoded(how: str, body: bytes) -> bool:
 def _html(body: bytes) -> bytes | None:
     """What Eudora marks as HTML, where that is all of the text but for the lines of the attachments that it saved."""
     text = body.strip()
-    end = text.rfind(b"</x-html>")
+    end = text.find(b"</x-html>")
     if not text.startswith(b"<x-html>") or end < 0 or any(line.strip() and not line.startswith(b"Attachment Converted: ") for line in text[end + 9:].splitlines()):
         return None
     return text[8:end]
@@ -105,5 +105,5 @@ def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
     if PART.search(body):
         notes.append("its text has lines that begin a part of a message, which its headers do not account for: read it whole")
     if html is not None:
-        body = html + b"\n" + body.strip()[body.strip().rfind(b"</x-html>") + 9:]
+        body = html + b"\n" + body.strip()[body.strip().find(b"</x-html>") + 9:]
     return raw[:top] + first + raw[top:split.end()] + MARKS.sub(b"", body), notes, kind[:100]

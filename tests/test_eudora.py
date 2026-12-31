@@ -138,8 +138,9 @@ def test_only_what_eudora_marks_as_html_is_read_as_html():
     """One line of a sender's made all of the text HTML, and what stands in <> in it was gone."""
     row = one(b"", b"write to <bob@x.org> now\r\n<x-html>\r\n<b>hi</b>\r\n</x-html>\r\n")
     assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
-    row = one(b"", b"<x-html>\r\n<b>hi</b>\r\n</x-html>\r\nwrite to <bob@x.org>\r\n")
-    assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
+    for after in b"", b"<x-html>\r\n<b>ho</b>\r\n</x-html>\r\n":
+        row = one(b"", b"<x-html>\r\n<b>hi</b>\r\n</x-html>\r\nwrite to <bob@x.org>\r\n" + after)
+        assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
     row = one(b"", b"<x-html>\r\n<b>hi</b> there\r\n</x-html>\r\nAttachment Converted: \"C:\\a.zip\"\r\n")
     assert row["body_format"] == "html" and "hi there" in row["body"] and "<b>" not in row["body"] and "C:\\a.zip" in row["body"]
 
@@ -163,6 +164,7 @@ def test_a_file_that_is_there_is_listed_and_one_that_is_not_is_named():
 @pytest.mark.parametrize("headers, body", [
     (b"Content-Transfer-Encoding: base64\r\n", b"A" * 60 + b"\r\nmeet me at noon\r\n"),
     (b"Content-Transfer-Encoding: base64\r\n", (b"A" * 60 + b"\r\n") * 1200 + b"meet me at noon\r\n"),
+    (b"Content-Transfer-Encoding: base64\r\n", b"A" * 60 + b"\r\nmeetmeatnoon\r\nsoon\r\n"),
     (b"Content-Transfer-Encoding: quoted-printable\r\n", b"key=41=42 a=b meet me at noon=\r\n"),
     (b"Content-Type: text/plain; charset=utf-7\r\n", b"+SECRETmeet me at noon\r\n"),
     (b"Content-Type: text/plain; charset=unicode_escape\r\n", b"C:\\new meet me at noon\r\n"),
