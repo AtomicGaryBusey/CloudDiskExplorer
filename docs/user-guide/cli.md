@@ -2592,6 +2592,8 @@ For each item: folder and name, if it is in the folder now (`in_folder`; false m
 its changed time and size when the Finder recorded it, and the Finder comment. For items in the Trash: the original name
 and folder.
 
+The layout of the Finder comment and put-back records was never seen on real data.
+
 Records that are old copies in unused space are listed with `state` `earlier copy`.
 
 ### recent
@@ -2615,7 +2617,7 @@ cdexp recent mac -o recent.csv
 The lists of the Apple menu (recent apps, documents, servers), the recent files of each app, the Finder sidebar and tags,
 the Finder's recent folders, and the Go to Folder history.
 
-`position` 0 is the most recently used. For each item: the path where it was when it was added, or its address for a
+`position` 0 is the most recently used; it can also be an app that opened at login. For each item: the path where it was when it was added, or its address for a
 server or AirDrop, the volume name, and when the list was last changed. **Items have no time of their own.** The list of
 favorite volumes keeps volumes that were disconnected long ago.
 
@@ -2695,7 +2697,7 @@ Open the Data volume, or macOS as it boots.
 | Launch agents and daemons | Program and arguments, when it runs, if it is disabled, and the times of its file |
 | Background items (macOS 13 and later) | What Login Items & Extensions shows: state, developer, team, and last use. An item whose file is gone is marked |
 | Login and logout hooks | Scripts that run at login or logout |
-| cron, at, and periodic jobs | The command, the user, and the time. Also who may use cron and at |
+| cron, at, and periodic jobs | The command, the user, and the time. Also who may use cron and at. A listed job does not always run: read `disabled` and the note |
 
 Configuration profiles, and the login items of macOS 12 and earlier, are not read.
 
@@ -2711,7 +2713,7 @@ Configuration profiles, and the login items of macOS 12 and earlier, are not rea
 | Shell start files, and suspicious lines in them | A download, a hidden background program, a replaced command, and more |
 | PAM lines | Lines that run a program, or let any password pass |
 | Setuid and setgid files, and files with capabilities | Files outside the usual system folders are listed first and flagged |
-| Web scripts in the web folders | Possible web shells. The 25 newest in each folder |
+| Web scripts in the web folders | Possible web shells. The 25 newest below each web root; the others are only counted in a note, so an older web shell in a subfolder can be among them |
 
 **A flag or a suspicious line is a reason to read the file, not a proof.** The patterns cannot see every way to write a
 command. Files with no flag are not proven clean: read the files themselves. Udev rules and kernel modules are not read.
@@ -2757,6 +2759,8 @@ cdexp fsevents usb --flag removed -o removed.csv
   `previous_page_written` is the file before: the changes came after it, or a few seconds before. A person who can write
   to the volume can change these times.
 - `rename_pair` is the other name of a rename, when cdexp can pair the two.
+
+The last changes before a power cut, or before a snapshot of a running Mac, can be missing.
 
 If there are no rows, a note says why: no history was found, it could not be read, it is empty, or your filters removed
 all rows.
@@ -2819,7 +2823,7 @@ macOS removed show as `deleted`. For these streams, the data has names:
 | `_DKEvent.Safari.History` | Visits in Safari |
 | `App.MenuItem` | Menu items that were used |
 
-Apple does not document these records. The names of the web states come from tests.
+In `App.WebUsage`, `left` is inferred. Apple does not document these records. The names of the web states come from tests.
 
 ### tcc
 
@@ -2886,6 +2890,8 @@ cdexp srum web01 --table network -o srum.csv
 | `network` | Bytes sent and received, and the network interface |
 | `app` | Processor use, and bytes read and written, in the foreground and background |
 | `connectivity` | How long each network connection lasted |
+
+In `connectivity` rows, `app` and `user` do not name a program or an account.
 
 The time is the hour when Windows wrote the row, in UTC. A row adds up the use before that time. A user shows as a SID:
 [`accounts`](#accounts) names the local ones.
@@ -3135,7 +3141,7 @@ Only a time that this Windows system wrote can be checked. A time of another com
 | Answer | Meaning |
 |---|---|
 | `corrected` | A logged change fixed the clock later. The time without the error is given |
-| `after_correction` | After a logged change. No correction applies |
+| `after_correction` | After a logged change. No correction applies, if that change set the clock right |
 | `ambiguous` | The clock ran this period twice. The time can be right or wrong |
 | `slow`, `inferred` | The clock was probably wrong, but the time is not corrected |
 | `estimated`, `measured` | An estimate is given. It is not a correction |
@@ -3152,9 +3158,12 @@ The column `basis` says how strong a row is:
 | Value | Meaning |
 |---|---|
 | `logged` | A log recorded the change |
-| `record order` | Times in a log go back, so the clock was set back, but no record says so. An inference |
+| `record order` | Times in a log go back, so the clock was set back. An inference |
 | `before first boot` | Such a step that cdexp cannot judge |
 | `written late` | Not a clock change: records were written late at startup |
+
+**Do not count the rows as changes.** A `record order` row with `explained_by` is a logged change seen again, and one
+change can be in two logs (`also_in`). The summary gives the number of different changes (`changes_distinct`).
 
 A person who controls the computer can write a false record. Compare the logs.
 
@@ -3183,6 +3192,7 @@ action, package, version, and the command and user that did it.
 
 - The column `by_hand` is true for a command that a person typed, or a script ran, and not the installer. **Install
   commands of this kind are listed together, oldest first.** An intruder's tools often appear here.
+- An empty `by_hand` means that no command was recorded, not that the answer is no.
 - A package that was removed gets a row `state now: ...`, so it does not look as if it was never there.
 - The times of dpkg and apt logs are local. cdexp converts them with the [time zone](#timezone) of the volume.
 
@@ -3233,7 +3243,7 @@ On a Linux, macOS, or Windows system:
 - Certificates, and the type of each private key file. **The key is never printed.**
 - SSH host keys, user keys, authorized keys, and the algorithms in the SSH settings.
 - The TLS settings of nginx and Apache.
-- The encryption of each volume of the disk, from its header: LUKS, BitLocker, FileVault, or ZFS. No key is necessary.
+- The encryption of each volume of the disk, from its header: LUKS, BitLocker, FileVault, or ZFS. No key is necessary, but a locked ZFS dataset must be unlocked first.
 - The certificate stores of Windows, for the machine and each user. A certificate in `Disallowed` is one that Windows
   does not trust.
 
@@ -3275,7 +3285,7 @@ version from the files of the application.
 It also lists:
 
 - Each other folder under a web folder, with an empty `application`. **Read these: they can be an unknown application,
-  or files that a person put there.**
+  or files that a person put there.** A folder is listed even when the server does not serve it.
 - Packages that were removed, with the version that the package system kept.
 - The installed versions of the web server and of PHP.
 
@@ -3447,8 +3457,8 @@ cdexp explorer web01 -o explorer.csv
 
 #### The times
 
-`key_written` is when the list last changed, not when each entry was made. Only the newest entry of a list has a time of
-its own.
+`key_written` is when the list last changed, not when each entry was made. In most lists, only the newest entry
+has a time of its own. The Office lists have a time for each entry (`opened`), except from Office 2007.
 
 For `RecentDocs`, cdexp **estimates** when each entry was last used: `used_estimate`, with the bounds
 `used_not_before` and `used_not_after`, and `used_basis`. **An estimate is not a recorded time.** A wrong clock moves
@@ -3534,7 +3544,7 @@ address and the account.
 
 **Many Linux logs have no year and no time zone.** cdexp takes the zone from the volume, and works out the year from the
 startups or the time the file was last written. The column `year_from` says how. A year can be wrong, and a note warns
-when it is not sure.
+when it is not sure. With `time_from` = `previous line`, the time shown is that of an earlier line.
 
 #### What to watch for
 
@@ -3621,6 +3631,9 @@ The rows are in the order of each file, not by time.
 A file that was not closed properly, or cut short, is read as far as possible. Entries that no list of the file leads to
 show with `listed` false. `journalctl` does not show them, and cdexp cannot say why they are not listed.
 
+The program that sends an entry writes `message` and `identifier`, so they can be false. The journal itself records
+`unit`, `pid`, and `uid`.
+
 cdexp does not check the hashes or seals of a journal. Use `journalctl --verify` on a copy of the file.
 
 ### evtx
@@ -3664,6 +3677,9 @@ of the event as JSON.
 
 #### Before you decide that something did not happen
 
+One administrator logon can have two 4624 events, joined by `linked_logon`: count them as one. The audit policy in the
+summary is the last one saved; it can have been different before.
+
 A log can be cleared, can overwrite its oldest records, or can hold nothing because Windows did not record that kind of
 event. For a Security log, the summary says what Windows was set to record. `--ranges` shows the time that each log
 covers.
@@ -3696,11 +3712,12 @@ extension.
 
 #### Which end is this computer
 
-`local_side` says which end of a row is the computer of this disk, and `local_from` says why. **It is never guessed.** When
+`local_side` says which end of a row is the computer of this disk, and `local_from` says why. **It is never guessed.** `local_from` says how
+cdexp knows. When
 nothing records an address of the computer, it is empty. A capture can hold the traffic of other computers.
 
-Damaged packets stop the reading of a file, and a note says where. A request that is split over two parts shows only what
-the first part holds.
+Damaged packets stop the reading of a file, and a note says where. `http exchange` rows are put together from all parts, and `complete`
+says if one is missing. In the other rows, a request that is split over two parts shows only what the first part holds.
 
 ### browser-history
 
@@ -3740,7 +3757,9 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 Browser, user, profile, kind, time (UTC), address and site, page title, search words, the numbers of visits and typed
 addresses, and for downloads the saved path, size, and state.
 
-Only live history files are read. A note counts deleted ones.
+Only live history files are read. A note counts deleted ones. Entries that were deleted from the history of Chrome,
+Firefox, or Safari are not recovered here; try [`sqlite`](#sqlite). Rows with `same_as` are copies of one visit (Internet
+Explorer): do not count them, or use `--visits-once`.
 
 #### One row for each search
 
@@ -3783,7 +3802,7 @@ store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subjec
 
 | Option | Meaning |
 |---|---|
-| `PATH` | Stores, mbox files, or folders. Default: every store of the volume, also deleted ones |
+| `PATH` | Stores, mbox files, or folders. Default: every Outlook and Outlook Express store of the volume, also deleted ones. An mbox file is read by default only when Thunderbird's `.msf` file is beside it; for other mbox files, give the path |
 | `--bodies` | Also the whole text of each message, up to 1 MiB |
 | `--message IDENTIFIER` | Only these messages. Can be repeated |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
@@ -3799,7 +3818,7 @@ start of the text.
 | Column | Meaning |
 |---|---|
 | `orphan`, `orphan_basis` | A deleted message, and why cdexp says so |
-| `cut_short` | A part of the message is missing, and why. A hash of a cut attachment matches nothing |
+| `cut_short` | A part of the message is missing, and why. A hash of a cut attachment matches nothing. An empty value does not prove that an mbox message is whole |
 | `attachment_mentioned` | The text speaks of an attachment that is not there |
 | `from_owner` | The sender is the account of the store. An inference; a note says from what |
 | `filled_from_index` | Fields that come from the Windows Search index, not from the store |
@@ -3835,7 +3854,16 @@ cdexp mail-diff -a 1@vss1 -b 1 pc pc -o changes.csv
 
 #### What mail-diff shows
 
-One row for each message that changed: `added`, `removed`, `moved`, or `deleted`. It also shows the column `matched_by`:
+One row for each message that changed:
+
+| Change | Meaning |
+|---|---|
+| `added` | Only in B |
+| `removed` | Only in A |
+| `deleted` | In use in A, only a deleted copy in B |
+| `moved` | In another folder in B |
+
+The column `matched_by` shows how:
 messages are matched by their ID, or by subject, sender, and time. A note counts the messages that did not change.
 
 A store that one side could not read is named first: its messages are missing from the comparison.
@@ -3870,8 +3898,8 @@ Windows makes a shortcut in Recent when a user opens a file.
 #### What lnk shows
 
 The times of the shortcut file; the target path, arguments, and working folder; the times and size of the target; the
-drive type, volume serial number, and label; the computer name and MAC address of the computer that made the target; and
-the USB device that belongs to the volume, when [`usb`](#usb) can pair it.
+drive type, volume serial number, and label; the name of the computer that the target was on, and a MAC address from the target's tracking ID, if it has one; and
+the USB device that belongs to the volume, when [`usb`](#usb) can pair it (`usb_pairing` says when this is only likely or not proven).
 
 **The times of the target are those that the shortcut recorded when it was last written**, not the times of the file now.
 A USB drive can show as a fixed drive. Text that has no Unicode form is read as Windows-1252, which can be wrong for other
@@ -3903,7 +3931,7 @@ cdexp jumplists web01 -o jumplists.csv
 #### What jumplists shows
 
 For each entry: the program, its position (0 is the newest), last access (UTC), if it is pinned, the number of accesses,
-and the same target details as [`lnk`](#lnk). The program is named from the ID of the file name; some IDs are unknown.
+and the same target details as [`lnk`](#lnk), with its `usb_pairing`, which can be only likely or not proven. The program is named from the ID of the file name; some IDs are unknown.
 Items that are the same many times show as one row, and `times` counts them.
 
 ### ps-history
@@ -3963,7 +3991,7 @@ For each folder: user, path (also network shares, and phones and cameras), posit
 | Column | Meaning |
 |---|---|
 | `key_written` | When the list last changed. It dates only the newest entry (`mru_position` 0) |
-| `folder_written` | When something inside the folder was opened or changed, not the folder itself |
+| `folder_written` | When something inside the folder was opened or reordered, not the folder itself |
 | `item_modified`, `item_created`, `item_accessed` | The times of the folder, as recorded then |
 
 A damaged entry is kept with a note.
@@ -3991,6 +4019,7 @@ Camera make and model, software, when the picture was taken, position (latitude,
 videos (MP4, QuickTime) the duration. Videos in other formats are not read, and a note names them.
 
 **A time without a time zone is the clock of the camera.** It is not UTC, and cdexp shows it without `Z`.
+The time of a video is UTC by its format, but some cameras write local time there.
 
 #### Signs that a position was changed
 
@@ -4114,7 +4143,7 @@ cdexp prefetch web01 --name "cmd*" --files
 | `PATH` | Prefetch files or folders. Default: `/Windows/Prefetch`, live files only |
 | `--files` | Also the files that each program used in its first ten seconds |
 | `--name GLOB` | Only programs with this name. It reads fewer files. Can be repeated |
-| `--files-matching GLOB` | Only programs that used a file that matches. Can be repeated |
+| `--files-matching GLOB` | Only programs that used a file that matches. Begin the pattern with `*`, because the paths have no drive letter. Can be repeated |
 | `--list` | Only list the prefetch files, with the times of each file |
 | `--run-counts` | With `--list`: also run count and last run |
 | `--clock-corrected` | NTFS: also correct times written on a wrong clock. Not with `--list` |
@@ -4233,7 +4262,8 @@ cdexp owner web01 0x3E8000
 #### What owner shows
 
 For each offset: the file, its stream, if it is deleted, the offset in the file, and the part of the volume. More than
-one row means that files share the data, for example hard links. When no file has the offset, the `note` says what is
+one row means that files share the data, for example hard links, unless one of the rows is a deleted file. On FAT and
+exFAT, the place of a deleted file is an assumption. When no file has the offset, the `note` says what is
 there, if cdexp can tell. It says first when the image could not read that place.
 
 A deleted file whose space another file now has shows both.
@@ -4531,9 +4561,10 @@ A finding is a reason to examine a place. It is not proof of tampering.
 
 cdexp compares things that Windows keeps in step: the copy of the first file records, the backup boot sector, the list of
 bad clusters, the indexes of links and object IDs, and which clusters have a file. It also reports data in places where
-Windows leaves zeros. On a sound volume, these checks find nothing.
+Windows leaves zeros. A sound volume can give a few notes, for example space that logs and databases keep, or a cluster size that
+is not the default.
 
-When file records are damaged, the checks continue without them, and clusters that look unused can belong to them.
+When file records are damaged, the checks continue without them, and clusters marked as used that seem to have no file can belong to them.
 
 #### On FAT
 
@@ -4557,8 +4588,9 @@ was edited**: a tool that knows XFS writes a new one. File contents and the log 
 
 #### On Btrfs
 
-Every copy of the trees, as `btrfs scrub` does, and with `--integrity` every copy of the data that has a checksum. Parity
-and subvolumes that are partly deleted are not checked. A right checksum does not show that nothing was edited.
+Every copy of the trees, as `btrfs scrub` does, and with `--integrity` every copy of the data that has a checksum. **Not checked:** the
+mirrors of RAID0, RAID10, RAID5, and RAID6 profiles, files without checksums (`nodatacow`), parity, and subvolumes that
+are partly deleted. A right checksum does not show that nothing was edited.
 
 #### On ReFS
 
@@ -4618,7 +4650,8 @@ journal gives then, so two files can have the same path.
 One change makes several records; the last one has `CLOSE`. Use `--reason CLOSE` or `--closes-only` for one line for each
 change.
 
-**The journal keeps only recent changes.** Old records are overwritten.
+**The journal keeps only recent changes.** Old records are overwritten. It does not say who or what deleted a file. The
+wipe columns are signs, not proof, and an empty one does not show that a file was not wiped.
 
 #### The Recycle Bin
 
@@ -4705,6 +4738,7 @@ cdexp dedup web01 --extract recovered
 | `status` | Meaning |
 |---|---|
 | `in use` | A file names it |
+| `unused` | No file names it, and the delete log does not list it |
 | In the delete log | No file names it: its file was deleted or rewritten |
 
 `recovered` says `yes`, with the SHA-256, or `no:` and why. Each part is checked against its hash. The names of the deleted
@@ -4729,6 +4763,9 @@ cdexp reiserfs-deleted nas -v 1
 `--no-hash` does not compute SHA-256.
 
 #### What it shows
+
+**Not every row is a deleted file.** If the volume was not unmounted correctly, some rows are files that still exist.
+The column `found_in` says so.
 
 Name and folder, times, where the data is, and if the space was used again (`live_overlap`, `reused_by`). The column
 `found_in` says journal or free space.
@@ -4761,6 +4798,9 @@ cdexp f2fs-deleted phone -v 1 --earlier
 | `-v`, `--volume VOLUME` | The volume |
 
 #### What it shows
+
+**Not every row is a deleted file.** If the volume was not unmounted correctly, some rows are files that still exist.
+The column `state` says so.
 
 One row for each file, from its newest old copy: path, size, state, times, and where the data is.
 
@@ -4795,7 +4835,8 @@ cdexp udf-history dvd --extract recovered
 #### What udf-history shows
 
 The latest path, earlier names, when it was renamed or removed, times, size, and where the data is. `contents` says if the
-data was recorded. `unread_bytes` counts data that the image could not read.
+data was recorded. `unread_bytes` counts data that the image could not read; the `sha256` then has zeros for those parts. Times that come
+from folder versions are limits, not exact times.
 
 ### fat-orphans
 
@@ -4993,6 +5034,8 @@ One row for each record: place, record number, state, name, path, size, streams,
 A path that begins with `/` is whole. Other paths begin with the record that is missing, and `path_note` says why. **A path
 through a folder from another part of the disk is likely, not proven**; `path_note` says so.
 
+**`in use` does not prove that the file exists now.** A record inside a disk image describes the volume of that image.
+
 It does not export file data. `runs` says where the data was; read it with [`read`](#read). Those bytes can now belong to
 another file. It does not find records inside encrypted or compressed data.
 
@@ -5051,7 +5094,7 @@ File number, times, the place of the data, and names that are left in folders or
 `blocks_state` says if the blocks are free or used again. Read the data with [`read`](#read).
 
 **A hash here can be of another file.** XFS can give the same blocks to a new file, and leave no sign of it. Read the
-`note` of each row, and [What a deleted file's hash proves](#what-a-deleted-files-hash-proves). XFS records no time of
+`note` of each row, and [What a deleted file's hash proves](#what-a-deleted-files-hash-proves). A name marked as a freed entry can belong to an earlier file with the same number. XFS records no time of
 deletion: `deleted` is the last change that it recorded. Files that lived only a short time can be only in the log: use
 [`xfs-log`](#xfs-log).
 
@@ -5082,6 +5125,8 @@ cdexp xfs-log nas -v 1
 
 Entries, oldest first: files with their mode, size, times, data places, and names; folder entries; and blocks that were
 freed. `inode_now` says what has the number now. The log is a ring: old records are overwritten.
+
+A name marked as a freed entry can belong to an earlier file with the same number.
 
 A volume that was cut off while mounted has changes in its log that are not on the disk. Open it as
 [`LABEL@replayed`](#a-volume-with-its-journal-replayed) to see them.
@@ -5161,6 +5206,9 @@ cdexp ext-journal webserver -v lvm:VulnOSv2-vg/root
 Order number, commit time, the block, and its type. For a table of files, `changes` shows the old values that differ from
 now. For a folder, the names, also deleted ones.
 
+When `state` says `in the log: replayed on the next mount`, the copy in the journal can be newer than the volume, and
+`changes` then shows the newer values.
+
 `state` says whether a transaction is complete. Checksums are not checked. The journal keeps only the latest transactions,
 and usually no file contents.
 
@@ -5184,6 +5232,8 @@ cdexp mlog dev -v 1
 
 Order number, action, path and old path, file or folder, size, and the times of the record. The log keeps only the most
 recent operations. It reads the whole volume.
+
+`name removed` does not mean `deleted`.
 
 **Some changes are only in the log.** A volume that was copied while in use can have its newest files in the log only, with
 `in_checkpoint` `no`. They show in the index under `/$LogOnly`. The log holds their names, times, and sizes, **not their
@@ -5407,6 +5457,8 @@ it.** Use `find --with truncated-times` for that. The journal and the log keep o
 there, the result says so, and no finding is then not proof. Times from before the volume was made are not reported: setup
 and copies keep file times.
 
+A `note` is weaker than `inconsistent`, and often has an innocent cause, for example a file from an archive.
+
 With `--history`, older copies add their journals and logs. A gap between them is reported. It reads more data for each
 copy.
 
@@ -5529,14 +5581,17 @@ stops with an error, and says that the comparison is not whole.
 
 #### What a result means
 
+Give the earlier disk as A.
+
 **Without `--hash`, a file that was changed and then given its old size and times shows as not changed.**
 
 | Change | Meaning |
 |---|---|
-| `added`, `removed` | Only on one side |
+| `added` | Only in B |
+| `removed` | Only in A |
 | `modified` | Type, size, time, record, or streams differ; with `--hash`, also contents |
 | `moved` | The same file at a new path. **This is evidence, not proof** |
-| `deleted` | Present in A, only a deleted entry in B (`--deleted`) |
+| `deleted` | Only a deleted entry in B: the file was in A, or was made and deleted between the two (`--deleted`) |
 | `undetermined` | The contents could not be compared, for example because of parts that were not read |
 
 A note tells when all changed times differ by the same amount: probably a time zone or a clock, not edits. Folders that
@@ -6332,10 +6387,10 @@ in your notes or report, and compare it later. The record is not signed; for tha
 
 `case report` drafts sections: the record, the tools and their limits, certifications, and the tool part of an expert
 disclosure. **Each section is a draft for you and counsel. It is not legal advice.** Text in `[brackets]` is for you to
-write. It hashes the exported copies again where it can, and lists at the top what it could not check. `-o` never writes over a
+write. Files that were downloaded in the GUI have no manifest. It hashes the exported copies again where it can, and lists at the top what it could not check. `-o` never writes over a
 file.
 
-A process that is killed leaves no line for its command. The record says what was run, not why. It does not replace your
+A command that is killed has a start line and no end line. The record says what was run, not why. It does not replace your
 notes.
 
 ### seal
@@ -6351,7 +6406,7 @@ cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json
 ```
 
 A seal states what was seen: the name, size, SHA-256 and SHA-384 of the file, its counts, the version, and the time of the
-computer. It gives no conclusion.
+computer. It gives no conclusion. **A seal shows that the files did not change, not that the export was complete.**
 
 #### Make a key
 
