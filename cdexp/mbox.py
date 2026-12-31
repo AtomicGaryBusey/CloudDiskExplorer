@@ -10,10 +10,12 @@ HTML turned into text), with its whole text only when asked for.
 
 from __future__ import annotations
 
+import binascii
 import itertools
 import email
 import email.policy
 import email.utils
+import datetime
 import re
 
 from . import eudora, mailstore
@@ -61,27 +63,69 @@ def _date(value) -> tuple[str | None, int | None]:
         return None, None
     try:
         when = email.utils.parsedate_to_datetime(str(value))
-    except Exception:
+        if when.tzinfo is None:
+            return None, None
+        return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), int(when.timestamp() * 1e9)
+    except Exception:           # noqa: BLE001 - no date, or one that is outside the calendar as UTC (the last hours of year 9999)
         return None, None
-    if when.tzinfo is None:
-        return None, None
-    seconds = when.timestamp()
-    return when.astimezone(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), int(seconds * 1e9)
+
+
+BASE64_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _unbased(stored: str, charset: str) -> bytes:
+    """The text of a part that its header calls base64, with nothing of it lost: what decodes to text, or has the look that
+    encoders give it, is decoded, and lines that are no base64 (a mailing list's, below it) stay. All other stays as it is stored:
+    words decode to noise."""
+    lines = stored.splitlines()
+    end = next((at for at, line in enumerate(lines) if line.strip() and BASE64_LINE.fullmatch(line.strip()) is None), len(lines))
+    coded = [line.strip() for line in lines[:end] if line.strip()]
+    whole, kept = "".join(coded), stored.encode("utf-8", "surrogateescape")
+    if not whole or len(whole.rstrip("=")) % 4 == 1:
+        return kept
+    text = binascii.a2b_base64(whole + "=" * (-len(whole) % 4))
+    width = len(coded[0])
+    if width < 60 or len(coded[-1]) > width or any(len(line) != width for line in coded[:-1]):
+        try:
+            if not all(c.isprintable() or c.isspace() for c in text.decode(charset)):
+                return kept
+        except (LookupError, ValueError):
+            return kept
+    rest = "\n".join(lines[end:])
+    return text + (b"\n" + rest.encode("utf-8", "surrogateescape") if rest.strip() else b"")
+
+
+def _stored(part) -> str | None:
+    """A part's text as it is stored, a byte outside ASCII as a surrogate; None where it has parts. Not by get_payload(), which
+    decodes such bytes by the character set that the part names, and raises where that is none."""
+    stored = getattr(part, "_payload", None)
+    return stored if isinstance(stored, str) else None
 
 
 def _text(part) -> str:
     try:
-        stored = part.get_payload() if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64" else None
-        if isinstance(stored, str) and re.search(r"\S[ \t]+\S", stored):         # words, that a header only calls base64: decoded they are noise
-            payload = stored.encode("utf-8", "surrogateescape")
+        charset = part.get_content_charset() or "utf-8"
+        how, stored = str(part.get("Content-Transfer-Encoding") or "").strip().lower(), _stored(part)
+        if stored is not None and how == "base64":
+            payload = _unbased(stored, charset)
         else:
             payload = part.get_payload(decode=True) or b""
+            if stored is not None and "uue" in how:         # what stands before and after the encoded lines is not decoded
+                payload += b"\n" + "\n".join(_around(stored.splitlines())).encode("utf-8", "surrogateescape")
     except Exception:
         return ""
     try:
-        return payload.decode(part.get_content_charset() or "utf-8", "replace")
+        return payload.decode(charset, "replace")
     except (LookupError, ValueError):           # no codec of that name, or one that takes no such bytes whatever is asked (idna)
         return payload.decode("cp1252", "replace")
+
+
+def _around(lines: list[str]) -> list[str]:
+    first = next((at for at, line in enumerate(lines) if line.startswith("begin ")), None)
+    if first is None:
+        return []
+    last = next((at for at in range(first, len(lines)) if lines[at].strip() == "end"), len(lines))
+    return lines[:first] + lines[last + 1:]
 
 
 def _parts(msg):
@@ -130,6 +174,9 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
             if node.get_content_maintype() == "multipart":
                 outside.extend(text for text in (node.preamble, node.epilogue) if text)
             found = [walk(sub) for sub in node.get_payload() if hasattr(sub, "get_content_type")]
+            if node.get_content_maintype() == "message":        # a report's fields are the headers of what is in it
+                found = [[("plain", "\n".join(f"{name}: {value}" for name, value in sub.items()))] + texts
+                         for sub, texts in zip(node.get_payload(), found)]
             if kind != "multipart/alternative":
                 return [text for texts in found for text in texts]
             said = [texts for texts in found if any(text.strip() for _, text in texts)]
@@ -137,13 +184,13 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
         if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
             outside.append(_text(node))
             return []
-        if node.get_content_maintype() != "text" or kind == "text/x-moz-deleted" or _attached(node):
+        if node.get_content_maintype() != "text" or _attached(node) and kind != "text/x-moz-deleted":
             return []
         return [("html" if kind == "text/html" else "plain", _text(node))]
 
     texts = walk(msg)
     told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
-    return texts, [text for text in told if len(text) > 200 or not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))]
+    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))]
 
 
 def mime_parts(msg, cut_short: bool) -> str:
@@ -189,7 +236,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
-    attachments = []
+    attachments, of_files = [], 0
     altered = []            # Thunderbird's marks of an attachment deleted or detached from this copy
     # A message longer than MAX_MESSAGE is parsed to there: an attachment in it may be cut, and one with damaged
     # encoding decodes to other bytes than were sent. Neither gets a hash, which would match nothing and look like
@@ -216,7 +263,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         apart = part.get("X-Apple-Content-Length") is not None and not part.is_multipart() and not str(part.get_payload() or "").strip()
         if part.get_content_type() == "text/x-moz-deleted":
             altered.append(f"{name or 'an attachment'} deleted in Thunderbird (text/x-moz-deleted: its name kept, "
-                           f"its contents gone)")
+                           f"its contents gone: what its place holds is in the body)")
         elif external:
             altered.append(f"{name or 'an attachment'} detached by Thunderbird, saved outside the message at "
                            f"{str(external)[:300]}")
@@ -236,8 +283,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             # second adversarial review of 2026-11-12: such attachments lost their hash)
             damaged = False
             if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
-                text = part.get_payload(decode=False)
-                damaged = isinstance(text, str) and BASE64_TEXT.fullmatch("".join(text.split())) is None
+                text = _stored(part)
+                damaged = not part.is_multipart() if text is None else BASE64_TEXT.fullmatch("".join(text.split())) is None
             if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":
                 if cut_short or damaged or not length:
                     if cut_short or damaged:
@@ -257,14 +304,22 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
                     not_whole.append(f"{str(name or 'an attachment')[:200]}: "
                                      + (f"{CUT}: {lost or unclosed}" if part is last else f"not the whole file: {lost}")
                                      + ("; its size and sha256 are of what is there" if digest else ""))
+            of_files += 1
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest, **partial})
     texts, outside = _texts(msg)
     form = next((kind for kind, text in texts if text), None)
-    body = "\n\n".join(text for text in (mailstore._lines(text) if kind == "plain" else mailstore.html_text(text) for kind, text in texts) if text)
-    apart_from = len(body)
-    if outside:
-        form, body = form or "plain", (body + "\n\n" if body else "") + OUTSIDE + "\n" + mailstore._lines("\n\n".join(outside))
+    shown, room = [], mailstore.MAX_BODY_SOURCE         # HTML costs time to read: so much of a message, not of each part
+    for kind, text in texts:
+        shown.append(mailstore._lines(text) if kind == "plain" else mailstore.html_text(text[:room]))
+        room -= min(len(text), room) if kind == "html" else 0
+    body = "\n\n".join(text for text in shown if text)
+    last_text = OUTSIDE + "\n" + mailstore._lines("\n\n".join(outside)) if outside else ""
+    given = body[:mailstore.MAX_BODY]
+    if outside:         # it has a place within the limit, however long the body is
+        form, place = form or "plain", max(mailstore.MAX_BODY - len(last_text), mailstore.MAX_BODY // 2)
+        given = (body[:place] + "\n\n" if body else "") + last_text[:mailstore.MAX_BODY - min(len(body), place)]
+        body = (body + "\n\n" if body else "") + last_text
     status = msg.get("X-Mozilla-Status")
     try:
         flags = int(str(status).strip(), 16) if status else 0
@@ -277,8 +332,14 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
     if outside:
-        notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, given here "
-                     f"after the first {apart_from} of the body, under a line that says so. It begins {outside[0][:100]!r}")
+        notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
+                     f"at the end of the body, under a line that says so. It begins {outside[0][:100]!r}")
+    if sum(1 for _ in itertools.islice(_parts(msg), MAX_PARTS + 1)) > MAX_PARTS:
+        notes.append(f"it has more than {MAX_PARTS} parts: the text and the attachments of the rest are not given")
+    if of_files > len(attachments):
+        notes.append(f"it has {of_files} attachments: {len(attachments)} are listed")
+    if sum(len(text) for kind, text in texts if kind == "html") > mailstore.MAX_BODY_SOURCE:
+        notes.append(f"its HTML is longer than {mailstore.MAX_BODY_SOURCE} characters: the text of the rest is not given")
     notes.extend(altered)
     notes.extend(kept[0] if kept else ())
     if unhashed:
@@ -327,7 +388,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "delivered": None, "submitted": date_ns, "created": None, "modified": None,
             "conversation_topic": None, "attachments": attachments, "body_format": form, "body_length": len(body),
             "body_preview": mailstore.preview(body),
-            "body": body[:mailstore.MAX_BODY] if bodies else None,
+            "body": given if bodies else None,
             "offset": offset, "envelope": head.decode("utf-8", "replace").strip()[5:][:200] or None,
             # A news post names its groups (RFC 5536); a mail message does not
             "newsgroups": str(msg.get("Newsgroups") or "").strip()[:MAX_HEADER] or None,

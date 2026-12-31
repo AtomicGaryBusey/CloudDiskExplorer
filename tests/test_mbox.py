@@ -433,7 +433,7 @@ def test_of_the_forms_of_one_text_one_is_shown():
 def test_text_outside_the_parts_is_shown_and_said():
     top = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n"
     (row,), _ = mbox.read(top + b"BEFORE \xc3\xa9\n" + _part(b"text/plain", b"first") + b"--b--\nAFTER\n", "f", True)
-    assert row["body"] == "first\n\n" + mbox.OUTSIDE + "\nBEFORE \u00e9\n\nAFTER" and "13 characters, given here after the first 5" in row["note"]
+    assert row["body"] == "first\n\n" + mbox.OUTSIDE + "\nBEFORE \u00e9\n\nAFTER" and "13 characters, at the end of the body" in row["note"]
     (row,), _ = mbox.read(top + b"SECRET\n", "f", True)
     assert "SECRET" in row["body"] and "outside its parts" in row["note"] and row["body_format"] == "plain"
     for usual in b"This is a multi-part message in MIME format.\n", b"This is an OpenPGP/MIME signed message (RFC 4880 and 3156)\n", b"\n":
@@ -454,6 +454,8 @@ def test_a_message_that_is_a_forwarded_message_lists_it():
     (b"Content-Type: text/plain; charset*=undefined''x", b"SECRET\n", "SECRET"),
     (b"Content-Type: text/plain\nContent-Transfer-Encoding: \xe9", b"SECRET\n", "SECRET"),
     (b"Content-Type: application/zip; name*=undefined''x\nContent-Transfer-Encoding: \xe9", b"SECRET\n", None),
+    (b"Content-Type: text/plain; name=\"(a name that cannot be read)\"; charset=idna\nContent-Transfer-Encoding: base64", b"SECRET \xe9\n", None),
+    (b"Content-Type: text/plain; charset=idna\nContent-Transfer-Encoding: base64", b"SECRET \xe9\n", "SECRET"),
     (b"Content-Type: text/plain\nContent-Transfer-Encoding: base64", b"SECRET meet at nine\n", "SECRET meet at nine"),
 ])
 def test_no_header_made_to_be_strange_costs_a_message(headers, body, want):
@@ -466,3 +468,58 @@ def test_a_part_that_is_no_text_is_listed_without_a_name():
     data = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n" + _part(b"text/plain", b"first") + _part(b"application/zip", b"PK") + b"--b--\n"
     (row,), _ = mbox.read(data, "f", True)
     assert [(a["name"], a["size"]) for a in row["attachments"]] == [(None, 2)]
+
+
+def _whole(headers, body):
+    (row,), notes = mbox.read(b"From - x\nSubject: a\n" + headers + b"\n\n" + body, "f", True)
+    assert not notes
+    return row
+
+
+def test_base64_with_other_lines_loses_neither():
+    import base64
+
+    code, head = base64.encodebytes("The gate at nine, caf\u00e9, and bring the keys of both cars with you.".encode()), b"Content-Transfer-Encoding: base64"
+    for data in code, code + b"list footer here\n", code.replace(b"\n", b"\n\n"), code.rstrip(b"=\n"), code[:40] + b"\n" + code[40:]:
+        body = _whole(head, data)["body"]
+        assert body.startswith("The gate at nine, caf\u00e9, and bring the keys") and ("footer" in body) == (b"footer" in data)
+    assert _whole(head, b"SGk=\n")["body"].strip() == "Hi"
+    for words in b"meet\nat\nSECRET\n", b"SECRETED\n", b"SECRE\n", b"see SGk= there\n":
+        assert _whole(head, words)["body"].split() == words.decode().split()
+
+
+def test_text_around_uuencoded_lines_is_given():
+    body = _whole(b"Content-Transfer-Encoding: x-uuencode", b"BEFORE\nbegin 644 a\n#86)C\n`\nend\nAFTER\n")["body"]
+    assert body.split() == ["abc", "BEFORE", "AFTER"]
+
+
+def test_text_outside_the_parts_has_a_place_however_long_the_body_is(monkeypatch):
+    monkeypatch.setattr(mbox.mailstore, "MAX_BODY", 2000)
+    top = b"Content-Type: multipart/mixed; boundary=b"
+    row = _whole(top, b"x" * 200 + b"SECRET\n" + _part(b"text/plain", b"y" * 5000) + b"--b--\n")
+    assert "SECRET" in row["body"] and row["body"].startswith("yyy") and row["body_length"] > 5200 and len(row["body"]) <= 2010
+    row = _whole(top, b"x" * 9000 + b"\n" + _part(b"text/plain", b"y" * 5000) + b"--b--\n")
+    assert row["body"].count("y") == 1000 and row["body"].count("x") > 800
+
+
+def test_what_is_beyond_a_limit_is_said(monkeypatch):
+    top = b"Content-Type: multipart/mixed; boundary=b"
+    row = _whole(top, _part(b"text/plain", b"") * 999 + _part(b"text/plain", b"SECRET") + b"--b--\n")
+    assert "more than 1000 parts: the text and the attachments of the rest are not given" in row["note"]
+    row = _whole(top, _part(b"application/zip", b"PK") * (mbox.mailstore.MAX_ATTACHMENTS + 1) + b"--b--\n")
+    assert f"it has {mbox.mailstore.MAX_ATTACHMENTS + 1} attachments: {mbox.mailstore.MAX_ATTACHMENTS} are listed" in row["note"]
+    monkeypatch.setattr(mbox.mailstore, "MAX_BODY_SOURCE", 100)
+    row = _whole(top, _part(b"text/html", b"<p>one " + b"y" * 60) + _part(b"text/html", b"<p>two " + b"z" * 60) + b"--b--\n")
+    assert "its HTML is longer than 100 characters" in row["note"] and "two" in row["body"] and row["body"].count("z") == 26
+
+
+def test_the_fields_of_a_report_and_what_a_deleted_part_holds_are_given():
+    top = b"Content-Type: multipart/report; boundary=b"
+    row = _whole(top, _part(b"message/delivery-status", b"Reporting-MTA: dns; one\n\nFinal-Recipient: rfc822; bob@x\nAction: failed\n") + b"--b--\n")
+    assert "Reporting-MTA: dns; one" in row["body"] and "Action: failed" in row["body"]
+    row = _whole(top, _part(b"text/x-moz-deleted; name=a.zip", b"SECRET") + b"--b--\n")
+    assert "SECRET" in row["body"] and "what its place holds is in the body" in row["note"]
+
+
+def test_a_date_at_the_end_of_the_calendar_costs_no_message():
+    assert _whole(b"Date: Fri, 31 Dec 9999 23:59:59 -0800", b"Hi\n")["header_date_utc"] is None
