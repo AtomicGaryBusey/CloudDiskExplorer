@@ -3930,737 +3930,304 @@ them all.
 
 ### doc-meta
 
-List what Office documents say about themselves: who wrote them and when.
+Shows what Office documents and PDF files say about themselves: who wrote them, and when.
 
 ```
 cdexp doc-meta [-v LABEL] [--by-content] [--recovered] [--preview N] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every Office document the index has, live and deleted (`.doc`, `.xls`, `.ppt`, their template
-kinds, `.msg`, `.vsd`, `.pub`, and `.docx`, `.xlsx`, `.pptx` with their macro and template kinds); the Recycle Bin's
-`$I` records are left out. A PATH is a document, or a folder for every one under it. A deleted document is read
-where its data is still there; a note says when it is not, and on FAT and exFAT, when its clusters are in use again,
-which live files hold them now (as `stat` says).
+#### Examples of doc-meta
 
-Under a folder, documents are chosen by their names, and a note counts the other files there. `--by-content` also
-reads the first 8 bytes of each of those and takes the ones that are OLE compound files or OOXML packages (a zip with
-`[Content_Types].xml`): a document renamed to hide it. It needs a PATH, as it reads every file under it. The summary's
-`by_content` counts what it found. On the Data Leakage PC, the shadow copy's Recycle Bin holds 17 Office documents
-renamed `.gif`, `.png`, `.jpg`, `.7z`, `.zip`, `.avi`, `.amr`, `.svg`, `.one`, `.db` and `.txt`; by name doc-meta
-finds none of them, and with `--by-content` it reads all 17:
-
-```
+```sh
+cdexp doc-meta web01 -o documents.csv
 cdexp doc-meta -v 1@vss1 --by-content pc '/$Recycle.Bin'
 ```
 
-One row per document: `file`, `deleted`, `format` (`OLE` or `OOXML`), `title`, `subject`, `author`, `last_saved_by`,
-`created`, `last_saved`, `last_printed` (UTC), `editing_time` (the total time it was open for editing), `revision`,
-`application`, `producer` (a PDF's), `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`,
-`category`, `text_preview` (an OOXML document's first 300 characters of text (its text parts read as a stream, up to
-8 MiB in all, so a large document's preview comes from its start), or as many as `--preview N` gives
-(at most 65,536), cut at a word: a Word document's paragraphs, a workbook's shared strings, a presentation's slides in their order; so a document recovered from a range shows what it says; and a Word 97-2003 `.doc`'s main text, read through its piece table as [MS-DOC] gives it, fields shown as their results, not their codes (where the main text is empty, the text of its headers and footers, text boxes and notes, each marked `[part]`; where it is only pictures, `text_note` says so, naming an INCLUDEPICTURE field's source, as for the USB case's NGDC_blank.doc, whose 7 words Word counted are the field's code); an Excel 97-2003 `.xls`'s shared strings, the text typed into its cells, in the order it was first typed, not the cells' order (numbers and formula results are not read), and a PDF's text, the strings its pages and the form XObjects they draw show, in page order, decoded through each font's ToUnicode map, else as single-byte text (not read: a two-byte font with no ToUnicode map, a content stream under a filter other than FlateDecode, an encrypted PDF; checked on a macOS Quartz PDF and on macOS's own PDFs); a PowerPoint 97-2003 `.ppt`'s text, in its stream's order, which after an edit can still hold text since removed from a slide: both read from Microsoft's specifications and checked on hand-built streams only, not on files Excel or PowerPoint wrote; an encrypted `.doc`, or one of Word 6 or 95, has none; a row with no preview always says why in its `note`: `no text preview: ...` the main text is empty, the body has no text, an Excel or PowerPoint 97-2003 file's text is not read, a stream or part could not be read, or the format's text is not read here), `note`, and `recovery`. A document whose own `created` is more than a minute after its `last_saved` gets a note
-(the times it keeps disagree: a clock changed, its properties edited, or a tool that set one and not the other), and
-the summary counts them (`created_after_last_save`); on the Data Leakage PC, 13 of Office's own QuickStyles
-templates.
+#### Options of doc-meta
 
-`recovery` says how far a deleted document's bytes can be taken for its own: they are read from the clusters it had,
-which another file may have used since. On FAT and exFAT it is `stat`'s words: `contiguous and free` (an assumption: the
-FAT chain is gone), and `clusters also claimed by PATH` where another deleted file names the same clusters, so that the
-contents may be that one's (on NTFS too). Elsewhere it says how many of its clusters are in use again, or that this is not known, and
-is empty where none is. A recovered document (below) has the words of the analysis that recovered it. A note counts the
-documents that have a `recovery`; a live one never has.
+| Option | Meaning |
+|---|---|
+| `PATH` | A document or a folder. Default: every Office document of the volume, also deleted ones |
+| `--by-content` | With `PATH`: find documents by their first bytes, also when they have another name, for example `.jpg` |
+| `--recovered` | Also read documents that only a recovery can find (FAT, UDF, ext) |
+| `--preview N` | The number of characters of text to show (default 300, at most 65,536) |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-`--recovered` also reads the documents the volume's recovery finds, which exist only as data runs: it runs
-[`fat-orphans`](#fat-orphans) on FAT, [`udf-history`](#udf-history) on UDF and
-[`ext-deleted`](#ext-deleted) on ext, takes the recovered files whose first bytes are an OLE file's or a zip's, and
-reads each from its runs through the volume (`deleted` true; `note` names the recovery and the runs, and says `short read` where
-the runs hold less than the recorded size). `recovery` is then `ext-deleted`'s `recovery`, `udf-history`'s `contents`, or
-`fat-orphans`' `contents` and `end_check`, and says how many of the bytes lie in sectors the image's acquisition could
-not read. A PATH keeps those under it. On NTFS and exFAT, deleted files are in the index already, so it adds nothing. On the Data Leakage case's
-burned CD (rm#3), `udf-history` recovers 17 files from earlier versions of the disc's directories, all Office
-documents, and `doc-meta --recovered` reads all 17; on the reformatted USB stick (rm#2) `fat-orphans` recovers 18
-files and 17 of them are the same documents.
+#### What doc-meta shows
 
-A PDF's document information dictionary (Title, Author, Subject, Keywords, Creator as `application`, Producer as
-`producer`, CreationDate as `created`, ModDate as `last_saved`) is found through the last trailer's `/Info`, inside
-a compressed object stream too; its XMP packet is the one the catalog names (`/Metadata`; packets of embedded
-images are not the document's), and fills what the dictionary lacks, a note saying where they differ (an XMP author
-list often names every author). A PDF changed by incremental update keeps every revision: `revision` counts them,
-and the note gives what an earlier revision's Info dictionary said where it differs (an earlier author, producer or
-save time). `pages` is the page tree's count. A date with an offset is put on UTC; one without is given as written,
-marked `(no zone)`. In an encrypted PDF the dictionary's strings are not decoded, and the note says so. Checked
-against poppler's `pdfinfo` on five PDFs: the same values and page counts.
+Title, subject, author, last saved by, dates (created, last saved, last printed, UTC), editing time, revision, program,
+company, template, counts of pages and words, comments, keywords, and the start of the text.
 
-An Office 97-2003 file is an OLE compound file, read by dissect.ole or, where it cannot open one, by cdexp's own
-reader of Microsoft's [MS-CFB] (dissect.ole fails on a file with no mini FAT, which Office writes when every stream is
-at least 4096 bytes: six of those 17 documents). Its `SummaryInformation` and
-`DocumentSummaryInformation` property sets are decoded as Microsoft's [MS-OLEPS] describes them, strings in the set's
-code page. A `.docx`, `.xlsx` or `.pptx` is a zip; its `docProps/core.xml` and `docProps/app.xml` are read with
-defusedxml. The times are the application's: a document copied or downloaded keeps them, so they can be older than
-the file system's.
+**The dates are those of the program.** A copied or downloaded document keeps them, so they can be older than the dates
+of the file system. A person can also change these properties. A note marks a document whose dates disagree.
+
+For a PDF that was changed, earlier authors, programs, and dates are in the note.
+
+#### Deleted documents
+
+The column `recovery` says how far the bytes of a deleted document can be trusted: the clusters can have been used by
+another file since. A live document has no `recovery`.
 
 ### text-logs
 
-List the lines of a Linux system's text logs, and of mIRC's chat logs on Windows, each with its time in UTC.
+Lists the lines of the text logs of a Linux system, and of the chat logs of mIRC on Windows, each with its time in UTC.
 
 ```
-cdexp text-logs [-v LABEL] [--address ADDRESS] [--grep REGEX] [--after TIME] [--before TIME] [--collapse | --group] [--no-kernel]
-                [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp text-logs [-v LABEL] [--address ADDRESS] [--grep REGEX] [--after TIME] [--before TIME] [--collapse | --group]
+                [--no-kernel] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH: `auth.log`, `syslog`, `messages`, `secure`, `kern.log`, `mail.log`, `daemon.log`, `cron`, `user.log` in
-`/var/log`, and the access and error logs in `/var/log/apache2`, `httpd` and `nginx`, with their rotated and `.gz`
-copies; and every mIRC log (a `.log` in a `mIRC/logs` folder: its program folder on Windows XP, the user's
-Application Data later). A PATH is a log file, or a folder for the logs in it. `--grep` keeps the lines a regular expression matches
-(any case); `--after` (inclusive) and `--before` (exclusive) keep lines by their UTC time.
-`--collapse` gives one row for a run of lines, one after another in a file, with the same host, program and
-message (a service logging one message over and over): `collapsed` counts the lines folded into it and `last_time`
-is the last one's time. Access-log lines and lines of no known form are never folded; the summary's
-`collapsed_lines` counts every folded line. A "message repeated N times" line (rsyslog's, holding the message, or
-sysklogd's "last message repeated N times") joins the row it repeats: its N is added to that row's `repeated`, it
-counts as one of `collapsed`, and the row's `note` says how many such lines it took and how many events the row
-stands for (`summary.collapsed_repeat_lines` counts them). Messages that differ only in a connection's
-port (`from 10.0.0.5 port 51234`, as sshd writes it) fold too; no other number is ever set aside, since any may be
-evidence (`uid=0` against `uid=1000`). Such a row's `note` lists every port folded, in order
-(`summary.collapsed_numbers_only` counts those lines).
+#### Examples of text-logs
 
-`--group` (API `group: true`, feature `text-logs-group`) folds the lines of a file alike in kind, host, program and
-message (a port aside, as above) wherever they are, not only one after another: one row per such message, in the
-order each first appears, `collapsed` the lines folded in and `last_time` the last. Its `note` says how many lines,
-how many processes wrote them (`pid` is then empty) and the ports. sshd writes each refused connection as a block of
-lines with its own pid and port, so `--collapse` folds none of them; on the OSDFCon webserver image `--group` makes
-its 210 "maximum authentication attempts" lines one row. Access-log requests and continuation lines stay rows of
-their own. Each file is grouped on its own and given out at its end; past 100,000 rows held back in one file, the rest
-of it is given as it comes (`summary.grouped_past_cap`, and said). Ports are listed up to 50 distinct, the rest
-counted (`and N more`). `--collapse` and `--group` together are refused.
+```sh
+cdexp text-logs web01 --grep "Failed password" --group
+cdexp text-logs web01 --address 192.168.56.104 -o attacker.csv
+```
 
-`--address` (API `address`, feature `text-logs-address`) gives one address's events from every log as one list in time order:
-the lines of the text logs above, and the login records of wtmp, btmp, utmp, lastlog and lastlog2 (`kind`
-`login-record`, `line` the record's number, `message` such as `failed login: user root on ssh:notty`). An IP address is
-compared as a number (`::ffff:10.0.0.5` is `10.0.0.5`), a host name in any case. A line that only names the address in
-its text (a firewall's ban, a referrer) is kept, and its `note` says so: it does not show that the address connected. An
-IPv6 address is found however it is written, in the text too. `summary.address` holds `first`, `last`, `rows`,
-`text_only`, `by_file` (each file's `rows`, `events`, `first`, `last`; a "message repeated N times" line counts N) and
-`users` (the names it tried or used). The files overlap: sshd's failed login is a line of auth.log and a record of btmp,
-so never add their counts together. A logout record names no address and is not here ([`logins`](#logins) lists it).
-`--grep`, `--after` and `--before` narrow the list; `--collapse` and `--group` are refused with it. With a PATH, only
-that is read, not the login records. Past 200,000 rows, or 128 MiB
-of text, the rest come in file order, and that is said. A login record whose time no clock can show is listed last. On the OSDFCon
-2019 webserver, 192.168.210.131 has 2,501 rows in six files, from 09:48:56 to 11:24:11 UTC on 5 October 2019.
+#### Options of text-logs
 
-`--no-kernel` (API `no_kernel: true`, feature `text-logs-no-kernel`) leaves out the kernel's own lines (a boot writes hundreds of them, about
-hardware and drivers), and counts them in `summary.kernel_left_out`, so none is dropped unsaid. A line goes only
-when it has the kernel's shape: tagged `kernel`, no pid, and starting with the kernel's printk stamp (`[    0.120000]`).
-Any program can write the `kernel` tag (`logger -t kernel`), so a tagged line without that shape is kept and
-flagged (`summary.kernel_tagged_kept`). A line forged in the exact shape is left out too: for the whole log, run
-without `--no-kernel`.
+| Option | Meaning |
+|---|---|
+| `PATH` | Log files or folders. Default: the usual logs in `/var/log`, the web server logs, their old copies, and mIRC logs |
+| `--address ADDRESS` | All events of one address or host name, from every log and the login records, in time order |
+| `--grep REGEX` | Lines that match |
+| `--after TIME`, `--before TIME` | Lines in this time window |
+| `--collapse` | One row for equal lines that follow each other |
+| `--group` | One row for equal messages anywhere in a file |
+| `--no-kernel` | Leave out the lines of the kernel, and count them |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-One row per line: `file`, `line` (its number), `time` (UTC), `time_local` (as the line has it, with the year worked
-out for a syslog line), `time_from` (whose time it is: `this line`, or `previous line` for a continuation, which
-has none of its own; empty when the row has no time), `time_before` (for a continuation, the next timed line's
-time: it was written between that line's and the line before's), `year_from`, `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, `continuation` for a line in none
-of these forms after one with a time: the rest of that entry, such as a stack trace, with that line's time and a
-`year_from` naming it; or empty for a line in none of them with nothing timed before it), `host`, `program`, `pid`, `message`, and for an access log `address`, `user`, `request`,
-`status`, `size`, `referrer` and `agent`; and `note`, which for a continuation says it in words: `time of the previous
-line (line N): this line has none of its own; written between it and line M (TIME)`. After an Apache error line
-the note adds that such a line is either the rest of that entry (a PHP stack trace) or a CGI script's or child
-process's own output, written when it ran: the interval, not the line before's time, is what is known.
+#### What text-logs shows
 
-An mIRC log (`kind` `mirc`) holds sessions: `Session Start: Fri Aug 20 10:45:34 2004` gives the date, in the
-Windows machine's local clock, and each line after it its time of day (`[10:45]`, mIRC's default stamp, to the
-minute; `[10:45:12]` where seconds are turned on), a day on where the clock passes midnight; `year_from` says so.
-`host` is the session's channel or query (its `Session Ident`), `user` the nick a message is from, and `message` the
-rest. The local clock is put on UTC with the volume's zone of record (its Windows registry's, or the examiner's from
-`cdexp zone`); with none, `time` is empty and `time_local` given, and a note says so. On the Hacking Case: twelve logs
-of 20 August 2004, UnderNet, EFnet and AfterNET channels, on Central time, among them `#Elite.Hackers` and
-`#ISO-WAREZ`, and Mr. Evil's own lines as `mrevilrulez`.
+One row for each line: file, line number, time, host, program, process ID, and message. For login lines, also the remote
+address and the account.
 
-When mIRC's logs are read, each `mirc.ini` on the volume gives the identity mIRC was set up with, in
-`summary.chat_identities` (each with `client` `mIRC` and its `file`) and a note: `nick`, `alternate_nick`, `full_name` and `email` from its `[mirc]` section, the
-server (`server`, `network`, and `server_line` as written) from its `host` line, `ident_userid` from `[ident]` and
-`log_folder` from `[dirs]`. On the Hacking Case: nick `Mr`, alternate `mrevilrulez`, full name `Mini Me`, email
-`none@of.ya`, server `losangeles.ca.us.undernet.org:6660` (Undernet). Feature `text-logs-chat-identities`. Its
-`nicks_in_logs` lists the nicks speaking in its logs that are likely the user's (`nick`, `lines`, `logs`, `why`): the
-one or the alternate set, one that begins as they do, or one speaking in more than one log. mIRC never writes which nick
-is its user's, so `why` says what each rests on, and says too where a log is named for a nick (a query's other party,
-as a rule) or is not under that `mirc.ini`'s folder. There: `mrevilrulez` (the alternate, in 3 logs) and `mrevil` (alike).
-Feature `text-logs-chat-nicks`.
-Each mIRC session is summed up in `summary.mirc_sessions`: its `file`, `start` and `close` (UTC, as the lines'
-times) and `start_line`, `ident` (the channel or query), `lines` and their `first` and `last` times, `speakers`
-and `top_speakers` (up to 10, `nick (lines)`), from every line whatever the filters show (at most 2,000
-sessions). On the Hacking Case: 12 sessions, `#CyberCafe` the longest (201 lines, 15 speakers). Feature
-`text-logs-mirc-sessions`. `summary.mirc_nicks_by_log` gives every nick seen speaking in each log (up to 50,
-`nick (lines)`), and `summary.mirc_nicks_across_logs` those speaking in more than one: the user's own nick most likely,
-as the one in every channel it logged (an inference: two people can share channels). `mirc.ini`'s nick is the one
-set, not necessarily the one used: on the Hacking Case it is `Mr`, while `mrevilrulez` speaks in 3 logs and `mrevil`
-in the EFnet one.
+#### The times
 
-For an Apache error line, `address` is the client in the brackets Apache writes before the message (IPv4 only).
+**Many Linux logs have no year and no time zone.** cdexp takes the zone from the volume, and works out the year from the
+startups or the time the file was last written. The column `year_from` says how. A year can be wrong, and a note warns
+when it is not sure.
 
-For a login line, `address` is the remote host and `user` the account it names, read from the forms OpenSSH's sshd
-writes ("Failed password for root from ADDRESS port N", "Accepted ...", "Invalid user ...", "Connection closed by
-...", "Received disconnect from ...", sshd's "maximum authentication attempts exceeded", and "message repeated N
-times: [ ... ]" around any of them), PAM's `rhost=` and `user=` (from any program), PAM's "session opened for user",
-and sudo's own lines (`user` only). A line in no known form leaves them empty, and so does sshd's "Server listening
-on ADDRESS", which is the machine's own address. On the OSDFCon 2019 webserver's auth.log, 1,178 of 2,353 lines name
-a remote host, 1,145 of them 192.168.210.131. `repeated` is N on a "message repeated N times: [...]" line: rsyslog writes it once for N more
-of the message inside, with no time of their own, so to count events count such a line as N and any other as 1. There,
-453 Failed password lines are 1,301 failures counted so, against btmp's 1,298 failed logins.
+#### What to watch for
 
-A classic syslog line (`Oct  5 11:05:47 host sshd[3156]: ...`) has no year and no zone. The zone is the volume's, as
-[`timezone`](#timezone) finds it (`/etc/localtime`, `/etc/timezone`). The year is worked out, and `year_from` says
-from what:
-
-- `a boot wtmp records at TIME`: rsyslog writes a start line at every boot, and wtmp records each boot with its full
-  UTC time; a start line within 10 minutes of a boot on the same local day takes that boot's year. In a file rsyslog
-  does not announce itself in (`auth.log`), any line within 2 minutes of a boot does (systemd-logind's "New seat").
-  From there the year steps up where the dates go from December to January. A file that was never rotated can span
-  years with nothing between (the OSDFCon 2019 webserver's runs from April 2016 to October 2019): the boots place each
-  part.
-- `the file's last-write time`: with no boot to go by, the last line is in the year the file was last written, and the
-  years are counted back from it. A gap of more than a year in the file cannot be seen then, and a note says so. A
-  line so dated on a day wtmp records boots in other years only gets a `note` naming them (`it may be 2016`): the
-  year is not changed, as wtmp is rotated and a boot in that year may be gone from it. On the webserver, mail.log's
-  `Apr 16` lines read 2019 from a last write of 2019-10-05, while wtmp's only boots on 04-16 are in 2016. Where the
-  file was made (ext4's creation time) in an earlier year, such a line's `year_from` adds `low confidence: the file
-  was made 2016-04-16, so any year from 2016 to 2019 fits`, and for a line on the very day it was made, `so most
-  likely 2016`; the year is not changed. On the webserver: all 11 lines of mail.err.
-- `the file's last-write time in UTC (the volume's zone is not known)`: with no zone found, boots cannot be matched to
-  local times, so the year rests on the last-write time in UTC. `time_local` is given and `time` is empty (no zone to
-  convert with); a note says the year can be a year off for lines within a day of the new year.
-
-An Apache access line has its own offset (`[05/Oct/2019:13:17:48 +0200]`), and Apache 2.4's error log its year but no
-zone (converted with the volume's). A local time the clock passes twice, in the hour summer time ends, is read as
-the first, with a note.
+- `--address` also shows lines that only name the address, for example a ban by a firewall. The note says so.
+- The files overlap: one failed login can be in two of them. Do not add the counts of different files.
+- A line "message repeated N times" stands for N events. Count it as N.
+- A program can write any text to a log, including a line that looks like a kernel line.
 
 ### logins
 
-List Linux login records: who logged in, on which terminal, from where and when, the system's boots and shutdowns,
-failed logins, and each account's last login.
+Lists the login records of Linux: who logged in, from where and when, startups and shutdowns, failed logins, and the last
+login of each account.
 
 ```
 cdexp logins [-v LABEL] [--remote] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--remote` keeps only the records from another machine: those naming a remote host or address. A console line, a
-local display (`:0`), a boot and a run level are left out, and a note counts them (`summary.local_left_out`). The
-summaries still count every record. In the API: `remote: true` (feature `logins-remote`).
+#### Examples of logins
 
-Each PATH is a login record file, or a folder for the ones in it (by name: `wtmp*`, `btmp*`, `utmp*`, `lastlog*`;
-a `.gz` rotation is decompressed). The default is `/var/log/wtmp*` and `/var/log/btmp*` (with their rotations),
-`/var/run/utmp`, `/run/utmp`, `/var/log/lastlog` and `/var/lib/lastlog/lastlog2.db`. Live files only. btmp's failed
-logins are also counted per user and host (a console's by its line, `tty1 (local)`), with the first and last of
-each: a note gives the ten with the most, `summary.failed_logins` the first fifty. On the OSDFCon 2019 webserver:
-root from 192.168.210.131, 1,298 times.
+```sh
+cdexp logins web01 --remote
+cdexp logins web01 -o logins.csv
+```
 
-| File | What it holds | Format |
-|---|---|---|
-| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | glibc `struct utmp` records: 384 bytes (x64, and 32-bit x86), or 400 (64-bit ARM, RISC-V, LoongArch) |
-| `btmp` | Failed logins (`lastb`) | the same |
-| `utmp` | Who was logged in when the system stopped (on `/run`, a tmpfs, so seldom on a disk image) | the same |
-| `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records, or 296 (64-bit ARM, RISC-V, LoongArch) |
-| `lastlog2.db` | The same, from util-linux 2.40 on | SQLite, read through dissect.database |
+#### Options of logins
 
-One row per record: `file`, `record` (its number in the file; lastlog: the uid), `type` (`EMPTY`, `RUN_LVL`,
-`BOOT_TIME`, `NEW_TIME`, `OLD_TIME`, `INIT_PROCESS`, `LOGIN_PROCESS`, `USER_PROCESS`, `DEAD_PROCESS`, `ACCOUNTING`,
-`LASTLOG`, `LASTLOG2`, as the file holds it), `event` (what the record is, in words: every btmp record is `failed
-login`, whatever type its writer gave it, sshd's being `LOGIN_PROCESS`; the others by their type: `login`, `logout
-(the session's end)`, `boot` and so on), `time` (UTC, to the microsecond), `user` (for a lastlog record, which holds only the uid,
-the name `/etc/passwd` gives that uid now), `uid`, `line` (the terminal: `pts/0`, `tty1`,
-`ssh:notty`), `host`, `address` (IPv4 or IPv6, from `ut_addr_v6`), `id`, `pid`, `session`, `exit`
-(`termination/exit` status of a `DEAD_PROCESS`), `service` (lastlog2's PAM service) and `note`. All-zero slots are
-skipped and counted in the notes; a record cut short at the end of a file (a copy taken while it was written) is
-reported in the notes, never an error. Nothing in a file says which record size it has: the size whose records make
-sense is used, and a note says so when it is the 64-bit ARM one, or when both fit. A user logs in with a `USER_PROCESS` record and out with a `DEAD_PROCESS`
-record on the same `line`.
+| Option | Meaning |
+|---|---|
+| `PATH` | Record files or folders. Default: `wtmp`, `btmp`, `utmp`, `lastlog`, and `lastlog2.db` in their usual places |
+| `--remote` | Only records from another computer |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What logins shows
+
+| File | What it holds |
+|---|---|
+| `wtmp` | Logins, logouts, startups, and shutdowns |
+| `btmp` | Failed logins |
+| `utmp` | Who was logged in when the system stopped |
+| `lastlog`, `lastlog2.db` | The last login of each account |
+
+One row for each record: time (UTC), user, terminal, host, address, and process. A note gives the failed logins with the
+most attempts.
+
+Only live files are read. A record that was cut short is named in a note.
 
 ### systemd-journal
 
-List the entries of systemd's journal files, the log of most Linux systems since about 2015: one row per entry, with its
-time in UTC.
+Lists the entries of the journal of systemd, the log of most current Linux systems, with their times in UTC.
 
 ```
 cdexp systemd-journal [-v LABEL] [--unit NAME ...] [--grep REGEX] [--after TIME] [--before TIME] [--limit N] [--fields]
                       [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH: every `.journal` and `.journal~` file in `/var/log/journal` and `/run/log/journal` and the folders in
-them (one for each machine ID). A PATH is a journal file, whatever its name, or a folder for every one under it. Live
-files only: a note counts the deleted ones. `--unit` keeps the entries from a systemd unit or about it, with `*` and
-`?` as wildcards; a name with no type is a service's (`ssh` is `ssh.service`), and it can be given more than once.
-`--grep` keeps those whose message a regular expression matches (any case); `--after` (inclusive) and `--before`
-(exclusive) those of a time range, by `time`. `--limit N` stops after N entries, and a note says that more match.
+#### Examples of systemd-journal
 
-One row per entry:
+```sh
+cdexp systemd-journal web01 --unit ssh
+cdexp systemd-journal web01 --grep "Accepted password" -o journal.csv
+```
 
-| Column | What it holds |
+#### Options of systemd-journal
+
+| Option | Meaning |
 |---|---|
-| `file`, `offset`, `sequence` | The journal file, the entry's place in it, and its sequence number |
-| `time` | When journald received it, by the system's clock (UTC) |
-| `monotonic`, `boot_id` | Seconds since that boot started (time asleep not counted), and which boot: a change of the clock does not move these |
-| `source_time` | The time the sender gave, where it gave one (`_SOURCE_REALTIME_TIMESTAMP`) |
-| `host`, `unit`, `user_unit`, `transport`, `command`, `pid`, `uid` | What journald itself recorded of the sender (`_HOSTNAME`, `_SYSTEMD_UNIT`, `_SYSTEMD_USER_UNIT`, `_TRANSPORT`, `_COMM`, `_PID`, `_UID`) |
-| `identifier`, `priority`, `level`, `message`, `about_unit` | What the sender wrote (`SYSLOG_IDENTIFIER`, `PRIORITY` and its name, `MESSAGE`, and the unit it is about, such as systemd's `UNIT`): any program can write any of these |
-| `listed` | False for an entry that no list in the file leads to |
-| `fields` | With `--fields`: every field of the entry, as JSON |
-| `note` | What of this entry was not read, and why |
+| `PATH` | Journal files or folders. Default: all files of `/var/log/journal` and `/run/log/journal` |
+| `--unit NAME` | Entries of or about this unit. `*` and `?` work. Can be repeated |
+| `--grep REGEX` | Entries whose message matches |
+| `--after TIME`, `--before TIME` | Entries in this time window |
+| `--limit N` | Stop after N entries |
+| `--fields` | Also every field of each entry, as JSON |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-The rows are in file order: each file's entries as journald wrote them, so all of them together are not one list in time
-order. Two entries of the same time are two rows. Bytes that are not UTF-8 are shown as `\xff`.
+#### What systemd-journal shows
 
-A file that was not closed properly (its state is `online`: the system stopped, or the disk was copied, while journald
-had it open; journald renames such a file to `.journal~` when it finds it) or that is cut short is read as far as it goes,
-and a note says so. After the entries a file's lists lead to, every object in it is walked for entries that no list leads to
-(`listed` false, `summary.unlisted`): one written just before the system stopped and never linked, or one whose list is
-damaged. `journalctl` does not show these, and cdexp cannot say which of the two it is. The walk stops at the first damaged
-object, which is said too.
+Time, start number of the system, host, unit, program, process and user, level, and message. The column `monotonic` is
+the time since startup, which a change of the clock does not move.
 
-Both of the format's layouts (regular and compact), files with and without keyed hashes, and values compressed with
-zstd, xz or LZ4 are read. Of a value longer than 1 MiB, the first 1 MiB is given and the row's `note` says so. Not checked:
-the hashes of the entries' values, and the seals of a sealed journal (`journalctl --verify` checks both on an exported
-file). `summary.journal_files` gives each file's `state`, `flags`, `file_id`, `machine_id`, `sequence_id`, `entries`
-read, `header_entries` (the count in its header), `first` and `last` time, and `notes`.
+The rows are in the order of each file, not by time.
+
+A file that was not closed properly, or cut short, is read as far as possible. Entries that no list of the file leads to
+show with `listed` false. `journalctl` does not show them, and cdexp cannot say why they are not listed.
+
+cdexp does not check the hashes or seals of a journal. Use `journalctl --verify` on a copy of the file.
 
 ### evtx
 
-List the records of Windows event logs (`.evtx`, Windows Vista and later), filtered as they are read.
+Lists the records of Windows event logs (`.evtx`, and the older `.evt`), with filters.
 
 ```
-cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--event PROVIDER:ID ...] [--after TIME] [--before TIME] [--sort record|time] [--free] [--ranges] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp evtx [-v LABEL] [--id N ...] [--provider NAME ...] [--event PROVIDER:ID ...] [--after TIME] [--before TIME]
+           [--sort record|time] [--free] [--ranges] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected` and `clock_note` to each record Windows wrote on a wrong clock that
-a large clock change later set right, as `timeline --clock-corrected` and `browser-history --clock-corrected` do:
-`time_created` keeps what the log recorded; where the clock ran the same stretch twice, nothing is corrected and
-`clock_note` says why. It reads `clock-changes` first. Not with `--ranges`.
+#### Examples of evtx
 
-Each PATH is an `.evtx` file on the volume, or a folder for every `.evtx` file under it (any case, live files only);
-the default is `/Windows/System32/winevt/Logs`. `--id` and `--provider` (any case) can be given more than once;
-`--event PROVIDER:ID` (repeatable) matches a provider and an event ID as a pair, so one provider's 1116 is kept
-without every other provider's 1116 (the ID is after the last colon; all filters given must hold);
-`--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC unless they say otherwise. Rows come file
-by file in record order, which is not always time order (a log that wrapped, a clock that was changed); `--sort time`
-gives every file's rows together by `time_created` (up to a million rows or 512 MiB of them; past that, record
-order, with a note).
-One row per record: `file`, `record` (EventRecordID), `time_created` (UTC, to the 100 ns its FILETIME holds), `event_id`, `level` (1 Critical,
-2 Error, 3 Warning, 4 Information, 5 Verbose, 0 any; audits are 0), `provider`, `channel`, `computer`, `user_sid`
-(when the event has one), `data` (the event's own data, everything outside `<System>`, as compact JSON; binary data
-as hex), `decoded` (a driver's binary data, when it is the IO_ERROR_LOG_PACKET the driver logged its event with (the code at
-its byte 12 is the event's): its severity, the request and control code by name where known, the final status (a few
-by name, such as `STATUS_UNSUCCESSFUL`) and its dump data. A packet holding nothing past the event's code is not
-decoded: drivers log ordinary events this way, and its zeros (an IRP_MJ_CREATE, status 0) are not a request; on the
-Hacking Case, Tcpip 4201 and Win32k 240 are such. Tcpip 4201, Windows 2000 to XP, is read from its strings instead:
-the network adapter, by its GUID, that connected to the network. CD-ROM event 133 with
-`IOCTL_CDROM_EXCLUSIVE_ACCESS` names the caller that asked for the drive alone, as burning programs do while they
-write: "Windows" on the Data Leakage PC, four times on 2015-03-24. The name is the one the locking program chooses
-(IMAPI2, Windows' burning interface, locks under the client name the program gives it); "Windows" names no other
-program, as Windows' own burning would, which the text says is an inference: Microsoft does not document the name
-Explorer gives; and Windows 2000 to XP's Dhcp 1007, from its strings: the network card's MAC address and the address
-it configured itself, a 169.254 one named as APIPA, which Windows gives when no DHCP server answers: on the CFReDS
-Hacking Case, `00:10:A4:93:3E:09` (Xircom's, by the OUI list `network` reads too, or why no vendor is named) with `169.254.242.213`, and, where a Tcpip 4201 in the same log connected an adapter in the five minutes before, that adapter offered as the card's (an inference by time; with two such adapters, neither); Windows 2000 to XP's W32Time 35 (the time source the clock was set from, with this machine's and the server's addresses where the string has them: `time.windows.com`, 192.168.1.111 to 207.46.130.100, on the Hacking Case), Workstation 3260 (the workgroup or domain joined: workgroup `EVIL`) and EventLog 6011 (the computer's old and new names: `MACHINENAME` to `N-1A9ODN6ZXK4LQ`); and from Vista on, the Security log's logons, from their fields: 4624 and 4625 (the account, the logon type in words, the address and workstation it came from, the program, and for a failure the reason from `SubStatus` or `Status`), 4634 and 4647 (logoffs; `TargetLogonId` pairs each with its 4624) and 4648 (explicit credentials: whose, for which server). Windows Defender's 1116 (a threat detected: its name, severity and
-category, path, user and process), 1117 (an action taken), 1118 and 1119 (an action failed, with the error) and 5007
-(its configuration changed: the value before and after, where exclusions are added) are decoded from their named
-fields (also what found it, and an error only where its code is not 0), checked on the Africa DFIR CTF 2021 Windows
-10 image's Defender log: `Trojan:JS/CoinHive.A` detected and quarantined by Real-Time Protection, and tamper
-protection's change from 0x1 to 0x0 in a 5007. The Security decoders follow Microsoft's documented fields; on the Data Leakage PC's `Security.evtx` the cdexp MCP server's run gave every one of its 177 4624, 4634, 4647 and 4648 records a decoded text. Those logon events (4624, 4625, 4634, 4647, 4648) also fill `account` (DOMAIN\\user: logged on, off or failed; for 4648 the account whose credentials were used), `logon_type` and `logon_address`, empty for every other event, so a filter on the account need not search `decoded`'s text: on the Windows 10 image, 643 of 741 logons are SYSTEM's service logons. Logon type 0, SYSTEM's at startup, has no documented name and is given as a number), `linked_logon` (Windows can give one logon two sessions, one elevated and one not, as it does an administrator's, and logs a 4624 for each, so the logon has two rows: this names the other one's logon ID and record. Windows 10 and later write the other's ID in the event; on older Windows it is told from the next record having the same time, account, type and process, and the text says `likely`. Count such a pair as one logon; `summary.linked_logons` counts the rows shown that are in one. With a logon ID and no record, no record beside it matched: look for that logon ID first; `summary.linked_logons_unmatched` counts those), `chunk` (the 64 KiB chunk it was read from) and
-`recovered`.
+```sh
+cdexp evtx web01 --id 4624 --id 4625 -o logons.csv
+cdexp evtx web01 --ranges
+```
 
-Records are decoded on [dissect.eventlog](https://github.com/fox-it/dissect.eventlog)'s reader of their binary XML's
-elements; cdexp reads the templates and values itself. Every chunk in the file is
-read, whatever the file header says, and each chunk's header and records are checked against their CRC32s:
+#### Options of evtx
 
-- a record in a chunk past the ones the file header counts, or whose record header is numbered at or past its next
-  record number, is listed with `recovered` saying why. The record header's number is compared, not `record` (the
-  event's `EventRecordID`): a log exported with `wevtutil epl` numbers its headers from 1 and keeps the live log's
-  `EventRecordID`s, seen on Windows 11. Windows writes chunks before it updates the header, so a log that was not
-  closed cleanly (its header marked dirty; one note counts such files and names a few) can hold records the header does not count yet;
-- a chunk that fails a checksum, a record that cannot be decoded (the chunk's other records are still read, except
-  those that use a template or a name the bad record holds, which may be its damaged part) and a stretch with no whole
-  record in it (treated the same way) are named in the notes, by chunk number and file offset, and reading carries on.
-  Where fewer records were read than the chunk's own header counts, the note gives how many, and the first ten numbers.
-  A chunk the file header counts and that is all zeros is said too;
-- a chunk whose own header is lost (one bad sector does it) still has its records read, as each has a header of its own, up to the first
-  that is not numbered after the one before it, which an earlier use of the chunk left. A note says so, and that how many
-  records the chunk held is not known. One with no whole record in it is said to be not read;
-- a file cut short (a partial copy) has its last chunk read as far as its records go, and a note says so.
+| Option | Meaning |
+|---|---|
+| `PATH` | Log files or folders. Default: `/Windows/System32/winevt/Logs` |
+| `--id N` | Only this event ID. Can be repeated |
+| `--provider NAME` | Only this source. Can be repeated |
+| `--event PROVIDER:ID` | Only this pair of source and ID. Can be repeated |
+| `--after TIME`, `--before TIME` | Records in this time window (UTC unless you give an offset) |
+| `--sort record\|time` | The order of each file (default), or all files by time |
+| `--free` | Also search free space for records of deleted logs (NTFS, ext) |
+| `--ranges` | One row for each log: its oldest and newest record, in place of the records |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock. Not with `--ranges` |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-**Event IDs and their providers.** An event ID means something only with its provider: `summary.events` gives the
-50 commonest (provider, event ID) pairs with their counts. Log clearings are counted in a note (event 104 or 1102
-from the Eventlog provider), and the same IDs from other providers are named as not clearings: on the Data Leakage
-PC, the one 104 is Microsoft-Windows-Diagnosis-Scripted's. The clearing check sees every record read, before
-`--id`, `--provider`, `--after` and `--before`: with any of them, its note says so (and says when there is none), and
-`summary.clearings_checked` is the number of records it saw.
+#### What evtx shows
 
-**What Windows was set to audit.** For an installation's own Security log (`SecEvent.Evt`, or `Security.evtx` in
-`winevt/Logs`), a note says what Windows was set to write to it, from the `SECURITY` hive's key `Policy\PolAdtEv`, and
-when that key was last written; `--ranges` says it too. A log with no records can be one that was cleared, or one that
-nothing was written to: on the CFReDS Hacking Case (Windows XP) auditing was off, as Windows XP is installed. The key holds
-only the setting as last saved, so it does not show what was audited before. `summary.audit_policy` gives, for each such
-log, `log`, `artifact` (the hive), `key`, `written`, `enabled`, `settings` (each with `category`, `subcategory`, which
-is null before Windows Vista, and `setting`) and `error`, why it could not be read. It is looked up for up to 16 logs,
-the volume's own installation first; a note counts the rest. The layout is not documented by Microsoft: it was checked on Windows XP,
-7 and 10 images, and the names' order is dissect.target's.
+One row for each record: file, record number, time (UTC), event ID, level, source, channel, computer, user, and the data
+of the event as JSON.
 
-**Chunks in free space (`--free`).** A deleted log's chunks stay in the clusters it used until they are written
-over. `--free` also searches the volume's free space (NTFS's `$Bitmap`, ext's block bitmaps; other file systems are
-said to be not searched) for chunk headers on a 4 KiB boundary, where a chunk of a log file always starts, and reads
-each 64 KiB chunk whose header passes its checksum: a signature with a broken header is counted in a note as a
-fragment. The records are rows with `file` `(free space)`, `chunk` the chunk's volume offset, and `recovered` saying
-where it was carved from; a chunk partly written over fails its records' checksum and loses the records written over, and
-the notes say so. It reads all of the free space: on the Data Leakage PC, 3,384 MiB in 174 s from a local image,
-giving 507 records in 11 chunks (System, Security, Setup and others, 2015-03-22 to 03-25).
+**An event ID has a meaning only together with its source.** Filter with `--event` for one event.
 
-**Windows NT to XP and Server 2003 (`.evt`).** Those versions keep `AppEvent.Evt`, `SecEvent.Evt` and
-`SysEvent.Evt` with the hives, in `/Windows/System32/config`, which is read by default too (a note names only a
-default place when neither has a log). The same columns are filled: `event_id` is the ID Event Viewer shows (the low
-16 bits; `EventIdentifier` in `data` keeps the whole value when it has more), `level` maps the event type (error 2,
-warning 3, information 4, audits 0), `channel` is Application, Security or System from the file name, and `data`
-holds the insertion strings (`Data`), the binary data (`Binary`, so `decoded` works for drivers' packets too),
-`EventType`, `Category` and `TimeWritten`. `chunk` is the record's byte offset in the file. Times are whole seconds,
-as the format keeps them. The live records are read from the header's start offset to its end offset round the
-circular buffer (a record that reaches the end of the file goes on after the header), or, when the header is marked
-dirty, between the offsets its end-of-file record gives. Whole records outside that range, dropped as the log wrapped
-or not yet counted, are listed after the live ones with `recovered` saying so. The reader is written from
-Microsoft's `EVENTLOGRECORD` documentation and Joachim Metz's libevt format description; on the CFReDS Hacking Case's
-three logs it returns what dissect.eventlog's own EVT reader does, record for record.
+#### Before you decide that something did not happen
 
-A chunk's free space can still hold whole records right after its last one. Windows writes a chunk over the one
-before it, so in an exported log these can be that chunk's last records a second time: exact copies are left out
-and counted in a note (earlier versions listed them twice). Any other is listed with `recovered` saying that it was
-left from an earlier use of the chunk, or that it follows on from the chunk's records and the chunk's header may be
-behind; its time and number may be another record's, as Windows can begin to write the next record there before it
-moves it to a new chunk. Where the log has that next record, the mixed one is left out and counted, as is one whose
-template or names were written over. Records further into the free space
-(older, overwritten in part) and chunks elsewhere on the volume are not searched for.
-
-`--ranges` gives one row per log instead of its records: `oldest_record` and `newest_record`, the lowest and highest
-record number the log holds, with `oldest_written` and `newest_written`, the time each was written (UTC). It decodes
-no record, so it is quick on a large log or a remote disk. Use it to see whether two copies of a log (the live one and
-a shadow copy's) overlap before reading either whole. It takes none of the filters, `--sort` or `--free`.
-
-- An `.evtx` is read by its headers alone (`read` is `headers`): the file header, each chunk's 512-byte header with
-  the headers of its first and its last record. That is 560 bytes a chunk, where
-  a chunk is 64 KiB. Every chunk the file's size holds is looked at, not only those the file header counts, and in
-  any order (a log that wrapped). A chunk whose header fails its checksum is not counted, and the row's `note` says
-  how many. The numbers are the record headers' own; where a chunk header names another, the note says so.
-  The oldest and the newest are chosen by the record headers, never by a chunk header's numbers: a chunk whose
-  header names a last record that is not there is said, with the number it names, and only its first record
-  counts. A file cut inside its last chunk is said, and that chunk is still looked at. The record headers are not
-  checked against the records' data or checksum, which are not read: on a log that was tampered with, a full read
-  (which numbers records by their data) can differ.
-  `chunks` is how many 64 KiB chunks the file's size holds, used or not; `chunks_with_records` those with a record;
-  `header_chunks` the file header's own count, which is lower on a log not closed cleanly. `next_record` is the file
-  header's too: on such a log it is stale, and the note says how many records past it the log holds. `dirty` says
-  the header is marked so. `doubt` names, space-separated, why the numbers may not be the log's: `cut_short` (the
-  file ends inside a chunk, or before the chunks its header counts), `last_record_header_missing` (a chunk's last
-  record has no header where the chunk says: the newest may be later than given), `chunk_checksum_failed` (chunks
-  not counted), `chunk_header_missing` (chunks the file header counts are zeroed or written over), `no_file_header`; empty where there is none. A stale `next_record` or the times out of order say
-  nothing of the numbers, and are not among them.
-- Oldest and newest are by record number, not by time. Where the clock was set back, a record between them can be
-  the log's latest, and the oldest can be written after the newest: the note says so, and the two times then do not
-  bound the log's times. (The Data Leakage PC's MUI log: record 1 was written a day after record 14.)
-- An `.evt` is small, and its header is stale in a log not closed cleanly, so it is read whole (`read` is `whole
-  file`): the range is of its live records, not the recovered ones.
-- A record number is the log's own count. Where Windows 11 cleared an `.evtx` log, the count went on: 25 events, then the clear, and the next
-  event was 26. A log that was made anew starts at 1. The same number in two copies is the same record only when its written time is the same too.
-- The written time is the record header's. It can differ from `time_created`, which is in the record's data (30
-  seconds apart on the Hacking Case's first System record).
-- `time_created` and the other FILETIMEs in a record's data are read exactly. dissect.eventlog converts them through
-  a float, which gave 10 of the two test logs' 25 event times a microsecond early and dropped the 100 ns digit.
-
-**How `data` names and writes a value.** A `<Data Name="x">` goes by its name, any other element by its path below
-`EventData` or `UserData` (`EventXML_Param1`), an attribute by its element's name and its own (`EventData_Name`). A
-name used again in the event gets `_1`, `_2` and so on, and an array's values are a list. A value the event leaves
-null is not listed. A name is the event's own even where a system field has the same one (`Version`, `Task`,
-`Level`): earlier versions called these `Version_1` and so on, and left out those whose names begin with `Security_`,
-`Provider_`, `Execution_`, `Correlation_` or `TimeCreated_`. Where the writer kept the event's message with it, that
-is `RenderingInfo_Message`, beside its other words (`RenderingInfo_Level`). A value is written as Windows does (`wevtutil qe
-/lf:true`) unless this says otherwise:
-
-- a GUID in its own byte order, in capitals (Windows writes small letters). dissect.eventlog reads its 16 bytes in
-  order, so earlier versions gave each GUID of an event's data with its first three parts' bytes reversed.
-- an ANSI string as text (earlier versions gave most as hex). The log does not record its code page: it is read as
-  UTF-8 where it is valid UTF-8 (plain ASCII is), or else as Windows-1252, and a note counts those; Windows reads it in the code page of the
-  machine it is opened on. Binary data is hex, in small letters (Windows writes capitals).
-- a SYSTEMTIME as its own year to millisecond, with a `Z` as Windows writes it, though the type itself does not say
-  UTC or local. Earlier versions took it for the examining machine's local time and moved it to UTC. Fields that are
-  no date (all zeros) are given as they are; Windows shows 1601-01-01 for them.
-- a true or false value as its number, 1 or 0 (Windows writes `true` and `false`), and a float with every digit
-  that tells it from the next one (Windows rounds to 6 or 15); one that is no number as the text `nan`, `inf` or
-  `-inf`.
-- a FILETIME past the year 9999 (the largest one is often written for "never") as `past the year 9999: FILETIME N`;
-  Windows shows a year such as 0828 for it. Half a surrogate pair in a text, which is no character, as `\uD800`
-  (Windows: `_`), and control characters as they are (Windows: `_`), as is text after a NUL, which Windows leaves out.
-- an element or attribute whose own text stands beside a value (`x %1`) as its parts, each under the name (`a`,
-  `a_1`), in the order they are stored; Windows writes them as one text, not always in that order. A processing
-  instruction (`<?name text?>`) goes by its path and `?name`.
-- a value that cannot be read as its type (too few bytes, a type not known) as `<not read: type 0x08, bytes 0102>`,
-  counted in a note.
-- an event's own time that is no FILETIME up to the year 9999 (a text, say) as `TimeCreated_SystemTime` in `data`, with
-  `time_created` empty.
-
-An event whose template names a value the record does not have is not read, and said so.
-
-Checked against a full read: the two `.evtx` test logs (one chunk each), the Hacking Case's three `.evt` logs
-(records 1 to 41 and 1 to 141, and an empty Security log), and by the cdexp MCP server on seven logs of the NIST Data
-Leakage Case PC's volume and of its shadow copy (several chunks each, 24 of the copy's not closed cleanly): no
-mismatch in a number, and each time equal to the record header's. Not checked on a real log that wrapped: none of
-those does, and the wrapped and damaged cases are built ones.
-
-Verified on `TestLogX.evtx` from dissect.eventlog's tests (five events Windows wrote with `Write-EventLog`), and on
-copies of it with damaged records, a damaged chunk header, a dirty header counting no chunks, an extra chunk past the
-header's last, and every kind of truncation.
+A log can be cleared, can overwrite its oldest records, or can hold nothing because Windows did not record that kind of
+event. For a Security log, the summary says what Windows was set to record. `--ranges` shows the time that each log
+covers.
 
 ### pcap
 
-Conversations in packet captures (pcap and pcapng, as tcpdump, Wireshark, `netsh trace` converted, and most capture
-tools write them), and the names in them.
+Shows the conversations in network capture files (`pcap` and `pcapng`), and the names in them.
 
 ```
 cdexp pcap [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every `.pcap`, `.pcapng`, `.cap` and `.dmp` file on the volume is read (the first 1,000 by path); a
-`.cap` or `.dmp` whose header is not a capture's is skipped without a note, and one named is reported. Files with no
-extension at all are few (124 of 11,409 on the CFReDS Hacking Case, 988 of 80,101 on a Windows 7 PC), so their first
-four bytes are checked against the pcap and pcapng signatures too (the first 2,000 by path), and a note names those
-found: the Hacking Case's `/Documents and Settings/Mr. Evil/interception` is, in 7 s over HTTP. A capture with some
-other extension is not looked for: name it, or find it with `find --type-mismatch`. Each capture
-gives one `flow` row per conversation (protocol and the two ends, either direction; `source` is the side that sent
-its first packet, usually the one that opened it; `first`, `last`, `packets`, `bytes`; `source_mac` and
-`destination_mac`, the Ethernet addresses each side sent from, on Ethernet captures; `user_agents`, the HTTP requests'
-`User-Agent` values, each once), then one row per name found, in packet order (an `http request` row has its own
-`User-Agent` in `user_agents`):
+#### Examples of pcap
 
-| `kind` | `name` | `detail` |
-|---|---|---|
-| `dns query` | the name asked for (UDP 53, and mDNS on 5353) | the name and its query type |
-| `dns answer` | the name answered | the A and AAAA addresses, `no address`, or the error code |
-| `http request` | the request's `Host` header | method and path |
-| `tls server name` | the server name (SNI) in a TLS ClientHello (empty if it names none) | what the client offered: TLS versions, how many cipher suites, its key shares and groups, and `post-quantum: offered` or `not offered` (a post-quantum group such as X25519MLKEM768, a hybrid, or MLKEM768) |
-| `tls server hello` | | what the server chose: the TLS version and its key exchange group, and `post-quantum: yes` or `no` (a session recorded with a classical exchange could be decrypted by a future quantum computer: "harvest now, decrypt later") |
+```sh
+cdexp pcap web01 -o network.csv
+```
 
-A hello is read from its first segment. A ClientHello with a post-quantum key share runs past a 1,500-byte packet: it is
-read as far as the segment goes, and its detail says so. TLS 1.2 and older ServerHellos carry no key share; their
-key exchange is chosen later in the handshake and is not read.
+`PATH` names capture files or folders. Without it, cdexp reads the capture files of the volume, also some that have no
+extension.
 
-**Which end is this machine.** Every row's `local_side` says which of its ends (`source`, `destination` or `both`) is
-the capturing machine's, and `local_from` why: the capture's own record of its interface (a pcapng interface block's
-`if_IPv4addr`, `if_IPv6addr` or `if_MACaddr`), or an address this volume's Windows recorded for one of its adapters
-(the SYSTEM hives `network` reads: a current address, an earlier DHCP lease, or an earlier network's, which another
-machine may have had at another time), or the address this volume's System log records as the machine's own (W32Time
-35's local endpoint, when it reached its time source, given with that time and how long before or after the capture
-begins: a DHCP address can change between). It is never guessed from the busiest address, as a capture can hold only
-other machines' traffic; where nothing records an address, `local_side` is empty and a note says the capturing
-machine's addresses are not known; when the System log has the machine's address near the capture and no conversation
-has it, the note says that too. On the Hacking Case laptop, W32Time 35 has 192.168.1.111 at 15:25:14 on 2004-08-27,
-11 minutes before `interception` begins, and every conversation in it is between 192.168.254.x and the Internet: the
-laptop captured other machines' traffic (its busiest address, 192.168.254.2, is not its own). A flow's
-`mac_known_as` names each of its MAC addresses that a network this volume's Windows remembered has: a wireless
-network's access point (XP's WZC keeps its BSSID) or a network's gateway (NetworkList): the capture was likely made
-on that network. On the Hacking Case, 36 of `interception`'s 37 conversations go through 00:c0:02:b9:00:78, the
-BSSID of the remembered SpeedStream network. `summary.flows_local` counts the conversations with a local end. `summary.user_agents` lists each distinct User-Agent with how many conversations sent it (the 50 sent most;
-each flow row keeps its own). `summary.rows_by_kind` counts the rows given, by kind, and a note says the same: the names the summary counts are the rows of every kind but `flow` and `http exchange`, plus the HTTP requests kept inside their exchange rows.
+#### What pcap shows
 
-**HTTP exchanges.** Each HTTP/1.x request and its response is also a row (`kind` `http exchange`: `name` the Host,
-`detail` `METHOD path -> status line`, and the two apart in `request` and `status`, `user_agents` the request's; an
-`http request` row has its METHOD path in `request` too, and is left out where an exchange row covers it, so a
-request is listed once; a note counts them), reassembled from the conversation's TCP segments:
-in sequence order (a segment can arrive before the one it follows), each byte once, stopping at a gap. `http` is JSON:
-for the request and the response, the body's `size`, `sha256` (the entity: chunked encoding and gzip or deflate
-undone), `type`, and for text its first 300 characters (`preview`); `complete` false where the capture lacks part of
-it. A gzip or deflate body says how far it was undone in `decoded`: `whole`, `in part` (its stream cut short, or
-past the size limit: the hash is of what was undone), or `no` (the size and hash are of the encoded bytes). Interim responses (100 Continue) are skipped. A note names every request that carries a body (host, method, path, size and type), so a
-form POST is seen whatever columns are shown. On the CFReDS Hacking Case all 40 requests are paired, the Hotmail
-compose POST's body names the recipient, subject and text, and every body tshark exports whole is one of these, by
-SHA-256; for three responses tshark exported pieces of a segment each, where these are the whole body its
-Content-Length gives. At most 4 MiB of each direction and 64 MiB of a capture are kept for this.
+| Row | What |
+|---|---|
+| `flow` | One conversation: the two ends, times, packets, bytes, MAC addresses, and browser names (`User-Agent`) |
+| `dns query`, `dns answer` | Names that were asked, and the addresses |
+| `http request`, `http exchange` | Requests and answers, with the size, hash, and type of the body |
+| `tls server name`, `tls server hello` | The server that was asked for, the version, and the key exchange, also post-quantum |
 
-Links read: Ethernet (with VLAN tags), Linux cooked capture (v1 and v2), raw IP and BSD loopback; IPv4 and IPv6
-(with extension headers; a later fragment counts but carries no names); TCP, UDP and ICMP. Nothing is reassembled: a
-request or ClientHello split over two segments gives only what its first holds. A note per file gives its format,
-link types, packets not decoded, and any damage (reading stops at a damaged or cut-short packet and says where).
-On the test capture (tcpdump's, of real dnsmasq, curl and OpenSSL traffic) the packets, conversations and names are
-the ones tshark reads, and on the Hacking Case's `interception` too: 459 packets, 37 conversations (35 TCP, 2 UDP),
-40 HTTP requests (to mobile.msn.com and others from 192.168.254.2, 2004-08-27), and 3 frames that are not IP.
-That side sent from 00:0f:20:80:47:17, and every one of its web conversations carries `Mozilla/4.0 (compatible; MSIE
-4.01; Windows CE; PPC; 240x320)`: Internet Explorer on a Windows CE Pocket PC. A DNS
-name is read to 255 bytes, following compression pointers only backwards; names and details are kept to 2,048
-characters.
+#### Which end is this computer
+
+`local_side` says which end of a row is the computer of this disk, and `local_from` says why. **It is never guessed.** When
+nothing records an address of the computer, it is empty. A capture can hold the traffic of other computers.
+
+Damaged packets stop the reading of a file, and a note says where. A request that is split over two parts shows only what
+the first part holds.
 
 ### browser-history
 
-List browser history: the visits, searches and downloads of Chromium browsers (Chrome, Edge, Brave, Opera,
-Vivaldi), Firefox, Safari and Internet Explorer 10 and 11 (with Edge before it was Chromium), one row per event.
+Lists the history of web browsers: visits, searches, and downloads. It reads Chromium browsers (Chrome, Edge, Brave,
+Opera, Vivaldi), Firefox, Safari, and Internet Explorer.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME] [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME]
+                      [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected]
+                      [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every history database the index has is read (live files only; a note counts deleted ones): a
-`History` file under a known Chromium folder (`AppData/Local/Google/Chrome/User Data/*/`, `Microsoft/Edge`,
-`BraveSoftware`, `Library/Application Support/Google/Chrome/`, `.config/google-chrome/`, `.config/chromium/` and the
-like), any `places.sqlite` (Firefox's `Profiles/*/`, Thunderbird's too), `Library/Safari/History.db`, and any
-`WebCacheV01.dat` (Internet Explorer 10 and 11's, in `AppData/Local/Microsoft/Windows/WebCache/`), and every
-`index.dat` under a `History.IE5` folder (Internet Explorer 4 to 9's, in `Local Settings/History/History.IE5/` on
-Windows XP), under every user folder. The other `index.dat` files (`Content.IE5`'s cache, `Cookies`) are not history:
-a note counts them. Each PATH is a database, or a folder for every one of these under it.
-`--no-ad-hosts` leaves out visits (and `:Host:` records) to hosts that only serve advertisements or measure visits:
-Internet Explorer records a page's frames as visits, so a page of news lists several. It is off unless asked for, and
-a note and `summary.ad_hosts_left_out` count what was left out, by domain. The list is short and matched by whole
-names, the domain itself or a host under it: `2mdn.net`, `2o7.net`, `ad.turn.com`, `adnxs.com`, `adsafeprotected.com`,
-`adsrvr.org`, `agkn.com`, `amazon-adsystem.com`, `atdmt.com`, `betrad.com`, `bluekai.com`, `casalemedia.com`,
-`cdn.turn.com`, `criteo.net`, `demdex.net`, `doubleclick.net`, `everesttech.net`, `google-analytics.com`,
-`googleadservices.com`, `googlesyndication.com`, `googletagmanager.com`, `googletagservices.com`, `mathtag.com`,
-`moatads.com`, `omtrdc.net`, `openx.net`, `quantserve.com`, `rubiconproject.com`, `scorecardresearch.com`,
-`serving-sys.com`, `sitescoutadserver.com`, `smartadserver.com`, `trc.taboola.com`. A search or a download is always
-given, whatever its host. Look at them too before a conclusion: a click on an advertisement goes through one. On the
-Data Leakage PC it leaves out 37 of 618 rows.
-A Tor Browser folder (`Tor Browser/Browser/TorBrowser/Data`) is said in a note and in `summary.tor_browsers` whether or
-not it has a history: `started` is true where its profile or Tor's data folder has a file they write as they start
-(`written_at_start`), false where none is there, live or deleted, and null where only deleted ones are or not all of it
-was looked at (5,000 entries). Folders named `Data` that differ only in case are read together (`data_folders`). Tor Browser
-keeps no history unless set to, so an empty one says nothing of its use. On the Africa DFIR 2021 Windows 10 desktop it was
-installed and its profile never used, which agrees with `launched`: Windows recorded no run of its `firefox.exe`. macOS'
-`TorBrowser-Data` folder is not looked for.
-`--kind` can be given more than once (`host`: Internet Explorer's `:Host:` records, one per site a day, which
-are not visits, given by default as kind `host` so a count of visits leaves them out); `--after` (inclusive) and `--before` (exclusive) take ISO 8601 times, UTC
-unless they say otherwise.
+#### Examples of browser-history
 
-**One row per search.** One search on a web search engine leaves several URLs: the address bar's and the results page
-it became, further pages of results, the same terms among images or videos, reloads, going back. By default they are
-one `search` row. Rows are one search when all of these hold:
+```sh
+cdexp browser-history web01 --kind search
+cdexp browser-history web01 --no-ad-hosts -o history.csv
+```
 
-- the terms are the same, upper and lower case alike and runs of spaces as one. Terms that differ are never put
-  together, even where one is the start of the other: `red shoes` and `red shoes size 9` are two searches.
-- the engine (`search_engine`) is the same: `Bing`, `Google` (its sites in every country), `Yahoo`, `DuckDuckGo`,
-  `MSN and Live Search`, `Ask`, `Baidu` or `Yandex`. For any other site whose search Chromium recorded, such as
-  YouTube, it is the site's host.
-- the browser and its profile are the same (its database; all of a user's `History.IE5` folders are one profile).
-- each visit is at most 30 minutes after the one before. So the same terms a day later are another search, and so are the
-  same terms 31 minutes after their last visit.
+#### Options of browser-history
 
-The row is the first visit's, with `last_time` (the last visit's time), `times_seen` (how many visits it stands for),
-`search_url_count` (how many different URLs) and `search_copies` (Internet Explorer's copies of those visits, which
-`same_as` marks, over and above `times_seen`). `times_seen` is not how often the person searched: one search typed in
-Chrome's address bar is often two visits, a second apart. `state` says when the first visit was a reload or a step
-back (the search itself may be an earlier one), and when other visits have another state or another source of the
-terms than the first. A row with no time or no terms is never put with another. `--after` and `--before` are applied
-first, so a search that began before `--after` starts at its first visit in range. Of `index.dat` files, the search
-rows come after the last file's other rows, as one search can be in several. At most 200,000 search rows of a database are put
-together; more are listed singly, and a note says so. `summary.search_rows` and `summary.searches` count the rows
-before and after.
+| Option | Meaning |
+|---|---|
+| `PATH` | History databases or folders. Default: every one of the volume |
+| `--kind` | `visit`, `search`, `download`, or `host`. Can be repeated |
+| `--after TIME`, `--before TIME` | Rows in this time window |
+| `--search-urls` | One row for each address of a search, in place of one for each search |
+| `--search-once` | One row for each set of search words in a database, however far apart |
+| `--visits-once` | List each Internet Explorer visit once |
+| `--no-ad-hosts` | Leave out sites that only serve advertisements, and count them |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-`--search-urls` lists every visit's row instead, as versions before this option did. To see what one search
-stands for, give it with `--kind search`, `--after` the row's `time` and `--before` just past its `last_time`. On the four real
-images tested, 8 rows are 4 searches (the Hacking Case), 66 are 36 (the Data Leakage PC), 69 are 32 (a Windows 10 PC)
-and 18 are 3 (a Windows 7 PC).
+#### What browser-history shows
 
-`--search-once` gives one search row per terms in each database, however far apart and whatever the engine (compared
-casefolded, within `--after` and `--before`): the first, with `times_seen` (how many rows it stands for) and
-`last_time` (the latest of their times). A search made again days later is merged into the first too:
-`times_seen` and `last_time` say so. Internet Explorer's search rows that `same_as` marks as copies of one another
-`index.dat` gave are left out. A note and `summary.searches_merged` count the rows merged and left out. `--visits-once`
-lists each Internet Explorer visit once: the copies its daily and weekly MSHist files (or a WebCache's MSHist
-containers) keep of a visit listed first, which `same_as` marks, are left out, and the copies note says how many.
-Without it every copy is listed, marked.
-`--clock-corrected` (NTFS) adds three columns: where Windows wrote a time on a wrong clock that a large clock change
-later set right (as `clock-changes` finds them), `time_corrected` gives the corrected `time` and `clock_note` each
-correction, of `time`, `end_time` and `last_time`; `time` keeps what the browser recorded. Where the clock ran the
-same stretch twice, nothing is corrected and the note says so, as `timeline --clock-corrected` does. A visit synced
-from another device is corrected as well, so read the profile's sync state for it. `summary.clock_corrected` counts
-both. A time in a session that logged no correction, whose offset the other sessions agree on (`clock-changes`'
-`summary.sessions` estimate), gets that estimate in `clock_note`, labelled as one, with how many seconds it holds to,
-and offered, never applied. A time after its session's correction, and one no correction is known for, say so there too.
-`time_estimated` is `time` less that estimate, or less the offset measured for the last session of a virtual disk's
-guest: a field to sort and filter by, in whole seconds, as an estimate holds to some seconds at best (`clock_note` says how many). It is empty where
-`time_corrected` or no estimate applies, and it is not a corrected time: say it is estimated where you report it.
-`evtx`, `prefetch`, `lnk` and `journal` have the same three columns, `reg --json` has `written_estimated`.
+Browser, user, profile, kind, time (UTC), address and site, page title, search words, the numbers of visits and typed
+addresses, and for downloads the saved path, size, and state.
 
-One row per event: `browser`, `user` (the `Users`, `Documents and Settings` or `home` folder it is under), `profile`
-(the database's folder), `database`, `kind`, `time` (UTC, to the microsecond), `url`, `host` (the URL's, lower case, without
-its port; for a file opened from another computer, that computer; empty for this computer's files and a browser's own pages; for an Internet Explorer `:Host:` record, the site it names, `My Computer` as written), `title`, `search_terms`, `search_engine`, `search_from` (where a search's terms come from: `the
-browser's keyword_search_terms table: the terms as typed`, or `decoded from the visit's URL: HOST's NAME parameter,
-in the query` or `in the fragment`), `visit_count` and `typed` (the URL's counts), `transition`, `visit_id`,
-`from_visit`, and for downloads `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer` and
-`mime_type`; and `same_as`, for Internet Explorer's `index.dat` history: XP keeps a visit in `History.IE5`'s own
-`index.dat` and in its daily and weekly `MSHist01...` files, so the same visit (the same user, kind, URL and time) is
-listed from each (its time to within a second: XP writes each copy's time apart, 10 to 151 ms later in the weekly files on the Hacking Case). `History.IE5`'s own file is read first; a later copy names it in `same_as`, and a note and
-`summary.same_as` count them. Keep the rows with no `same_as` to count each visit once.
-`url_accounts` gives the accounts the URL names, as `PARAMETER=VALUE`: a parameter called for one (`login`, `user`,
-`username`, `email`, `account`, Yahoo's `.id` and the like), any parameter's value that is an email address, or the
-URL's own user name (`(user)=NAME`; its password is not given there). `summary.url_accounts` lists each once per host, with its rows and
-first and last time. It is what a page's address says, not proof that anyone signed in. On the Hacking Case it gives
-`.id=mrevil2000`, from a Yahoo sign-up page's check of whether that ID was free. A URL inside a parameter is not read.
+Only live history files are read. A note counts deleted ones.
 
-`url_kind` says what the URL points at, to tell web sites from the rest: `web` (http, https), `ftp`, `file` (a file on
-this computer), `file share` (one on another computer, which `host` names: `file://SERVER/SHARE/...`), `mail`
-(Outlook's items), `program` (a browser's own page, script or help file: `about:`, `res:`, `mk:`), `host record`
-(Internet Explorer's `:Host: NAME`: a site, or a computer whose files were opened) and `other`. `summary.url_kinds`
-counts them, and a note names those that are not web sites.
+#### One row for each search
 
-- **visit**: Chromium's `visits` with the URL's row in `urls`; `transition` is the core type and its qualifiers
-  (`TYPED|FROM_ADDRESS_BAR|CHAIN_START|CHAIN_END`). Firefox's `moz_historyvisits` with `moz_places`; `transition` is
-  its visit type (`LINK`, `TYPED`, `BOOKMARK`, `REDIRECT_PERMANENT`, ...). Safari's `history_visits` with
-  `history_items`; `from_visit` is the visit that redirected to it.
-- **search**: Chromium's `keyword_search_terms`, the text typed into a search engine, from each visit of the
-  search's URL, at that visit's time (one row per search, unless `--search-urls`: above). The others keep no search table, so a visit to a search engine's results page
-  (Bing, Google, Yahoo, DuckDuckGo, MSN and Live Search, Ask, Baidu, Yandex) gives a search row too, with the terms
-  decoded from its URL (`q=`, or `p=`, `wd=`, `text=`), the visit's time, and its `transition` and `state`. A
-  URL's fragment is read before its query string: Google Instant keeps the search actually run there
-  (`search?q=earlier...#q=latest`), so a Chromium search row's URL can show an earlier search in its query string
-  and still be its own. Such a row says so in `state`, naming both searches, since a URL shown cut loses the
-  fragment. A Chromium search whose URL row is gone, or is a search engine's page for other terms (its
-  id reused), says so in `state`. Then that row's times are another search's, so the search takes its URL, title and
-  times from the URL rows whose own query is its terms; when those have keyword rows of their own, which list their
-  visits, it gives one row with no time that names them; with none, it has no time.
-- **download**: Chromium's `downloads` with the last URL of its `downloads_url_chains` (older History files keep
-  the URL and Unix times in `downloads` itself); Firefox's download annotations (`downloads/destinationFileURI` and
-  `downloads/metaData` in `moz_annos`, Firefox 26 on), at the time the download was added.
+One search often leaves several addresses. By default, cdexp puts visits with the same words, engine, and profile into
+one row, when each visit is at most 30 minutes after the one before. `times_seen` is the number of visits, **not** how
+often the person searched.
 
-Internet Explorer's `WebCacheV01.dat` is an ESE database. Its `Containers` table names each `Container_N` table, and
-the rows come from these:
+#### What a row does not prove
 
-- **visit**: one row per entry of each container named `History`, and of the daily and weekly `MSHist01...`
-  containers, which keep an entry per URL per day or week after `History` has moved on. `time` is the entry's
-  AccessedTime; `url` is its Url less the `Visited: USER@` (or `:YYYYMMDDYYYYMMDD: USER@`) prefix, and `user` is that
-  USER; `title` is the page title kept in its ResponseHeaders; `visit_count` is its AccessCount and `visit_id` its
-  EntryId. `transition` names the container, its number and its partition (`M`, or `L` for Protected Mode's
-  Low-integrity history, or an app container's SID). `state` holds the entry's other times: `modified`, `expires`
-  and `synced` (UTC) for `History`, and `modified` for `MSHist01...`, which Windows keeps there in local time, so it
-  is shown without a `Z`, with its UTC after it. That UTC is by the zone the System log's daily uptime events (event
-  6013) name for then, with that zone's daylight-saving rules as the installation defines them. Where they name none
-  for that time, the zone of record is used, and the row says it may not be the zone in force. Entries such as
-  `:Host: example.com` are kept as they are.
-- **download**: one row per entry of a container named `iedownload`, at its AccessedTime: the URL, the path saved to,
-  the referrer and the MIME type from the UTF-16 strings that end its ResponseHeaders. When they cannot be decoded,
-  the row holds the entry's own `iedownload:{GUID}` URL and a note says so. Sizes and states are not decoded.
-
-Internet Explorer 4 to 9 kept its history in `index.dat` files ("Client UrlCache MMF Ver 5.2"): one in `History.IE5`,
-and one per day or week in its `MSHist01YYYYMMDDYYYYMMDD` folders. Each `URL ` record gives a **visit**: `url` and
-`user` from its `Visited: USER@` (or `:YYYYMMDDYYYYMMDD: USER@`) prefix, `title` from its data, `visit_count` its hit
-count, and `transition` the file and the record's offset. Records in blocks the file's bitmap marks free (deleted
-entries) are listed too, and `state` begins `freed record`.
-
-- In `History.IE5`'s own file, and in a daily `MSHist01` file, `time` is the visit in UTC. In a daily file, `state`
-  gives the same visit in local time.
-- In a weekly `MSHist01` file (one spanning more than a day), the record's UTC time is when Windows wrote the file,
-  the same for every record. The visit is the record's local time (`visited ...` in `state`), and `time` is that
-  local time put on UTC with the volume's zone of record (see `zone`); `state` says so, names the zone and the offset
-  applied (`UTC-05:00 then`), and a note counts the visits at each offset (`summary.local_offsets`). With no
-  zone of record, `time` is empty and a note says why. On the Hacking Case the zone is Central Standard Time (UTC-5
-  in August 2004), and the daily files' own pairs of times agree: local minus UTC is -5 hours in all 62.
-
-Times are converted from each browser's clock: Chromium's microseconds since 1601, Firefox's microseconds since 1970,
-Safari's seconds since 2001 and WebCache's FILETIMEs. Databases are read by
-[dissect.database](https://github.com/fox-it/dissect.database), in memory: a browser that was running keeps its
-newest changes in the write-ahead log beside the database (`History-wal`, `places.sqlite-wal`), and when there is
-one its committed frames are applied, as SQLite would on opening it, and a note says so. Nothing is written to disk.
-A file that is not a SQLite database, a table that is damaged (read up to the damage), and a log that cannot be
-applied are named in the notes, and reading carries on. Records SQLite has freed (deleted history) are not
-recovered (an `index.dat`'s freed records are: see above). A `WebCacheV01.dat` is read with dissect.database's ESE reader, also in memory. Its transaction logs
-(`V01*.log`) are not replayed: a database copied while Windows had it open can lack its newest changes, and when its
-header says it was not shut down cleanly (`dirty shutdown`), a note says so.
+- A visit does not prove that the person looked at the page. Pages also load other pages, and history can be synced from
+  another device.
+- `url_accounts` shows accounts named in an address. It does not prove that somebody signed in.
+- Tor Browser keeps no history by default. When a Tor Browser is found, a note says if it was started.
 
 ### mail
 
