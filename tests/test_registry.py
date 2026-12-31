@@ -148,6 +148,9 @@ def test_new_format_logs_are_replayed_in_sequence_with_hashes_checked():
     assert any(n.startswith("applied out of sequence, as asked") and "unverified" in n for n in report.notes)
     assert {v.name: v.value for v in hive.open("ControlSet001\\Control\\TimeZoneInformation").values()}[
         "StandardName"] == "Eastern Standard Time"
+    # an entry that writes past the end that it gives itself is not applied, nor what is after it
+    _, report = registry.open_hive(primary, [hw.new_log(7, [[(page * 512, data)], [(0, primary[4096:4608]), (bins_size - 512, bytes(1024))]], bins_size)])
+    assert report.applied == 1 and report.sequence == (7, 7) and any("log entry 8 writes past the hive's end" in n for n in report.notes)
     # never entries older than the hive's own (they are in it already)
     _, report = registry.open_hive(primary, [hw.new_log(5, [[(page * 512, data)]], bins_size)], True)
     assert report.applied == 0 and not report.out_of_sequence
@@ -183,6 +186,7 @@ def test_a_hive_is_shown_as_windows_shows_it(case, applied, unordered):
     assert found == wanted
     if unordered:
         text, = report.warnings
+        assert "because they are newer than the hive" in text           # the MCP server reads these words
         assert "entries 2 to 3 do not follow" in text and "23:25:04 UTC" in text and "23:25:01 UTC" in text and "do not have entry 1:" in text
 
 
