@@ -117,6 +117,22 @@ class Report:
         self.differences.append((what, path, str(detail)[:400]))
 
 
+def _damaged_fragment(volume, error, entry) -> bool:
+    """Whether cdexp refused an EROFS file for a fragment that cannot be where the image says (mkfs.erofs 1.7.1 writes such
+    images, and fsck.erofs calls them damaged), and what Linux gave of it is nothing but zeros: refusing is the better answer.
+    Any other refusal, and one where Linux gave a byte that is not 0, is LOUD."""
+    return volume.fs_type == "erofs" and ("runs past the packed inode" in error or "has a fragment of its own" in error) and \
+        entry["sha256"] == _zeros_sha256(entry["size"])
+
+
+def _zeros_sha256(size: int) -> str:
+    sha, piece = hashlib.sha256(), bytes(1 << 20)
+    for _ in range(size >> 20):
+        sha.update(piece)
+    sha.update(piece[:size & (1 << 20) - 1])
+    return sha.hexdigest()
+
+
 def open_session(image, label="0"):
     from cdexp import cli
 
@@ -210,7 +226,9 @@ def compare_entry(session, report, entry, row, path, strict=True):
     if kind == "file" and "sha256" in entry:
         report.live["files read"] += 1
         sha, size, error = content(session, row)
-        if error:
+        if error and _damaged_fragment(session.volume, error, entry):
+            report.live["files of damaged images that cdexp refuses, and Linux gives only zeros of"] += 1
+        elif error:
             report.add("LOUD contents not read", path, error)
         elif sha != entry["sha256"]:
             report.add("SILENT contents", path, f"{size} bytes read of {entry['size']}: another SHA-256")
