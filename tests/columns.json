@@ -1,5 +1,6 @@
 {
  "carve.COLUMNS": ["file", "type", "size", "sha256", "md5", "sha1", "disk_runs", "volume_runs", "thumbnail", "output"],
+ "containers.COLUMNS": ["engine", "store", "record", "id", "name", "image", "image_id", "state", "created", "started", "finished", "exit_code", "command", "mounts", "ports", "network", "namespaces", "restart", "privileged", "cap_add", "env_names", "labels", "log_path", "upper_path", "named_by", "source", "note"],
  "cryptoinv.COLUMNS": ["source", "kind", "algorithm", "size", "class", "detail", "note"],
  "files.MANIFEST_COLUMNS": ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes", "tool_version", "sha384", "clusters", "clusters_in_use", "not_whole"],
  "files.ROW_COLUMNS": ["source", "volume", "path", "size", "md5", "sha1", "sha256", "deleted", "btime", "mtime", "ctime", "atime", "extracted_at", "output", "ref", "command", "notes"],

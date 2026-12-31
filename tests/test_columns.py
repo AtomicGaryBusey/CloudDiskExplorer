@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 RECORD = Path(__file__).with_name("columns.json")
-ELSEWHERE = ("carve", "cryptoinv", "files", "zipscan")       # what is written out from outside ops
+ELSEWHERE = ("carve", "containers", "cryptoinv", "files", "zipscan")       # what is written out from outside ops
 
 
 def listed() -> dict:
