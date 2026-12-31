@@ -400,3 +400,10 @@ def test_a_messages_parts_are_named_and_an_alternative_one_can_hold_a_file(monke
     raw = mail(b"multipart/mixed", text, blob)
     monkeypatch.setattr(mbox, "MAX_MESSAGE", 150)
     assert mbox.message(raw, "Inbox", 5, 0)["mime_parts"].endswith(" (as far as parsed)")
+
+
+@pytest.mark.parametrize("charset", ["idna", "undefined", "none-such", "hex", "utf-16", "x" * 5000])
+def test_no_character_set_costs_a_message(charset):
+    """Python has codecs that are no character set, and some raise whatever is asked of them: the message was left out."""
+    rows, notes = mbox.read(b"From - x\nSubject: a\nContent-Type: text/plain; charset=" + charset.encode() + b"\n\nMeet at nine, by the gate.\n", "f", True)
+    assert [r["subject"] for r in rows] == ["a"] and not notes and (charset == "utf-16" or "Meet at nine" in rows[0]["body"])

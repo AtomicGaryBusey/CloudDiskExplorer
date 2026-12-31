@@ -88,11 +88,18 @@ def test_a_message_longer_than_is_read_says_so_whatever_eudoras_marks_took(monke
     b"Content-Type: multipart/mixed; boundary*=utf-8''%C3%A9\r\n", b"Content-Type: multipart/mixed; boundary=\xe9\r\n", b"X: y\rContent-Type: multipart/mixed; boundary=B1\r\n",
     b"Content-Type: multipart/mixed; boundary=B1\rX: y\r\n", b"Content-Transfer-Encoding: base64\rX: y\r\n", b"X: y\rContent-Transfer-Encoding: base64\r\n",
     b"Content-Type: text/plain; charset=utf-16\r\n", b"Content-Type: text/plain; charset=none-such\r\n",
+    b"Content-Type: text/plain; charset=idna\r\n", b"Content-Type: text/plain; charset=undefined\r\n",
     b"no header\r\nContent-Type: multipart/mixed; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\nContent-Type: multipart/mixed; boundary=B2\r\n",
     b"Content-Type: multipart/mixed; charset*=utf-8''%C3%A9; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\n\tContent-Type: text/html\r\n"])
 def test_the_text_is_shown_whatever_the_headers_are(headers):
     rows, notes = mbox.read(message(b"x", headers, b"Meet at nine, by the gate.\r\n"), "In.mbx", True)
     assert len(rows) == 1 and not notes and "Meet at nine, by the gate." in rows[0]["body"] and rows[0]["cut_short"] is None
+
+
+@pytest.mark.parametrize("line", [b"--B1 and more", b"--B1x", b"-- B1", b"see --B1", b"--B1--"])
+def test_a_line_that_is_like_a_boundary_hides_no_text(line):
+    (row,), _ = mbox.read(message(b"x", b"Content-Type: multipart/mixed; boundary=B1\r\n", b"Meet at nine.\r\n" + line + b"\r\nBring the keys.\r\n"), "f", True)
+    assert "Meet at nine." in row["body"] and "Bring the keys." in row["body"]
 
 
 def test_a_fault_in_what_eudora_left_costs_no_message(monkeypatch):

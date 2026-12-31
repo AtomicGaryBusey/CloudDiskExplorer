@@ -40,7 +40,7 @@ def _decoded(value: bytes, body: bytes) -> bool:
 def _of_bytes(charset: str) -> bool:
     """Whether text of this character set can be in a mailbox as it is: not UTF-16, which Eudora turned into bytes."""
     try:
-        return b"Az 09".decode(charset) == "Az 09"
+        return b"Az 09".decode(charset, "replace") == "Az 09"          # as mbox._text asks for it
     except (LookupError, ValueError):
         return False
 
@@ -61,7 +61,9 @@ def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
         boundary, charset = said.get_boundary(), said.get_content_charset()
     except Exception:           # noqa: BLE001 - a parameter that cannot be read
         charset = None
-    if kind.startswith("multipart/") and boundary and re.search(r"(?:^|\r)--" + re.escape(boundary), raw.decode("ascii", "surrogateescape"), re.MULTILINE):
+    # whether the parts are there is what the parser finds: a line that only begins like a boundary is text
+    if kind.startswith("multipart/") and boundary and boundary in raw[split.end():].decode("ascii", "surrogateescape") and \
+            email.message_from_bytes(raw[raw.find(b"\n") + 1:], policy=email.policy.compat32).is_multipart():
         return raw, [], None
     encoding = str(said.get("Content-Transfer-Encoding") or "").encode("ascii", "replace")[:100]
     html = re.search(rb"^<x-html", body, re.MULTILINE | re.IGNORECASE) or kind == "text/html"

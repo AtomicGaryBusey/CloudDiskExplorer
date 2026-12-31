@@ -74,10 +74,9 @@ def _text(part) -> str:
         payload = part.get_payload(decode=True) or b""
     except Exception:
         return ""
-    charset = part.get_content_charset() or "utf-8"
     try:
-        return payload.decode(charset, "replace")
-    except LookupError:
+        return payload.decode(part.get_content_charset() or "utf-8", "replace")
+    except (LookupError, ValueError):           # no codec of that name, or one that takes no such bytes whatever is asked (idna)
         return payload.decode("cp1252", "replace")
 
 
