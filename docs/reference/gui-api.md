@@ -96,7 +96,7 @@ line when a job fails in an unexpected way.
 
 ### Entry
 
-One index entry: a file, directory, symbolic link or other object.
+One item of the index: a file, a folder, a symbolic link, or another object.
 
 ```json
 {
@@ -118,64 +118,114 @@ One index entry: a file, directory, symbolic link or other object.
 }
 ```
 
+Several entries can have the same `path`, for example a deleted file and the file that replaced it. Use `path` with `ref` to
+name exactly one.
+
+Times are text in RFC 3339 form, in UTC with `Z`, with up to nine decimal places. They are text because nanosecond numbers are
+too large for JavaScript.
+
+#### Name and contents
+
 | Field | Type | Meaning |
 |---|---|---|
-| `path` | string | Absolute path in the volume, `/`-separated |
-| `parent_path` | string or null | Parent directory's path; `null` for `/` |
-| `name` | string | Last path component; `""` for `/` |
-| `kind` | string | `file`, `dir`, `symlink` or `other` |
-| `size` | integer or null | Size in bytes as indexed (`0` for directories) |
-| `ref` | integer or null | The number that `@N` takes ([by file system](../user-guide/cli.md#path-syntax)): an MFT segment (NTFS), an inode (ext, XFS), the byte offset of the directory entry (FAT, exFAT), or only the entry's place in cdexp's list (Btrfs, UDF, ISO 9660, archives); `null` for `/$Orphan`. It names an entry of one volume in one index: go from a volume to its `LABEL@replayed`, its shadow copies or another disk by `path` |
-| `deleted` | boolean | `true` for NTFS MFT records not in use |
-| `btime`, `mtime`, `ctime`, `atime` | string or null | Created, modified, metadata changed, accessed. See the [timestamp table](../user-guide/cli.md#timestamps). |
-| `fn_btime`, `fn_mtime`, `fn_ctime`, `fn_atime` | string or null | NTFS `$FILE_NAME` created, modified, metadata changed and accessed |
-| `added` | string or null | APFS and HFS+: when the name was put in its folder (`date_added`; HFS+ to the second, null where the volume did not record it) |
-| `mac_flags` | array | APFS and HFS+ only (feature `mac-flags`): the file's flags as words (`hidden`, `locked (uchg)`, `dataless (its contents are not on this disk)`, ...), `[]` where it has none |
-| `link` | string or null | Symbolic link target |
-| `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` otherwise |
-| `attributes` | array or null | Windows file attribute names (`read-only`, `hidden`, `system`, `archive`, `compressed`, `encrypted (EFS)`, ...) on NTFS, FAT and exFAT; on ext, XFS, HFS+, APFS, ReiserFS, F2FS, EROFS, SquashFS, Btrfs, VMFS, UFS, QNX, CramFS and JFFS2 one item, the POSIX mode as `mode -rw-r--r-- (0644)` (feature `posix-mode`); ISO 9660 and UDF flags there; `null` elsewhere |
-| `unix_owner` | object | ext, XFS, and (feature `mac-owner`) APFS and HFS+, a live entry, and (feature `rock-ridge-owner`) the Rock Ridge tree of an ISO image, whose `attributes` then end with the POSIX mode: `{"uid": 501, "gid": 0}`, the owner and group ids the inode records (`stat` names them from the volume's passwd and group on ext) (feature `unix-owner`) |
-| `cut_short` | string | Only in an archive, for a member the archive is cut short inside: how much of the file is there (`only 700 of its 8880 bytes are here: the archive ends inside it`). Where the archive does not record the file's size (a cut `.gz`), `size` is that of what is there. Its download is broken off where the data ends, as for any short read; an export keeps the copy, with `CUT SHORT` in the manifest's notes |
-| `entry_note` | string | FAT (in an entry's details only: its cluster chain was read from the second FAT, as the first is damaged there), Btrfs (in an entry's details only: what damage it was read past; `Btrfs keeps no checksums of this file's contents (…)`), any file on a floppy image's sectors recorded with a data error (in its details only), NTFS (its MFT record is damaged; a folder whose record is lost), ReFS (the metadata log deletes, renames or moves it after the last checkpoint), UDF, JFFS2, ReiserFS, EROFS, F2FS, QNX, ext, XFS and FAT (`the 8.3 entry that should follow its long name holds nothing …`), live entries only: what is damaged or odd in it (on ext and XFS: `its link target could not be read`, with why, where `link` is `null`; its file entry cannot be read, so it is listed by name alone; its folder is not reachable; its name is `.` or `..`, or another entry's of the same folder; on XFS version 5: its inode fails its checksum or is not where it says, and in an entry's details also its list of extents or its folder's blocks) |
-| `recovery_note` | string | JFFS2 and QNX, deleted entries only (QNX: feature `qnx-deleted`; on QNX6, the earlier snapshot it came from, where its inode is now, and how many of its blocks the current snapshot uses again): what the entry was read from (the inode whose nodes are still on the flash, the deleting entry's version and time), or that its name alone is left (feature `jffs2-deleted`) |
-| `attribute_history` | list | JFFS2 only, where there is one (feature `jffs2-xattr`): extended attributes the flash still holds that are no longer in effect, each `{name, value, state}`: `state` is `removed` or `replaced by a later value`; `value` is text, or `0x` and its hex (cut at 4,096 bytes, its size given). Those in effect are the entry's `streams` |
-| `reparse` | string or null | NTFS reparse point type and tag, for example `symlink (0xa000000c)`; `null` if none |
-| `utc_offsets` | object | exFAT only: `{"btime": -240, "mtime": null, "atime": 240}`, the UTC offset (minutes east) each time was recorded at; `null` for a time recorded without one (the writer's local time, read as UTC). Absent on other file systems, and on the root (no directory entry) |
-| `writer_utc_offsets` | object | exFAT, on a volume macOS wrote on, only where macOS's inverted sign is identified: `{"mtime": {"offset": -420, "basis": "macOS wrote this entry and inverts the sign"}}`, the writer's real offset beside `utc_offsets`' recorded one. The basis says whether macOS evidently wrote the entry (an AppleDouble `._` file, `.DS_Store` and the like) or it is inferred from the volume (other entries recorded the mirror offset). Absent where macOS may only have written other entries: then `times`' note gives the other reading (feature `writer-utc-offsets`) |
-| `times` | object | Each time on two clocks, from the volume's zone of record (see the CLI's Timestamps): `{"mtime": {"utc": "2015-03-24T21:59:26.0000000Z" or null, "local": "2015-03-24T16:59:26.0000000-05:00" (no offset when the zone is unknown) or null, "basis": "what they rest on", "note": a repeated or skipped hour, or on an exFAT volume macOS wrote to, the writer's clock had macOS written this entry, "flag": on `atime` or `ctime`, that it is earlier than the entry's created time}, ...}` for `btime`, `mtime`, `ctime`, `atime`. On exFAT, an entry macOS evidently wrote (an AppleDouble `._` file, `.DS_Store`, `.Spotlight-V100`, `.fseventsd` and the like) gets its `local` corrected, since macOS records the offset with its sign inverted, and its `basis` says so; so does an entry recording `+P` on a volume where macOS wrote and other entries recorded `-P` (the basis says it is inferred from the volume, the note gives the other reading). `utc` is null for a FAT time with no zone of record; `local` is null for a UTC time with none. In `ls`, `find` and `entry` (feature `times-local`) |
-| `zone` | object | `entry` only: the zone of record `{"name", "source"}`, or null |
-| `file_type`, `type_mismatch` | string or null | What a file's contents are (`"Word document (Office Open XML)"`, `"text"`), and why its extension does not fit them (or null). Always in `entry`; in `ls` and `find` with `types=1`, which reads the first bytes of each file listed. `file_type` is `not read: the disk's source did not answer` where those bytes were not given. Feature `file-types` |
-| `folder_classes` | list | Only in `entry` (feature `folder-classes`): for a `desktop.ini`, the CLSIDs in its `[.ShellClassInfo]` section, which say what Explorer shows the folder as: `key` (`CLSID`, `CLSID2` or `UICLSID`), `clsid`, `name` (null for one cdexp has no name for). Empty for every other file. |
-| `carved`, `ext_recovery` | string, object | ext: an entry not in the index, read where it is (feature `ext-deleted-entries`). `entry` with `path=@N` for a deleted inode gives `/(inode N)`; `ls` of a live folder adds, after its indexed entries (paged with them by `offset` and `limit`), the deleted names its own directory blocks still hold (slack), marked deleted. `carved` says which and what is known; `ext_recovery` has `inode`, `uid`, `gid`, `mode`, `links`, `dtime` (null where that inode is in use again, or free), and for a name its directory `block` and `offset_in_block`, and `inode_names`: how many deleted names of the folder give that inode number (over 1: the inode's size and times are of one file, the last to hold it, so they describe at most one of those names). For any such name they are given as `inode_fields` (`size`, null where the deletion cleared it, `link`, a fast symlink's target, `created`, `modified`, `changed`, `accessed`), and the entry's own size, target and times are null, as the inode's last file may be another than this name's; over 1, its `ref` is null too, so opening the row cannot read the last holder's file
-as this name's: the number stays in `inode`, to read as `@N`; `carved` says so). `live_namesake` (feature `slack-live-namesake`): the inode of a live file of the same folder that has the same name, when one does: the name's path is that file's, so the path alone opens the live file, never this name; `carved` says so. A client opening a deleted row that has no `ref` sends `deleted` (below), or nothing at all. A deleted file whose inode has size 0 and no blocks left has `size` null, not 0: the size was cleared with the block map at deletion, or the file was empty; `carved` says so. `owner=1` on `ls` and `find` adds `owner` to ext entries | 
-| `local_times` | bool | FAT only: `true`. The times are the writer's local wall clock (FAT records no zone), sent as if UTC: the `Z` is not one the volume recorded |
-| `xfs_recovery` | object | XFS: a deleted name `ls` lists from a live folder's directory blocks (feature `xfs-slack-recovery`), with `carved` saying what is known: `inode` (the inode number it named, or null when none is left), `inode_low32` (its low 32 bits, which are all that is left when the region's freeing overwrote the high ones) and `offset_in_directory` (the entry's byte in the folder's directory data). `inode_fields` (`created`, `modified`, `changed`, `accessed`; null where the inode is in use or keeps no extents): the times of the inode it named, which its last file left, this name's or a later one; the entry's own times are null. `live_namesake` as on ext. `ref` stays null: a free inode is not opened as a file; `xfs-deleted` reads its old blocks while they are free |
-| `udf_recovery` | object | UDF: a File Entry read by its byte (`@at:OFFSET`), with `carved` saying what is known: `{"entry_offset", "unique_id", "contents"}` |
-| `clusters_shared_with` | object | Only from `GET .../entry`, NTFS, deleted entries only: another deleted file whose MFT record names some of this file's clusters too, by stream: `{STREAM: PATH}`, with `""` for the file's own contents and `(MFT record N)` for a record with no name. One was written over the other, so the bytes may be that one's. Absent where there is none |
-| `exfat_recovery` | object | exFAT, deleted entries only: `cluster` (the first cluster), `contents` (`contiguous and free`, `clusters in use again`, `fragmented: not read ...`, `empty`; on a volume with no allocation bitmap cdexp could read, `read with no free check: ...` for a contiguous file, whose bytes are read though they may be another file's now, and `not read: no allocation bitmap ...` otherwise (feature `exfat-no-bitmap`); for a directory `read from its free clusters`, `read from its first N of M clusters ...` or `first cluster in use again`), `shared_with`, `shared_same_time`, `shared_unchecked` (as in `fat_recovery`) and `now_at` (a live directory that starts at that first cluster now: the directory was moved, often to the Recycle Bin) |
-| `fat_recovery` | object | FAT, deleted entries only: how far to trust what was recovered. `short_name` (the 8.3 name; `?` for a first character that could not be restored), `name_from` (`long name` or `8.3 name`), `long_name` (`none`, `checksum matched`, `checksum matched; no terminator, so pieces before the first found may be missing`, `checksum matched only with a first character the long name does not give ...: it may be another entry's long name`, or `present, but ...: not used`), `first_char` (how the 8.3 name's first character was found: `kept`, `from the long name, checked by its checksum`, `the only one the checksum allows`, or `lost ...`), `cluster` (the first cluster, `null` when unknown), `cluster_candidates` and `cluster_from` (FAT32 volumes over 65535 clusters, where the high 16 bits are 0: Windows clears them on deletion), and `contents`: `contiguous and free` (`download` reads one run from `cluster` on: an assumption, the FAT chain is gone; with `shared_with`, the path of another deleted entry that names some of the same clusters: one was written over the other and the bytes may be that one's, or, with `shared_same_time`, it has the same first cluster and time created and may be this file's earlier name; with `shared_unchecked: true`, the volume has more than 2,000,000 deleted entries and not all were compared, so a missing `shared_with` says nothing), `clusters in use again`, `first cluster ambiguous`, `first cluster outside the data area` (for these three `download` fails with `502 read_failed` and the reason, candidates and byte offsets included; for `clusters in use again` the error also names the live files that hold them now, `its clusters are held now by /PATH`, as `stat`'s `held now by` does; exFAT's `exfat_recovery` the same), `empty` or `directory` |
-| `never_read` | array | Only from `GET .../entry`: what of the file's contents (`stream` empty) and of each alternate stream lies on sectors the image's acquisition could not read, as its own record says: `stream`, `bytes`, and `said`, the sentence with the places. Empty when there is nothing to say, which includes an image that keeps no such record. `bytes` is null, and `said` says so, where only reading the contents would tell (a RAID, LVM, a shadow copy, a compressed file). It is no failed read: that is `source_failures` ([Sectors nobody read](../user-guide/cli.md#the-manifest)) |
-| `valid_data_length` | integer or null | Only from `GET .../entry`: the NTFS valid data length of a file when it is below `size` (bytes past it read as zeros), else `null` |
-| `dedup` | object or null | Only from `GET .../entry`, for a deduplicated NTFS file: `store` (the chunk store's GUID), `chunks`, `recalled`, the first 8 `[start, end]` byte ranges written to since it was optimized (`cat --before-recall` reads them as they were), and `recalled_bytes` and `recalled_ranges`, the total and the count of all of them; `{"error": ...}` when the file can't be rebuilt; else `null` |
-| `ntfs` | object | Only from `GET .../entry`, NTFS: the record's details (owner, short name, `$FILE_NAME` times, object ID, extended attributes, ...), as `cdexp stat` shows them |
-| `owner` | object or null | Only from `GET .../entry`, on ext2, ext3 and ext4: `{"uid", "gid", "user", "group", "mode", "permissions", "file_type", "links", "dtime"}`, read from the inode: the 32-bit uid and gid, their names from the volume's `/etc/passwd` and `/etc/group` (or `null`), `mode` as four octal digits (`"4750"`), `permissions` as `ls -l` shows it (`"-rwsr-x---"`), `file_type`, the link count, and `dtime` (RFC 3339, UTC) or `null`. For a deleted entry the inode is read as it is now. `null` on other file systems. Feature `ext-owner` |
-| `xattrs` | object | Only from `GET .../entry`, on ext and XFS, on Btrfs (feature `btrfs-xattrs`), and on F2FS and EROFS (`f2fs-erofs-xattrs`), and only where the inode has extended attributes or they could not be read: `{"attributes": [{"name", "size", "where", "meaning", "preview", "sha256", "value_hex"}], "problems": [...]}`. `name` has its namespace (`security.capability`); `meaning` is a capability set as `getcap` writes it or an ACL as `getfacl` does, else `null`; `preview` is the first 48 characters; `value_hex` is left out for a value over 4096 bytes. `preview` and `sha256` are `null` for a value that was not read, and `problems` says why. For a deleted entry the inode is read as it is now. Feature `linux-xattrs`. On any file system also what macOS keeps of the file in a `._NAME` file (feature `appledouble`); `where` then names that file |
-| `mac_name` | string | Only from `GET .../entry`, and only where macOS wrote another character for one that the file system refuses: the name as a Mac shows it (`a:b` for `a\uf022b`). Feature `appledouble` |
-| `mac_link` | string | Only from `GET .../entry`: where a symbolic link leads that is kept as a file (`XSym`). Feature `appledouble` |
-| `refs` | object | Only from `GET .../entry`, a ReFS file: `{"shared_clusters", "clusters"}` (clusters it shares with other files, of its own); a deleted ReFS file whose data was rebuilt (truncated before the delete: 1.x from slack, 3.x from its record's extents) also has `"data"`, the text `cdexp stat` shows on its `data` line |
-| `archive` | array | Only from `GET .../entry`, in an archive or a disk read as one: `[label, value]` pairs, as `cdexp stat` shows them (compression, CRC-32, encryption, a caution, ...) |
-| `stream` | string | Only from `find`: set when the match is a stream's name (`NAME:STREAM`) |
+| `path` | string | Full path in the volume, with `/` |
+| `parent_path` | string or null | Path of the folder; `null` for `/` |
+| `name` | string | Last part of the path; `""` for `/` |
+| `kind` | string | `file`, `dir`, `symlink`, or `other` |
+| `size` | integer or null | Size in bytes, as indexed; `0` for folders |
+| `ref` | integer or null | The number that `@N` takes (see [Path syntax](../user-guide/cli.md#path-syntax)): the MFT record (NTFS), the inode (ext, XFS), the position of the folder entry (FAT, exFAT), or only the place in cdexp's list (Btrfs, UDF, ISO 9660, archives). `null` for `/$Orphan`. **It belongs to one volume and one index**: to find the file in another volume, use `path` |
+| `deleted` | boolean | `true` for an NTFS record that is not in use |
+| `link` | string or null | Target of a symbolic link |
+| `streams` | object | NTFS alternate data streams, `{name: size}`; `{}` on other systems |
+| `stream` | string | `find` only: set when a stream name matches (`NAME:STREAM`) |
 
-Timestamps are RFC 3339 strings in UTC with a `Z` suffix and up to nine fractional digits, with
-trailing zeros removed (no fraction if it is zero). They are strings because nanosecond integers
-exceed JavaScript's exact integer range.
+#### Times
 
-Several entries can share a `path` (for example a deleted file and its live replacement). Use
-`path` plus `ref` to address one exactly.
+| Field | Type | Meaning |
+|---|---|---|
+| `btime`, `mtime`, `ctime`, `atime` | string or null | Created, modified, metadata changed, accessed. See [Timestamps](../user-guide/cli.md#timestamps) |
+| `fn_btime`, `fn_mtime`, `fn_ctime`, `fn_atime` | string or null | The NTFS `$FILE_NAME` times |
+| `added` | string or null | APFS, HFS+: when the name was put in its folder; `null` if the volume did not record it |
+| `local_times` | bool | FAT only, `true`: the times are the local clock of the writer, sent as if UTC. **The `Z` was not recorded** |
+| `times` | object | `ls`, `find`, `entry`: each of `btime`, `mtime`, `ctime`, `atime` as `utc`, `local`, `basis` (what they rest on), and sometimes `note` or `flag`. `utc` is `null` for a FAT time with no zone of record; `local` is `null` for a UTC time with none. `flag` marks an access or change time earlier than the creation time |
+| `zone` | object | `entry`: the zone of record `{name, source}`, or `null` |
+| `utc_offsets` | object | exFAT: the UTC offset of each time in minutes, such as `{"btime": -240, "mtime": null}`; `null` when none was recorded. Then the time is the local time of the writer, read as UTC. Not on other systems or the root |
+| `writer_utc_offsets` | object | exFAT that macOS wrote on: macOS records the offset with the wrong sign. Each time gives the real `offset` and a `basis`: that macOS wrote the entry, or that this is inferred from the volume. In the second case, `times` has a `note` with the other reading |
+
+#### Attributes, owners, and types
+
+| Field | Type | Meaning |
+|---|---|---|
+| `attributes` | array or null | On NTFS, FAT, exFAT: Windows attribute names (`read-only`, `hidden`, `compressed`, `encrypted (EFS)`, ...). On ext, XFS, HFS+, APFS, Btrfs, F2FS, and other Unix-like systems: one item, the mode, as `mode -rw-r--r-- (0644)`. ISO 9660 and UDF give their flags; else `null` |
+| `mac_flags` | array | APFS, HFS+: flags as words, such as `hidden`, `locked (uchg)`, `dataless (its contents are not on this disk)`; `[]` if none |
+| `unix_owner` | object | ext, XFS, APFS, HFS+ (live entries), and Rock Ridge ISO images: `{"uid": 501, "gid": 0}` |
+| `owner` | object or null | `entry`, ext2, ext3, ext4: `uid`, `gid`, `user`, `group` (names from `/etc/passwd` and `/etc/group`, or `null`), `mode` (four octal digits), `permissions`, `file_type`, `links`, `dtime`. For a deleted entry the inode is read as it is now |
+| `file_type`, `type_mismatch` | string or null | What the contents are (`"text"`, `"Word document (Office Open XML)"`), and why the extension does not fit. In `entry`; in `ls` and `find` with `types=1`, which reads the start of each file. `file_type` says `not read: ...` when the source did not give the bytes |
+| `reparse` | string or null | NTFS reparse point, such as `symlink (0xa000000c)` |
+| `folder_classes` | list | `entry`, a `desktop.ini`: the class IDs that say what Explorer shows the folder as: `key`, `clsid`, `name` |
+
+#### Damage and what could not be read
+
+| Field | Type | Meaning |
+|---|---|---|
+| `entry_note` | string | What is damaged or odd in the entry, for example a damaged record or a link target that could not be read. Some file systems give it only in `entry` |
+| `cut_short` | string | A member of an archive that is cut short: how much of the file is there. A download stops there; an export keeps the copy and marks it `CUT SHORT` |
+| `never_read` | array | `entry`: the parts of the file or its streams on sectors that the image's acquisition could not read: `stream`, `bytes`, `said`. Empty when there is nothing to say, **or when the image keeps no such record**. `bytes` is `null` when only reading the contents would tell |
+| `valid_data_length` | integer or null | `entry`, NTFS: set when below `size`; bytes after it read as zeros |
+
+#### Deleted and recovered files
+
+**Recovered data can be wrong.** A deleted file's clusters can hold another file's bytes. Read these fields before you trust the
+contents.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `recovery_note` | string | JFFS2 and QNX, deleted entries: what the entry was read from, or that only its name is left |
+| `attribute_history` | list | JFFS2: extended attributes that are still on the flash but no longer in effect: `name`, `value`, `state` (`removed` or `replaced by a later value`). Values are cut at 4,096 bytes |
+| `clusters_shared_with` | object | `entry`, NTFS deleted files: another deleted file that names some of the same clusters, by stream. **The bytes may be that file's** |
+| `fat_recovery` | object | FAT deleted entries: `short_name` (`?` for a lost first character), `name_from`, `long_name`, `first_char`, `cluster`, `cluster_candidates`, `cluster_from`, and `contents`. See below |
+| `exfat_recovery` | object | exFAT deleted entries: `cluster`, `contents`, `shared_with`, `shared_same_time`, `shared_unchecked`, and `now_at` (a live folder that starts at that cluster now: the folder was moved) |
+| `carved`, `ext_recovery` | string, object | ext: a deleted entry that is not in the index. See below |
+| `xfs_recovery` | object | XFS: a deleted name still in a folder's blocks: `inode` (or `null`), `inode_low32`, `offset_in_directory`, `inode_fields`, `live_namesake`. `ref` is `null`. `xfs-deleted` reads the old blocks while they are free |
+| `udf_recovery` | object | UDF: a file entry read at a position (`@at:OFFSET`): `entry_offset`, `unique_id`, `contents` |
+
+**FAT and exFAT `contents`:**
+
+- `contiguous and free`: the download reads one run from the first cluster. **This is an assumption**, because the chain is gone.
+  With `shared_with`, another deleted entry names some of the same clusters, so the bytes may be its. With `shared_same_time`,
+  it may be an earlier name of this file. With `shared_unchecked`, there were too many deleted entries to compare them all, so no
+  `shared_with` proves nothing.
+- `clusters in use again`, `first cluster ambiguous`, `first cluster outside the data area`: the download fails with `502`,
+  `read_failed`, and the reason.
+- `empty`, `directory`.
+- exFAT only: `read with no free check: ...` (no allocation bitmap, so the bytes may be another file's now), `not read: ...`, and
+  for folders the number of clusters that were read.
+
+**ext recovery.** `entry` with `path=@N` shows a deleted inode. `ls` of a live folder adds the deleted names that its blocks still
+hold. `ext_recovery` has `inode`, `uid`, `gid`, `mode`, `links`, `dtime`, `block`, `offset_in_block`, and `inode_names`.
+
+- **The inode shows only its last file.** So the size and times of a deleted name can be another file's. They are in
+  `inode_fields`, and the entry's own size, target, and times are `null`.
+- When `inode_names` is over 1, `ref` is `null` too.
+- `live_namesake` names a live file of the same folder with the same name: the path opens that file, never the deleted name.
+- A deleted file with `size` `null` was empty, or its size was cleared when it was deleted.
+- `owner=1` on `ls` and `find` adds `owner` to ext entries.
+
+#### Details in `entry`
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ntfs` | object | NTFS record details (owner, short name, `$FILE_NAME` times, object ID, extended attributes), as `stat` shows them |
+| `dedup` | object or null | A deduplicated NTFS file: `store`, `chunks`, `recalled` (the first 8 ranges written since it was optimized), `recalled_bytes`, `recalled_ranges`; `{"error": ...}` when the file cannot be rebuilt |
+| `refs` | object | A ReFS file: `shared_clusters`, `clusters`; a rebuilt deleted file also has `data` |
+| `xattrs` | object | Extended attributes on ext, XFS, Btrfs, F2FS, EROFS, and, from `._` files, on any system: `attributes` (`name`, `size`, `where`, `meaning`, `preview`, `sha256`, `value_hex`) and `problems`. `value_hex` is left out over 4,096 bytes. `preview` and `sha256` are `null` for a value that was not read. A deleted entry's inode is read as it is now |
+| `archive` | array | In an archive: `[label, value]` pairs, as `stat` shows them |
+| `mac_name` | string | The name as a Mac shows it, where macOS wrote another character for one that the file system refuses |
+| `mac_link` | string | Where a symbolic link that is kept as a file leads |
 
 ### Job
 
-A background index build or export.
+A background task: an index build, an export, or an analysis.
 
 ```json
 {
@@ -194,52 +244,74 @@ A background index build or export.
 }
 ```
 
+#### All jobs
+
 | Field | Type | Meaning |
 |---|---|---|
-| `id` | string | Sequential ID, unique for the server's lifetime |
-| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis`, `azure`, `aws` (`aws open`, `aws preserve`) or `gcp` (`gcp open`, `gcp close`, `gcp preserve`) |
-| `title` | string | Human-readable description |
-| `progress` | number or null | 0.0 to 1.0, or `null` when unknown. `1.0` when done. |
-| `chunks_not_decoded` | number, in an analysis's result summary | The event-log chunks in which a record could not be decoded (each also said in a note, with how many: that chunk's records that use the bad one's template or names are not read, its others and the log's other chunks are), from any analysis that reads a log; left out where there are none. |
-| `progress_phase` | object or null | An analysis job's current step, from its `checked/read N of M` lines (feature `job-progress-phase`): `name` (the unit, `free clusters`, `entries of the directories found`, `blocks`), `done` and `total`, `bytes_done` and `bytes_total` where the line gives bytes, `phase` and `phases` where it says `(phase K of P)` (`fat-orphans` and `udf-history`: the scan, then reading what it found; `launched`: its four sources), and `part` (`partition N`: udf-history scans each partition on its own, so `done` starts again with a new part). `null` between such lines and once the job has ended. |
-| `status` | string | `running`, `done`, `error` or `cancelled` |
-| `message` | string | Latest progress line, and after it, while files in a row cannot be read though the source answers, `N files in a row could not be read; the source answers` (from the third on; feature `source-failures`), then what `source_trying` says, and `Cancelling` once a cancel was asked for; on completion, a summary; on error, the error. Scrubbed of SAS tokens. |
-| `error_code` | string | Only on a job that ended with `error` for a reason a client can act on (feature `pattern-timeout`): `fetch_limit` (a `diff` that would have gone over its `fetch_limit`; feature `diff-fetch-limit`), `fetch_limit_not_kept` (a source does not tell of each request, so no limit would be kept: a higher one does not help), `pattern_timeout` ([a pattern that takes too long](#a-pattern-that-takes-too-long)), `index_changed` (a `diff` with `expect_builds`; feature `expect-builds`) |
-| `started`, `finished` | number, number or null | Unix times (seconds, fractional) |
-| `cancellable` | boolean | `true` for exports, analyses and index builds. `azure`, `aws` and `gcp` jobs cannot be cancelled. |
-| `analysis` | string | Analyses (and `collect` exports): the kind, as in the URL |
-| `result` | object | Finished analyses: `{"rows": N, "formats": [...]}` |
-| `read_failures` | number | Analyses and exports with a failed read only, however they end (`error` and cancelled ones too: feature `read-failures-always`; an error that says "there is none" may then be for want of those reads). In a finished one `status` is still `done`, but this many reads from the disk's source failed after every retry while the job ran (a server's 5xx or a lost connection, outlasting the request's own retries and then about 4 minutes of waits, 15, 30, 60 and 120 s, feature `job-outage-wait`; with `source-failures`, a file after three in a row that could not be read though the source answers gets the retries only, until a file is read well, and the note says how many reads that were), so what they held is missing from the rows; the result's summary has the same `read_failures`, and its first note says so. Run the analysis again. Counted for this job only (its own requests and its prefetch threads'; feature `read-failures-per-job`; before it, the server's whole process). With `source-failures`, exports have it too, and it is above 0 whenever `source_failures.reads` is, also for a read that made no request of its own (a network share's). |
-| `failed_reads` | array | With `read_failures`: each failed request's `source` ("the disk's source", as row notes say: never the host or file name), `file` (a 12-character digest that is the same for every request to one file of the set, so a split image's segments are told apart), `offset` and `length` in that file, the first 100. A note names a file the analysis left out only where it saw one. |
-| `source_failures` | object | Jobs that miss something because the disk's source did not answer only (feature `source-failures`: with it, a job without the key had every read answered), however they end (`error` and cancelled ones too). `reads`: a whole number, the reads that got no answer, however they were asked for; 0 only when nothing but the volume's index was short (`index_folders`). `files`: how many files were not read, or not wholly. `files_at_least: true` beside it where more than the 1,000,000 that are told apart failed. `paths`: the first 100 of them, so shorter than `files` when there are more (the note says so too). `index_folders`, absent when there are none: folders the source did not answer for when the volume's index was built, so that what they hold is missing here too; build the index again (`rebuild`), as running the job again changes nothing. They are never folders damaged on the disk; an index built before this feature does not tell the two apart, so its gaps are in `unreadable_dirs` only. When the run was ended early, `stopped` says why in words, and `stopped_reason` in one: `source-gone` (a block the source gave earlier could not be read again either) or `files-in-a-row` (25 files in a row could not be read though the source answers). This list is open: treat a word you do not know as "ended early". `later_error`, in an analysis that ended with an error only: the error that ended it after a read got no answer, as text, when it is not the source's own. The job's `message` has the source's error then; the later one may be for want of that read, or be damage of the disk itself. The rows of such a run are those found before, what comes after was not looked at, and the summary keys an analysis fills in at its end are absent, never 0; `partial_rows` is not set, which is for a cancel. The result's summary has the same object, its first note begins with `INCOMPLETE:`, as does the `txt` format, and a downloaded result's provenance has it too. Unlike `read_failures`, a request made ahead of its read, or one that was made again and answered, is not in it: nothing is missing for want of those. When `reads` is not 0 the job has `read_failures` as well. Damage of the disk itself is never in it. |
-| `source_reads` | object | Jobs that have ended and used a disk (feature `source-reads`), whether or not anything is missing: how the job's reads of the disk's source went, as `OUTPUT.provenance.json` has it ([its fields](../user-guide/cli.md#version)). `changed: true`: the source changed after it was opened, and `message` of a finished job ends with a sentence that says so. `GET /api/jobs/ID/result/provenance` has the same object, and `summary` of `GET /api/jobs/ID/result` then has `source_changed: true` and the same sentence first in its `notes` (feature `result-source-changed`), for a cancelled job's rows too |
-| `cancel_requested` | true | Running exports, analyses and index builds (`cancellable`) whose cancel was asked for (feature `job-cancel-requested`), from the answer of the cancel itself until the job has ended; absent otherwise, never `false`. The job ends at its next step, or its next request to the disk's source: tries, waits between them and waits for an outage end at once, and no further request is made. It then ends as `cancelled`, or as `done` when all of its work was done before it heard the cancel. |
-| `source_trying` | text | Running jobs of any kind, while a request to the disk's source that failed is tried again (feature `job-source-trying`): what failed (never the host or file name), how often it is tried again, and the longest that can take (every try to its timeouts, and the waits). Also while the source is asked whether it is still there, and after a request for what is read next failed, which is not made again until a read needs it. Absent once a request is answered or given up, once a cancel was asked for, and while a read waits out an outage, which `source_waiting` says. For people: `message` ends with the same words. |
-| `source_waiting` | text | Running analyses only, while a read waits out an outage of the disk's source: what failed (never the host or file name) and how long it waits, try N of 4. Gone when the read succeeds or is given up. A cancel ends the wait at once. |
-| `source_waiting_left` | integer | With `source_waiting` (feature `job-source-waiting-left`): the seconds until the soonest waiting read tries the source again (at least 1; 5 while a read whose wait is over tries again), as a `503 source_waiting`'s `retry_after`. The read may fail and wait again, so it is when the job's status can next change, not when the source is back. Absent when no wait gave an end. |
-| `reads_recovered` | number | Finished analyses only: this many reads failed and then succeeded after such a wait, so what they held is in the rows; the result's summary has the same `reads_recovered`, and a note says so. |
-| `busy_seconds` | number | Analyses only, running or finished (feature `job-busy-seconds`): the job's time so far, or in all, less `outage_waited_seconds`, to a tenth: the seconds in which no read of it was waiting out an outage. A pace or an estimate is better taken from this than from `started`. |
-| `outage_waited_seconds` | number | Analyses whose reads waited out an outage only (feature `outage-waited-seconds`; while the job runs too with `job-busy-seconds`): the seconds, to a tenth, in which at least one read of the job was waiting, by the clock (two reads waiting through one outage count once); the result's summary has the same. The job's own time includes them, so a pace is its time less this. Work that needed no read can have gone on meanwhile, so the difference is at least the time with no read waiting. Absent when no read waited. |
-| `missing_readers` | list | Finished analyses that left evidence unread because a reader is not installed only (`mail` without libpff: `["libpff-python"]`): `status` is still `done`, the result's summary has the same list and `stores_not_read`, and its first note says so. Install the extra and run it again. |
-| `disk`, `volume` | string, string or null | The disk name and volume label (`null` for disk-level analyses: `pageranges`, `check-disk`, `check-image`) |
-| `output` | string | Exports only: the output folder |
-| `custody` | string | Finished `azure preserve`, `aws preserve` and `gcp preserve` jobs: the path of the chain-of-custody record |
-| `errors` | array of strings | Exports only, once the export has finished (not after cancellation or an unexpected error): up to 100 per-file error messages. When the disk's source is gone (`source_failures.stopped`), the files after that are not tried: `message` still says `Exported N of M file(s)`, M counting them, and ends with how many; each has its manifest row, `NOT EXPORTED: not tried: the disk's source is gone`. A path asked for that has no contents to copy (a symlink, a device) is an error here too, and has such a row |
-| `left_out` | object | Exports only (feature `export-left-out`): how many entries below the folders exported have no contents to copy, by kind (`symlink`, `junction`, `other`: a device, pipe, socket or entry of unknown type, or an entry of which only the name is left, which `message` counts apart). They have no manifest row, and `message` ends with their count. Absent if there are none |
-| `cut_short` | array of strings | Exports only, and only when there are any: up to 100 copies that were kept but are not whole files, since the archive they are in is cut short inside them, each with its manifest note (`/log.txt: CUT SHORT, not the whole file: ...`) |
-| `known_bad` | array of strings | Exports only, and only when there are any (feature `export-known-bad`): up to 100 copies whose SHA-256 is that of a file that a finished `hashset` job on the volume matched to a known-bad set, each with the sets (`/bin/x: badset`). The manifest's `notes` say it too. An export does not ask first |
-| `known_bad_compared` | string | Exports only (feature `export-known-bad-compared`): how much of the volume was looked up in a known-bad set, by the `hashset` job that did the most since the server started. `no`: none was, so no `known_bad` says nothing about the copies. `part`: not every file, as with `path` or `max_size`, a file that could not be read, a deleted file that reads as only zeros, two files with one path (one of them is hashed), or an index with problems (what it does not list cannot be looked up). `live`: every live file in the index, and no deleted one. `all`: every file in it, deleted ones too. An alternate data stream is never looked up. It says nothing of which sets those were. It holds for the index that the job read: a new index of the volume, a restart of the server, and a removed or replaced disk set it back to `no` |
-| `not_whole` | array of strings | Exports only, and only when there are any: up to 100 copies that are not the whole files they were copied from, each with why, as the manifest's `not_whole` column has it. Those in `cut_short` are among them, as is a deleted file whose clusters are in use again |
-| `unreadable_why` | object | With `unreadable_paths` (feature `unreadable-why`): for each path in it, why the directory could not be read, or not whole, in at most 500 characters. A reason that starts with "in part: " is of a directory that was read, but not whole. It is the reason that `ls` gives in its note. |
-| `partial_dirs` | number | With `unreadable_dirs`: how many of them were read, but not whole or through damaged blocks, so their entries are listed and some can be missing or wrong. The rest were not read at all. Absent before feature `partial-dirs` |
-| `incomplete`, `unreadable_dirs`, `unreadable_paths` | true, number, array of strings | Index builds that finished with gaps only: `status` is still `done`, but `unreadable_dirs` directories could not be listed (the source did not give them, also when asked once more at the end, or damage), so what they hold is missing from the index; `unreadable_paths` names the first 20. Index again (`rebuild`) to try them again, unless `unanswered_dirs` is 0. |
-| `not_here_dirs` | number | With `unreadable_dirs` (feature `apfs-cloud-folders`): how many of `partial_dirs` are APFS folders whose files are only in iCloud or another cloud service, or in part. They are not damaged, and indexing again does not bring the files back. 0 for none |
-| `unanswered_dirs` | number | Beside `unreadable_dirs` (feature `index-unanswered-dirs`): how many of those directories the disk's source did not answer for, which indexing again may bring back. The rest are damaged on the disk, so at 0 indexing again changes nothing, and `message` says so. Absent where the file system's reader does not tell the two apart: then it is not known. |
-| `kept_before` | true | Index builds only (feature `index-kept-before`): the new index lacked more of what the disk's source did not give than the one made before, so that one stays and is what every route reads. `status` is `done`, and `message` starts with `Not replaced: ` and says why. `incomplete`, `unreadable_dirs`, `unreadable_paths` and `unanswered_dirs` are then of the index that stayed, and absent when it has no gaps; `message` names its gaps too. |
+| `id` | string | A number that is unique while the server runs |
+| `kind` | string | `index`, `export` (also `collect` with an output folder), `analysis`, `azure`, `aws`, or `gcp` |
+| `title` | string | Description for people |
+| `status` | string | `running`, `done`, `error`, or `cancelled` |
+| `progress` | number or null | 0.0 to 1.0; `null` when not known. For an index build it is set only while chunks are counted; for an export it is the part of the bytes copied |
+| `message` | string | The last progress line; at the end a summary or the error. It also says when files cannot be read or a cancel was asked for. Access tokens are removed |
+| `started`, `finished` | number or null | Unix time in seconds |
+| `cancellable` | boolean | `true` for exports, analyses, and index builds. `azure`, `aws`, and `gcp` jobs cannot be cancelled |
+| `cancel_requested` | true | Present after a cancel, until the job ends. It ends as `cancelled`, or as `done` if the work was already finished |
+| `disk`, `volume` | string or null | The disk and volume; `null` for a disk-wide analysis (`pageranges`, `check-disk`, `check-image`) |
+| `error_code` | string | Some errors: `fetch_limit`, `fetch_limit_not_kept` (the source cannot count requests, so a higher limit does not help), [`pattern_timeout`](#a-pattern-that-takes-too-long), `index_changed` |
 
-Index build progress comes from the build's own log lines. `progress` is set while a `N/M chunks`
-line is being reported (the `$MFT`, inode table and directory prefetches) and is `null` otherwise.
-Export progress is the fraction of bytes copied, by indexed size.
+#### Analyses and exports
+
+| Field | Type | Meaning |
+|---|---|---|
+| `analysis` | string | The kind of analysis, as in the URL |
+| `result` | object | A finished analysis: `{"rows": N, "formats": [...]}` |
+| `output` | string | Export: the output folder |
+| `custody` | string | A finished `preserve` job: the path of the custody record |
+| `progress_phase` | object or null | The current step: `name`, `done`, `total`, sometimes `bytes_done`, `bytes_total`, `phase`, `phases`, `part` |
+| `chunks_not_decoded` | number | In the result summary: event log chunks with a record that could not be decoded |
+| `missing_readers` | list | A reader that is not installed left evidence unread, for example `["libpff-python"]`. `status` is still `done`. Install it and run the job again |
+
+#### What could not be read
+
+**A job can end as `done` and still miss data.** Check these fields.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `source_failures` | object | The disk's source did not answer: `reads`, `files`, `paths` (the first 100), `index_folders` (folders that the index could not list: build it again with `rebuild`), and `stopped` and `stopped_reason` (`source-gone`, `files-in-a-row`; treat any other word as "ended early"). `files_at_least` marks more than 1,000,000 files, and `later_error` gives an error that came after. After an early end, later data was not looked at, and summary values that are set at the end are **absent, not 0**. The result summary has the same, and its first note starts `INCOMPLETE:`. Damage of the disk is not in this field |
+| `read_failures` | number | Reads that failed after every retry: what they held is missing from the rows. Run the job again |
+| `failed_reads` | array | With `read_failures`: `source`, `file` (a short code for one file of the set), `offset`, `length`; the first 100 |
+| `source_reads` | object | How the reads went, as in the provenance file. `changed: true` means that the source changed after it was opened |
+| `source_trying` | text | A failed request is being tried again. For people; `message` ends with the same words |
+| `source_waiting` | text | A read waits for the source to return. A cancel ends the wait |
+| `source_waiting_left` | integer | Seconds until the next try. It does not mean that the source is back then |
+| `reads_recovered` | number | Reads that failed and then worked: their data is in the rows |
+| `busy_seconds` | number | Analyses: the time of the job without the time spent waiting. Use it to estimate speed |
+| `outage_waited_seconds` | number | The seconds in which at least one read waited |
+
+#### Index builds with gaps
+
+| Field | Type | Meaning |
+|---|---|---|
+| `incomplete` | true | The index has gaps, although `status` is `done` |
+| `unreadable_dirs` | number | Folders that could not be listed, so their contents are missing |
+| `unreadable_paths` | array | The first 20 of them |
+| `unreadable_why` | object | For each path, why. `in part:` marks a folder that was read, but not whole |
+| `partial_dirs` | number | How many were read in part: their entries are listed, and some can be missing or wrong |
+| `not_here_dirs` | number | APFS folders whose files are only in iCloud or another service. A new build does not bring them back |
+| `unanswered_dirs` | number | Folders that the source did not answer for: a new build can get them. At 0, the rest is damage, and a new build changes nothing. Absent where the file system cannot tell |
+| `kept_before` | true | The new index lacked more than the old one, so **the old index stays in use**. `message` starts `Not replaced:` |
+
+#### Exports
+
+| Field | Type | Meaning |
+|---|---|---|
+| `errors` | array | Up to 100 file errors. If the source is gone, the other files are not tried, and each has the row `NOT EXPORTED` in the manifest |
+| `left_out` | object | Entries with no contents to copy, by kind (`symlink`, `junction`, `other`). They have no manifest row |
+| `cut_short` | array | Up to 100 copies that are not whole, because their archive is cut short |
+| `not_whole` | array | Up to 100 copies that are not the whole files, each with why |
+| `known_bad` | array | Up to 100 copies that a finished `hashset` job matched to a known-bad set. The export does not ask first |
+| `known_bad_compared` | string | How much of the volume was looked up: `no`, `part`, `live` (live files only), or `all`. **`no` means that an empty `known_bad` says nothing.** A new index or a server restart sets it back to `no` |
 
 ## Endpoints
 
