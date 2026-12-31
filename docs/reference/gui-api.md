@@ -788,6 +788,46 @@ A flag says that this server has something that the first API did not have. Read
 | `zfs-history` | the analysis |
 | `zfs-xattrs` | a ZFS file's extended attributes as its streams, read as `PATH:NAME` |
 | `deleted-clusters-in-use` | a deleted file's download and `hashset` row say how many of its clusters are in use again |
+| `browser-searches` | `browser-history` lists search terms: one row for the visits of one search |
+| `recycle-bin-was-empty` | `recycle-bin` says whether a recycled folder was empty when it was deleted |
+| `journal-path-before-delete` | the journal's records and lifecycles carry `path_before_delete` |
+| `journal-path-now` | the journal's records and lifecycles carry `path_now` |
+| `text-logs-address` | `text-logs` takes `address`: every line and login record that names one IP address or host name |
+| `system-uninstall-command` | installed programs carry their uninstall command |
+| `browser-url-accounts` | `browser-history` gives the accounts that a URL names, in `url_accounts` |
+| `clock-changes-guest-clock` | for an inner image, the summary of `clock-changes` has `guest_clock` |
+| `clock-changes-check-times` | rows of `check-times` say what is known of a wrong clock |
+| `system-against` | `system` compares the installed programs with another volume |
+| `job-progress-phase` | a job has `progress_phase`, its current step |
+| `text-logs-collapse-repeated` | `collapse` adds "message repeated N times" lines to the row that they repeat |
+| `clock-corrected-evtx-prefetch` | `clock_corrected` for `evtx` and `prefetch` |
+| `registry-segments` | the registry route takes the key as a list of names, for a name that holds `/` or `\\` |
+| `f2fs-deleted` | the recovery of deleted F2FS files |
+| `reiserfs-deleted` | the recovery of deleted ReiserFS files |
+| `mail-message-store-path` | `mail` takes `STORE#IDENTIFIER` with the path of the store, up to 4,096 characters |
+| `file-viewer` | `GET .../view`: the first bytes of a file |
+| `ps-history` | the `ps-history` analysis |
+| `exif-default-path` | `exif` with no `path` reads every file named as an image |
+| `doc-meta-recovered` | `doc-meta` also reads recovered documents (`recovered`) |
+| `doc-meta-pdf` | `doc-meta` reads PDF files |
+| `explorer` | the `explorer` analysis |
+| `sticky-notes` | the `sticky-notes` analysis |
+| `google-drive` | the `google-drive` analysis |
+| `free-search` | the `free-search` analysis |
+| `free-search-ntfs-fat-exfat` | `free-search` on NTFS, FAT, and exFAT |
+| `sqlite` | the `sqlite` analysis |
+| `packages` | the `packages` analysis |
+| `clock-changes` | the `clock-changes` analysis |
+| `prefetch-names` | `prefetch` takes `name`: only the programs whose name matches |
+| `prefetch-files-matching` | `prefetch` takes `files_matching`: only the files that loaded a matching path |
+| `carve` | the `carve` analysis |
+| `carve-output-identity` | `carve` takes `output_identity`, as export does |
+| `macos-system` | the `system` findings on a macOS volume |
+| `case-manage` | open, close, verify, and report cases |
+| `diff-root-images` | `diff-root` with `images=1` lists the disk images under the root |
+| `hashset-rows` | the rows of a hash set are matched whole |
+| `crypto-inventory` | the `crypto-inventory` analysis |
+| `folder-classes` | `entry` has `folder_classes` for a `desktop.ini` |
 
 ### GET /api/case
 
