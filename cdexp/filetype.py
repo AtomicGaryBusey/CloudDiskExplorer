@@ -246,6 +246,14 @@ def _iso_boxes(read, head: bytes, size: int | None) -> dict | None:
     return None
 
 
+def _no_writing(char: str) -> bool:
+    """A character that text in UTF-16 or UTF-32 hardly has: for private use, no character at all, or a byte order mark. Most
+    pairs of bytes are some character, so in binary data these are what tells: one in ten. Characters not assigned yet
+    are not counted, as which those are depends on Python's version."""
+    code = ord(char)
+    return 0xE000 <= code <= 0xF8FF or code >= 0xF0000 or code == 0xFEFF or 0xFDD0 <= code <= 0xFDEF or code & 0xFFFE == 0xFFFE
+
+
 def textual(head: bytes) -> bool:
     """Whether the first bytes read as text (UTF-8, or UTF-16 or UTF-32 with a byte order mark): few control
     characters, and in UTF-8 no NUL. A byte order mark alone proves nothing: what follows must decode (the
@@ -258,7 +266,8 @@ def textual(head: bytes) -> bool:
             text = codecs.getincrementaldecoder(coding)().decode(sample).removesuffix("\x00")   # Windows' own end
         except UnicodeDecodeError:
             return False
-        if not text:
+        # one is no sign: the Apple logo is for private use, and joined texts have a second mark
+        if not text or sum(map(_no_writing, text)) > max(1, len(text) // 20):
             return False
     elif not sample or b"\x00" in sample:
         return False

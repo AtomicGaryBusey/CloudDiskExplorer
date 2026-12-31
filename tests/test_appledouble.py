@@ -123,6 +123,11 @@ def test_values_over_one_another_and_a_list_cut_short_are_said():
         struct.pack_into(">II", raw, at, 0, 26)
     double = appledouble.parse(bytes(raw))
     assert [a.name for a in double.attributes] == ["a", "b"] and any(p.startswith("2 of its values lie over another") for p in double.problems)
+    raw = bytearray(made({"a": b"1" * 60, "b": b"2" * 5, "c": b"3" * 5}))       # two apart from each other, both in a third
+    begins = struct.unpack_from(">I", raw, 0x78)[0]
+    for n, at in ((1, 5), (2, 30)):
+        struct.pack_into(">I", raw, 0x78 + 16 * n, begins + at)
+    assert any(p.startswith("2 of its values lie over another") for p in appledouble.parse(bytes(raw)).problems)
     raw = bytearray(made({"a": b"1", "b": b"2"}))
     raw[second + 10] = 200
     double = appledouble.parse(bytes(raw))
