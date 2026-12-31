@@ -3295,9 +3295,9 @@ cdexp mail web01 --bodies --format json -o mail.json
 ```
 
 ```
-$ cdexp mail cfreds_2015_data_leakage_pc.E01
+$ cdexp mail laptop.E01
 store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,...
-/Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,1,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,,mail,,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
+/Users/alice/AppData/Local/Microsoft/Outlook/alice@example.com.ost,1,alice,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,,mail,,RE: Invoice,Bob,Bob <bob@example.com>,...
 ```
 
 `kind` is `news` for a newsgroup post, else `mail`.

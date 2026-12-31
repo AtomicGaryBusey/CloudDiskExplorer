@@ -138,7 +138,7 @@ ADAPT = [
     (r"Laptop\.sparsebundle", {"/cases/42/Laptop.sparsebundle": "Laptop.dmg"}),
     (r"^cdexp unlock evidence -v image", {"case42.pw": "dmg.pw"}),
     (r"^cdexp doc-meta .* pc ", {"pc": "web01", "1@vss1": "0@vss1", "/$Recycle.Bin": "/"}),
-    (r"^cdexp mail cfreds", {"cfreds_2015_data_leakage_pc.E01": "mail.zip"}),
+    (r"^cdexp mail laptop", {"laptop.E01": "mail.zip"}),
     (r"^cdexp (info|cp) test-win", {"test-win": "tree"}),
 ]
 
@@ -185,7 +185,7 @@ SHOWN = [
      ["D /$Orphan/g1.txt   (not in A: made and deleted between them)", "M /$MFT   (size 262144 -> 2621440)",
       "+ /late.txt", "+ /mid.txt"]),
     (CLI, "cdexp info mac", ["[0:apfs1]", "apfs (locked) APFS volume 'ENC', encrypted (FileVault), password hint '"]),
-    (CLI, "cdexp mail cfreds_2015_data_leakage_pc.E01", ["store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,",
+    (CLI, "cdexp mail laptop.E01", ["store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subject,sender,from,",
                                                      ",False,,mail,,"]),
     (CLI, "cdexp check-volume web01", ["mftmirr: 4 records compared", "boot: match (",
                                        "badclus: 0 bad cluster(s)", "dirdata: ", " directories with an unnamed $DATA "
