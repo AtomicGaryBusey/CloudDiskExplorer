@@ -220,3 +220,21 @@ def test_files_that_fail_after_much_was_read_count_too(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", stream)
     _, result = mail(session)
     assert read[0] <= 100_000 + 60_000 + 50 * 3_000
+
+
+def test_a_message_is_asked_for_by_a_name_with_a_number_sign_or_a_space_and_by_its_files_number(tmp_path, monkeypatch):
+    """The MCP server's question on STORE#IDENTIFIER: a file name can hold a "#" anywhere, and end in a space."""
+    from cdexp.gui.analysis import _message_ok
+
+    names = {f"{BOX}/cur/a#b": "one", f"{BOX}/cur/c#": "two", f"{BOX}/cur/d ": "three", f"{BOX}/cur/e": "four"}
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", **{path: text(s) for path, s in names.items()}})
+    rows = {r["subject"]: r for r in mail(session)[0]}
+    for path, subject in names.items():
+        inside, ref = path[len(BOX) + 1:], rows[subject]["file_ref"]
+        assert ref[0] == "@" and ref[1:].isdigit()
+        for asked in (inside, f"{BOX}#{inside}", f"1#{inside}", ref, f"1#{ref}", f"{BOX}#{ref}"):
+            got, result = mail(session, message=[asked])
+            assert _message_ok(asked) and [r["subject"] for r in got] == [subject], asked
+            assert not any("not found" in n for n in result.notes), asked
+    assert mail(session, message=["2#" + rows["one"]["file_ref"]])[0] == []
+    assert not _message_ok("#7") and not _message_ok(f"{BOX}#") and not _message_ok("7#") and not _message_ok("#")

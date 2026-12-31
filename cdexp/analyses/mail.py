@@ -174,7 +174,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "attachment_sha256": None,
             "attachment_mentioned": None,      # not known: the index holds no body or attachments
             "attachments_removed": None, "mime_parts": None,
-            "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"],
+            "body_format": None, "body_length": None, "body_preview": text, "identifier": item["url"], "file_ref": None,
             "from_owner": None, "message_id": None, "filled_from_index": "every field (only in the index)",
             "note": "only in Windows Search's index: no store listed here holds it (indexed from a store since gone, "
                     "or from a part of these stores not read); its fields are the index's",
@@ -295,7 +295,9 @@ def run_mail(session, opts, log) -> Result:
     index = session.index
     # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
     # r1203: the body was wanted for the rows shown, and --bodies gives all of a store's)
-    wanted = {str(i).strip() for i in getattr(opts, "message", None) or () if str(i).strip()}
+    # as given, and without the spaces around it: a Maildir's file name can end in one
+    wanted = {str(i).strip(): str(i) for i in getattr(opts, "message", None) or () if str(i).strip()}
+    wanted = {key: short for short, given in wanted.items() for key in (short, given)}
     matched: set = set()
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
                                      lambda name: name.lower().endswith((".pst", ".ost", ".dbx")))
@@ -428,8 +430,8 @@ def run_mail(session, opts, log) -> Result:
                     # an identifier is a store's own (an mbox message's number restarts in each store): asked for
                     # alone it names that number in every store, and as STORE#ID in that store only (the MCP
                     # server's round r1214)
-                    key = next((k for k in (f"{path}#{m.get('identifier')}", f"{number}#{m.get('identifier')}",
-                                            str(m.get("identifier"))) if k in wanted), None)
+                    names = [str(name) for name in (m.get("identifier"), m.get("file_ref")) if name is not None]
+                    key = next((wanted[k] for name in names for k in (f"{path}#{name}", f"{number}#{name}", name) if k in wanted), None)
                     if key is None:
                         continue        # --message: only the messages asked for, and no other message's text
                     matched.add(key)
@@ -477,7 +479,7 @@ def run_mail(session, opts, log) -> Result:
                        "mime_parts": m.get("mime_parts"),
                        "body_format": m.get("body_format"),
                        "body_length": m.get("body_length"), "body_preview": m.get("body_preview"),
-                       "identifier": m.get("identifier"), "message_id": mailstore.message_id(m),
+                       "identifier": m.get("identifier"), "file_ref": m.get("file_ref"), "message_id": mailstore.message_id(m),
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
                        "filled_from_index": ", ".join(m.get("filled_from_index") or ()) or None,
@@ -591,12 +593,13 @@ def run_mail(session, opts, log) -> Result:
             result.notes.append(f"Windows Search's index not looked at, as no Outlook message is listed to compare with it: "
                                 f"{unasked}. `cdexp search-index` lists the messages it holds")
         if wanted:     # after the index's rows, which can be asked for too
-            result.summary["messages_asked"] = sorted(wanted)
-            result.notes.append(f"--message: only the rows whose identifier is {', '.join(sorted(wanted))}, each with "
+            asked = sorted(set(wanted.values()))
+            result.summary["messages_asked"] = asked
+            result.notes.append(f"--message: only the rows whose identifier is {', '.join(asked)}, each with "
                                 f"its whole body; an identifier is a store's own (a PST node, an mbox message's "
                                 f"number), so name one message as STORE#IDENTIFIER or N#IDENTIFIER (N its store's "
                                 f"number in per_store), or give the store as PATH"
-                                + (f"; not found: {', '.join(sorted(wanted - matched))}" if wanted - matched else ""))
+                                + (f"; not found: {', '.join(sorted(set(asked) - matched))}" if set(asked) - matched else ""))
         # news counted apart from mail in the headline, as in summary.kinds (the MCP server's round r1224: an XP case's
         # Outlook Express held mostly news headers, which the one total hid)
         split = f" ({kinds['mail']} mail, {kinds['news']} news)" if kinds.get("news") else ""

@@ -283,9 +283,13 @@ def _message_ok(value: str) -> bool:
     """A mail `message` option: an identifier, or STORE#IDENTIFIER, its store a path of up to
     4,096 (the MCP server's round r1215: a STORE#IDENTIFIER, keyed on the store's full path, was refused by a 64-character
     cap on the whole value)."""
+    if "/" in value and not value.startswith(("/", "#")) and len(value) <= MAX_IDENTIFIER:
+        return True                 # a Maildir message's own, whose file name can have a "#" anywhere
     store, sep, identifier = value.rpartition("#")
+    if sep and not identifier:      # the same in a store: a "#" at its end is the name's
+        store, sep, identifier = value.rstrip("#").rpartition("#")
     if not sep:
-        return len(value) <= MAX_IDENTIFIER
+        return "#" not in value and len(value) <= MAX_IDENTIFIER
     return 0 < len(store) <= 4096 and 0 < len(identifier) <= MAX_IDENTIFIER
 
 

@@ -8573,7 +8573,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--message", action="append", metavar="IDENTIFIER",
                    help="only the message with this identifier (a row's `identifier`), with its whole body; "
                         "repeatable; an identifier is its store's own, so name it STORE#IDENTIFIER or N#IDENTIFIER "
-                        "(N the store's number in the summary's per_store), or give the store as PATH")
+                        "(N the store's number in the summary's per_store), or give the store as PATH; a Maildir message's `file_ref` does for its identifier")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -168,6 +168,7 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool, us
     if data.startswith(b"From ") and next(islice(mbox.FROM_LINE.finditer(data), 1, None), None):
         notes.insert(0, "the file holds more than this message: it is an mbox, read whole when its path is given")
     found.update(delivered=said["at"], modified=changed, file_deleted=bool(row["deleted"]),
+                 file_ref=None if row["ref"] is None else f"@{row['ref']}",
                  note="; ".join(filter(None, [*notes, found["note"]])) or None)
     return found, None
 

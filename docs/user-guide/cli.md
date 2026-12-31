@@ -5416,7 +5416,7 @@ in it. With no PATH, every one on the volume is read, live and deleted. A PATH c
 
 - The store is the inbox's folder. The folders below it (`.Sent`, `.Work.2024`) belong to the same store: `folder` gives `INBOX`,
   `Sent`, `Work/2024`. KMail's folders have no inbox above them, so each is a store.
-- `identifier` is the path of the message's file in the store. `deleted` is of that file.
+- `identifier` is the path of the message's file in the store, and `file_ref` the file's entry, as `@N`. `deleted` is of that file.
 - `delivered` is the time in the file's name: when the file was put there, by a delivery or by a mail program that copied it.
   `modified` is the file's own time, which Dovecot shows as the time received; it is empty on FAT and exFAT, which keep no zone.
   **The name is text that anyone with the files can change.**
@@ -5564,7 +5564,9 @@ long. `--message IDENTIFIER` (repeatable) gives only the rows whose `identifier`
 and no other message's text: an identifier is its store's own (a PST node, an mbox message's number; `unused@OFFSET`, the offset it was carved
 from, for a message recovered from a store's unused space; feature `mail-message-unused`), so an identifier alone
 names that number in every store: `STORE#IDENTIFIER` (the row's `store` and `identifier`, joined by `#`) names it in
-that store only (feature `mail-message-store`), or give the store as PATH; one not found is said in a note.
+that store only (feature `mail-message-store`), or give the store as PATH; one not found is said in a note. A Maildir message's
+`identifier` is long and holds its file's name: its `file_ref` (`@` and the number of its file's entry, as `cat @N` takes) can be
+given in its place, also after a `#`.
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01
