@@ -419,7 +419,25 @@ def test_every_text_part_of_a_message_is_shown(second):
     """Only the first was, and nothing said that there were more: text that goes on after an attachment was lost."""
     data = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n" + _part(b"text/plain", b"first") + _part(b"application/zip; name=a.zip", b"PK") + second + b"--b--\n"
     (row,), _ = mbox.read(data, "f", True)
-    assert row["body"].split() == ["first", "SECOND"] and [a["name"] for a in row["attachments"]] == ["a.zip"] and row["note"] is None
+    assert row["body"].split() == ["first", "SECOND"] and [a["name"] for a in row["attachments"]] == ["a.zip"]
+    assert (row["note"] is None) == (b"THIRD" not in second)          # the other form of the text has a word more: said
+
+
+def _forms(plain, page):
+    data = b"From - x\nContent-Type: multipart/alternative; boundary=b\n\n" + _part(b"text/plain", plain) + _part(b"text/html", page) + b"--b--\n"
+    return mbox.read(data, "f", True)[0][0]
+
+
+def test_words_that_only_the_other_form_of_a_text_has_are_named():
+    """Mail programs show the HTML form, and the plain one is given: a sender can put other words in each."""
+    row = _forms(b"Lunch at 5?", b"<p>Lunch</p> <b>at</b>&nbsp;7? bring the KEYS")
+    assert row["body"].strip() == "Lunch at 5?"
+    assert row["note"] == "another form of its text (mail programs show the HTML one) has words that the text given here has not (4): 7, bring, the, keys"
+    for page in b"<style>p{color:red}</style><title>x y</title><p>LUNCH<br>at 5?</p>", b"<p>at 5</p>":
+        assert _forms(b"Lunch at 5?", page)["note"] is None
+    note = _forms(b"one", b" ".join(b"word%d" % n for n in range(12)))["note"]
+    assert "(12): word0, " in note and note.endswith("word9, ...")
+    assert "its HTML is longer than" in _forms(b"one", b"one " * (mbox.mailstore.MAX_BODY_SOURCE // 4 + 1))["note"]
 
 
 def test_of_the_forms_of_one_text_one_is_shown():

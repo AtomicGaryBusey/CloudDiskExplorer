@@ -282,30 +282,34 @@ def _headers(text) -> dict:
 
 
 class _HtmlText(html.parser.HTMLParser):
-    """The text of an HTML body: no tags, no styles or scripts, a line break for each paragraph, row and break."""
+    """The text of an HTML body: no tags, no styles or scripts, a line break for each paragraph, row and break. A page may leave
+    out </head> and still have a body (until 2026-12-31 such a message was given as empty), so nothing is left out for being in
+    the head but what its own tags close. What an element that is never closed would hide is given last."""
 
-    SKIP = {"style", "script", "head", "title", "xml"}
+    SKIP = {"style", "script", "title", "xml"}
     BREAK = {"p", "br", "div", "tr", "li", "h1", "h2", "h3", "h4", "h5", "h6", "table", "blockquote", "hr"}
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
-        self.parts, self.skipping = [], 0
+        self.parts, self.skipped, self.within = [], [], None
 
     def handle_starttag(self, tag, attrs):
-        if tag in self.SKIP:
-            self.skipping += 1
+        if self.within is None and tag in self.SKIP:
+            self.within, self.skipped = tag, []
         elif tag in self.BREAK:
-            self.parts.append("\n")
+            (self.parts if self.within is None else self.skipped).append("\n")
 
     def handle_endtag(self, tag):
-        if tag in self.SKIP:
-            self.skipping = max(0, self.skipping - 1)
+        if tag == self.within:
+            self.within, self.skipped = None, []
         elif tag in self.BREAK:
-            self.parts.append("\n")
+            (self.parts if self.within is None else self.skipped).append("\n")
 
     def handle_data(self, data):
-        if not self.skipping:
-            self.parts.append(data)
+        (self.parts if self.within is None else self.skipped).append(data)
+
+    def text(self) -> str:
+        return "".join(self.parts + (["\n"] + self.skipped if self.within is not None else []))
 
 
 def _lines(text: str) -> str:
@@ -328,7 +332,7 @@ def html_text(raw) -> str:
         parser.close()
     except Exception:
         pass
-    return _lines("".join(parser.parts))
+    return _lines(parser.text())
 
 
 RTF_TOKEN = re.compile(rb"\\([a-z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)")

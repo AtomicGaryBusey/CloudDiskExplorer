@@ -172,6 +172,15 @@ def test_hostile_rtf_does_not_raise(raw):
     assert isinstance(mailstore.html_text(raw), str)
 
 
+def test_html_with_a_tag_that_is_not_closed_loses_no_text():
+    """A page may leave out </head>, and a browser shows its body: until 2026-12-31 such a message was given as empty."""
+    for page in "<html><head><title>x</title><body>TEXT</body></html>", "<head><p>TEXT", "<xml><xml>a</xml>TEXT", "<head><style>p{}</style><p>TEXT</p></head>":
+        assert mailstore.html_text(page) == "TEXT"
+    for page in "<title>x<body>TEXT", "<style>p{}<body>TEXT", "<script>a()<body>TEXT", "<xml>a<p>TEXT":
+        assert "TEXT" in mailstore.html_text(page)
+    assert mailstore.html_text("<title>a</title><style>b</style><script>c</script><xml>d<p>e</p></xml>f") == "f"
+
+
 DN_SPY = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=16deb8-spy"
 DN_ME = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=25fb3f-iaman"
 

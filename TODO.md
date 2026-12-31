@@ -367,7 +367,6 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [x] (done 2026-12-31) `mail` reads Eudora's `.mbx`, by the rules in Eudora's own source. Checked on made-up files only.
 - [ ] Eudora's index (`.toc`: each message's status, time and place, and what was deleted and not compacted), its mailboxes on classic
   Mac OS (lines that end in a CR alone, no `.mbx` in the name), and the hash of an attachment that it saved apart.
-- [ ] Of a message's forms of one text (multipart/alternative) `mail` shows the plain one: say so where the HTML one has other words, which a sender can use to hide text.
 - [ ] `mail --message @N`: read only the store that holds it (right today, but as slow as the whole).
 
 ## Containers: what is not read (2026-12-31)

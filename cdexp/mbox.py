@@ -152,11 +152,16 @@ def _name(part) -> str | None:
         return "(a name that cannot be read)"
 
 
-def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
-    """([("plain" or "html", text)] of the message's parts in order, [text that is outside its parts]). Of the forms of one text
+WORD = re.compile(r"\w{2,}|\d")
+MAX_WORDS = 10                  # of another form of the text, named in a note
+
+
+def _texts(msg) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
+    """([("plain" or "html", text)] of the message's parts in order, [text that is outside its parts], [the other forms of a text
+    that is given in one]). Of the forms of one text
     (multipart/alternative) one is given, the plain one if there is one; every other text part is. Until 2026-12-31 only
     the first of a message was, and nothing said that there were more."""
-    outside, left = [], [MAX_PARTS]
+    outside, others, left = [], [], [MAX_PARTS]
 
     def walk(node):
         left[0] -= 1
@@ -173,7 +178,9 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
             if kind != "multipart/alternative":
                 return [text for texts in found for text in texts]
             said = [texts for texts in found if any(text.strip() for _, text in texts)]
-            return next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
+            chosen = next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
+            others.extend(form for texts in said if texts is not chosen for form in texts)
+            return chosen
         if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
             outside.append(_text(node))
             return []
@@ -183,7 +190,7 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
 
     texts = walk(msg)
     told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
-    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))]
+    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))], others
 
 
 def mime_parts(msg, cut_short: bool) -> str:
@@ -300,7 +307,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             of_files += 1
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest, **partial})
-    texts, outside = _texts(msg)
+    texts, outside, others = _texts(msg)
     form = next((kind for kind, text in texts if text), None)
     shown, room = [], mailstore.MAX_BODY_SOURCE         # HTML costs time to read: so much of a message, not of each part
     for kind, text in texts:
@@ -324,6 +331,15 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
+    if others:              # mail programs show the HTML form, and what is given here is the plain one
+        here, there, room = set(WORD.findall(body.casefold())), {}, max(room, 0)
+        for kind, text in others:
+            shown_there = text if kind == "plain" else mailstore.html_text(text[:room])
+            room -= min(len(text), room) if kind == "html" else 0
+            there.update(dict.fromkeys(word for word in WORD.findall(shown_there.casefold()) if word not in here))
+        if there:
+            notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
+                         + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
                      f"at the end of the body, under a line that says so. It begins {outside[0][:100]!r}")
@@ -331,7 +347,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         notes.append(f"it has more than {MAX_PARTS} parts: the text and the attachments of the rest are not given")
     if of_files > len(attachments):
         notes.append(f"it has {of_files} attachments: {len(attachments)} are listed")
-    if sum(len(text) for kind, text in texts if kind == "html") > mailstore.MAX_BODY_SOURCE:
+    if sum(len(text) for kind, text in texts + others if kind == "html") > mailstore.MAX_BODY_SOURCE:
         notes.append(f"its HTML is longer than {mailstore.MAX_BODY_SOURCE} characters: the text of the rest is not given")
     notes.extend(altered)
     notes.extend(kept[0] if kept else ())
