@@ -69,7 +69,7 @@ English (`café` becomes unreadable). `-o FILE` writes the bytes of cdexp unchan
 The examples are written for macOS and Linux shells. On Windows:
 
 - **In Git Bash, run `export MSYS_NO_PATHCONV=1` first.** Else Git Bash changes a path such as `/Users` into a Windows
-  path.
+  path. Then give files of this computer as `C:/...`, not `/c/...`.
 - **Keep the quotes around `@...` in PowerShell** (`"@115912"`). Without them, PowerShell can drop the argument without a
   message.
 - In `cmd.exe`, use double quotes only, and leave out the `#` comments.
@@ -617,7 +617,8 @@ cdexp stat web01 @0
 - On NTFS, FAT, and exFAT, paths ignore case. On ext and XFS they do not.
 - **Several entries can share a path**, for example a deleted file and the file that replaced it. cdexp uses the live one
   and names the others in a note. Use `@N` for them.
-- A hard link shows once for each name. NTFS short (8.3) names are not listed separately.
+- A hard link shows once for each name. On HFS+, a file with several names is listed once more in a hidden folder of
+  the root, where HFS+ keeps the file itself. NTFS short (8.3) names are not listed separately.
 
 ### The index
 
@@ -626,7 +627,7 @@ Only file contents are then read from the disk.
 
 | File system | Deleted entries in the index |
 |---|---|
-| NTFS, FAT, exFAT, UDF, Commodore disks | Yes |
+| NTFS, FAT, exFAT, UDF, JFFS2, QNX4, QNX6, Commodore disks | Yes |
 | ReFS | Those still in free space of folder pages: see [index-slack on ReFS](#index-slack-on-refs) |
 | ext | No. Use [`ext-deleted`](#ext-deleted) and [`ext-journal`](#ext-journal) |
 | XFS, HFS+, APFS, ISO 9660, archives | No |
