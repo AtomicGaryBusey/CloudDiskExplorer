@@ -2255,6 +2255,8 @@ journal of systemd has no such files: use [`systemd-journal`](#systemd-journal).
 
 #### macOS accounts
 
+The text output shows the accounts of people and only counts the accounts of macOS itself. `--json` has all of them.
+
 From the local directory of the Mac: names, IDs, groups, home, shell, hidden or disabled, creation time, last password
 change, failed logins, and the kinds of password hash (not the hash).
 
@@ -2289,6 +2291,13 @@ cdexp network web01 --json
 | Windows | Computer name and domain; each adapter with its DHCP lease or fixed addresses; remembered wired and wireless networks, with first and last connection and gateway MAC address. Windows XP keeps no connection times |
 | Linux | Host name, configured interfaces, resolvers, `/etc/hosts`, and the DHCP leases that the system got |
 | macOS | Computer name, network services, adapters, DHCP leases, and remembered Wi-Fi networks |
+
+On Linux, the netplan files (YAML, usual on Ubuntu) are named in a note but not read, so an interface can be missing
+from the result. The configuration shows what was to happen at startup; the DHCP leases show which addresses the system
+had.
+
+On macOS, the remembered Wi-Fi networks can include access points with the place where the Mac was (latitude,
+longitude, and time). No Apple tool shows these, so cdexp's reading of them was not checked against one.
 
 **The dates of remembered Windows networks are in local time.** Use [`timezone`](#timezone) to find the offset.
 
@@ -2338,7 +2347,7 @@ cdexp usb web01 --json
 
 #### How sure the links are
 
-The registry does not record which volume belongs to which device. cdexp says for each link how it found it:
+The registry does not always record which volume belongs to which device. cdexp says for each link how it found it:
 
 | Text | Meaning |
 |---|---|
@@ -2348,6 +2357,8 @@ The registry does not record which volume belongs to which device. cdexp says fo
 
 A volume with no device says why. **Cheap devices can have the same serial number**, so a serial number alone does not
 name a device. Proof comes from the device itself: examine its disk, when you have it.
+
+**The times from the setup log (`setupapi`) are in local time. All other times are in UTC.**
 
 macOS keeps no such list. Use [`unified-log`](#unified-log) on a Mac.
 
@@ -2899,8 +2910,8 @@ Times are in UTC.
 
 | Column | Meaning |
 |---|---|
-| `original_path`, `deleted`, `size`, `user` | What was deleted, when, and by which account (by its SID). A removable drive or a FAT volume of XP does not record the account |
-| `purged` | The item was restored or removed from the bin |
+| `original_path`, `deleted`, `size`, `user` | What was deleted, when, and by which account (by its SID). A removable drive or a FAT volume of XP does not record the account. The `size` of a folder is that of everything in it, and a `$I` record does not say if the item was a folder |
+| `purged` | `INFO2`: the item was restored or removed. `$I` files (Vista and later): its contents are no longer in the bin, and an item that the journal shows as restored has `purged` false. `removed_how` says which of the two happened |
 | `removed`, `removed_how` | On NTFS, when and how it left the bin, from the change journal, while the journal still holds it |
 | `contents`, `contents_kind` | Where the item is, or `not on the volume`. On NTFS, cdexp also looks in shadow copies, and tells you where to read it |
 | `folder_was_empty` | For a recycled folder: `no`, `yes`, or `cannot be told`, with the reason. `cannot be told` is not `yes` |
