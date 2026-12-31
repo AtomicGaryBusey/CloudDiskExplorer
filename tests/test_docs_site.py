@@ -211,7 +211,11 @@ def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
         assert all(whole[t] in (0, n) for t, n in parts.items()), source        # only added titles are not in the file
         # and no line of the text is lost
         lines = Counter(line for line in text.splitlines() if line.strip() and not site.HEADING.match(line))
-        assert not lines - Counter(line for *_, body in pages for line in body.splitlines()), source
+        lost = lines - Counter(line for *_, body in pages for line in body.splitlines())
+        if source == site.README:                       # but its install commands, which the site's install pages have
+            install = text.split("\n## Install\n", 1)[1].split("\n## ", 1)[0]
+            lost -= Counter(line for line in install.split("```")[1].splitlines() + ["```", "```sh"] if line.strip())
+        assert not lost, source
 
 
 def test_each_page_has_one_title(staged):

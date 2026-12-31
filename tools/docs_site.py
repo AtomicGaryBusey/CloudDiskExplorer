@@ -266,8 +266,13 @@ def cut_api(text: str) -> list[tuple[str, str, str, str]]:
 
 
 def cut_readme(text: str) -> list[tuple[str, str | None, str, str]]:
-    """The README: its credits are a page of the reference, and the rest is the front page."""
+    """The README: its credits are a page of the reference, and the rest is the front page. The install commands stay
+    on GitHub: the site has a page for each system, so the front page only links to them."""
     lines = text.splitlines()
+    [(start, end)] = [(a, b) for title, a, b in sections(lines, 2)[1] if title == "Install"]
+    fences = [i for i in range(start, end) if FENCE.match(lines[i])]
+    if fences:
+        del lines[fences[0]:fences[-1] + 2]                          # the block and the blank line after it
     [(a, b)] = [(a, b) for title, a, b in sections(lines, 2)[1] if title.startswith("Credits")]
     return [("index", None, "Introduction", "\n".join(lines[:a] + lines[b:])),
             ("reference/credits", "Reference", "Credits", "\n".join(_promote(lines[a:b], by=1)))]
