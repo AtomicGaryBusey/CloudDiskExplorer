@@ -1330,10 +1330,12 @@ Offsets are minutes east of UTC. `written` is in nanoseconds since 1970, as text
 
 - **`location`** is `system`, `older installation` (`/Windows.old`), or `elsewhere`. Anyone can put a copy of a hive elsewhere.
   Windows' own places come first. At most 16 hives are read.
-- **`earlier`** lists zone names that Windows wrote over in place: `value`, `remains` (the text that is left), `covered` (the
+- **`earlier`** lists zone names that Windows wrote over in place: `value` (`TimeZoneKeyName`, `StandardName`, or `DaylightName`),
+  `remains` (the text that is left), `covered` (the
   number of characters written over), `candidates` (zones whose name fits), and `zones_read`.
 - Unix, iOS, and Android findings also have `standard_offset`, `daylight_offset`, `offset_then` (the offset when it was
   written), and `rules_year`, when the zone is known.
+- **`settings_wal`** (Android) is about the write-ahead log of the settings database: `path`, `frames`, `applied`, `pages`.
 - `notes` says when a write time comes from a clock that was not set.
 - A hive that cannot be read is a finding with `error`. The others are still read.
 
@@ -1397,7 +1399,9 @@ A volume with `/etc/passwd` or `/etc/shadow` adds a finding with `"system": "lin
   and `"unrecognized"` for a form that cdexp does not know.
 - **`membership_incomplete`** marks a rule whose list of users was too long to read whole. Accounts in the rest do not show it.
 - Log lines about an account are in `log_lines` (feature `linux-account-logs`): `file`, `line`, `time`, `time_local`,
-  `year_from`, `program`, `action`, `basis`, and what the line names. `log_lines_left_out` counts those after 50. The finding has
+  `year_from`, `program`, `action`, `basis`, and what the line names: `uid`, `gid`, `home`, `shell`, `by`, `groups`. The line itself
+  is not given. `log_lines` is on each user, each `backup.removed` account, and each `backup.group_changes` entry.
+  `log_lines_left_out` counts those after 50. The finding has
   `account_logs`: `files`, `first`, `last`, `log_only`, `without_creation_line`, `notes`. A user can have
   `log_note`. **A link to a line is not proof.**
 
@@ -1431,11 +1435,14 @@ A finding has `artifact`, `location`, `logs`, `replay`, `software` (the path of 
 | `adapters` | `guid`, `key`, `written`, `connection_name`, `description`, `dhcp`, `addresses`, `subnet_masks`, `gateways`, `dns_servers`, `domain`, `dhcp_server`, `lease_obtained`, `lease_expires`, `has_address`, `notes`, `earlier_networks`. Adapters with an address come first |
 | `profiles` | `guid`, `key`, `written`, `name`, `description`, `type`, `category` (`public`, `private`, `domain`), `created_local`, `last_connected_local`, `signatures` (`gateway_mac`, `dns_suffix`, `first_network`, `managed`), `source`, `value`, `bssid`, `mode`, `active` |
 
+`type` is the kind of network, such as `wired` or `wireless`.
+
 **`created_local` and `last_connected_local` are local time**, such as `"2023-01-06 09:37:28"`. Windows writes them so.
 
 On Windows XP, wireless networks have `"source": "WZC"`. Then `guid` is the adapter's, `name` the network name, `bssid` the
-address of the access point, `mode` the network mode, and `active` says if these settings were the last in use. The dates,
-`category`, and `signatures` are empty. In other rows (`"source": "NetworkList"`), `value`, `bssid`, `mode`, and `active` are `null`.
+address of the access point, and `mode` is `infrastructure`, `ad hoc`, or `automatic`. `active` says if these settings were the
+last in use. `value` is `Static#NNNN`, or `ActiveSettings` when the settings last in use are not in the preferred list. `written` is
+the last write of the interface's key. The dates, `category`, and `signatures` are empty. In other rows (`"source": "NetworkList"`), `value`, `bssid`, `mode`, and `active` are `null`.
 
 #### Linux networks
 
@@ -1569,8 +1576,8 @@ One key of a registry file on this volume, as [`cdexp reg`](../user-guide/cli.md
 | `hive` | required | The path of the registry file. Case is ignored on NTFS, FAT, exFAT, and ReFS |
 | `key` | root | The key path, with `\\` or `/` |
 | `segments` | none | Use it in place of `key` when a name holds `/` or `\\`: a JSON list of names from the root, such as `["Software","JavaSoft","Prefs","/I/P/Scan"]` (feature `registry-segments`) |
-| `out_of_sequence` | false | Also apply log entries that do not follow the file's sequence number. **They can be older than the file**; a note marks them |
-| `clock_corrected` | false | Also give `written_corrected`, `written_estimated`, and `clock_note` for each key, from the clock changes that Windows logged. NTFS only (else `400`). The first call can take a minute |
+| `out_of_sequence` | false | Also apply log entries that do not follow the file's sequence number. **They can be older than the file**: a note marks them, and `replay.out_of_sequence` counts them |
+| `clock_corrected` | false | Also give `written_corrected`, `written_estimated`, and `clock_note` for each key, from the clock changes that Windows logged. The response then also has `clock_corrected` (counts) and `clock_notes`. NTFS only (else `400`). The first call can take a minute |
 
 Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}], "notes",
 "replay": {...}}`
@@ -1578,6 +1585,8 @@ Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "
 - `type` is `REG_SZ`, `REG_DWORD`, and so on. `data` is text, a number, a list of texts, or hex.
 - **`data_hex` has the bytes when `data` does not show all of them**, for example when text follows the end of a string. `note`
   gives the reason, or how much was lost in a damaged file.
+- Some programs write 8-bit text where Windows expects 16-bit text. When the bytes are 8-bit text, `data` is that text, and `note`
+  gives what a Windows program reads. When they only **may** be, `data` is what Windows reads, and `note` gives the other text.
 - A value that cannot be read as its type has `error`.
 - The default value has the name `(Default)` and `"default": true`. A value that really has that name has no `default`.
 - `case_duplicate: true` marks names that differ only in case. Windows never writes such names. `key` matches the exact name
