@@ -1495,75 +1495,47 @@ accepts `-h`/`--help`.
 
 ### doctor
 
-What this machine's cdexp has and lacks, and what each missing piece costs an examination. Run it after installing,
-and after changing Python or adding an extra or a helper program. It only looks: nothing is installed or changed.
+Shows what cdexp on this computer has and lacks, and what each missing part costs an examination. Run it after you
+install, and after you change Python or add a part. It changes nothing.
 
 ```
 cdexp doctor [--format text|json]
 ```
 
-| Area | What it checks |
-|---|---|
-| `python` | The version (3.12.12 or later, or 3.13.6 or later, is better: their `tarfile` ends a damaged header's listing), the OpenSSL it was built with, and how fast it hashes (SHA-256 over 32 MiB). Under 250 MB/s is a warning: every hash, unlock and export check takes longer. On Windows ARM64 it says to use python.org's ARM64 build (uv's hashes 3.4 to 3.8 times slower there). On Windows ARM64 a second line says which hashes of disks, files and exports Windows computes itself, being faster, and warns if it could not |
-| `libraries` | Every library cdexp requires, from its installed metadata, and that it is no older than the release cdexp needs: one line when all are there. With `dissect.volume` before 3.18, `md:`, `vg:` and LVM's RAID volumes are refused, and with `dissect.fve` before 4.6 LUKS is: they would be read wrong. pip keeps to these limits; `--no-deps`, a later downgrade or a distribution's package can go below them |
-| `extras` | Each optional extra, and what is lost without it (`aws`, its `aws login` part, `apple`, its LZFSE part, `yara`, `mail`, `zstd`, `gzip`, `postgres`). On Python 3.14 or later `zstd` is the standard library's own decoder, never missing. On Windows ARM64 the four with no build there say "not on this platform" |
-| `programs` | bsdtar, 7-Zip (`7zz` or `7z`, NanaZip on Windows), unrar, PhotoRec, git, the cloud CLIs (`az`, `aws`, `gcloud`) and OpenZFS's dRAID maps (or `CDEXP_ZFS_DRAID_MAPS`): where each is, the version it reports, what cdexp uses it for, and the versions the test runs used ("tested with": not a minimum, as no older version is known to fail) |
-| `folders` | The cache and configuration folders, the space free under the cache (a warning under 30 GiB), and on Windows whether their volume keeps access lists (FAT and exFAT do not: nothing private is saved there) |
+#### Examples of doctor
 
-Exit status 1 when a required library is missing or too old (cdexp cannot work as installed); a missing extra or program is not
-an error. `--format json` gives every finding (`area`, `item`, `status`: `ok`, `missing`, `warning` or `not on this
-platform`, `found`, `means`) and `cannot_work`.
+```sh
+cdexp doctor
+```
+
+#### What doctor checks
+
+The version of Python, the necessary libraries, optional parts, helper programs (for example bsdtar, 7-Zip, PhotoRec,
+and the cloud tools), and the cache and settings folders with their free space. The exit status is 1 when a necessary
+library is missing or too old.
 
 ### limits
 
-The limitations register of this build: each known limit (what a reader does not read, what it rests on, what a
-cap cuts short), how the tool reports it at the time it is met, and the test that shows the report appears. A limit
-with no such test is listed as unassessed; one the tool does not report at the time is listed as "NOT REPORTED"
-(documentation is all there is). `--caps` adds every `MAX_*` bound the readers enforce, read from this build's
-source with its value and comment. Cite the register of the build you used (it names it); `GET /api/limits` serves
-the same.
+Lists the known limits of this version: what is not read, what a result rests on, and where a maximum cuts a result
+short. It also says which limits the program reports when you meet them.
 
 ```
 cdexp limits [--caps] [--format text|json]
 ```
 
+#### Examples of limits
+
+```sh
+cdexp limits
+```
+
+`--caps` also lists every maximum. **Cite the list of the version that you used.** A limit marked `NOT REPORTED` shows
+only in the documentation.
+
 ### validation
 
-Each function's requirements, the result each one expects, and the tests that check it (ISO/IEC 27041 5.8.3):
-E01 images, VHD and VHDX images, hash-set matching, grep, FAT deleted files, ext4/XFS/NTFS listing, export,
-registry hives, SQLite records, timelines, deleted files on exFAT, XFS and UDF, the other image formats (AFF,
-AFF4, VMDK, qcow2, DMG, Ex01), and YARA and free-space search. It also lists the functions that have no report yet. `GET /api/validation`
-serves the same list.
-
-`--run` runs those tests and writes one validation report per function into `--output-dir`. It needs a source
-checkout with the `[dev]` extra, because the tests are not installed with the package. Each report comes as
-`validation-ID.json` and `validation-ID.md`, and gives:
-- the build (commit, and whether the tree had uncommitted changes), the platform, the start and end times, and the
-  command that reruns it;
-- what is and is not validated, and the test data with where its expected results come from;
-- each requirement with its expected result, its actual result per test, and whether its output is a fact or an
-  interpretation;
-- the anomalies (each failed or skipped case, with pytest's reason);
-- false positive and false negative counts and rates, where a test records ground truth (hash sets, FAT, exFAT and
-  XFS deletions, SQLite freelist rows, the listing manifest, free-space search hits). Elsewhere it says "not measured": no rate is invented;
-- ILAC G19's characteristics (accuracy, repeatability, reproducibility, robustness, limit of detection), with
-  "not assessed" where no test bears on one;
-- the function's limits from `cdexp limits`.
-
-Beside the developers' tests, each requirement cites the independent tests of `tests/blackbox` that name it
-(see that folder's README for how they were written). `cdexp validation` lists them as `independent test:`, and
-the reports run them and count them in the verdict.
-
-The verdict is `met` only when every case of every cited test passed. It is `partly met` when some were skipped,
-and `not met` when one failed or did not run. `index.json` lists the reports with their SHA-256 and verdicts, and
-`pytest.log` keeps pytest's output. The command exits with an error when a function is not met. The tests are the
-developers' own, and every report says so: a lab reruns the reports on its own platform to verify them, and does
-not treat them as its own validation.
-
-`--compare RUN RUN [...]` compares the output folders of two or more runs: each requirement's status, each test's
-outcome and cases, and each ground-truth count. Runs of the same build on the same platform make it a repeatability
-check; another build or platform makes it a reproducibility one, and the answer says which. It exits 1 when the runs
-differ, and lists each difference.
+Lists what each function requires, the result that each requirement expects, and the tests that check it. It also lists the
+functions that have no report.
 
 ```
 cdexp validation [--function ID ...] [--format text|json]
@@ -1571,37 +1543,43 @@ cdexp validation --run --output-dir DIR [--function ID ...] [--temp DIR] [--form
 cdexp validation --compare RUN RUN [...] [--format text|json]
 ```
 
+#### Make reports
+
+`--run` runs the tests and writes one report for each function into `--output-dir`. It needs a source folder of cdexp with
+the development parts, because the tests are not part of the installed program. Each report gives the version, the
+platform, each requirement with its result, the problems, and the limits.
+
+| Verdict | Meaning |
+|---|---|
+| `met` | Every test case passed |
+| `partly met` | Some were skipped |
+| `not met` | A test failed or did not run |
+
+`--compare` compares the results of two or more runs.
+
+**These are tests of the developers.** Your laboratory must run them on its own computer to verify them, and must not treat
+them as its own validation.
+
 ### reproduce
 
-A check that the same build gives the same output from the same images on another machine, or on the same machine
-again (ISO/IEC 27042 3.17 and 3.18). It needs a source checkout, because it uses the images under `tests/fixtures`.
-`--output FILE` runs 29 fixed commands on NTFS, ext4, XFS, FAT and E01 images. These include `info`, `ls`, `find`,
-`stat`, `cat`, `timeline`, `cp`, `grep`, `fat-orphans` and `check-image`. Each command runs in a fresh process with
-empty configuration and cache folders. The run writes the SHA-256 of each command's output, errors, exit status and
-written files, together with the build, the libraries, the platform and the machine's time zone.
-
-`--compare A B ...` compares the first run with each of the others and names every difference. Some fields record
-the run itself, not the evidence. A difference only in one of these is reported as expected, with the reason:
-- a provenance file's `written_at` and its list of libraries (the comparison lists library differences separately);
-- the manifest's `extracted_at`;
-- the path separators in the manifest's `output` column;
-- in messages, an elapsed time ("in 0.1s"), and the separators of the manifest path that `cp` prints.
-
-An installed cdexp has no `tests/fixtures` beside it: copy the checkout's folder and give it with `--fixtures DIR`.
-The work folder's path is replaced by `WORK` before hashing. Nothing else is normalized. The command exits with an
-error when a difference is not expected.
+Checks that the same version gives the same output from the same images on another computer, or again on this one.
 
 ```
 cdexp reproduce --output FILE [--probe ID ...] [--fixtures DIR] [--temp DIR]
 cdexp reproduce --compare RUN RUN ... [--format text|json]
 ```
 
+It needs a source folder of cdexp, because it uses test images. With an installed program, copy that folder and give it
+with `--fixtures DIR`.
+
+`--output FILE` runs 29 fixed commands and records the hash of each result. `--compare` names every difference. A difference
+that only records the run itself, for example the time, shows as expected, with the reason. The exit status is not 0 when a
+difference is not expected.
+
 ### about
 
-Print the version, the licence, and the statement that Cloud Disk Explorer is an independent project,
-not affiliated with, endorsed, sponsored or supported by Microsoft, Amazon or Google, using their public
-APIs, SDKs and tools only as any customer may; plus trademark notices. The GUI's **About** box shows the
-same text.
+Shows the version, the licence, and a notice that Cloud Disk Explorer is an independent project. It is not affiliated
+with, endorsed by, or supported by Microsoft, Amazon, or Google. The About box of the GUI shows the same text.
 
 ```
 cdexp about
@@ -1801,20 +1779,21 @@ image:    EnCase image (EWF-E01, 2 segment files; fixed disk; case number 'case4
 
 ### pageranges
 
-List the byte ranges of the disk that were ever written, as reported by Azure's Get Page Ranges
-API.
+Lists the byte ranges of an Azure disk that were ever written.
 
 ```
 cdexp pageranges DISK
 ```
 
-Output: one tab-separated line per range, `START<TAB>END<TAB>LENGTH`, in bytes, with `END`
-exclusive. A summary goes to stderr:
-`N ranges, X GiB written of Y GiB`.
+#### Examples of pageranges
 
-Only Azure page blobs (which includes managed disk and snapshot exports) support this. For other
-sources the command fails with `this source does not support Get Page Ranges`. Cloud Disk Explorer uses the same
-list to serve never-written regions as zeros without downloading them.
+```sh
+cdexp pageranges web01
+```
+
+One line for each range: start, end, and length in bytes, separated by tabs. The end is not part of the range. A summary
+goes to the error output. Only Azure page blobs support this. cdexp uses the list to give never-written parts as zeros
+without downloading them.
 
 ### volinfo
 
@@ -2071,140 +2050,49 @@ device. Take it from the case, for example the computer that used it.
 
 ### timezone
 
-The time zone the system on a volume was set to, and the artifact it was read from.
+Shows the time zone that the system on a volume was set to, and where cdexp read it.
 
 ```
 cdexp timezone [-v LABEL] [--json] DISK
 ```
 
-Every volume is searched, whatever its file system, so an archive or a collection (KAPE's `C/Windows/...`) works
-too; each Windows SYSTEM hive found (`.../System32/config/SYSTEM` at any depth, such as `Windows.old` beside the
-current Windows) is reported separately, with where it was found: Windows' own location first, then an older
-installation (`Windows.old`), then anywhere else (a collection, or a copy anyone could have put there). A file there
-that is not a readable hive is reported as such, and does not stop the others being read.
+#### Examples of timezone
 
-| System | Source | What is shown |
-|---|---|---|
-| Windows | The SYSTEM hive: `Select\Current`, then `ControlSetNNN\Control\TimeZoneInformation` | The zone's name (`TimeZoneKeyName`, Vista and later; `StandardName` before), its standard and daylight UTC offsets, the daylight-saving rules, and the offset in effect when Windows last wrote the key (`ActiveTimeBias`), with that time |
-| Linux, macOS | `/etc/localtime` (or `/private/etc/localtime`) and `/etc/timezone` | The zone named by the `/etc/localtime` link, the POSIX rule at the end of the zone file, and `/etc/timezone` |
-| exFAT volumes (USB drives, SD cards) | The UTC offset recorded with each timestamp | How many timestamps carry each offset: each is the zone of the device that wrote them |
-| iOS (iPhone, iPad) | `/private/var/db/timezone/localtime` (`/db/timezone/localtime` on the data volume alone) and `mobile/Library/Preferences/com.apple.preferences.datetime.plist` | The zone the link names, when it was written, and the Settings app's city and `timezoneset` |
-| Android | `persist.sys.timezone`: `/data/property/persist.sys.timezone` before Android 9, the `persistent_properties` file since (`/property/...` on the userdata volume alone); `auto_time_zone` and `auto_time` from `settings.db` (with its write-ahead log applied in memory) or `/data/system/users/0/settings_global.xml` | The zone, when the property was written, and whether the zone and the time came from the network or were set by hand |
+```sh
+cdexp timezone web01
+```
 
-Times in Windows' key are shown in UTC; offsets are east of UTC (`UTC-05:00` is five hours behind). A zone given
-by name (Unix, iOS, Android) also shows its standard and daylight offsets, from the tz database installed on this
-computer, for the year the setting was written, and the offset in effect at that moment.
+#### What timezone shows
 
-**Phones whose clock was not set.** An Android property or iOS file is dated by the device's clock when it was
-written. A phone set up before it got the time from the network writes dates in 1970 or 2000 (NIST's LG K7 chip-off:
-its setup wizard, wallpaper and time zone, all at 1970-03-31 21:55). `timezone` says so for any date before 2008,
-and gives no "offset when written" then.
+| System | Where it comes from |
+|---|---|
+| Windows | The registry (SYSTEM) of each installation found, also old ones |
+| Linux, macOS | `/etc/localtime` and `/etc/timezone` |
+| exFAT volumes | The offset that each time records |
+| iOS, Android | The settings of the device |
 
-**A memory card or USB drive formatted FAT** records local times with no offset, so it cannot say its zone: look at
-the device or computer that wrote it.
+Offsets are east of UTC: `UTC-05:00` is five hours behind.
 
-Android 12 and later write `settings_global.xml` as Android Binary XML (ABX), read as AOSP's `BinaryXmlSerializer`
-defines it, and a note says so: checked against files written to that definition, not yet against a phone's own. A
-damaged one is named in a note and its settings not shown; the zone itself (`persist.sys.timezone`) is still found.
-`TimeZoneInformation` stores its daylight-saving dates as the kernel's `TIME_FIELDS` (the weekday last), not as a
-`SYSTEMTIME` like the `TZI` value under `Time Zones` in the SOFTWARE hive; both are read correctly. Windows also keeps
-per-year rules for zones whose rules changed (`Time Zones\<zone>\Dynamic DST`: `FirstEntry`, `LastEntry`, a `TZI`
-per year) and applies each year's own, the first year's before them and the last year's after, unless
-`DynamicDaylightTimeDisabled` is set; local times do the same. US Eastern, for one, ran daylight time from the first
-Sunday of April to the last of October until 2006: with only the current rules, a time in late March or the last
-days of October 2006 would be an hour off.
+#### Warnings
 
-**exFAT and macOS.** macOS writes the exFAT offset with its sign inverted, and shifts the stored local time to match,
-so cdexp's UTC times for such files are right, but a Mac at UTC-04:00 records `+04:00`. A positive offset on an exFAT
-volume may therefore be a Mac west of Greenwich (seen on macOS 27.0.1, which at UTC-07:00 records `+07:00`, and in
-Mac-written evidence from 2012). The local clocks of `stat`, `ls --times` and the GUI take this into account: an
-entry macOS evidently wrote (an AppleDouble `._` file, `.DS_Store`, `.Spotlight-V100`, `.fseventsd`, `.Trashes` and
-the like) is shown at the corrected offset, saying so; any other entry on a volume where macOS wrote such files keeps
-the offset as recorded, with a note giving the writer's clock had macOS written it too, except where the volume
-itself answers: when other entries recorded the mirror offset (`-04:00` beside macOS's `+04:00`, as on NGDC's
-usb-0716, where Windows and a Mac both ran at UTC-04:00), a `+04:00` entry is read as macOS's `-04:00`, its basis says
-it is inferred from the volume and its note gives the other reading (a writer east of Greenwich), and the `-04:00`
-entries, the other writer's, carry no macOS note. Otherwise a name is the only evidence used: macOS writes ordinary
-files as well, which nothing in the entry tells apart. The GUI API (and so `find` through the MCP server) gives the corrected offsets as
-`writer_utc_offsets`, beside `utc_offsets` as recorded, with the basis of each. `writer_offsets` gives every time's
-writer offset normalised: macOS's sign put right where it is identified, the recorded offset otherwise, each with its
-basis, so the Mac's +04:00 and Windows' -04:00 for one zone read alike. `writers` says it in one line per entry:
-which times have their offset as recorded (a writer that does not invert it: Windows or Linux), which macOS set (it
-wrote the entry, or inferred from the volume), and which have none, an inference by the offsets' signs: on the USB
-case, `btime, mtime with the offset as recorded ...; atime by macOS, inferred from the volume`.
-
-What that rests on (2026-11-12). On macOS 27.2.1 at UTC-08:00, a file created at 20:31:54 UTC is stored as 04:31:54
-the next day with `+08:00`, and an access time set at 20:33:54 UTC as 04:33:54 `+08:00`: created, modified and
-accessed times alike. For 2012's OS X, NGDC's usb-0716 has its own witness, the volume's Spotlight store, whose
-dates are UTC: `VM.vmdk`, which the Mac made, is created 19:25:10 and modified 16:11:47 UTC there, and stored as
-23:25:10 and 20:11:48 with `+04:00`. So cdexp's UTC for the created and modified times macOS wrote is right on both.
-**Access times on that volume are not settled.** macOS does not keep access times on exFAT as files are read; an
-access time it wrote alone (no created or modified time in the same minute) falls at 01:40 to 06:15 Eastern as cdexp
-reads it, and three such are 4 hours 16 minutes before the files were created. Read 8 hours later they fall in
-working hours and after the creation, but no second source confirms that, so they are left as stored and flagged
-(`accessed before it was created`). Treat a Mac-written access time alone on an exFAT entry as weak evidence of when.
-
-**A time before NTFS existed.** On NTFS, any time before 1993-07-27 (Windows NT 3.1, the first NTFS) is flagged
-in `stat` (`! before NTFS existed ...`): such a time was cleared or forged, as a `$FILE_NAME` changed time of
-1601-01-01 is, never one Windows wrote.
-
-**A time before the created time.** An accessed or metadata-changed time earlier than the entry's own created time is
-flagged (`! accessed before it was created ...` in `stat`, `flag` in the API, in orange in the GUI): a copy sets those
-two times to the moment of copying, so such a time was carried over by a tool, set by hand, or written while a clock
-was wrong. A modified time earlier than the created time is not flagged: copying a file keeps it, so it is the usual
-mark of a copy. Times are compared at the access time's own resolution (a date on FAT, 2 seconds on exFAT), and on
-exFAT only when both carry a UTC offset or neither does.
+- A phone that was set up before it got the time can write dates in 1970 or 2000. cdexp says so.
+- A FAT card or drive keeps local times with no offset. It cannot say its zone.
+- **macOS writes the offset on exFAT with the wrong sign.** cdexp corrects it where it can tell that macOS wrote the file,
+  and says so. Access times that only macOS wrote are weak evidence.
+- Times before NTFS existed, and accessed or changed times before the file was made, are flagged.
+- An earlier zone can show as `earlier`, from what is left after a shorter name. The history lines from the event log show
+  zones over time. When the clock was wrong, their order can be wrong too.
 
 #### Transaction logs
 
-Windows writes registry changes to a hive's transaction logs (`SYSTEM.LOG`, `.LOG1`, `.LOG2`) before the hive file,
-so the newest data can be only in a log. cdexp replays the logs in memory (the evidence is never written):
+Windows writes registry changes to log files before the hive file, so the newest data can be only in a log. cdexp applies
+the logs in memory; the evidence does not change. It notes when Windows would do otherwise.
 
-- the old format (Windows XP to 8) only when the hive's last write did not finish (its two sequence numbers differ);
-- the new format (Windows 8.1 and later) from the hive's secondary sequence number on, entry by entry, each only if
-  both of its Marvin32 hashes check, stopping at the first that does not follow.
+Logs that do not continue the hive are reported, not applied. `reg --apply-unordered-logs` applies them anyway. The result
+is then unverified, and can be older than the hive.
 
-A note says when Windows would do otherwise as it loads the hive (checked on Windows 11): a hive whose sequence numbers
-match is loaded without its logs, though cdexp applies the entries that follow it; one whose numbers differ is loaded
-with the logs' entries even where they do not follow it. A dirty hive that no log completes is noted, and a hive whose
-base block is damaged is read with the copy its log starts with, as Windows does: the note names the hive that copy is
-of, since nothing left in the hive can tie the log to it. Every analysis that reads the hive gives these notes on
-damage, not only `reg`.
-
-Log entries that do not continue the hive's sequence are reported, not applied. On a real Windows image (Magnet
-Virtual Summit 2023, a dirty SYSTEM hive whose logs hold entries 3024 to 3059 against the hive's 2804), applying the
-logs anyway would have made the hive's newest key 14 minutes older (17:14 to 17:00 UTC): the logs were older than the
-hive, and replaying them would have rolled the registry back.
-
-`reg --apply-unordered-logs` (the API's `out_of_sequence`) applies them anyway, from the first entry the logs hold, still
-each only if its hashes check and stopping at the first that does not follow; the result says
-`"out_of_sequence": true` and a note names the gap and says the keys shown are unverified and can be older than the
-hive's own. It is a way to look at what the logs hold, in memory: nothing is written to the evidence, and the plain
-reading stays the default.
-
-> **Spoliation warning.** Forcing Windows to flush its registry before imaging (`RegFlushKey`, or
-> `RegistryKey.Flush()` in .NET) writes to the system under examination: it changes the hives' log files and their
-> times, adds NTFS `$LogFile` and `$UsnJrnl` records, and can make Windows write the hive files. It is a live-response
-> choice, to record in your case notes, never something to do to a system you must preserve as found. cdexp itself
-> never writes to evidence.
-
-An earlier zone can survive the change. Windows rewrites a string value in place when the new one fits its data
-cell, so a shorter zone name written over a longer one leaves the longer one's tail. `timezone` reads past each
-zone name's end in its cell and reports such a remainder as `earlier`, with the zones of the same installation (its
-SOFTWARE hive's `Time Zones` list) whose name has exactly that length and ending. On the Africa DFIR 2021 Windows 10
-image, set to UTC, `TimeZoneKeyName`'s cell still ends "fic Standard Time": "UTC" was written over "Pacific Standard
-Time" (UTC-08:00, daylight UTC-07:00), the only one of its zones that fits. A shorter remainder, or none, says
-nothing about earlier zones: an equal or longer new name writes over the old one, or takes a new cell.
-
-**The zone's history.** The System log's daily uptime events (EventLog 6013) name the zone in force each time
-("480 Pacific Standard Time": its bias and standard name). `timezone` lists them as `history` lines, runs of one zone
-in the order the events were logged (their record numbers: the clock that stamped them may have jumped), and an
-`earlier` zone gets a `changed` line: between the last event naming it and the first naming another. On the Data
-Leakage PC, record 521 names Pacific (stamped 2015-03-25 10:33 by the clock before setup set it back) and records
-646-1464 Eastern. A run logged later than the next run's first record, though written before it, is marked out of
-time order (`out_of_order`: that record's number): the clock was set back between them, so its times are not when the
-zone was in force. Record 521 is: it is the earliest zone, not a brief change on 03-25. Only `timezone` reads the log
-(a download on a remote disk); the zone of record does not.
+> **Warning.** Do not force Windows to write its registry before you make an image (`RegFlushKey`). That changes the
+> computer that you examine. If you do it in a live response, record it.
 
 ### accounts
 
@@ -2454,69 +2342,38 @@ file's own time, which whoever controls the system can set. A journald-only syst
 
 ### reg
 
-A key of a registry hive file on the volume: its last-write time, subkeys and values, with the hive's transaction
-logs replayed as above.
+Shows a key of a registry file on a volume: its last write time, subkeys, and values, with the transaction logs applied.
+See [Transaction logs](#transaction-logs).
 
 ```
 cdexp reg [-v LABEL] [--json] [--clock-corrected] [--segment NAME ...] [--apply-unordered-logs] DISK HIVE [KEY]
 ```
 
-`--apply-unordered-logs` also applies transaction log entries that do not follow the hive's sequence number, shown
-flagged as unverified (see [Transaction logs](#transaction-logs)); nothing is written to the evidence.
+#### Examples of reg
 
-`--clock-corrected` (NTFS) says beside each key's time whether Windows wrote it on a wrong clock, by the rules `evtx
---clock-corrected` follows: `(corrected TIME: ...)` where a logged change set the clock right, else `(clock note N)`,
-the notes listed below; a session with only an estimate gives `(estimated TIME, not corrected: clock note N)`. In
-`--json`, `written_corrected` (as `written`, in ns), `clock_note` and `written_estimated` on the key and each
-subkey, and `clock_corrected`, the counts. It reads `clock-changes` first, which takes up to some minutes. A hive made
-elsewhere (Windows' installation image, a copied profile) keeps the key times another computer wrote. The API's registry
-route takes it as `clock_corrected=1`.
+```sh
+cdexp reg web01 /Windows/System32/config/SYSTEM Select
+```
 
-`HIVE` is the hive file's path (`/Windows/System32/config/SYSTEM`, `/Users/NAME/NTUSER.DAT`); `KEY` uses
-backslashes or slashes (`Select`, `ControlSet001/Control/TimeZoneInformation`); without it the root key is shown. A key
-whose name holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `/I/P/Scan`) is named
-with `--segment`, once per key from the root, in place of KEY:
-`cdexp reg DISK /Users/NAME/NTUSER.DAT --segment Software --segment JavaSoft --segment Prefs --segment /I/P/Scan`.
-At or below a `JavaSoft\Prefs` key, each subkey and value also carries `java_name`, and each text value
-`java_data`, where they differ from what is stored: the name and value as the Java program gave them (`feeder.ip/Range`
-is `feeder.ipRange`; decoded as OpenJDK's `WindowsPreferences` does). `name` and `data` stay as the hive stores them,
-and a name in Java's second encoding (`/!...`) is not decoded: a note counts those.
-Strings and numbers are printed as they are, binary data as hex. The hive's records are parsed with **dissect.regf**;
-names and values are decoded as Windows' registry API gives them, compared key by key on Windows 11
-([research log 89](../research-log.md)):
+#### Options of reg
 
-- A string is UTF-16 up to its first NUL. What follows the NUL, half a surrogate pair (shown as `\uD83D`) and an odd
-  last byte are not in the text: the line says so, and `--json` has the value's bytes in `data_hex` and the reason in
-  `note`. A `REG_MULTI_SZ` keeps the empty strings between others, and one at its end
-  (`PendingFileRenameOperations` marks a deletion so); more NULs than that at the end are said in `note`.
-- Some programs write 8-bit text into a string value, which Windows then shows as other characters (`path` as `慰桴`).
-  Here cdexp differs from Windows: text of 16 or more bytes that are all printable ASCII is read as 8-bit; from 8 bytes
-  if its length is odd. (The NULs at the end are no part of the text, but count in the length; tabs and line ends are not
-  printable ASCII here.) The note then says that it was stored as 8-bit text and what a Windows program reads. Any other
-  value is what Windows shows, and from 4 bytes the note gives the 8-bit text that it "may be": two Chinese characters can
-  be four ASCII letters. `reg`, the API and every analysis give the same reading, and `data_hex` has the bytes in both
-  cases.
-- The default values under `SAM\Domains\...\Aliases\Members` hold group numbers, with their count where the type goes, so
-  one group's number says `REG_SZ` and is no text. A default value of that shape has a note with the numbers.
-- A number whose size is not its type's (an empty `REG_DWORD`) is an error with its bytes, never 0.
-- The key's default value has no name: it is shown as `(Default)`, with `"default": true` in `--json`. A value really
-  named `(Default)` has no such mark, and its line says what it is.
-- At most 10,000 subkeys and 10,000 values are listed; a note says when there are more.
+| Option | Meaning |
+|---|---|
+| `HIVE` | The path of the registry file |
+| `KEY` | The key, with `\` or `/`. Without it, the root |
+| `--segment NAME` | One part of a key name that has `\` or `/` in it. Use once for each part, in place of `KEY` |
+| `--apply-unordered-logs` | Apply logs that do not continue the hive. The result is unverified |
+| `--clock-corrected` | NTFS: say for each key time whether Windows wrote it on a wrong clock |
+| `--json` | Print the details as JSON |
+| `-v`, `--volume LABEL` | The volume |
 
-A damaged hive gives what can be read, and notes count the rest: subkeys and values whose records are lost, counts that
-do not agree with the lists (a count of 0 beside a list too), data shorter than its value says, cells marked free, a list that names another key's
-subkey (a loop), a hive cut short, and pages in no valid hive bin. A subkey out of its list's order is listed with a
-note: Windows 11 drops such a key as it loads the hive. A crafted key lists no more than the hive has room for. Where a key is not found, the message gives those notes too.
+#### How values show
 
-A name in KEY is matched as Windows matches it, ignoring case, by looking through the subkeys themselves (not the
-list's hash or name hint, which a crafted or damaged hive can get wrong). Windows never writes two subkeys, or two
-values, of one key whose names differ only in case; a crafted hive can. Each is then marked `(case duplicate)`
-(`case_duplicate` in `--json`), a name given exactly opens that one, and a name that matches several only in
-another case opens the first, with a note naming them all (`notes` in `--json`). Windows itself opens the first by
-any of the names, and lists only it (checked on Windows 11, [research log 89](../research-log.md)); the note says
-so when `reg` opens another. The analyses that read keys (`timezone`,
-`accounts`, `network`, `system`, `usb`, `execution`, `tasks`, `shellbags`) take the first, as Windows does, and of
-values whose names differ only in case read the first too, as Windows reads it, with a note naming the others.
+Text and numbers as they are, other data as hex. A note says when text holds more than it shows, when 8-bit text was stored
+where Windows shows other characters, when a number has the wrong size, and when the key is damaged. **A damaged hive gives
+what can be read**, and notes count the rest.
+
+Key names are matched without regard to case. Two names that differ only in case, which only a crafted file has, are marked.
 
 ### find
 
@@ -2837,44 +2694,41 @@ You cannot use these with `--slack` or `--record-slack`.
 
 ### read
 
-Write raw bytes at a byte offset of the disk, or of one volume, to stdout. Nothing is written to the evidence.
+Writes the bytes at an offset of the disk, or of a volume, to the output. It changes nothing.
 
 ```
 cdexp read [-v LABEL] [--hex | --fat-entries [--json]] DISK OFFSET [LENGTH]
 ```
 
-Without `-v`, `OFFSET` counts from the start of the disk the image describes (a VHD's, VHDX's or E01's contents, not
-the container file). With `-v LABEL` it counts from the volume's first byte, and an unlocked BitLocker or LUKS volume
-is read decrypted; `LABEL` can be any label from `info`, or `at:OFFSET[:SIZE]`. `OFFSET` and `LENGTH` are bytes,
-decimal or hex with `0x`; `LENGTH` defaults to 512. A read that reaches the end of the disk or volume stops there,
-and says so on stderr.
-
-On a terminal, or with `--hex`, the bytes are shown as a `hexdump -C` style dump: the offset (of the disk or volume),
-16 bytes, and the printable ASCII characters, everything else as `.`. Raw bytes from the evidence are never written
-to a terminal, where they could act as control sequences. Redirect or pipe the output to get the bytes.
+#### Examples of read
 
 ```sh
-cdexp read web01 0 512 --hex                 # the MBR
-cdexp read web01 -v 1 0x0 0x200 > boot.bin    # the volume's boot sector
-cdexp read web01 -v at:32256 1024 1024 --hex  # an ext superblock where the partition table lists nothing
+cdexp read web01 0 512 --hex
+cdexp read web01 -v 1 0x0 0x200 > boot.bin
+cdexp read web01 -v at:32256 1024 1024 --hex
 ```
 
-`--fat-entries` decodes the bytes as FAT directory entries instead, 32 bytes each, with no file system needed: a
-directory cluster found in unallocated space, a carved image, or a damaged volume (carving). Each slot gets a row
-whatever its state: `live`, `deleted` (first byte E5), or `unused` (first byte 00, which ends a live directory, though
-carved data past it can still be an old entry). For each 8.3 entry: the offset of its slot, attributes, first cluster,
-size, modified and created times (the writer's wall clock: FAT keeps no zone), the 8.3 name, and the long name from
-the long-name entries before it when their checksum matches. A deleted entry's lost first character comes back from
-the long name, checked by the checksum, as in [Deleted FAT entries](#deleted-fat-entries); without one it is `?`. A
-deleted entry whose cluster's high 16 bits are 0 is marked: Windows clears them on FAT32. Long-name entries that no 8.3
-entry claims are a row of their own (`long name only`), runs of all-zero slots are one row (`empty`), and the bytes
-left over past the last full slot are a `partial` row. A slot that breaks FAT's rules (attribute bits FAT does not
-define, a character no 8.3 name may hold, a date or time out of range) is still decoded and shown, marked
-`IMPLAUSIBLE` with the reasons: random data decodes into such rows too, so judge them by those reasons, not by the
-fact that a row exists. `--json` prints one object per row. At most 2 MiB (65536 entries) are decoded at a time.
+#### Options of read
+
+| Option | Meaning |
+|---|---|
+| `OFFSET`, `LENGTH` | In bytes, decimal or hex with `0x`. `LENGTH` is 512 by default |
+| `-v`, `--volume LABEL` | Count from the start of this volume. An unlocked BitLocker or LUKS volume is read decrypted |
+| `--hex` | Show a hex dump. It is also the default on a terminal |
+| `--fat-entries` | Read the bytes as FAT folder entries |
+| `--json` | With `--fat-entries`: one object for each entry |
+
+Without `-v`, the offset counts from the start of the disk in the image. Raw bytes are never written to a terminal; send
+them to a file or a pipe.
+
+#### FAT folder entries
+
+`--fat-entries` needs no file system: use it for a folder found in free space or a damaged volume. It shows live, deleted,
+and unused entries with their names, times, size, and first cluster. A lost first letter is shown as `?` when the long name
+cannot give it. An entry that breaks the rules of FAT is marked `IMPLAUSIBLE`; random data makes such rows too.
 
 ```sh
-cdexp read usb -v 0 0x1a2000 4096 --fat-entries          # one 4 KiB cluster of a FAT32 volume
+cdexp read usb -v 0 0x1a2000 4096 --fat-entries
 ```
 
 ### recycle-bin
