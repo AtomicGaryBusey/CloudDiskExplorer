@@ -60,6 +60,17 @@ SKIP = [
     (r"^v/bin/cdexp validation ", "runs test suites, for many minutes"),
     (r"postgresql://|--set nsrl ", "needs a PostgreSQL database (test_hashset_pg.py covers it)"),
     (r"^cdexp carve ", "needs PhotoRec"),
+    (r"^cdexp unified-log ", "no unified logs among the fixtures"),
+    (r"^cdexp zfs-history ", "no saved ZFS disk among the fixtures"),
+    (r"^cdexp sqlite ", "the example databases are not among the fixtures"),
+    (r"^cdexp reg web01 ", "the fixture web01 has no registry hive"),
+    (r"^cdexp hashsets add nsrl ", "needs NIST's set, a database of many gigabytes"),
+    (r"^cdexp hashset web01 -v 1 --set nsrl ", "needs the registered set nsrl"),
+    (r"^cdexp mail-diff ", "needs a disk with a shadow copy and mail"),
+    (r"^cdexp dedup ", "no Data Deduplication volume among the fixtures"),
+    (r"^cdexp (reiserfs-deleted|f2fs-deleted) ", "no saved ReiserFS or F2FS disk among the fixtures"),
+    (r"^cdexp udf-history ", "no saved UDF disc among the fixtures"),
+    (r"^cdexp (xfs-deleted|xfs-log|mlog) ", "no saved XFS or ReFS disk among the fixtures"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 
@@ -86,6 +97,7 @@ ADAPT = [
     (r"^cdexp (index|collect|timeline|volinfo) .*web01", {"1": "0"}),
     (r"^cdexp cat --slack web01 ", {"web01": "meta", "/Users/alice/report.docx": "/$UpCase"}),
     (r"web01 /Users/alice$", {"web01": "meta", "/Users/alice": "/$Extend"}),
+    (r" secret\.7z", {"secret.7z": "tests/fixtures/archives/encrypted-names.7z"}),
     (r"^cdexp read web01", {"1": "0", "at:32256": "at:65536"}),
     (r"^cdexp diff web01 ", {"3@vss1": "0@vss1", "3": "0"}),
     (r"^cdexp index-slack web01 /Users", {"/Users": "/"}),
@@ -164,7 +176,7 @@ SHOWN = [
     (CLI, "cdexp check-archive tampered-basic.zip", ["zip archive", "6 checked: 5 ok, 0 bad, 1 warning, 0 unchecked",
                                                      "[warning] /readme.txt: the local header differs from the central "
                                                      "directory: name 'README.TXT'"]),
-    (CLI, "cdexp unlock -v 0 --password-file case42.pw tests/fixtures/archives/encrypted-names.7z",
+    (CLI, "cdexp unlock -v 0 --password-file case42.pw secret.7z",
      ["password checked: /readme.txt decrypts and matches its CRC-32", "password saved to "]),     # then how it is private: by platform
     (CLI, "cdexp zone usb01 America/Chicago", ["volume 0: America/Chicago (set by the examiner for the whole disk)"]),
     (CLI, "cdexp stat usb01 /report.doc", ["modified", " local ",

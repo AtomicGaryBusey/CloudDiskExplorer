@@ -142,8 +142,7 @@ API_GROUPS = [
         ("POST /api/jobs/{id}/result-ticket", "Save the results"),
         ("GET /api/jobs/{id}/result/provenance", "Provenance of the results")]),
     ("cloud", "Cloud accounts", [("Azure", None), ("AWS", None), ("Google Cloud", None),
-                                 ("The Explorer tree: where each disk lives", "Where each disk lives"),
-                                 ("Other additions", None)]),
+                                 ("The Explorer tree: where each disk lives", "Where each disk lives")]),
 ]
 METHOD = re.compile(r"\b(GET|POST|PUT|DELETE)(?= /)")
 FENCE = re.compile(r"^\s*(```|~~~)")
