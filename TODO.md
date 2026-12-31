@@ -325,7 +325,9 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
   lacks. Tested with macOS's sandbox, which gives the same errors.
 - [ ] The same with the privacy settings themselves, in a test VM: an image on the Desktop, in Documents and on an external volume, and a
   permission that is taken away while the disk is open.
-- [x] A long command or GUI job holds off idle sleep (`awake`). Its Windows half waits for a run on Windows.
+- [x] A long command or GUI job holds off idle sleep (`awake`). On Windows 11 (build 26200), `powercfg /requests` showed
+  the request while a command ran for more than a minute, and none after it ended (2026-12-30). Not looked at there: a GUI job, `CDEXP_ALLOW_SLEEP=1`, and a
+  command that is ended from outside.
 - [x] A repeatable comparison with macOS of random APFS and HFS+ volumes (`tests/macos/compare.py`, 2026-12-30). It found an unlisted resource
   fork, an HFS+ date of 0 given as 1904, and APFS links of size 0.
 - [x] The same for FAT12, FAT16, FAT32 and exFAT (2026-12-30): contents, names and times agree. It led to `appledouble.py`: the attributes that macOS
