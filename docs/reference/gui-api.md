@@ -2724,29 +2724,65 @@ and its first note starts `INCOMPLETE:`.
 
 #### diff
 
-**Options:**
+Compares this volume (A) with another (B).
 
-- `other_disk` (required), `other_volume` (required): this volume is A, the other B
-- `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`, `undetermined` (with `hash`: a file partly on sectors the acquisition could not read, so whether it is the same cannot be told)
-- `root_a`, `root_b`
-- `under`
-- `exclude`: list
-- `deleted`, `hash`: bool
-- `hash_changed`: bool (feature `diff-hash-changed`; not with `hash`, 400): read only the files whose entries differ already, with the same size, and moved ones, inside images too with `into_images`
-- A changed image that is compared inside is itself not read (its `hash` says so, and says whether its largest file system was compared inside or not even that). A file whose contents alone changed is not found, and no move is matched by contents
-- `hash_max_size`: with `hash` or `hash_changed`, files larger than this many bytes are not read (a whole number, at least 1; feature `diff-hash-max-size`), and their `hash` says `not hashed: larger than N bytes (--hash-max-size)`
-- `expect_builds`: `{"a": ID, "b": ID}` (feature `expect-builds`), the `index_build` of this volume and of the other one, as named in the request whatever `older_first` does: the job looks whether these are the indexes there now before it reads anything of the volumes, and ends with `error_code` `index_changed` when one is not
-- until it ends, neither can be replaced (a build waits for it). With it and `hash`, no file is read further than one byte past its size in the index, a file without a size being one of 0 (feature `diff-held-sizes`): one that goes on has no digest (the same inside images, by the sizes in the index made of each; this limits a file's contents, not what is fetched for them: a small file costs a whole page, and a member of an archive can need any number of stored bytes, its own or those before it, whatever its size says. So a client that must not read more than was allowed has to ask where a side's volume is an archive, `fs_type` `archive`, and to go by `hash_estimate`'s `fetch` where pages count), and its `hash` says `more than its size in the index on side A` (or `B`, or `on both sides`). Anything else than two such texts is refused (400)
-- `hash_estimate`: bool (feature `diff-hash-estimate`): read no file's contents and compare nothing, and give instead, for each maximum size, what a run with `hash` and these same options would read ([its columns](../user-guide/cli.md#what-a-hashed-diff-would-read): `where`, `max_size` (null: no limit), `files_a`, `bytes_a`, `files_b`, `bytes_b`, `possible_files`, `possible_bytes`, `fetch_a`, `fetch_b`, `fetch_both`, `fetch_unknown_files`, `fetch_unknown_bytes`; the `fetch` ones null where no source is remote)
-- Its summary has `estimate` true and those counts for `hash_max_size` (or no limit): `max_size`, `files`, `bytes`, `possible_files`, `possible_bytes`, `fetch_bytes`, `fetch_unknown_files`, `fetch_unknown_bytes`, `fetch_pages_kept` (feature `diff-estimate-kept`: true where the cache keeps what is fetched from every remote source, so that a page is fetched once; false where it does not, and a run can then fetch more than `fetch_bytes`: a source with no strong version marker, one larger than any cloud's disk, a cache whose disk refused a page; null where no source is remote), with `images_if_changed` (images of one size and times on both sides, looked inside only if their contents differ) and `inside_images`
-- `fetch_limit`: a whole number of bytes, 0 or more (feature `diff-fetch-limit`; null or absent: no limit): the job asks the remote sources for no more than this. Every request for bytes of a disk that the job makes is counted before it is made, by the length it asks for, each try of it: contents, metadata, read-ahead, pages the cache could not keep. The one that would go over is not made: the job's `status` is `error`, its `error_code` is `fetch_limit`, and rows found before are kept as those of a cancelled analysis are (`partial_rows`; the summary has `fetch_limit: true`). **The comparison is then not whole.** Not counted: the lists of a disk's used ranges, and a page that another job is fetching at that moment, which this one waits for
-- `label_a`, `label_b` (the summary's `a` and `b`)
-- `noise`: `include` (the default), `exclude` or `only`
-- `folder_depth`: 1 to 64 (default 3)
-- `into_images`: bool (compare inside changed disk images, rows `IMAGE#PATH`, the summary's `inside_images`)
-- `older_first`: bool (swap the sides when the other volume is the earlier), or `"likely"` (also when only `likely_older`, an inference, says so; the summary's `swapped_on` names it)
+**What to compare:**
 
-**Rows:** changes (`from`: a move's old path; the summary's `index_builds` (feature `index-build`, an estimate's too): the `index_build` of the two indexes that were read, `a` and `b` as in the summary, so swapped when `older_first` swapped the sides; the summary's `sides_order`: `older` (`A`, `B` or null), `basis` and `swapped`; `records_reused`: record numbers another file or folder took up, not taken for moves; the summary's `by_folder` lists the folders with the most changes, at most 100, each `folder` (cut to `folder_depth` levels below the root compared), `total`, a count per kind of change, and `noise`; with `hash`, `hash`: `same`, `differs`, `not hashed: sizes differ`, `unreadable on side A`/`B`/`both sides`, `cut short on side A`/`B`/`both sides` (a file whose archive ends inside it: its contents are not compared), or null for rows that are not a pair of files; the summary's `hash` counts them)
+| Option | Meaning |
+|---|---|
+| `other_disk`, `other_volume` | Required: the other volume |
+| `root_a`, `root_b` | The folder to compare on each side |
+| `under`, `exclude` | Only this folder; paths to leave out (a list) |
+| `only` | A list of `added`, `removed`, `modified`, `moved`, `deleted`, `undetermined` |
+| `deleted` | `true`: also deleted entries |
+| `into_images` | `true`: also look inside disk images that changed. Rows are `IMAGE#PATH`, and the summary has `inside_images` |
+| `noise` | The system's own changes: `include` (default), `exclude`, or `only` |
+| `older_first` | `true`: swap the sides when the other volume is older. `"likely"`: also when that is only inferred; the summary's `swapped_on` says why |
+| `folder_depth` | 1 to 64 (default 3), for `by_folder` in the summary |
+| `label_a`, `label_b` | Names for the sides |
+
+**Comparing contents:**
+
+| Option | Meaning |
+|---|---|
+| `hash` | `true`: read the files and compare their contents |
+| `hash_changed` | `true`: read only files whose entries differ with the same size, and moved files. **A file whose contents alone changed is then not found.** Not with `hash` (feature `diff-hash-changed`) |
+| `hash_max_size` | Do not read files larger than this many bytes. Their `hash` says so (feature `diff-hash-max-size`) |
+| `hash_estimate` | `true`: read nothing, and say what a run with these options would read. See [the columns](../user-guide/cli.md#what-a-hashed-diff-would-read) (feature `diff-hash-estimate`) |
+| `fetch_limit` | The most bytes to ask from remote sources. The job stops before it goes over, with `error_code` `fetch_limit`. Rows found before are kept, and **the comparison is not whole** (feature `diff-fetch-limit`) |
+| `expect_builds` | `{"a": ID, "b": ID}`: the `index_build` of this volume and of the other. The job ends with `index_changed` when one is not the index there now. Until it ends, neither index can be replaced (feature `expect-builds`) |
+
+- `fetch_limit` counts every try of a request, for contents, metadata, and data read ahead. It does not count the lists of a disk's
+  used ranges, or data that another job is getting at that moment.
+- With `expect_builds` and `hash`, a file is not read past its size in the index (feature `diff-held-sizes`). If it goes on, it has no
+  hash, and `hash` says `more than its size in the index on side A` (or `B`, or `on both sides`). **This limits a file's contents, not
+  what is downloaded**: a small file costs a whole page, and a file in an archive can need much more.
+- The summary of an estimate has `estimate`, `max_size`, `files`, `bytes`, `possible_files`, `possible_bytes`, `fetch_bytes`,
+  `fetch_unknown_files`, `fetch_unknown_bytes`, `fetch_pages_kept`, `images_if_changed`, and `inside_images`. **With
+  `fetch_pages_kept: false`, a run can download more than `fetch_bytes`** (feature `diff-estimate-kept`). Its rows have `where`,
+  `max_size`, `files_a`, `bytes_a`, `files_b`, `bytes_b`, `possible_files`, `possible_bytes`, `fetch_a`, `fetch_b`, `fetch_both`,
+  `fetch_unknown_files`, and `fetch_unknown_bytes`. The `fetch` values are `null` when no source is remote.
+
+**Rows:** One row per change. `from` is the old path of a moved file. With `hash`, each row has `hash`:
+
+| `hash` | Meaning |
+|---|---|
+| `same`, `differs` | The contents were compared |
+| `not hashed: sizes differ` | Not read, because the sizes differ |
+| `unreadable on side A` (`B`, `both sides`) | The contents could not be read |
+| `cut short on side A` (`B`, `both sides`) | The archive ends inside the file, so it was not compared |
+| `null` | The row is not a pair of files |
+
+`undetermined` rows are files that are partly on sectors that could not be read: cdexp cannot tell if they are the same. A changed
+image that was compared inside is not read itself, and its `hash` says so.
+
+**The summary** also has:
+
+- `index_builds`: the builds of the two indexes that were read, as `a` and `b`. They are swapped when the sides were.
+- `sides_order`: `older` (`A`, `B`, or `null`), `basis`, `swapped`.
+- `records_reused`: record numbers that another file took. They are not called moves.
+- `by_folder`: at most 100 folders with the most changes: `folder`, `total`, a count for each kind of change, `noise`.
+- `hash`: the count of each `hash` value.
 
 **Formats:** `txt`, `json`
 
