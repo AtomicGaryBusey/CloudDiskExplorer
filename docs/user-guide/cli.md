@@ -2949,192 +2949,182 @@ The `note` column shows these findings:
 
 ### unified-log
 
-macOS unified logs (macOS 10.12 and later): every event of the `.tracev3` files, as `log show` prints it. Open the
-Data volume, or macOS as it boots.
+Shows the events of the macOS unified logs (macOS 10.12 and later), as `log show` on a Mac does. Open the Data volume,
+or macOS as it boots.
 
 ```
 cdexp unified-log [-v LABEL] [--path FOLDER] [--after TIME] [--before TIME] [--fast] [--grep REGEX] [--process TEXT]
                   [--subsystem NAME] [--kind KIND]... [--level LEVEL]... [--format csv|json] [-o FILE] DISK
 ```
 
-It reads `/private/var/db/diagnostics` (Persist, Special, Signpost, HighVolume and the live file, with the
-`timesync` records that turn their Mach times into UTC) and the format strings in `/private/var/db/uuidtext`, or a
-`.logarchive` folder given with `--path` (which carries its own). One row per event: `time` (UTC), `kind` (`log`,
-`activity`, `signpost`, `statedump`, `simpledump`, `loss`), `level` (Default, Info, Debug, Error, Fault), `process`
-and `pid`, `euid`, `subsystem`, `category`, `message`, `sender` (the library that logged it), `thread`,
-`activity` and `parent`, the signpost's `signpost_name`, `signpost_type`, `signpost_scope` and `signpost_id`, the
-`format` string, the `boot` and the `file`. The filters are applied to each event as it is read, by its own time.
-An event with no time (its boot has no `timesync` record) is not shown in a time window: a note counts those.
-Reading all of a VM's 450 MB of logs takes about 6 minutes. With `--fast` and a time window, the parts of the logs
-their catalogs date wholly outside the window are not even decompressed (that 25-second window in 6 s, the same
-events). That trusts the catalogs' dates, which anyone who edits a file can change, so it is not the default: each
-file's note says how many parts were skipped, and a catalog whose dates do not match the parts that follow it is
-not used to skip any. Rows come in each file's order (Persist, Special,
-Signpost, HighVolume, then the live file), not merged by time as `log show` does.
+#### Examples of unified-log
 
-The format was read from Joachim Metz's dtformats and Mandiant's macos-UnifiedLogs (documentation; no code copied)
-and checked against `log show` on the archive macOS 27.0.1 itself collected (`log collect`) from a VM: every event of
-two minutes on different days and boots, 70,000 events of every kind, with the same message, process, sender,
-subsystem, category, pid, uid, level, activity and signpost fields; times within 1.2 µs. Things that differ:
+```sh
+cdexp unified-log mac --grep USB -o usb.csv
+cdexp unified-log mac --after 2026-10-01T08:00 --before 2026-10-01T09:00 --fast
+```
 
-- macOS 27 compresses the logs with LZBITMAP version 12, which cdexp reads (its own decoder; checked against
-  libcompression on every chunk of the VM's logs).
-- A value is shown with Apple's decoders as far as cdexp knows them (`network:tcp_flags`, mDNSResponder's `mdns:`
-  and `mdnsresponder:` family, `mask.hash`, `location:escape_only`, `bytes`, `BOOL`, `uuid_t`, signpost metadata,
-  ...); a value no decoder covers is shown as its number, not a guessed name.
-- State dumps of a library's own structures (location's) are listed as not decoded.
-- A message whose format string is in a uuidtext or dsc file not on the volume has no text; the notes name them.
+#### Options of unified-log
 
-**A damaged or cut log** gives every event that can still be read, and a note says where the damage is. A log cut short
-gives the events up to the cut (an event cut in the middle says `<cut short in the file>`). Past a damaged place reading
-goes on at the next chunk, found by its tag, and the note says so. A catalog names the processes of the events after
-it: where one is damaged or lost, a process is taken from the catalog before by its unique ID, without `subsystem`,
-`category` or `euid`, which can differ between two; a process that one does not hold is left empty. The format has no
-checksum, so damage inside an event's text cannot be seen. Limits, each far above real logs and said when reached: 64 MiB
-for one chunkset (64 KiB at most in the logs measured), 2 GiB decompressed for one file (58 MiB).
+| Option | Meaning |
+|---|---|
+| `--path FOLDER` | Read a `.logarchive` folder in place of the logs of the system |
+| `--after TIME`, `--before TIME` | Keep events in this time window |
+| `--fast` | With a time window: skip parts that the index of the logs dates outside it. This trusts dates that a person can edit |
+| `--grep REGEX` | Keep messages that match |
+| `--process TEXT`, `--subsystem NAME` | Keep events of this process or subsystem |
+| `--kind KIND`, `--level LEVEL` | Keep these kinds (`log`, `activity`, `signpost`, ...) or levels (Default, Info, Debug, Error, Fault). Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What unified-log shows
+
+One row for each event: time (UTC), kind, level, process and its ID, user ID, subsystem, category, message, the library
+that wrote it, and the file. Events come in the order of each file. They are not merged by time.
+
+**Reading all logs can take some minutes.** An event with no time is not shown in a time window, and a note counts such
+events. A damaged or cut log gives the events that can still be read, and a note says where the damage is. The format
+has no checksum, so damage inside a message cannot be seen. A message can have no text when a file that cdexp needs is
+not on the volume.
 
 ### spotlight
 
-macOS Spotlight's stores: the metadata Spotlight indexed for each file, kept after the file is deleted. Open the Data
-volume (or an external drive's volume).
+Shows the Spotlight records of macOS: the details that Spotlight indexed for each file. The records stay after the file
+is deleted. Open the Data volume, or the volume of an external drive.
 
 ```
 cdexp spotlight [-v LABEL] [--deleted-only] [--grep TEXT] [--attributes] [--format csv|json] [-o FILE] DISK
 ```
 
-It reads every `store.db` (and its `.store.db` copy, for the items only there) on the volume, with the `dbStr-N.map`
-tables beside it. One row per item: its `scope` (what the store indexes), `path` (built from the store's own parent
-IDs and names), `name`, `on_volume`, `id` and `parent_id`, `kind`, `content_type`, `app` and `url` (for app
-content), `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`, `downloaded`, `where_froms`,
-`size`, `owner_uid`, and `updated` (when Spotlight last indexed the item; its values are as they were then).
-`--attributes` adds every value Spotlight kept, as JSON; `--deleted-only` keeps the items whose file is gone;
-`--grep` the paths holding a text.
+#### Examples of spotlight
 
-- **This volume's store** (`/.Spotlight-V100/Store-V2/UUID`): an item's ID is its file's inode, so `on_volume` says
-  whether it is still there (`live`; `missing`: no live file has the inode, deleted; `renamed`: the inode has another
-  name). A deleted file keeps its path,
-  dates, kind and download source here.
-- **The boot and Preboot volumes' stores** (macOS 27 keeps them in `/private/var/db/Spotlight-V100`): items of
-  those volumes, whose IDs on the sealed system volume are not inodes; no paths.
-- **App content** (CoreSpotlight, `index.spotlightV3` in a user's `Library/Metadata/CoreSpotlight` and app data
-  such as a Photos library): items apps gave Spotlight (reminders, settings, help pages), with the `app` that did.
+```sh
+cdexp spotlight mac --deleted-only
+cdexp spotlight mac --grep invoice -o spotlight.csv
+```
 
-Checked on the cdexp-macOS VM (macOS 27.0.1): its Data volume's store held 3,709 items. For all 3,630 whose ID was an
-inode on the volume, the volume's name for that inode was the item's name; 3,601 paths were the same; every
-creation date was the inode's to the millisecond (modification dates for 3,528; the others had changed since). 78
-items were deleted files, each with its path. Its two Safari downloads' `where_froms` were the same as their
-`kMDItemWhereFroms` attributes. The VM's stores are LZ4-compressed, with chunks that refer back into the chunk before
-(read by cdexp's own LZ4 decoder); the older layout with the tables inside `store.db`, LZFSE and zlib blocks were not
-seen. A compressed LZFSE block is noted, not read (no decoder at hand limits its output); version 1 stores (before
-macOS 10.13) are not read. A store is read to 1 GiB decompressed and 10,000,000 items, and paths to 4,096 characters.
+#### Options of spotlight
 
-Columns not named above: `note`.
+| Option | Meaning |
+|---|---|
+| `--deleted-only` | Only items whose file is gone |
+| `--grep TEXT` | Only paths that contain the text |
+| `--attributes` | Also every value that Spotlight kept, as JSON |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What spotlight shows
+
+Path, name, kind, type, the dates (created, changed, added, last used), use count, download source, size, owner, and
+when Spotlight last indexed the item. **The values are those of that moment, not of now.**
+
+The column `on_volume` says if the file is still there: `live`, `missing` (deleted), or `renamed`. This works for the
+store of the volume itself. Items of the boot volumes have no paths. Items that apps gave to Spotlight, for example
+reminders, show the app.
+
+Stores from before macOS 10.13 are not read.
 
 ### ds-store
 
-macOS `.DS_Store` files: what the Finder recorded about each folder's items. Names of items since deleted, moved or
-renamed are often only here. Works on any volume a Mac wrote to, USB sticks and network shares included.
+Shows what the macOS Finder recorded about the items of each folder, in `.DS_Store` files. **The names of deleted, moved,
+or renamed items are often only here.** It works on any volume that a Mac wrote to, also USB sticks and network shares.
 
 ```
 cdexp ds-store [-v LABEL] [--under FOLDER] [--records] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per item of each `.DS_Store` (`--under` keeps those under a folder), with `source` (the `.DS_Store` file),
-`source_modified` (its modification time) and `note`: its `folder` and `name`, `in_folder`
-(whether an item of that name is in the folder now: false for one deleted, moved or renamed since), `modified` (the
-item's modification time when the Finder recorded it), `physical_size` and `logical_size`, `icon_location`, the
-Finder `comment`, and in a volume's `.Trashes` the trashed item's `put_back_name` and `put_back_folder` (its
-original name and folder). `other` lists the item's other record codes (view settings and the like); `.` is the
-folder itself. `--records` gives one row per record instead: its `code`, `meaning`, `type`, `value` and `offset`.
+#### Examples of ds-store
 
-Earlier copies of records are left in a `.DS_Store`'s unused space (past a node's last record, and in its root and
-DSDB blocks). Those that differ from the live records are listed with `state` `earlier copy`.
+```sh
+cdexp ds-store mac --under /Users/alice
+cdexp ds-store usb -o ds-store.csv
+```
 
-Checked on the 225 `.DS_Store` files of a macOS 27 Mac: every record tree held the record count its header gave
-(4,451 records); 71 names were of items no longer in their folders; `modD` matched the item's modification time
-within a second for 304 of the 633 items still there (the others had changed since). Their unused space held 534
-more records, 527 copies of live ones and 7 earlier view settings; free blocks were zeros. On the cdexp-macOS VM,
-`/Applications/.DS_Store` names `/Calculator.app`, a path rather than a name (`in_folder` is left empty for those):
-most likely the system volume's app, which the Finder shows in Applications. No independent reader was run beside
-it; the comment and put-back codes were not on the VM.
+#### Options of ds-store
+
+| Option | Meaning |
+|---|---|
+| `--under FOLDER` | Only the `.DS_Store` files under this folder |
+| `--records` | One row for each record, in place of one for each item |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What ds-store shows
+
+For each item: folder and name, if it is in the folder now (`in_folder`; false means deleted, moved, or renamed since),
+its changed time and size when the Finder recorded it, and the Finder comment. For items in the Trash: the original name
+and folder.
+
+Records that are old copies in unused space are listed with `state` `earlier copy`.
 
 ### recent
 
-macOS recent items: the lists each user's Mac keeps of recently used apps, documents, servers and folders. Open the
-Data volume, or macOS as it boots.
+Shows the recent items of each macOS user: recently used apps, documents, servers, and folders. Open the Data volume, or
+macOS as it boots.
 
 ```
 cdexp recent [-v LABEL] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per item, for each user (and root):
+#### Examples of recent
 
-- the shared file lists in `~/Library/Application Support/com.apple.sharedfilelist` (`.sfl2`, `.sfl3`, `.sfl4` on
-  macOS 27): `RecentApplications`, `RecentDocuments`, `RecentServers` and `RecentHosts` (the Apple menu's Recent
-  Items), `ApplicationRecentDocuments: BUNDLE-ID` (an app's File > Open Recent), `FavoriteVolumes` and
-  `FavoriteItems` (the Finder sidebar) and `ProjectsItems` (the Finder's tags);
-- the Finder's `Recent Folders` (Go menu) and its Go to Folder history, from `com.apple.finder.plist`.
+```sh
+cdexp recent mac
+cdexp recent mac -o recent.csv
+```
 
-`position` 0 is the most recently used. Each item's bookmark is read without resolving it, so it says where the
-item was when it was added: `target` (the path), `target_created`, `volume_name`, `volume_uuid` and `file_id` (the
-inode), or a `url` for one that is not a file (AirDrop, a Finder tag, a server). Items have no time of their own;
-`list_modified` is when the list's file last changed; `hidden` and `pinned` are the item's flags, `source` the list
-file, and `note` what reading the bookmark said. The sidebar's `FavoriteVolumes` keeps volumes long since
-ejected: on the VM, its backup disk, snapshots it mounted and three other Macintosh HD volumes, each with its UUID.
+#### What recent shows
 
-Checked on the cdexp-macOS VM (macOS 27.0.1): all 34 bookmarks of its lists read the same as Foundation reads them
-without resolving them (`NSURL resourceValuesForKeys:fromBookmarkData:`; path, creation date, the volume's name,
-UUID, path, size and creation date; the program is `tools/oracles/bookmark-values.swift`). Its `RecentApplications`
-ran in the order of Biome's last app focus times, but for Calculator, a login item, first (most likely opened at
-login without being brought to the front). The Go to Folder keys were not used on the VM.
+The lists of the Apple menu (recent apps, documents, servers), the recent files of each app, the Finder sidebar and tags,
+the Finder's recent folders, and the Go to Folder history.
+
+`position` 0 is the most recently used. For each item: the path where it was when it was added, or its address for a
+server or AirDrop, the volume name, and when the list was last changed. **Items have no time of their own.** The list of
+favorite volumes keeps volumes that were disconnected long ago.
 
 ### installs
 
-macOS install history: what was installed, when and by what. Open the Data volume, or macOS as it boots.
+Shows what was installed on a macOS system, when, and by what. Open the Data volume, or macOS as it boots.
 
 ```
 cdexp installs [-v LABEL] [--files PACKAGE ... [--check]] [--format csv|json] [-o FILE] DISK
 ```
 
-One row per install and per package receipt, by `time`:
+#### Examples of installs
 
-- **`install`**: an entry of `/Library/Receipts/InstallHistory.plist`: macOS updates, packages, App Store apps and
-  Apple's security data (`content_type` `config-data`: XProtect, Gatekeeper and MRT updates), with the `name`,
-  `version`, the `process` that installed it (`installer`, `softwareupdated`, `appstoreagent`, ...) and its
-  `packages`. Entries stay after a package is removed: the `note` names the packages with no receipt.
-- **`receipt`**: a package `pkgutil` knows of, from `/private/var/db/receipts` and Apple's
-  `/Library/Apple/System/Library/Receipts`: its identifier (`packages`), `version`, install time (to the
-  microsecond), `process`, `prefix` (where it was installed), the `.pkg` file's name (`package_file`) and the install
-  `token` (one per install session). `name` is the install that listed the package nearest in time. `paths` is how
-  many paths its bill of materials (the `.bom` beside the receipt) lists; a receipt without one says so in `note`.
+```sh
+cdexp installs mac
+cdexp installs mac --files 'com.apple.pkg.*' --check
+```
 
-Checked against `pkgutil --pkg-info` on a macOS 27 Mac: all 182 packages it knew, the same identifier, version and
-install time. On the cdexp-macOS VM, the history showed the XProtect updates macOS installed by itself while the VM
-ran unattended.
+#### Options of installs
 
-**`--files PACKAGE ...`** lists what the packages installed instead: each path their bills of materials list
-(identifiers, or patterns such as `'com.apple.pkg.*'` or `'*'`), with the `kind`, `mode`, `uid`, `gid`, `size`,
-`mtime` (UTC), `checksum` and `link` the BOM recorded at install time, and how the volume compares (`on_volume`):
+| Option | Meaning |
+|---|---|
+| `--files PACKAGE ...` | List the files that the packages installed. Names or patterns, for example `'*'` |
+| `--check` | With `--files`: also compare the contents of each file with the recorded checksum. This reads every file |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-- `same`: the same kind, and for a file the same size and modification time (to the second), for a link the same
-  target. A folder's size and time are not compared.
-- `differs`: `differences` says how (`size N`, `mtime T`, `target X`, `kind K`, `checksum N`). A file updated since
-  the install differs too: macOS's own updates replace files that the template or an earlier package installed.
-- `missing`: removed, or on another volume (open macOS as it boots to see the system and data volumes together).
-- `outside the package's root`: a record the BOM keeps beside `.` (`..` and what is under it, in
-  `com.apple.files.data-template`), or a `.` or `..` name under it, listed as the BOM names it and not compared.
+#### What installs shows
 
-The GUI's Analyze > macOS > Install history form takes the packages and `--check` the same way.
+| Row | What |
+|---|---|
+| `install` | An entry of the install history: system updates, packages, App Store apps, and Apple's security data. It stays after a package is removed |
+| `receipt` | A package that macOS knows of: identifier, version, install time, and location |
 
-**`--check`** also reads each file of the same size and compares its checksum with the BOM's (POSIX `cksum`'s CRC),
-so a file whose contents changed with its size and time kept is found, and one only touched is told apart from one
-rewritten. It reads every such file: on the cdexp-macOS VM's 10 packages (13,450 paths), 32 seconds.
+#### Comparing the files with the volume
 
-On the cdexp-macOS VM, `--files '*' --check` found the XProtect files and launch agents macOS's updates replaced after
-the data template was written, `/private/etc/localtime` pointing at the zone set at setup, a Gatekeeper bundle a later
-update removed, and 40 files of the same size whose contents changed. The BOM reader gives what Apple's `lsbom` gives
-for every path, mode, owner, size, time, checksum and link target, in its order (192 BOMs, 1,132,681 paths, 64-bit
-sizes included). Not read: the hard link (`HLIndex`) and `VIndex` trees, and a fat binary's per-architecture records.
+With `--files`, the column `on_volume` says:
+
+| Value | Meaning |
+|---|---|
+| `same` | The same type, size, and modification time |
+| `differs` | `differences` says how. A later update also causes this |
+| `missing` | Removed, or on another volume. Open macOS as it boots to see the system and data volumes together |
+| `outside the package's root` | Listed by the package, not compared |
+
+**A file can be changed and keep its size and time.** Only `--check` finds that.
 
 ### persistence
 
