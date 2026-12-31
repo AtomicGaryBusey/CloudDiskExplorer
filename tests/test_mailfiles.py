@@ -92,7 +92,8 @@ def test_a_file_named_eml_that_is_an_mbox_is_read_whole_when_named(tmp_path, mon
     both = b"".join(b"From x Tue Jun 19 21:39:00 2012\n" + text(s) + b"\n" for s in ("first", "second"))
     session = session_of(tmp_path, monkeypatch, {"/a/all.eml": both})
     assert [r["subject"] for r in mail(session, ["/a/all.eml"])[0]] == ["first", "second"]
-    assert [r["subject"] for r in mail(session)[0]] == ["first"]
+    (row,) = mail(session)[0]
+    assert row["subject"] == "first" and "the file holds more than this message: it is an mbox" in row["note"]
 
 
 def test_what_is_read_in_a_run_is_bounded(tmp_path, monkeypatch):
@@ -101,7 +102,7 @@ def test_what_is_read_in_a_run_is_bounded(tmp_path, monkeypatch):
     monkeypatch.setattr(mailfiles.maildir, "HEADERS", 300)
     session = session_of(tmp_path, monkeypatch, {f"/{n}/a.eml": long.replace(b"long", b"n%d" % n) for n in range(4)})
     rows, _ = mail(session)
-    assert len(rows) == 4 and sum("bytes are read, as 6000" in (r["cut_short"] or "") for r in rows) >= 2
+    assert len(rows) == 4 and sum("bytes are read, as so much" in (r["cut_short"] or "") for r in rows) >= 2
     monkeypatch.setattr(mailfiles, "MAX_FILES", 2)
     rows, result = mail(session)
     assert len(rows) == 2 and any("more than 2 .eml and .emlx files" in n for n in result.notes)
@@ -111,3 +112,21 @@ def test_what_is_read_in_a_run_is_bounded(tmp_path, monkeypatch):
 def test_a_first_line_that_is_no_length_harms_nothing(tmp_path, monkeypatch, data):
     session = session_of(tmp_path, monkeypatch, {f"{MAIL}/Messages/1.emlx": data, f"{MAIL}/Messages/2.emlx": emlx(text("good"), flags=1)})
     assert "good" in by_subject(mail(session)[0]) and mbox.MAX_MESSAGES >= mailfiles.MAX_FILES
+
+
+def test_a_deleted_folder_of_a_files_path_hides_neither(tmp_path, monkeypatch):
+    box = b"From x Tue Jun 19 21:39:00 2012\n" + text("in the file")
+    session = session_of(tmp_path, monkeypatch, {"/a/x.mbox": box, "/a/x.mbox/1.eml": text("in the folder")}, deleted=["/a/x.mbox/1.eml"])
+    rows, result = mail(session)
+    assert {r["subject"] for r in rows} == {"in the file", "in the folder"} and result.summary["stores"] == 2
+
+
+def test_the_texts_of_one_folder_are_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(mailfiles.maildir, "MAX_BYTES", 900)
+    monkeypatch.setattr(mailfiles.maildir, "HEADERS", 300)
+    message = text("long") + b"x" * 400
+    session = session_of(tmp_path, monkeypatch, {f"/{d}/{n}.eml": message for d in "ab" for n in range(4)})
+    rows, _ = mail(session, bodies=True)
+    for store in "/a", "/b":                    # the limit of each folder is its own
+        held = [r for r in rows if r["store"] == store]
+        assert len(held) == 4 and held[0]["body"] and held[-1]["body"] is None and "its body is not given" in held[-1]["note"]

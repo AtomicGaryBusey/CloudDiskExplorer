@@ -5424,11 +5424,14 @@ in it. With no PATH, every one on the volume is read, live and deleted. A PATH c
   `modified` is the file's own time, which Dovecot shows as the time received; it is empty on FAT and exFAT, which keep no zone.
   **The name is text that anyone with the files can change.**
 - `note` gives what the name says was done with the message: read, answered, passed on, flagged, a draft, or marked deleted. A
-  message marked deleted has `orphan` true. In `new`, no mail program has taken the message yet. In `tmp`, it was still being
+  message marked deleted has `orphan` true. In `new`, the folder has not been opened
+  since the message was put there, by a delivery or by a program that moved it there. In `tmp`, it was still being
   written: it is listed too.
 - When the name gives a size (`,S=`) and fewer bytes are there, `cut_short` says so.
-- Files compressed with gzip or bzip2 are read. Those that Dovecot compressed with zstd or LZ4, or encrypted, are not: a note
-  counts them. Notes also count the files that do not begin as a message, and those that could not be read.
+- Small letters are Dovecot's keywords, and the note gives their names from the folder's `dovecot-keywords`. A message that was
+  passed on can have the keyword `$Forwarded` and not the letter for it.
+- Files compressed with gzip, bzip2 or zstd are read (zstd needs Python 3.14 or the `zstd` extra). Those that Dovecot compressed with
+  LZ4, or encrypted, are not: a note counts them. Notes also count the files that do not begin as a message, and those that could not be read.
 - A file in such a folder that is itself an mbox gives its first message, with a `note`. Give its path to read all of them.
 - At most 2 GiB of one store is read, and 200,000 files. After 2 GiB, the first 64 KiB of each message are still read, and
   `cut_short` says so.
@@ -5446,8 +5449,9 @@ deleted, at most 200,000. The files in a Maildir are listed once, with the Maild
 - `.partial.emlx`: Mail keeps the attachments apart. They have no size and no hash in the row, as the message has no bytes of them, and
   the `note` gives the paths where they are.
 - `modified` is the file's own time, empty on FAT and exFAT. `cut_short` says where fewer bytes are there than an `.emlx` says.
-- At most 64 MiB of a message is read, and 16 GiB of all of them in a run. After that, the first 64 KiB of each are still read, and
-  `cut_short` says so.
+- At most 64 MiB of a message is read, 2 GiB of one folder's, and 16 GiB in a run. After that, the first 64 KiB of each are still read,
+  and `cut_short` or `note` says so.
+- An `.eml` that is an mbox gives its first message, and the `note` says that it holds more. Name the file, and all are read.
 
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
 and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message

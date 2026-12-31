@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-from cdexp import files, maildir, ops
+from cdexp import files, maildir, mbox, ops
 from cdexp.gui.server import FEATURES
 from cdexp.index import Index
 
@@ -17,6 +17,18 @@ PARTED = (b"From: Ann <ann@x.example>\nSubject: parts\nMIME-Version: 1.0\nConten
           b"Content-Type: text/plain\n\nSee it.\n--b1\nContent-Type: application/zip; name=\"a.zip\"\nContent-Disposition: attachment; "
           b"filename=\"a.zip\"\nContent-Transfer-Encoding: base64\n\nAAECAw==\n--b1--\n")
 BOX = "/home/ann/Maildir"
+
+try:
+    from compression.zstd import compress as zstd_of            # Python 3.14
+except ImportError:
+    try:
+        import zstandard
+
+        def zstd_of(data: bytes) -> bytes:
+            return zstandard.ZstdCompressor().compress(data)
+    except ImportError:
+        zstd_of = None
+ZSTD_HERE = zstd_of is not None
 
 
 def text(subject: str) -> bytes:
@@ -73,7 +85,7 @@ def test_what_pythons_mailbox_writes_is_read(tmp_path, monkeypatch):
     row = {r["subject"]: r for r in rows}
     assert row["read"]["note"].startswith("read (its file name: 2,S)") and row["answered"]["note"].startswith("answered, read (its file name: 2,RS)")
     assert row["thrown away"]["orphan_basis"] == "marked deleted (the T of its file name), not yet removed"
-    assert row["just in"]["note"].startswith("in new: no mail program has taken it from there")
+    assert row["just in"]["note"].startswith("in new: its folder has not been opened since it was put there")
     assert {(r["store"], r["user"], r["from"], r["date"]) for r in rows} == {(BOX, "ann", "Ann <ann@x.example>", "2012-06-19T21:39:34Z")}
     import time
     year = time.gmtime().tm_year
@@ -104,7 +116,7 @@ def test_a_cut_a_packed_and_a_strange_file(tmp_path, monkeypatch):
         f"{BOX}/cur/1340141974.d,S={len(text('gz'))}:2,": gzip.compress(text("gz")),
         f"{BOX}/cur/1340141974.e:2,": bz2.compress(text("bz")),
         f"{BOX}/cur/1340141974.f:2,": gzip.compress(PARTED)[:-60],
-        f"{BOX}/cur/1340141974.g:2,": b"(\xb5\x2f\xfd1234", f"{BOX}/cur/1340141974.h:2,": b"CRYPTED\x03\x07\x02",
+        f"{BOX}/cur/1340141974.g:2,": b"Dovecot-LZ4\r*\x9b\xc5", f"{BOX}/cur/1340141974.h:2,": b"CRYPTED\x03\x07\x02",
         f"{BOX}/cur/notes": b"buy milk\n", f"{BOX}/cur/none": b"", f"{BOX}/cur/lost": OSError("a lost sector"),
         f"{BOX}/cur/gone": text("gone")}, deleted=(f"{BOX}/cur/gone",))
     rows, result = mail(session)
@@ -118,7 +130,7 @@ def test_a_cut_a_packed_and_a_strange_file(tmp_path, monkeypatch):
     assert row["gone"]["deleted"] is True and row["1340141974.a"]["deleted"] is False
     (tmp,) = [r for r in rows if r["identifier"].startswith("tmp/")]
     assert tmp["note"].startswith("in tmp: it was being written")
-    for said in ("1 message(s) not read: cur/lost: ", "(compressed with zstd): cur/1340141974.g", "(encrypted by Dovecot (mail_crypt)): cur/1340141974.h",
+    for said in ("1 message(s) not read: cur/lost: ", "(compressed with LZ4): cur/1340141974.g", "(encrypted by Dovecot (mail_crypt)): cur/1340141974.h",
                  "(does not begin as a message): cur/notes", "(empty): cur/none"):
         assert any(said in note for note in result.notes), (said, result.notes)
 
@@ -258,8 +270,7 @@ def test_a_maildir_that_dovecot_wrote_is_read_as_doveadm_says(tmp_path, monkeypa
     listed = {row["subject"]: row for row in map(json.loads, out.read_text(encoding="utf-8").splitlines())}
     said = {m["hdr.subject"]: m for m in json.loads((fixtures / "maildir-dovecot.json").read_text(encoding="utf-8"))["messages"]}
     assert len(said) == 14
-    packed = {subject for subject in said if subject not in listed}
-    assert packed <= {"Packed with zstd"} and set(listed) <= set(said)
+    assert set(said) - set(listed) <= (set() if ZSTD_HERE else {"Packed with zstd"}) and set(listed) <= set(said)
     words = {"\\Seen": "read", "\\Answered": "answered", "\\Flagged": "flagged", "\\Draft": "a draft", "\\Deleted": "marked deleted"}
     seconds = lambda text: int(datetime.fromisoformat(text[:19]).replace(tzinfo=timezone.utc).timestamp())  # noqa: E731
     for subject, row in listed.items():
@@ -269,7 +280,27 @@ def test_a_maildir_that_dovecot_wrote_is_read_as_doveadm_says(tmp_path, monkeypa
         assert seconds(row["delivered"]) == int(dovecot["guid"].split(".")[0])      # the time in the file's name
         flags = set(dovecot["flags"].split())
         assert row["orphan"] == ("\\Deleted" in flags)
+        assert ("$Forwarded" in flags) == ("keywords: $Forwarded" in note) and ("in new: " in note) == ("\\Recent" in flags and "#" not in subject)
         given = set(note.split("(its file name")[0].split("; ")[-1].strip().split(", ")) if "its file name: 2," in note else set()
         assert given - {"not read"} == {words[f] for f in flags if f in words}
         assert "its file name says" not in note                                     # the size there is the message's own
     assert listed["Packed with gzip"]["body_length"] and not listed["Packed with gzip"]["cut_short"]
+
+
+def test_keywords_that_cannot_be_named_are_given_as_letters(tmp_path, monkeypatch):
+    session = session_of(tmp_path, monkeypatch, {
+        f"{BOX}/new/": b"", f"{BOX}/cur/1:2,Sab": text("inbox"), f"{BOX}/dovecot-keywords": b"0 Mine\n99 Far\nx\n1 \n" + b"2 " + b"y" * 99_999,
+        f"{BOX}/.Sent/new/": b"", f"{BOX}/.Sent/cur/2:2,Sa": text("sent"), f"{BOX}/.Sent/dovecot-keywords": OSError("lost")})
+    held = {r["subject"]: r["note"] for r in mail(session)[0]}
+    assert "keywords: Mine, b (its name is not known)" in held["inbox"] and "keywords: a (its name is not known)" in held["sent"]
+
+
+@pytest.mark.skipif(not ZSTD_HERE, reason="no zstd decoder")
+def test_a_zstd_file_that_is_a_bomb_or_damaged_harms_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 100_000)
+    whole = zstd_of(text("a bomb") + b"\0" * 50_000_000)
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/1": whole, f"{BOX}/cur/2": zstd_of(text("cut") * 99)[:60],
+                                                f"{BOX}/cur/3": zstd_of(text("good"))})
+    rows, result = mail(session)
+    assert {r["subject"]: r["cut_short"] and "only the first 100000" in r["cut_short"] for r in rows} == {"a bomb": True, "good": None}
+    assert any("1 message(s) not read: cur/2" in n for n in result.notes)

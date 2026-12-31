@@ -340,8 +340,9 @@ def run_mail(session, opts, log) -> Result:
         readers.setdefault(store, []).append(lambda bodies, store=store, box=box: maildir.read(session, store, *box, bodies, log))
     for store, numbers in loose.items():
         readers.setdefault(store, []).append(lambda bodies, store=store, numbers=numbers: mailfiles.read(session, store, numbers, used, bodies, log))
-    found.update({(store, 0): tuple(each) for store, each in readers.items()})
-    log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
+    # apart from `found`: a deleted folder can have the path of a file, and both are read
+    stores = sorted([(key, row) for key, row in found.items()] + [((store, 0), tuple(each)) for store, each in readers.items()], key=lambda s: s[0])
+    log(f"reading {len(stores)} mail store(s); libpff runs in a separate process")
     problems = [f"more than {mailfiles.MAX_FILES} .eml and .emlx files: the rest are not listed"] if over else []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here
     empty, owners = [], []          # stores read that hold no message; each store's own address and its basis
@@ -358,7 +359,7 @@ def run_mail(session, opts, log) -> Result:
         numbered: list = []
         kinds, from_owner = Counter(), Counter()
         unjudged = [0]
-        for (path, deleted), row in sorted(found.items()):
+        for (path, deleted), row in stores:
             numbered.append(path)
             number = len(numbered)
             bodies = bool(getattr(opts, "bodies", False)) or bool(wanted)
@@ -520,7 +521,7 @@ def run_mail(session, opts, log) -> Result:
 
         def named(path: str) -> str:
             return posixpath.relpath(path, shared) if shared and path.startswith(shared + "/") else path
-        result.summary.update(stores=len(found), messages=messages, problems=len(problems),
+        result.summary.update(stores=len(stores), messages=messages, problems=len(problems),
                               stores_not_read=len(not_read), empty_stores=len(empty), per_store=per_store,
                               **({"per_store_folder": shared} if shared else {}),
                               kinds=dict(kinds), from_owner=dict(from_owner))
@@ -544,8 +545,8 @@ def run_mail(session, opts, log) -> Result:
             result.notes.append(f"{len(numbered)} store(s) numbered (summary.store_numbers, as per_store's index; name a "
                                 f"message N#IDENTIFIER)"
                                 + (f", in {cli._printable(shared)} (per_store_folder)" if shared else ""))
-        if len(found) > MAX_STORES_SUMMARISED:
-            result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(found)}")
+        if len(stores) > MAX_STORES_SUMMARISED:
+            result.notes.append(f"per_store lists the first {MAX_STORES_SUMMARISED} stores read of {len(stores)}")
         unread_clients = {}
         if not opts.path:           # the whole volume searched: say what other mail programs left, which is not read
             for what, patterns in UNREAD_MAIL:
@@ -623,7 +624,7 @@ def run_mail(session, opts, log) -> Result:
         # news counted apart from mail in the headline, as in summary.kinds (the MCP server's round r1224: an XP case's
         # Outlook Express held mostly news headers, which the one total hid)
         split = f" ({kinds['mail']} mail, {kinds['news']} news)" if kinds.get("news") else ""
-        result.notes.append(f"{len(found)} mail store(s), {messages} message(s){split}; times are UTC (delivered, "
+        result.notes.append(f"{len(stores)} mail store(s), {messages} message(s){split}; times are UTC (delivered, "
                             f"submitted, created, modified from the store; date from the transport headers); "
                             f"from, to and cc are the transport headers' where a message has them (received mail), "
                             f"else the message's own sender and recipients (sent and draft mail have no headers); "
@@ -651,7 +652,7 @@ def run_mail(session, opts, log) -> Result:
             result.notes.insert(0, f"{cut_short} message(s) cut short, not whole: the size, SHA-256 or body given is of "
                                    f"what is there, not of the whole file or message (cut_short says of what, and why)")
         if not_read:      # evidence left out is said first, not as one note among many
-            result.notes.insert(0, f"{len(not_read)} of {len(found)} mail store(s) not read: their messages are "
+            result.notes.insert(0, f"{len(not_read)} of {len(stores)} mail store(s) not read: their messages are "
                                    f"missing from these results (the notes below name each store and why)"
                                    + (f"; {len(no_reader)} of them Outlook stores, because libpff-python is not "
                                       f'installed: pip install -e ".[mail]" in the checkout and run it again'
@@ -659,7 +660,7 @@ def run_mail(session, opts, log) -> Result:
 
     result = _simple_result("mail", MAIL_COLUMNS, rows)
     return norows.explained(session, result, lambda: [
-        Looked("mail stores", len(found), problems, result.summary.get("messages", 0), missing=missing,
+        Looked("mail stores", len(stores), problems, result.summary.get("messages", 0), missing=missing,
                places=opts.path or None, asked="the messages named" if wanted else None),
         *(Looked(what, n, ["mail does not read them"]) for what, n in result.summary["clients_not_read"].items())])
 

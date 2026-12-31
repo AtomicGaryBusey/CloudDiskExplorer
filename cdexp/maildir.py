@@ -10,12 +10,13 @@ import re
 import zlib
 from itertools import islice
 
-from . import cli, files, mbox
+from . import cli, files, mbox, zstdframe
 from .unread import failed_because
 
 PARTS = ("cur", "new", "tmp")
 MAX_BYTES = 2 << 30             # bytes of one store's messages read; after them, HEADERS of each
 HEADERS = 64 << 10
+MAX_KEYWORDS = 16 << 10         # bytes of a folder's dovecot-keywords
 MAX_BOXES = 100_000
 # what follows the name proper: ":2," and letters, with what stands for the colon where a file system or a program refuses it
 INFO = re.compile("[:;!\uf022\uf03a]2,([A-Za-z]{0,60})$")
@@ -23,8 +24,11 @@ WHEN = re.compile(r"([0-9]{9,10})\.")
 MICROSECONDS = re.compile(r"\.[^.]{0,40}?M([0-9]{1,6})(?=[A-Z.]|$)")
 SIZE = re.compile(r",S=([0-9]{1,15})(?=[,:;!\uf022\uf03a]|$)")
 FLAGS = {"S": "read", "R": "answered", "P": "passed on", "F": "flagged", "D": "a draft", "T": "marked deleted"}
+SEVERAL, READ_WHOLE = "the file holds more than this message", ": it is an mbox, read whole when its path is given"
+NO_BODY = "its body is not given, as so much of other messages was read before it"
 STARTS = re.compile(rb"(?:From [^\r\n]{0,1000}\r?\n)?[!-9;-~]{1,200}[ \t]*:")         # a header line, or mbox's line and then one
-PACKED = ((b"(\xb5\x2f\xfd", "compressed with zstd"), (b"Dovecot-LZ4", "compressed with LZ4"),
+ZSTD = b"(\xb5\x2f\xfd"
+PACKED = ((ZSTD, "compressed with zstd, which needs Python 3.14 or the zstandard package here"), (b"Dovecot-LZ4", "compressed with LZ4"),
           (b"CRYPTED\x03\x07", "encrypted by Dovecot (mail_crypt)"), (b"\xfd7zXZ\0", "compressed with xz"))
 
 
@@ -131,12 +135,44 @@ def _unpacked(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
         f"only the first {len(data)} bytes of its compressed data are read" if more else "its compressed data ends early")
 
 
-def _message(session, row, store: str, folder: str, limit: int, bodies: bool, used: list) -> tuple[dict | None, str | None]:
+def several(data: bytes) -> bool:
+    """Whether a file that is read as one message is an mbox that holds more of them."""
+    return data.startswith(b"From ") and next(islice(mbox.FROM_LINE.finditer(data), 1, None), None) is not None
+
+
+def _unzstd(data: bytes, limit: int) -> tuple[bytes, str | None]:
+    """As _unpacked, of zstd. What is before a damaged place is not given: the decoders give no part of a frame."""
+    try:
+        out = zstdframe.decompress(data, limit + 1)
+    except zstdframe.ZstdUnavailable:
+        return data, None               # said by PACKED
+    return (out[:limit], f"only the first {limit} of its bytes are read") if len(out) > limit else (out, None)
+
+
+def keywords(session, box: str) -> dict[str, str]:
+    """{letter: name} of the marks that a mail folder's own `dovecot-keywords` names: "0 $Forwarded" is the letter a."""
+    row = session.index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND path = ?",
+                                   (box.rstrip("/") + "/dovecot-keywords",)).fetchone()
+    if row is None:
+        return {}
+    try:
+        text = _first(files.stream(session.volume, session.disk, row), MAX_KEYWORDS, [0])[0].decode("utf-8", "replace")
+    except Exception:                   # noqa: BLE001 - the letters are given without their names
+        return {}
+    return {chr(97 + int(number)): cli._printable(name[:100]) for number, name in re.findall(r"^([0-9]{1,2}) (\S+)\r?$", text, re.MULTILINE)
+            if int(number) < 26}
+
+
+def _message(session, row, store: str, folder: str, limit: int, bodies: bool, used: list, named: dict) -> tuple[dict | None, str | None]:
     """(the message's row, or None and why it is none); the bytes read for it are added to `used`, whatever comes of them."""
     data, more = _first(files.stream(session.volume, session.disk, row), limit, used)
     whole, lost = max(row["size"] or 0, len(data)), None
     if data.startswith((b"\x1f\x8b", b"BZh")):
         data, lost = _unpacked(data, more, limit)
+        used[0] += len(data)
+        whole = len(data)
+    elif data.startswith(ZSTD):
+        data, lost = _unzstd(data, limit)
         used[0] += len(data)
         whole = len(data)
     elif more and limit < mbox.MAX_MESSAGE:
@@ -151,22 +187,28 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool, us
             lost = f"{whole} bytes are here, and its file name says {said['size']}"
         else:
             notes.append(f"{whole} bytes, and its file name says {said['size']}: changed since, or the name is wrong")
+    if bodies and limit <= HEADERS:         # the texts of a store are held together: past the limit, not that of each
+        bodies = False
+        notes.append(NO_BODY)
     found = mbox.message(data, folder, row["path"][len(store.rstrip("/")) + 1:], 0, bodies, size=whole, lost=lost,
                          envelope=data.startswith(b"From "))
     if said["flags"] is not None:
         words = [FLAGS[letter] for letter in dict.fromkeys(said["flags"]) if letter in FLAGS]
         notes.insert(0, ", ".join(([] if "S" in said["flags"] else ["not read"]) + words) + f" (its file name: 2,{said['flags']})")
+        marks = [letter for letter in dict.fromkeys(said["flags"]) if letter.islower()]
+        if marks:
+            notes.append("keywords: " + ", ".join(named.get(letter, f"{letter} (its name is not known)") for letter in marks))
         if "T" in said["flags"]:
             found.update(orphan=True, orphan_basis="marked deleted (the T of its file name), not yet removed")
     part = row["path"].rsplit("/", 2)[1]
     if part == "new":
-        notes.insert(0, "in new: no mail program has taken it from there")
+        notes.insert(0, "in new: its folder has not been opened since it was put there")
     elif part == "tmp":
         notes.insert(0, "in tmp: it was being written, and was not put in new or cur")
     # the file system's own time of the file, which Dovecot gives as the time received; FAT keeps no zone
     changed = row["mtime"] if getattr(session.volume, "fs_type", None) not in ("fat", "exfat") else None
-    if data.startswith(b"From ") and next(islice(mbox.FROM_LINE.finditer(data), 1, None), None):
-        notes.insert(0, "the file holds more than this message: it is an mbox, read whole when its path is given")
+    if several(data):
+        notes.insert(0, SEVERAL + READ_WHOLE)
     found.update(delivered=said["at"], modified=changed, file_deleted=bool(row["deleted"]),
                  file_ref=None if row["ref"] is None else f"@{row['ref']}",
                  note="; ".join(filter(None, [*notes, found["note"]])) or None)
@@ -185,10 +227,12 @@ def read(session, store: str, folders: dict, only: set | None = None, bodies: bo
             notes.append(f"more than {mbox.MAX_MESSAGES} files: the rest are not listed")
             break
     rows = sorted(rows[:mbox.MAX_MESSAGES], key=lambda r: (bool(r["deleted"]), r["path"]))
+    names = {part: known for box, inside in folders.items() for known in [keywords(session, box)] for part in inside}
     wanted = [row for row in rows if only is None or row["path"] in only or row["parent_path"] in only]
 
     def one(row):
-        return _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used)
+        return _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used,
+                        names[row["parent_path"]])
     items, more = each(wanted, one, store, len(wanted), log)
     return items, notes + more
 

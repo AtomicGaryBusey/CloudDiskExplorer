@@ -75,9 +75,14 @@ def _message(session, row, store: str, limit: int, bodies: bool, used: list) -> 
         whole = length
     data = data.removeprefix(b"\xef\xbb\xbf").lstrip(b"\r\n")
     if lost is None and more and len(data) < whole and limit < mbox.MAX_MESSAGE:
-        lost = f"only the first {len(data)} of its {whole} bytes are read, as {MAX_BYTES} of other messages were read before it"
+        lost = f"only the first {len(data)} of its {whole} bytes are read, as so much of other messages was read before it"
     if not maildir.STARTS.match(data):
         return None, "empty" if not (row["size"] or data) else "does not begin as a message"
+    if bodies and limit <= maildir.HEADERS:
+        bodies = False
+        notes.append(maildir.NO_BODY)
+    if maildir.several(data):
+        notes.append(maildir.SEVERAL + ("" if apple else maildir.READ_WHOLE))
     found = mbox.message(data, _store(row["path"])[1], row["path"][len(store.rstrip("/")) + 1:], 0, bodies, size=max(whole, len(data)) if more else len(data),
                          lost=lost, envelope=data.startswith(b"From "))
     delivered = None
@@ -118,6 +123,9 @@ def read(session, store: str, numbers: list, used: list, bodies: bool = False, l
         for number in numbers:
             yield session.index.db.execute("SELECT * FROM entries WHERE rowid = ?", (number,)).fetchone()
 
+    start = used[0]
+
     def one(row):
-        return _message(session, row, store, min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], maildir.HEADERS)), bodies, used)
+        left = min(MAX_BYTES - used[0], maildir.MAX_BYTES - (used[0] - start))        # of the run, and of this store
+        return _message(session, row, store, min(mbox.MAX_MESSAGE, max(left, maildir.HEADERS)), bodies, used)
     return maildir.each(rows(), one, store, len(numbers), log)
