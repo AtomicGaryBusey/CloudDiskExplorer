@@ -653,6 +653,25 @@ def test_carve_over_the_api_takes_a_folder_and_never_a_program(gui, images, tmp_
     assert (tmp_path / "vol" / "cdexp-manifest.csv").exists()
 
 
+def test_the_carve_plan_of_a_disk_and_of_a_volume(gui, monkeypatch):
+    """What the Carve dialog says before it starts: a raw image is read in place, a volume is copied."""
+    from cdexp import carve
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    layout = gui.json("GET", "/api/disks/history")
+    volume = layout["volumes"][0]
+    whole = gui.json("GET", "/api/disks/history/carve-plan")
+    one = gui.json("GET", f"/api/disks/history/carve-plan?volume={quote(volume['label'], safe='')}")
+    assert whole["photorec"] == one["photorec"] == "7.2" and whole["problem"] is None and whole["types"] == list(carve.TYPES)
+    assert whole["size"] == layout["size"] and one["size"] == one["copied"] == volume["size"]
+    assert whole["copied"] == 0
+    for path, status in (("nothing/carve-plan", 404), ("history/carve-plan?volume=77", 404)):
+        response, _ = gui.request("GET", f"/api/disks/{path}")
+        assert response.status == status
+    assert "carve-plan" in gui.json("GET", "/api/info")["features"]
+
+
 def test_collect_holds_its_folder_as_export_does(gui, images, tmp_path):
     """The engineering review's D-301 (2026-12-15): the GUI's collect, an export too, called export() with no held
     folder, so output_identity was not taken and the copy went by path. It takes it now, as the export route does:

@@ -34,6 +34,14 @@ class CarveError(Exception):
     pass
 
 
+class NotInstalled(CarveError):
+    """No PhotoRec is found."""
+
+
+INSTALL = {"darwin": "On macOS: `brew install testdisk`.", "linux": "On Linux: install the package `testdisk`.",
+           "win32": "On Windows: download it from https://www.cgsecurity.org/wiki/PhotoRec, and add its folder to the PATH."}
+
+
 @dataclass
 class Carved:
     name: str
@@ -55,7 +63,7 @@ def photorec(path: str | None = None) -> str:
         # looks for beside the link (STATUS_DLL_NOT_FOUND, no output; Windows 11 ARM64, 2026-12-04)
         found = os.path.realpath(found)
     if not found or not Path(found).is_file():
-        raise CarveError("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
+        raise NotInstalled("PhotoRec is not installed (it comes with TestDisk: https://www.cgsecurity.org/; on macOS "
                          "`brew install testdisk`), or give its path with --photorec")
     return found
 
@@ -263,6 +271,49 @@ def free_ranges(session, notes: list) -> list[tuple[int, int]]:
         raise CarveError(f"--free-only: {exc}") from None
 
 
+def given_as_it_is(disk, volume):
+    """(the disk, whether PhotoRec is given its file itself). A plain local raw image read whole is; anything else is copied
+    first. The GUI's reads go through a view of the disk, which says so: asked of its class, as a reader of a VHD, say, passes
+    on what it does not know to its file, whose bytes are others."""
+    from . import blob
+
+    disk = disk.same_bytes_as if hasattr(type(disk), "same_bytes_as") else disk
+    return disk, volume is None and isinstance(disk, blob.LocalDisk)
+
+
+def staging_root(opts=None) -> Path:
+    from . import cli
+
+    return Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
+
+
+def plan(disk, volume) -> dict:
+    """What a carve of the disk, or of the volume, takes, told before it is started (the GUI's dialog; feature carve-plan):
+    whether PhotoRec is found, how many bytes are copied to this computer first (a cloud disk's are downloaded), and the
+    room for them. Nothing of the evidence is read and nothing is written. `free` is None where it cannot be read."""
+    from . import files
+
+    told: dict = {"photorec": None, "problem": None}
+    try:
+        told["photorec"] = version(photorec())
+    except NotInstalled:        # without --photorec: a page has none
+        told["problem"] = ("PhotoRec is not installed. It is a separate program, and comes with TestDisk "
+                           f"(https://www.cgsecurity.org/). {INSTALL.get(sys.platform, '')} Then start cdexp again.").replace("  ", " ")
+    except (CarveError, OSError, subprocess.SubprocessError) as exc:
+        told["problem"] = str(exc) if isinstance(exc, CarveError) else f"PhotoRec is there, but does not run: {exc}"
+    size = disk.size if volume is None else volume.size
+    _, direct = given_as_it_is(disk, volume)
+    folder = staging_root()
+    while not folder.exists() and folder != folder.parent:
+        folder = folder.parent
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        free = None
+    copied = 0 if direct else size
+    return {**told, "size": size, "copied": copied, "needed": copied + files.FREE_RESERVE, "free": free, "types": list(TYPES)}
+
+
 @account.analysis
 def run(session, opts, log, out_dir: Path):
     """Carve the disk, or the volume given, with PhotoRec into out_dir; the rows of an ops.Result, and the
@@ -316,11 +367,8 @@ def run(session, opts, log, out_dir: Path):
     # file is then hashed there and copied into the output folder, through the held folder where there is one, and
     # the copy checked against that hash; the staging folder, cdexp's own, is removed at the end (Codex's carve
     # review, C1: the owner chose this custody, 2026-12-15)
-    # A plain local raw image is given to PhotoRec itself. The GUI's reads go through a view of the disk, which says so:
-    # asked of its class, as a reader of a VHD, say, passes on what it does not know to its file, whose bytes are others
-    disk = session.disk.same_bytes_as if hasattr(type(session.disk), "same_bytes_as") else session.disk
-    direct = volume is None and isinstance(disk, blob.LocalDisk)
-    root = Path(getattr(opts, "staging", None) or Path(cli.CACHE) / "carve-staging")
+    disk, direct = given_as_it_is(session.disk, volume)
+    root = staging_root(opts)
     private.make_dirs(root)
     # The folder and this job's own, each verified private before anything is put in them, else no carve: an existing
     # staging folder was used as it was (Codex's staging review, 2026-12-16, gap 1; fail closed). Its real path, from
@@ -499,6 +547,9 @@ def run(session, opts, log, out_dir: Path):
                         f"rules make of the bytes, as a public tool-testing program has measured on graphic carving images. Files "
                         f"not starting on a sector boundary are not found, and fragments out of order are joined "
                         f"wrongly or not at all (docs: carve)")
+    if rows:
+        result.notes.append("a carved file has no name, folder or times of its own: its name here is PhotoRec's, made from where it was "
+                            "found")
     if keep is not None:
         result.notes.append(f"--free-only: PhotoRec read the volume with only its {len(keep)} free run(s) "
                             f"({sum(n for _, n in keep)} bytes) copied and the allocated space as zeros, at the same "

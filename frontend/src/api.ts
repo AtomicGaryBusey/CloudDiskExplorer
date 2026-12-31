@@ -324,6 +324,7 @@ export type AnalysisKind =
   | "pageranges"
   | "check-disk"
   | "check-image"
+  | "carve"
   | "ext-deleted"
   | "ext-journal"
   | "evtx"
@@ -410,6 +411,17 @@ export function hasResults(job: Job): boolean {
 export interface ResultColumn {
   key: string;
   label: string;
+}
+
+/** What a carve takes, told before it starts: PhotoRec's version or what is wrong with it, and the room for the copy. */
+export interface CarvePlan {
+  photorec: string | null;
+  problem: string | null;
+  size: number;
+  /** Bytes copied to this computer first; 0 where PhotoRec reads the image file itself. */
+  copied: number;
+  needed: number;
+  free: number | null;
 }
 
 export interface ResultPage {
@@ -864,6 +876,8 @@ export const api = {
       "GET", `/api/jobs/${enc(jobId)}/result/provenance?format=${enc(format)}${bom ? "&bom=1" : ""}`)).data,
   collectTargets: async () => (await call<CollectTarget[]>("GET", "/api/collect-targets")).data,
   /** The registered hash sets (`cdexp hashsets add`): names and kinds, never their paths. */
+  carvePlan: async (disk: string, volume: string | null) =>
+    (await call<CarvePlan>("GET", `/api/disks/${enc(disk)}/carve-plan${volume === null ? "" : `?volume=${enc(volume)}`}`)).data,
   hashSets: async () => (await call<{ name: string; kind: "known-good" | "known-bad" }[]>("GET", "/api/hashsets")).data,
   azureSubscriptions: async () => (await call<AzureSubscription[]>("GET", "/api/azure/subscriptions")).data,
   azureResources: async (subscription: string) =>

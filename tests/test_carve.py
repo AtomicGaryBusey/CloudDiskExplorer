@@ -138,6 +138,51 @@ def test_without_photorec_it_says_how_to_get_it(env, monkeypatch):
         carve.command("photorec", Path("x"), env, ["jpg;rm"])
 
 
+@pytest.mark.parametrize("platform, how", [("darwin", "brew install testdisk"), ("linux", "package `testdisk`"),
+                                           ("win32", "add its folder to the PATH"), ("other", "Then start cdexp again")])
+def test_the_plan_says_that_photorec_is_missing_and_how_to_get_it_here(env, monkeypatch, platform, how):
+    """The GUI's dialog says it before the carve starts, and names no option of the command line."""
+    monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
+    monkeypatch.setattr(winpath, "program", lambda name: None)
+    monkeypatch.setattr(carve.sys, "platform", platform)
+    told = carve.plan(None, types.SimpleNamespace(size=5))
+    assert told["photorec"] is None and how in told["problem"] and "--photorec" not in told["problem"]
+    assert "  " not in told["problem"]
+
+
+def test_the_plan_says_what_is_copied_and_the_room_that_the_carve_itself_asks_for(env, monkeypatch):
+    from cdexp import files
+    from cdexp.blob import LocalDisk
+    from cdexp.gui.state import DiskView
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    asked = []
+    monkeypatch.setattr(carve.shutil, "disk_usage", lambda path: asked.append(path) or types.SimpleNamespace(free=77))
+    path = env / "raw.img"
+    path.write_bytes(b"r" * 4096)
+    with LocalDisk(str(path)) as local:
+        whole = carve.plan(DiskView(local), None)
+        volume = carve.plan(DiskView(local), types.SimpleNamespace(size=1024))
+        decoded = carve.plan(_Decoded(local), None)
+    assert (whole["photorec"], whole["problem"], whole["free"]) == ("7.2", None, 77)
+    assert (whole["size"], whole["copied"], whole["needed"]) == (4096, 0, files.FREE_RESERVE)
+    assert (volume["size"], volume["copied"], volume["needed"]) == (1024, 1024, 1024 + files.FREE_RESERVE)
+    assert decoded["copied"] == 4096
+    assert all(folder.exists() for folder in asked) and not (env / "cache").exists()      # nothing is made for a question
+
+    def unknown(path):
+        raise OSError("no")
+    monkeypatch.setattr(carve.shutil, "disk_usage", unknown)
+    assert carve.plan(None, types.SimpleNamespace(size=1024))["free"] is None
+
+    def fails(program):
+        raise OSError("Exec format error")
+    monkeypatch.setattr(carve, "version", fails)
+    told = carve.plan(None, types.SimpleNamespace(size=1024))
+    assert told["photorec"] is None and "does not run: Exec format error" in told["problem"]
+
+
 # -- CFReDS' graphic file carving images, against NIST CFTT's published PhotoRec results ---------------------------
 
 CFREDS = os.environ.get("CDEXP_CARVING_IMAGES")

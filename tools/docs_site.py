@@ -135,7 +135,8 @@ API_GROUPS = [
         (f"GET {VOLUME}/download", "Download a file"), ("GET /api/disks/{disk}/unread", "List the parts not read"),
         ("GET /api/disks/{disk}/bytes", "Read raw bytes"), ("POST /api/disks/{disk}/raw-ticket", "Get a raw bytes ticket"),
         ("GET /api/disks/{disk}/raw", "Download raw bytes"), (f"POST {VOLUME}/export", "Export files")]),
-    ("analyses", "Analyses", [("Analyses", "Start an analysis"), ("GET /api/collect-targets", "List the collect targets")]),
+    ("analyses", "Analyses", [("Analyses", "Start an analysis"), ("GET /api/collect-targets", "List the collect targets"),
+                                 ("GET /api/disks/{disk}/carve-plan", "What a carve takes")]),
     ("jobs", "Jobs and their results", [
         ("GET /api/jobs", "List jobs"), ("DELETE /api/jobs", "Clear finished jobs"),
         ("POST /api/jobs/{id}/cancel", "Cancel a job"), ("GET /api/jobs/{id}/result", "Read the results"),

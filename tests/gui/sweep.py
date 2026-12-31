@@ -1955,6 +1955,7 @@ class Sweep:
                     and page.get_by_text("Choose a hash set.").count() > 0)
         dialog.get_by_role("button", name="Cancel").first.click()
         page.wait_for_timeout(400)
+        self.carve_dialog(page)
         self.open_volume(page, "udf-rm3")
         self.open_analyze(page)
         self.submenu(page, "Any volume")
@@ -1979,6 +1980,41 @@ class Sweep:
         self.container_roots(page)      # before the next, which leaves a results tab in front, with no Analyze menu
         self.clock_times(page)
         self.log_address(page)
+
+    def carve_dialog(self, page):
+        """Carve pictures says what it costs, or that PhotoRec is not installed, before it starts; then it runs."""
+        self.open_analyze(page)
+        self.submenu(page, "Any volume")
+        page.get_by_role("menuitem", name="Carve pictures…").first.click()
+        dialog = page.get_by_role("dialog")
+        told = dialog.get_by_text(re.compile(r"is first copied to this computer|PhotoRec is not installed"))
+        try:
+            told.first.wait_for(timeout=60000)
+        except Exception:
+            pass                                             # recorded as the failure below
+        self.shot(page, "carve-dialog")
+        self.record("artifact-forms", "Carve pictures says what is copied and the room for it, or how to get PhotoRec, and "
+                    "offers this volume's free space alone",
+                    told.count() > 0 and dialog.get_by_role("checkbox", name="marks free").count() > 0)
+        run = dialog.get_by_role("button", name="Run").first
+        if dialog.get_by_text("PhotoRec is not installed").count():
+            self.record("artifact-forms", "without PhotoRec the carve cannot be started", run.is_disabled())
+            dialog.get_by_role("button", name="Cancel").first.click()
+            return
+        with tempfile.TemporaryDirectory(prefix="cdexp-sweep-carve-") as folder:
+            dialog.get_by_role("textbox", name="Folder on this computer").fill(os.path.join(folder, "out"))
+            dialog.get_by_role("checkbox", name="marks free").check()
+            self.record("artifact-forms", "with free space only, Carve pictures does not say that the whole volume is copied",
+                        dialog.get_by_text("The free space of the volume (at most").count() > 0
+                        and dialog.get_by_text("The whole volume").count() == 0)
+            run.click()
+            done = page.get_by_text(re.compile(r"file\(s\) carved by PhotoRec"))
+            try:
+                done.first.wait_for(timeout=120000)
+            except Exception:
+                pass                                         # recorded as the failure below
+            self.shot(page, "carve-results")
+            self.record("artifact-forms", "a carve of the free space runs from its dialog to its results", done.count() > 0)
 
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded

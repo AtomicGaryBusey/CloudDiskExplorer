@@ -768,6 +768,9 @@ export function ExplorerTree(props: Props) {
                   Check image…
                 </MenuItem>
               )}
+              <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "carve")}>
+                Carve pictures…
+              </MenuItem>
               <MenuItem icon={<DataUsage16Regular />} onClick={() => props.onAnalyze(d.name, null, "pageranges")}>
                 Page ranges…
               </MenuItem>

@@ -834,6 +834,7 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | Any volume ▸ Search free space… (ext, NTFS, FAT, exFAT) | [`free-search`](cli.md#free-search), its options as there | CSV, JSON |
 | Linux ▸ Deleted ReiserFS files… (ReiserFS) | [`reiserfs-deleted`](cli.md#reiserfs-deleted), its options as there | CSV, JSON |
 | Linux ▸ Deleted F2FS files… (F2FS) | [`f2fs-deleted`](cli.md#f2fs-deleted), its options as there | CSV, JSON |
+| Any volume ▸ Carve pictures… (also in the disk's `...` menu, for the whole disk, and on a volume that has no index or does not open) | [`carve`](cli.md#carve): `--types`, `--free-only`, `--out`. [See below](#carve-pictures) | CSV, JSON |
 | Any volume ▸ Hash sets… | [`hashset`](cli.md#hashset), its options as there | CSV, JSON |
 | Any volume ▸ YARA scan… | [`yara`](cli.md#yara), its options as there | CSV, JSON |
 | Any volume ▸ Packet captures… | [`pcap`](cli.md#pcap), its options as there | CSV, JSON |
@@ -890,6 +891,28 @@ runs is cancelled.
 **The estimate is not a limit.** A run can download more, for example when the disk of the cache is full. **Most to download from
 remote disks** (`--fetch-limit`) is a limit: the comparison stops with an error before it goes over. What it found until then is
 not the whole result.
+
+### Carve pictures
+
+**Carve pictures…** looks for JPEG, PNG, GIF, BMP and TIFF pictures by their contents, also where no file is left that names
+them. It uses PhotoRec, a separate program. When PhotoRec is not installed, the dialog says how to install it.
+
+1. Open the dialog:
+   - For one volume, select **Analyze**, then **Any volume**, then **Carve pictures…**.
+   - For the whole disk, select **Carve pictures…** in the `...` menu of the disk.
+2. Read what the carve needs. For a plain raw image, PhotoRec reads the image file itself. In all other cases, cdexp first copies
+   the whole disk or volume to this computer. **If the disk is in a cloud, this downloads it.**
+3. Select the kinds of pictures.
+4. To leave out the pictures of files that are still there, select **Only the space that the file system marks free**. This is
+   possible for a volume with ext, NTFS, FAT or exFAT.
+5. Type the output folder, and select **Run**.
+
+The activity shows how far the carve is. **Cancel** stops it. The results have one row for each picture, with its size, its hashes
+and its place on the disk. The pictures are in the output folder, with their hashes in `cdexp-manifest.csv`. Open them from
+there: the results do not show them.
+
+**A carved picture has no name, folder or times of its own.** Its name comes from PhotoRec, which makes it from the place where it
+found the picture. For what carving cannot find, read [Limits of carving](cli.md#limits-of-carving).
 
 ## Azure view
 

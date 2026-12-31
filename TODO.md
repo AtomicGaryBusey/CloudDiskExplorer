@@ -292,20 +292,19 @@ text) had these already. Left:
 
 ## Carving in the GUI (the owner's feature request, 2026-12-30)
 
-The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's API have it (kind `carve`, features `carve` and
-`carve-output-identity`); the frontend has no dialog for it, and `carve` is not in `AnalysisKind` (`frontend/src/api.ts`).
+The owner: "I do want carving available in the GUI."
 
-- [ ] **A Carve dialog**, from the Analyze menu of a disk and of a volume: the output folder, chosen as Export's is; the file types (JPEG, PNG,
+- [x] (done 2026-12-31) **A Carve dialog**, from the Analyze menu of a disk and of a volume: the output folder, chosen as Export's is; the file types (JPEG, PNG,
   GIF, BMP, TIFF); "free space only", offered for a volume of ext, NTFS, FAT or exFAT and not for a disk.
-- [ ] **PhotoRec missing, said before the carve starts**, with how to install it on this platform. It is a separate program that cdexp does not
+- [x] (done 2026-12-31: `GET .../carve-plan`) **PhotoRec missing, said before the carve starts**, with how to install it on this platform. It is a separate program that cdexp does not
   bring, and the API takes no path to it (only `CDEXP_PHOTOREC` or the PATH), which stays so. The API needs a way to say whether it was found.
-- [ ] **Before the start, what it costs**: a disk that is not a plain local raw image is copied whole to this computer first, so a cloud disk is
+- [x] (done 2026-12-31) **Before the start, what it costs**: a disk that is not a plain local raw image is copied whole to this computer first, so a cloud disk is
   downloaded in full. The dialog says the size of the copy and the room it needs.
-- [ ] **The job**: its progress and Cancel in the jobs panel; the refusals (no room, folder changed, no PhotoRec) in words.
-- [ ] **The results**: a row for each carved file with its size, hashes and place on the disk; saved as CSV or JSON; the picture opened in the
+- [x] (done 2026-12-31) **The job**: its progress and Cancel in the jobs panel; the refusals (no room, folder changed, no PhotoRec) in words.
+- [ ] (the rows and their export done 2026-12-31; the picture in the viewer not) **The results**: a row for each carved file with its size, hashes and place on the disk; saved as CSV or JSON; the picture opened in the
   file viewer if that can be done without the GUI reading a path that the page names. A carved file has no name, path or times of its own: the
   page says so.
-- [ ] `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
+- [ ] (all but the real run on each platform done 2026-12-31) `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
   one real run on each platform.
 
 ## Journal filters missing from the GUI's dialog (documentation review, 2026-12-30)

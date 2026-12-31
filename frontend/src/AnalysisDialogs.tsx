@@ -36,9 +36,10 @@ import {
   CalendarLtr16Regular,
   Toolbox16Regular,
 } from "@fluentui/react-icons";
-import { api, isLocked, type AnalysisKind, type CollectTarget, type DiskInfo, type Job } from "./api";
+import { api, isLocked, type AnalysisKind, type CarvePlan, type CollectTarget, type DiskInfo, type Job } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { stampedFolder } from "./format";
+import { CARVE_TYPES, CarveFields, carveProblem } from "./CarveFields";
 import { DiffEstimate } from "./DiffEstimate";
 
 export interface AnalysisRequest {
@@ -71,6 +72,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   pageranges: "Page ranges",
   "check-disk": "Check disk",
   "check-image": "Check image",
+  carve: "Carve pictures",
   "ext-deleted": "Deleted ext inodes",
   "ext-journal": "ext journal",
   evtx: "Event logs",
@@ -153,7 +155,7 @@ const ONLY_ON: Partial<Record<AnalysisKind, string[]>> = {
 };
 
 // Those that read the volume itself: offered with no index too, and where no file system opens (the server's needs_index).
-const NO_INDEX: AnalysisKind[] = ["nonzero-map", "mft-search"];
+const NO_INDEX: AnalysisKind[] = ["nonzero-map", "mft-search", "carve"];
 
 const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string; group?: string }[] = [
   { kind: "check-volume", label: "Check volume…", icon: <ShieldCheckmark16Regular />, hint: "cdexp check-volume: NTFS $MFTMirr, boot sector backup, $BadClus, $Extend indexes; ReFS boot record, superblock and checkpoint copies, metadata checksums; FAT copies, cluster chains and lost chains; exFAT boot checksums, entry sets, chains against the bitmap; UDF anchors, descriptor copies and integrity descriptor; XFS version 5 checksums of its own structures; Btrfs every copy of its tree blocks, and of its data" },
@@ -226,6 +228,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "doc-meta", label: "Document metadata…", icon: <DocumentSearch16Regular />, hint: "cdexp doc-meta: who wrote an Office document or PDF and when, as the document says" },
   { group: "Any volume", kind: "exif", label: "Photo EXIF…", icon: <DocumentSearch16Regular />, hint: "cdexp exif: cameras, times and GPS positions from photos" },
   { group: "Any volume", kind: "hashset", label: "Hash sets…", icon: <DocumentSearch16Regular />, hint: "cdexp hashset: files hashed (MD5, SHA-1, SHA-256) and looked up in registered hash sets: known-good ones (such as the NSRL) set aside, known-bad ones flagged (reads every file it hashes)" },
+  { group: "Any volume", kind: "carve", label: "Carve pictures…", icon: <DocumentSearch16Regular />, hint: "cdexp carve: pictures found by their contents with PhotoRec, a separate program, also where no file names them any more" },
   { group: "Any volume", kind: "zipscan", label: "ZIP records…", icon: <DocumentSearch16Regular />, hint: "cdexp zipscan: every ZIP record in a file or a byte range, intact or not" },
 ];
 
@@ -413,6 +416,10 @@ export function AnalysisDialog({
   const [bodies, setBodies] = useState(false);
   const [clockCorrected, setClockCorrected] = useState(false);
   // check-image: a sample of the chunks instead of the whole image
+  // carve
+  const [carvePlan, setCarvePlan] = useState<CarvePlan | null>(null);
+  const [carveTypes, setCarveTypes] = useState<string[]>([]);
+  const [freeOnly, setFreeOnly] = useState(false);
   const [sampling, setSampling] = useState(false);
   const [samplePercent, setSamplePercent] = useState("5");
   const [sampleSeed, setSampleSeed] = useState("");
@@ -505,6 +512,9 @@ export function AnalysisDialog({
     setSearchUrls(false);
     setBodies(false);
     setClockCorrected(false);
+    setCarvePlan(null);
+    setCarveTypes(CARVE_TYPES.map(([type]) => type));
+    setFreeOnly(false);
     setSampling(false);
     setSamplePercent("5");
     setSampleSeed("");
@@ -590,6 +600,16 @@ export function AnalysisDialog({
         (e) => setError(e instanceof Error ? e.message : String(e)),
       );
     }
+    if (request.kind === "carve") {
+      let closed = false;       // a slow answer is not for the dialog opened after it
+      api.carvePlan(request.disk, request.volume).then(
+        (plan) => !closed && setCarvePlan(plan),
+        (e) => !closed && setError(e instanceof Error ? e.message : String(e)),
+      );
+      return () => {
+        closed = true;
+      };
+    }
   }, [request, home]);
 
   if (!request) return null;
@@ -613,6 +633,9 @@ export function AnalysisDialog({
           ...(ramSlack ? { ram_slack: true } : {}),
           ...(integrity ? { integrity: true } : {}),
         };
+      case "carve":
+        if (!carveTypes.length) return "Choose at least one kind of picture.";
+        return { out: folder.trim(), types: carveTypes.join(","), ...(freeOnly ? { free_only: true } : {}) };
       case "check-disk":
         return useFolder ? { extract: folder.trim(), ...(allRegions ? { extract_all: true } : {}) } : {};
       case "check-image": {
@@ -1871,6 +1894,12 @@ export function AnalysisDialog({
                 </>
               )}
 
+              {kind === "carve" && (
+                <CarveFields plan={carvePlan} volume={request.volume} types={carveTypes} onTypes={setCarveTypes}
+                             freeOnly={freeOnly} onFreeOnly={setFreeOnly} folder={folder} onFolder={setFolder}
+                             freeSpaceRead={ONLY_ON["free-search"]!.includes(request.fsType ?? "")} />
+              )}
+
               {kind === "check-image" && (
                 <>
                   <span>
@@ -1927,7 +1956,7 @@ export function AnalysisDialog({
               <Button
                 appearance="primary"
                 type="submit"
-                disabled={busy || (kind === "collect" && (targets === null || (!dryRun && !folder.trim())))}
+                disabled={busy || (kind === "carve" && (!carvePlan || !!carveProblem(carvePlan) || !folder.trim())) || (kind === "collect" && (targets === null || (!dryRun && !folder.trim())))}
                 icon={busy ? <Spinner size="tiny" /> : undefined}
               >
                 Run

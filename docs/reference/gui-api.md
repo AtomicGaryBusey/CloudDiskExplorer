@@ -346,6 +346,7 @@ A background task: an index build, an export, or an analysis.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/download`](#get-apidisksdiskvolumeslabeldownload) | 200 | Download a file or stream |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/view`](#get-apidisksdiskvolumeslabelview) | 200 | A file's first bytes, for the viewer |
 | `GET` | [`/api/disks/{disk}/bytes`](#get-apidisksdiskbytes) | 200 | Raw bytes at an offset of the disk or a volume, as JSON (at most 64 KiB) |
+| `GET` | [`/api/disks/{disk}/carve-plan`](#get-apidisksdiskcarve-plan) | 200 | What a carve takes: PhotoRec, the copy and the free space |
 | `GET` | [`/api/disks/{disk}/unread`](#get-apidisksdiskunread) | 200 | The parts of a range the disk image says its acquisition could not read |
 | `POST` | [`/api/disks/{disk}/raw-ticket`](#post-apidisksdiskraw-ticket) | 201 | A single-use ticket to download raw bytes |
 | `GET` | [`/api/disks/{disk}/raw`](#get-apidisksdiskraw) | 200 | Download raw bytes at an offset (ticket, or token) |
@@ -893,6 +894,7 @@ A flag says that this server has something that the first API did not have. Read
 | `prefetch-names` | `prefetch` takes `name`: only the programs whose name matches |
 | `prefetch-files-matching` | `prefetch` takes `files_matching`: only the files that loaded a matching path |
 | `carve` | the `carve` analysis |
+| `carve-plan` | `GET .../carve-plan` |
 | `carve-output-identity` | `carve` takes `output_identity`, as export does |
 | `macos-system` | the `system` findings on a macOS volume |
 | `case-manage` | open, close, verify, and report cases |
@@ -1781,6 +1783,27 @@ says why: for example, a raw image keeps no such record, or the volume is not on
 copy). With `ranges`, bytes that are in two ranges count twice.
 
 Errors: `400 bad_request`, `400 past_end`.
+
+### GET /api/disks/{disk}/carve-plan
+
+What a carve of the disk takes, to say it before the carve starts (feature `carve-plan`). It reads no data of the disk for this and
+writes nothing.
+
+| Query | Meaning |
+|---|---|
+| `volume` | A volume. Without it, the whole disk |
+
+| Field | Meaning |
+|---|---|
+| `photorec` | The version of PhotoRec, or `null` |
+| `problem` | Why PhotoRec cannot be used (it is not installed, or it does not run), or `null` |
+| `size` | The size of the disk or of the volume, in bytes |
+| `copied` | How many bytes are copied to this computer first. `0`: PhotoRec reads the image file itself. A cloud disk is downloaded |
+| `needed` | The bytes that must be free for this: `copied`, and 1 GiB |
+| `free` | The bytes that are free where the copy goes, or `null` if this cannot be read. The carve is then refused |
+| `types` | The file types that a carve looks for when `types` is not given |
+
+Errors: `404 no_disk`, `404 no_volume`, `423 locked`.
 
 ### GET /api/disks/{disk}/bytes
 
