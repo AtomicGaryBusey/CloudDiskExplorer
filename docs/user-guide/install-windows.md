@@ -1,61 +1,93 @@
 # Install on Windows
 
-cdexp supports Windows 11, x64 and ARM64. The test suite, the GUI and the Model Context Protocol (MCP) server run there.
-[docs/platforms.md](../platforms.md) shows the differences, and what cdexp does about each one.
+We test Cloud Disk Explorer on Windows 11, on x64 and ARM64. We did not test Windows 10.
 
-- **Install [NanaZip](https://github.com/M2Team/NanaZip) first:** use `winget install M2Team.NanaZip`, or the Microsoft
-  Store. NanaZip is the 7-Zip to install on Windows. It puts `7z` on the PATH by itself, and it has a native ARM64 build.
-  cdexp uses `7z` for the archive members that it cannot decode itself. The usual 7-Zip installs to
-  `C:\Program Files\7-Zip` and does not add itself to the PATH. Thus, cdexp does not find it there.
-- **Get the tools:** use `winget install --id Git.Git` and `winget install --id astral-sh.uv`. `uv` has a native ARM64
-  build. As an alternative, use `python -m venv` and `pip` from Python. Then `uv` is not necessary.
-- **Type the full path of the commands:** they are in `.venv\Scripts` (`.venv\Scripts\cdexp.exe`). On many computers, the
-  default execution policy of PowerShell does not let `.venv\Scripts\Activate.ps1` run. You can change that policy with
-  `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`. That is your decision.
-- **Developer Mode is not necessary.** Without it, Windows does not let cdexp make symbolic links. The test suite then uses
-  a junction as the linked folder, and does not do the tests for which a linked file is necessary. The number of these
-  tests is different for each version of the suite, and each one shows the cause.
-- **Run cdexp from PowerShell or cmd:** Git Bash changes some arguments, for example `/`, into a Windows path. Thus,
-  `cdexp ls DISK /` shows "not found" there. If you must use Git Bash, set `MSYS_NO_PATHCONV=1`, or write the path with `//`
-  at its start.
-- **Long paths** are possible with the LongPathsEnabled setting of Windows off (the default) or on. We did tests with the
-  two. cdexp opens paths of 240 UTF-16 units or more in their extended form (an emoji is two units). For a cache or configuration
-  folder, it does this from 120 units.
-- **Keep the cache, the configuration and case folders on NTFS.** FAT and exFAT keep no access lists. Thus, cdexp does
-  not save private data there, and all users of the computer can read an export there.
-- **Optional, for `cdexp carve`:** `winget install CGSecurity.TestDisk` puts `photorec_win` on the PATH, where cdexp finds
-  it. As an alternative, give its path with `--photorec`.
-- **Optional, for RAR 7 compression:** get "UnRAR for Windows" from RARLAB (`unrarw64.exe` from rarlab.com, a
-  file that unpacks itself). Unpack it to a folder on the PATH. There is no winget package. The installer of WinRAR is not
-  necessary.
-- **The MCP server** (CloudDiskExplorer-MCP, a different repository) runs on Windows, x64 and ARM64.
-  Its README tells you which version of cdexp is necessary.
+Use PowerShell for all the commands on this page. Do not use Git Bash: it changes paths such as `/` before cdexp gets them.
 
-## Windows 11 on ARM64
+## 1. Get the tools
 
-These points are applicable only to this platform:
+Git and Python 3.11 to 3.14 are necessary. We recommend that you also install NanaZip, a version of 7-Zip that cdexp finds
+automatically. cdexp uses it for archives with unusual compression.
 
-- **Do not use `uv venv` without `--python`:** it gives you the CPython that `uv` supplies, which is slower here (see the next point).
-- **Python:** use the ARM64 build from python.org, and not the CPython of `uv`.
-  `winget install --id Python.Python.3.13 --architecture arm64` installs it to
-  `%LOCALAPPDATA%\Programs\Python\Python313-arm64\python.exe`. Then use `uv venv --python` with that path, or run that
-  program with `-m venv .venv`.
-  The build of `uv` calculates hashes about 3.4 to 3.8 times slower. Thus, each hash is slower, and it is slower to unlock a
-  volume.
-- **Extras:** four optional packages have no Windows ARM64 wheel. Because of the lock files and the markers of
-  the extras, `uv pip install -e ".[aws,apple]"` installs only the other packages, and does not compile one:
-  - `awscrt` gives credentials from `aws login`. Without it, you can use profiles, single sign-on (SSO) and the environment.
-  - `lzfse` decodes LZFSE. Without it, LZFSE-compressed DMGs and APFS files are decoded in Python, about 200 times slower.
-  - `indexed-gzip` gives saved gzip seek points.
-  - `psycopg-binary` supplies a libpq. Without it, a libpq on the PATH is necessary for Postgres hash sets.
-- **Programs that have x64 builds only:** PhotoRec and TestDisk, and unrar from RARLAB. They run with the x64 emulation of Windows.
-- **NanaZip** is native ARM64.
+On x64, type these commands:
 
-## Windows 11 on x64
+```powershell
+winget install --id Git.Git
+winget install --id Python.Python.3.13
+winget install M2Team.NanaZip
+```
 
-Each extra has an x64
-wheel. Thus, you can use the commands above without a change. PhotoRec and TestDisk and unrar run without emulation.
+On ARM64, type these commands:
 
-- **Python:** here the CPython of `uv` is the better build, the opposite of ARM64. The x64 3.13 from python.org has
-  OpenSSL 3.0. It reads a file of certificate authorities (CA) more slowly, and it
-  calculates hashes about 25% slower.
+```powershell
+winget install --id Git.Git
+winget install --id Python.Python.3.13 --architecture arm64
+winget install M2Team.NanaZip
+```
+
+Then open a new PowerShell window.
+
+## 2. Install Cloud Disk Explorer
+
+```powershell
+git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
+cd CloudDiskExplorer
+py -3.13 -m venv .venv
+.venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
+.venv\Scripts\pip install --no-deps -e .
+```
+
+## 3. Start it
+
+```powershell
+Set-Alias cdexp "$PWD\.venv\Scripts\cdexp.exe"
+cdexp doctor
+```
+
+The first command lets you type `cdexp` in this window. Do it again in each new window, from the `CloudDiskExplorer`
+folder.
+
+`cdexp doctor` examines the installation. `MISSING` is not an error: the line below it tells you what you cannot do without
+that part.
+
+To open the graphical interface, type `cdexp gui`. To try the program with a practice image, read
+[First steps](first-steps.md).
+
+## Where to keep your data
+
+Keep the cache, the settings and your case folders on an NTFS drive. FAT and exFAT drives have no access lists. Thus, cdexp
+does not save private data there, and all users of the computer can read the files that you export to them.
+
+Long paths are not a problem. It is not necessary to change a setting of Windows.
+
+## Optional programs
+
+| Program | What it is for | How to install it |
+|---|---|---|
+| PhotoRec | `cdexp carve`, which finds deleted files by their contents | `winget install CGSecurity.TestDisk` |
+| UnRAR | Archives with RAR 7 compression, and very old RAR archives | Get "UnRAR for Windows" from [RARLAB](https://www.rarlab.com/rar_add.htm), and put `unrar.exe` in a folder on the PATH |
+| The command-line tool of your cloud | Disks in Azure, AWS or Google Cloud | Read the instructions of your cloud for `az`, `aws` or `gcloud` |
+
+PhotoRec and UnRAR have only x64 versions. On ARM64, Windows runs them with its x64 emulation.
+
+## Update to the newest code
+
+```powershell
+git pull
+.venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
+.venv\Scripts\pip install --no-deps -e .
+```
+
+## Windows on ARM64
+
+**Use the Python from python.org,** as step 1 does. The Python that `uv` installs calculates hashes more than three times
+slower on ARM64. Thus, it is also slower to unlock an encrypted volume.
+
+Four packages have no version for Windows on ARM64. The installation does not include them:
+
+| Package | What you cannot do, or what is slower |
+|---|---|
+| `awscrt` | You cannot use the credentials from `aws login`. Profiles, single sign-on and environment variables operate correctly |
+| `lzfse` | Files with LZFSE compression, in DMGs and on APFS, open much more slowly |
+| `indexed-gzip` | Large `.gz` files do not open faster the second time |
+| `psycopg-binary` | For hash sets in PostgreSQL, you must supply the `libpq` library |

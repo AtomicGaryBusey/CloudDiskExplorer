@@ -3,9 +3,9 @@
 On this page you install Cloud Disk Explorer, open a disk image, and copy files out of it. You use the command line
 first, and then the graphical interface. A cloud account is not necessary: the practice image is in the repository.
 
-Python 3.11 to 3.14 and Git are necessary. To find the best Python build for your system, read
-[Install](install.md). On Windows, also read
-[Install on Windows](install-windows.md): it tells you which other items are necessary.
+Python 3.11 to 3.14 and Git are necessary. To get them, read the page for your system:
+[Mac](install-mac.md), [Linux](install-linux.md) or [Windows](install-windows.md). If you did all the steps there, continue
+with step 2 on this page.
 
 ## 1. Install Cloud Disk Explorer
 

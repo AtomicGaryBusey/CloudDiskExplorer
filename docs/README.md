@@ -11,8 +11,10 @@ pages below.
 | Page | Description |
 |---|---|
 | [user-guide/first-steps.md](user-guide/first-steps.md) | For a new user: install, open the practice image, look around, copy files out and check the image, on the command line and in the GUI |
-| [user-guide/install.md](user-guide/install.md) | How to install Cloud Disk Explorer, with and without the lock files, and the tested systems |
-| [user-guide/install-windows.md](user-guide/install-windows.md) | What is different on Windows 11, on x64 and on ARM64 |
+| [user-guide/install.md](user-guide/install.md) | What is necessary, the tested systems, and the optional parts |
+| [user-guide/install-mac.md](user-guide/install-mac.md) | All the steps for a Mac |
+| [user-guide/install-linux.md](user-guide/install-linux.md) | All the steps for Linux |
+| [user-guide/install-windows.md](user-guide/install-windows.md) | All the steps for Windows 11, on x64 and on ARM64 |
 | [user-guide/common-commands.md](user-guide/common-commands.md) | The commands that you use most, with examples |
 | [user-guide/aws-snapshots.md](user-guide/aws-snapshots.md) | Open an Amazon EBS snapshot, and make an evidence copy |
 | [user-guide/gcp-snapshots.md](user-guide/gcp-snapshots.md) | Open a Google Cloud snapshot through a reader VM, and what it costs |

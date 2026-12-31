@@ -26,6 +26,8 @@ REPOSITORY = "https://github.com/AtomicGaryBusey/CloudDiskExplorer"      # publi
 # (source, site path without .md, sidebar group, title in the sidebar or None for the page's own heading)
 PAGES = [
     ("docs/user-guide/install.md", "install", "Start here", "Install"),
+    ("docs/user-guide/install-mac.md", "install-mac", "Start here", "Install on Mac"),
+    ("docs/user-guide/install-linux.md", "install-linux", "Start here", "Install on Linux"),
     ("docs/user-guide/install-windows.md", "install-windows", "Start here", "Install on Windows"),
     ("docs/user-guide/first-steps.md", "first-steps", "Start here", "First steps"),
     ("docs/user-guide/common-commands.md", "common-commands", "Start here", "Common commands"),

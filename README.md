@@ -13,7 +13,7 @@ Use it from the command line (`cdexp`) or in your browser (`cdexp gui`).
 
 | You want to | Read |
 |---|---|
-| Install it | [Install](docs/user-guide/install.md), and [Install on Windows](docs/user-guide/install-windows.md) |
+| Install it | [Mac](docs/user-guide/install-mac.md), [Linux](docs/user-guide/install-linux.md) or [Windows](docs/user-guide/install-windows.md) |
 | Try it with a practice image, without a cloud account | [First steps](docs/user-guide/first-steps.md) |
 | Open a disk in the cloud | [Azure: get a SAS URL](docs/azure/access-and-snapshots.md), [Amazon EBS snapshots](docs/user-guide/aws-snapshots.md), [Google Cloud snapshots](docs/user-guide/gcp-snapshots.md) |
 | Open an image or an archive | [What you can open](docs/user-guide/disk-formats.md) |
@@ -29,8 +29,8 @@ python -m venv .venv
 .venv/bin/pip install --no-deps -e .
 ```
 
-Cloud Disk Explorer supports Python 3.11 to 3.14. It is not on PyPI. [Install](docs/user-guide/install.md) gives the other
-methods and the tested systems.
+Cloud Disk Explorer supports Python 3.11 to 3.14. It is not on PyPI. [Install](docs/user-guide/install.md) gives the steps
+for each system, and the tested versions.
 
 ## Examine evidence
 
