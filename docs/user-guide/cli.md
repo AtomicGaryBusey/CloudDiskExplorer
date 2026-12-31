@@ -4231,162 +4231,19 @@ often the person searched.
 
 ### mail
 
-List the messages in Outlook mail stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`) and mbox files
-(Thunderbird's folders).
+Lists the messages of Outlook stores (`.pst`, `.ost`), Outlook Express folders (`.dbx`), and mbox files, such as those of
+Thunderbird.
 
 ```
 cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every mbox file with a Thunderbird index
-(`.msf`) beside it (`Profiles/*/Mail/ACCOUNT/Inbox`, `Sent`, `Drafts`, ...). A PATH may be a store, an mbox file (any
-file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
-Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
-and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder
-is compacted: such a message is listed with `orphan` true and a note saying so. `orphan_basis` gives each store's
-reason for an orphan in words: Thunderbird's deleted mark, an Outlook orphan item no folder lists, a `.dbx` message
-no index record points to, or one found in a `.pst`'s unused space. `attachments_removed` (mbox and `.dbx`) counts
-the attachments Thunderbird marks as deleted or detached in that copy: 0 on a Sent copy with no attachment says it
-was not stripped by Thunderbird's own commands, so it was saved without one (whether the message sent had one, a
-received copy elsewhere may tell). `mime_parts` (mbox and `.dbx`) names the types of the parts this copy has, in order,
-containers first: `multipart/mixed; text/plain; application/zip`. A plain `text/plain` had no place for an attachment;
-Thunderbird leaves `text/x-moz-deleted` where it deleted one. Another program may have rewritten a copy with no mark.
+#### Examples of mail
 
-Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,
-and one per newsgroup). Every `.dbx` but `Folders.dbx` (the folder list) is read, by cdexp's own reader. A message
-is listed from its index record: number, subject, sender, Message-ID, the created and received times (`submitted`,
-`delivered`), and for newsgroups the Xref in `note`; with its text when the file holds it (a newsgroup header's body
-is often never downloaded, and the note says so). Outlook Express frees a record's old copy each time it rewrites
-it; a freed record whose Message-ID no live record has is a message deleted or moved from the folder, listed with
-`orphan` true, its text rebuilt from freed blocks when they are there (4 bytes are lost at the start of each 512).
-Message text that no record points to is listed too, `orphan` true, from freed blocks as well (from 2026-12-28): the note
-says which, and that such a text can be the rest of a message whose first blocks were used again. One row
-per message: its folder, subject, sender, the From, To, Cc and Date of its transport headers (received mail),
-its recipients from the recipient table, the delivered, submitted, created and
-modified times (UTC), attachment names and sizes, each attachment's SHA-256 (`attachment_sha256`, in the order of
-`attachments`, `-` for one not hashed: larger than 256 MiB, deleted or detached from the copy, or not readable whole),
-and the body.
-
-`cut_short` says what of a message is not whole in its store, and why; it is empty for a whole one. Where an attachment
-is cut, its size and SHA-256 are of what is there, not of the file that was sent: they stay, `attachments` says `cut
-short` (or `not whole`) after the size, and the hash will match nothing. A note, given first, counts these messages
-(`summary.cut_short`). What is looked at:
-
-- mbox, and a `.dbx` message's text: a message in parts that ends with no closing boundary. The part it ends in is cut;
-  the parts before it are whole. (A few programs leave that boundary out of a whole message.)
-- `.dbx`: a message whose blocks stop before the last one, or give less than the size in its index record; and one
-  rebuilt from freed blocks, which lose 4 bytes of each 512, so none of its attachments is whole.
-- `.pst`, `.ost`: an attachment of which libpff can read less than its recorded size (not hashed), and a body it cannot
-  read. A store shorter than its own header says is named in a note: libpff opens it and lists what it can, without a
-  word of the rest.
-
-A message in one part, in an mbox, has no end mark: one cut there cannot be told from a whole one. `mail` reads no
-loose `.eml` or `.msg` file.
-
-A message with no attachment whose text speaks of one (attached, attachment, enclosed) gets a note: none was attached,
-or its parts were taken out of that copy, and a sent or received copy elsewhere may have them. In an mbox the message's
-own MIME structure narrows it: one that is not `multipart/mixed` has no part an attachment could have been in, so the note
-says that most likely none was attached (not for a message read in part, nor one with a uuencoded file in its text), and
-for Thunderbird names `global-messages-db.sqlite`, whose index lists attachment names. The same finding is the column
-`attachment_mentioned` (true; false for a message with no attachment whose text does not; empty when it has some),
-so such messages can be filtered. In Thunderbird's mbox
-folders an attachment deleted from the copy (`text/x-moz-deleted`) or detached to a file
-(`X-Mozilla-External-Attachment-URL`, the note naming where) is said instead. Sent and draft mail has no transport headers:
-there `from` is the message's own sender (its name and address), and `to` and `cc` its recipient rows of each type,
-or Outlook's To and Cc lines when it has no rows. A recipient's address is its SMTP address where the store keeps
-one, not its Exchange DN (`/o=ExchangeLabs/...`); a sent message's sender, which Outlook keeps only as an Exchange DN,
-is given the SMTP address the same store pairs with that DN in another message, and a note counts them.
-A PST or OST's unused space is searched too: every data block it still holds, compressed (Outlook 2013's OST keeps
-most blocks zlib-compressed) or as stored, that is a message's property context, decoded as [MS-PST] lays it out.
-A message no live one accounts for (by subject and creation or submit time) is listed in the folder
-`(unused space)`, `orphan` true, its `note` naming the block's offset: a message deleted, or an older copy of one.
-Its subject, sender, To and Cc lines and times come from that block. Its recipient rows, attachments and a body too
-large for the block are kept in subnode blocks: in Outlook 2013's OST (version 36) they are found through the node
-B-tree, whose pages are written anew on each change, so an older copy of a page often still names the deleted
-message's node, its subnode block and its folder. Every block is found by the footer at its end (its BID), so the
-chain is followed wherever the blocks are; the note says where the message was when that copy was written, and what
-could not be recovered (a subnode block written over). A recovered message whose body is kept only as compressed RTF
-(Outlook's PR_RTF_COMPRESSED) has it decompressed here ([MS-OXRTFCP], its CRC checked) and turned into text,
-`body_format` `rtf`; one whose RTF does not decompress says why in its note.
-Outlook's own hidden items (configuration, navigation links) are counted, not listed. A PST Outlook makes (version
-23) encodes its blocks' data with compressible encryption ([MS-PST] 5.1, `bCryptMethod` 1): each block is decoded
-where it is found, `how` `decoded`. Its node B-tree is read as version 36's is, by its own layout (512-byte pages,
-each block known by its 16-byte trailer, whose `wSig` ties it to its offset): a block a node entry names gives its
-recipient rows, attachments, large body and folder through its subnodes. A deleted message whose node entry no page
-still holds gives what its block holds, its subnodes named. A version 23 PST with Outlook's high encryption (`bCryptMethod` 2, [MS-PST] 5.2) has each block's data keyed by its
-BID, so its blocks are taken from the block map, where each is known by its trailer, and decoded there; a store of
-another version with high encryption is not searched, and a note says so. High encryption is checked on PSTs built
-by the tests only: current Outlook makes none. On a PST
-Outlook (Microsoft 365) made on Windows 11, with 20 messages of which 4 were deleted for good, the 16 live ones are
-listed and the 4 deleted come back from its unused space, each with its HTML body (their node entries were in no
-page left, so their recipients are their To line). On the Data Leakage PC's OST this finds four
-messages libpff does not list: "It's me" (iaman to spy, submitted 2015-03-23 20:38:47 UTC, in Sent Items, its HTML
-body with its links), "Watch out!" (spy to iaman, Inbox), and replies to "Last request" (its body: "Stop it! ...")
-and "Good job, buddy." (whose subnode block was written over), each with its recipients' addresses.
-
-When a message is recovered, `mail` also reads Windows Search's index on the same volume
-(`/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`, and `Windows.db` there on Windows 11, as
-`search-index` does; both, where an upgrade left both) and looks for an
-Outlook message with the same subject and the same sent time (or received time), within 1 s. The note then names
-that item and what the index says of it: its folder when indexed, sender, recipients, attachments with their sizes,
-and its indexed text where the recovered body is gone. What the recovered message lost is filled from that item: `to`
-(when the store kept none, or only a bare name), `cc`, `attachments` (when its attachment table was lost) and
-`body_preview` (its `body_format` then `text (Windows Search's index)`), and `filled_from_index` names them (`to,
-attachments, body_preview`), as the note does: those fields are the index's, not the store's. A recovered message whose attachment table was lost and that no indexed item matches has
-an empty `attachment_count` (unknown), not 0.
-
-When the volume holds Outlook stores and Windows Search's index, the Outlook messages the index holds that match none
-in the stores (by subject and sent or received time) are listed too, last: messages indexed from a store since gone,
-or from parts of these stores not read. Each such row's `store` is the index's path, its `note` starts "only in
-Windows Search's index", `filled_from_index` is `every field (only in the index)`, and its fields are the index's (sender, recipients, folder as indexed, sent and received
-times, attachments, and the start of its text in `body_preview`); a note counts them (`summary.indexed_only`). Notes
-name each index looked at, with its items and Outlook messages, and what of it was not read; or say that none was found,
-or that one is there and was not looked at because no Outlook message is listed to compare with it.
-`summary.search_index` is the path of the index read, empty for none; `indexed_only` is there only when one was. The
-reading of `Windows.db` is checked on databases built by the tests only, not on one Windows 11 wrote. On the
-Data Leakage PC that is one, "RE: Last request" from spy, sent 2015-03-24 13:33:45 UTC, indexed from the Inbox ("No
-problem. U can directly deliver storage devices..."), which the OST no longer holds; `search-index` gives all the index
-holds of it. With `--message`, every message of the stores is still compared, and an index-only row is listed only
-when its identifier (the index's URL) is one asked for. The index's Outlook items of other kinds (appointments, contacts, tasks: not messages, which `mail` does
-not list) are counted by kind in another note and `summary.indexed_other`, not compared; the Data Leakage PC's index
-has none (its other Outlook items are folders). On the Data
-Leakage PC, "RE: Good job, buddy." matches item 393, sent at the same 19:19:22.086 UTC: to spy.conspirator@nist.gov,
-with space_and_earth.mp4 (1,814,110 bytes) attached.
-`body_format` says which form the message keeps
-it in (`plain`, `html` or `rtf`, the first it has; Outlook often keeps only HTML), and `body_length` and
-`body_preview` give its text's length and up to its first 300 characters (cut at a word, ending `…` where the text goes on). HTML and RTF are turned into text: tags, styles and
-RTF control words are dropped, and paragraphs become line breaks. `--bodies` adds the whole text, up to 1 MiB, in a
-`body` column. Messages
-libpff finds outside every folder are listed with `orphan` true: these are deleted.
-
-`from_owner` says whether a message's sender is the store's own account. That is inferred per store, and a note
-gives each store's address and what it rests on: the address that sent most of the messages in its Sent Items (or
-Sent, or Outbox) folder, when it sent at least half; else, for an Outlook store named after an address (Outlook names
-an `.ost` after its account's), that address. For an Outlook Express store (`.dbx`), the accounts its user set up,
-mail and news, are taken instead where there are any: each `SMTP Email Address` and `NNTP Email Address` under
-`Software\Microsoft\Internet Account Manager\Accounts` in the user's `NTUSER.DAT`, so a news post (in no Sent
-folder) is the user's own when it came from one of them. On the Hacking Case laptop that is `whoknowsme@sbcglobal.net`,
-and no message in its stores came from it (feature `mail-owner-oe-accounts`). It is empty where no address could be inferred, or the message has no
-sender address. A note lists the stores read that hold no message (`summary.empty_stores` counts them). With no path
-named, a note also counts other programs' mail on the volume, which mail does not read (`summary.clients_not_read`):
-`.eml` files (Windows Live Mail, Windows Mail, loose messages), Apple Mail's `.emlx`, Outlook for Mac's
-`.olk14Message` and `.olk15Message`, Lotus Notes' `.nsf`, Eudora's `.mbx`, and Forté Agent's news and mail (a folder holding `AGENT.INI` and `GROUPS.DAT`, counted by its `.DAT` files: on the Hacking Case laptop, 15 in `/Program Files/Agent/Data`). A store that could not be read is
-counted in `summary.stores_not_read` and said in the first note. `summary.per_store` gives one line per store read (the first 500): its
-messages, folders, rows from deleted or orphaned records, news articles, the first and last delivered (or sent)
-time, and the owner's address where one was worked out; the GUI's and the MCP server's job results carry it.
-`summary.store_numbers` gives each store's number (`number`, `store`, named from `per_store_folder` where they share
-one), the number a message is named by (`N#IDENTIFIER`); a note says how many, and the command line prints the list,
-`store N = NAME`, one a line.
-
-Needs `pip install -e ".[mail]"` in the checkout (libpff, LGPL-3.0); without it, Outlook stores are not read, and the
-first note and `summary.missing_readers` say so. libpff is native code, so it runs in a
-separate process: a crash or hang there (a 600 s limit) stops that store only. A store is read into memory,
-up to 2 GiB. Bodies are shown in full only with `--bodies`, or for the messages `--message` names: mail is personal data, and
-long. `--message IDENTIFIER` (repeatable) gives only the rows whose `identifier` is that, each with its whole body,
-and no other message's text: an identifier is its store's own (a PST node, an mbox message's number; `unused@OFFSET`, the offset it was carved
-from, for a message recovered from a store's unused space; feature `mail-message-unused`), so an identifier alone
-names that number in every store: `STORE#IDENTIFIER` (the row's `store` and `identifier`, joined by `#`) names it in
-that store only (feature `mail-message-store`), or give the store as PATH; one not found is said in a note.
+```sh
+cdexp mail web01 -o mail.csv
+cdexp mail web01 --bodies --format json -o mail.json
+```
 
 ```
 $ cdexp mail cfreds_2015_data_leakage_pc.E01
@@ -4394,301 +4251,230 @@ store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subjec
 /Users/informant/AppData/Local/Microsoft/Outlook/iaman.informant@nist.gov.ost,1,informant,False,/Root - Mailbox/IPM_SUBTREE/Deleted Items,False,,mail,,RE: It's me,spy,spy <spy.conspirator@nist.gov>,...
 ```
 
-`kind` is `news` for a newsgroup post (its `Newsgroups` header, or for Outlook Express the groups its `Xref` names,
-in `newsgroups`), else `mail`: Outlook Express keeps newsgroups and mail in the same kind of folder file.
+`kind` is `news` for a newsgroup post, else `mail`.
 
+#### Options of mail
 
-On a shadow copy (`-v 1@vss1`), a store Windows removed from the copy as it made it (FilesNotToSnapshot names
-Outlook's `.ost` files by default) is a deleted entry whose contents are not there. `mail` and `search-index`
-give both MFT records' sequence numbers when the copy's record is free with one a step higher than the same record,
-in use, on the volume today, and say this is consistent with such a removal (an inference: the numbers are on-disk
-values). Every other note on the file stays. Read it on the volume instead (research log 97).
+| Option | Meaning |
+|---|---|
+| `PATH` | Stores, mbox files, or folders. Default: every store of the volume, also deleted ones |
+| `--bodies` | Also the whole text of each message, up to 1 MiB |
+| `--message IDENTIFIER` | Only these messages. Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Columns not named above: `conversation_topic` (Outlook's; empty for mbox).
+Single `.eml` and `.msg` files are not read. A note also counts the mail of other programs that cdexp does not read.
+
+#### What mail shows
+
+For each message: folder, subject, sender, recipients, the times (UTC), attachments with their size and SHA-256, and the
+start of the text.
+
+| Column | Meaning |
+|---|---|
+| `orphan`, `orphan_basis` | A deleted message, and why cdexp says so |
+| `cut_short` | A part of the message is missing, and why. A hash of a cut attachment matches nothing |
+| `attachment_mentioned` | The text speaks of an attachment that is not there |
+| `from_owner` | The sender is the account of the store. An inference; a note says from what |
+| `filled_from_index` | Fields that come from the Windows Search index, not from the store |
+
+#### Deleted messages
+
+cdexp finds messages that programs marked as deleted, and messages in unused space of Outlook stores. It can also list
+messages that only the Windows Search index still holds. **A recovered message can be incomplete, or an old copy of a
+message.** The note says what could not be recovered.
 
 ### mail-diff
 
-Compare two volumes' mail, message by message: the same machine on two dates, a shadow copy against the live
-volume, or two machines.
+Compares the mail of two volumes, message by message: the same computer at two dates, a shadow copy and the live volume,
+or two computers.
 
 ```
 cdexp mail-diff [-a LABEL] [-b LABEL] [--format csv|json] [-o FILE] DISK_A DISK_B [PATH ...]
 ```
 
-`mail` is run on each side (Outlook's `.pst` and `.ost` with what their unused space still holds, Outlook Express's
-`.dbx`, mbox files), over the PATHs given or every store, and the messages matched: by Message-ID (Outlook's own
-property, so sent and draft mail match too, else the transport headers'), and a message with none by its subject,
-sender and time, which `matched_by` says. One row per message that changed, its `change` being `added` (in B only), `removed` (in A
-only), `moved` (in both, its stores or folders other), or `deleted` (live in A, in B only a deleted or orphaned copy:
-Thunderbird's expunged, Outlook's recovered from unused space); with its `message_id`, `subject`, `from`, `date`,
-`in_a` and `in_b`, each copy's `store :: folder`, and `detail` (what differs). The unchanged are counted in a note, not listed. A store either
-side could not read is said first: its messages are missing from the comparison. API: the analysis `mail-diff`, with
-`other_disk` and `other_volume` as `diff` takes them (feature `mail-diff`).
+#### Examples of mail-diff
+
+```sh
+cdexp mail-diff -a 1@vss1 -b 1 pc pc -o changes.csv
+```
+
+#### Options of mail-diff
+
+| Option | Meaning |
+|---|---|
+| `-a`, `-b` | The volume of the first and of the second disk |
+| `PATH` | Stores or folders to compare. Default: every store |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+
+#### What mail-diff shows
+
+One row for each message that changed: `added`, `removed`, `moved`, or `deleted`. It also shows the column `matched_by`:
+messages are matched by their ID, or by subject, sender, and time. A note counts the messages that did not change.
+
+A store that one side could not read is named first: its messages are missing from the comparison.
 
 ### lnk
 
-List what shortcut (`.lnk`) files say about their targets.
+Shows what shortcut (`.lnk`) files say about their targets.
 
 ```
 cdexp lnk [-v LABEL] [--all] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-Each PATH is a `.lnk` file, or a folder for every `.lnk` under it. With no PATH it reads every `.lnk` in the users'
-Recent folders, live and deleted: `Users\*\AppData\Roaming\Microsoft\Windows\Recent` and `...\Microsoft\Office\Recent`,
-and Windows XP's `Documents and Settings\*\Recent` and `...\Application Data\Microsoft\Office\Recent`; and each
-user's Desktop with its subfolders and network shortcuts (`...\Microsoft\Windows\Network Shortcuts\SHARE\target.lnk`, XP's
-`NetHood`). Windows writes a shortcut to Recent each time a user opens a file. `--all` reads every `.lnk` on the
-volume instead (the Start Menu, program folders and the rest). The summary's `covered` says which was read; with the
-default, `elsewhere` counts the other `.lnk` files on the volume and `elsewhere_by_folder` gives the 20 folders with
-the most (a note names them too), so what was left out is known. The GUI and API take `all: true`.
+#### Examples of lnk
 
-`--clock-corrected` (NTFS) adds `time_corrected` (`lnk_modified`, corrected) and `clock_note` (the correction of each of
-the three `lnk_*` times) where Windows wrote them on a wrong clock that a large clock change later set right, as `evtx
---clock-corrected` does. It reads `clock-changes` first. A file copied to the volume can keep a time another computer
-wrote, which the correction does not fit. The `target_*` times are left alone, with no note: another computer can have
-written them.
+```sh
+cdexp lnk web01 -o shortcuts.csv
+cdexp lnk web01 --all
+```
 
-One row per shortcut: `lnk`, `user` (the profile folder), `deleted`, `lnk_created`, `lnk_modified` and `lnk_accessed`
-(the `.lnk` file's own times, from the index), `target_path` (from LinkInfo: the local path, or the network share and
-the rest of the path; else the shell items' path; else the path in its environment variable block, as typed:
-`%windir%\notepad.exe`), `arguments`, `working_dir`, `target_created`, `target_modified` and
-`target_accessed` (the target's times, as the shortcut's header recorded them when it was last written), `target_size`,
-`drive_type` (`fixed`, `removable`, `CD-ROM`, `remote`, ...), `volume_serial` (`XXXX-XXXX`), `volume_label` (the
-shortcut's own record of the target's volume, as Windows saw it when it wrote the shortcut: a USB drive that does
-not report itself as removable is `fixed`, as the Data Leakage PC's "Authorized USB" is in all four of its
-shortcuts; `usb` lists the volume serials and labels Windows recorded), `network_share`, `machine_id` (the NetBIOS name of the machine the target was on, from the TrackerDataBlock),
-`droid_mac` (the MAC address in its file tracking ID, when that is a version 1 GUID), `description`, `relative_path`,
-`id_list_path` (the target as its shell items name it, such as `My Computer\C:\secret.docx`), `usb_volume` and `note` (what is
-damaged, and an environment variable block that names another target than the rest of the shortcut does: Windows
-gives that one as the shortcut's target; also bytes that follow the shortcut's end mark, which are not read). `usb_volume`: where the shortcut's `volume_serial` is a volume ReadyBoost's EMDMgmt recorded (as `usb`
-gives it), that volume's label and the USB device `usb` pairs it with, and how (`paired by ...`: recorded, likely or
-not proven), or why none is; EMDMgmt lists fixed volumes too, so the examined volume's own serial is said to be that
-and not counted in `summary.usb_volume`. On the Data Leakage PC the four shortcuts to `E:\RM#1\...` name the SanDisk
-Cruzer Fit 4C530012450531101593, paired by time (not proven). `usb_pairing` says how the volume was
-matched, in a few words of its own: `by serial, with a device`, `by serial, no device`, `by label only: likely, not
-proven` (no EMDMgmt record; the one Windows Portable Devices volume with the shortcut's label) or `this volume's own
-serial`. A file that is not a shortcut at all says what it holds instead: empty, all zeros, a type cdexp knows
-(as `file-types` names it), or its first 16 bytes; and for a deleted file, that its space may have been used again, so
-the bytes may not be the shortcut's own. Times are UTC. ANSI strings are read as Windows-1252, an assumption:
-the code page they were written in is not recorded, so a name written on a Windows with another (Japanese, Russian, ...)
-comes out as other letters. The bytes 0x81, 0x8D, 0x8F, 0x90 and 0x9D, which Windows-1252 does not define, are given as
-the control characters of those numbers, as Windows does, so no byte is lost.
+#### Options of lnk
 
-The header is read by [dissect.shellitem](https://github.com/fox-it/dissect.shellitem); LinkInfo
-(with its Unicode fields), the string data, the extra data blocks and the shell items are read by cdexp, which keeps
-reading a damaged or truncated shortcut as far as it goes, and says in `note` what the file ends in. Half of a UTF-16
-surrogate pair, which Windows allows in names, is written `\uD83D`, as in the index's paths.
+| Option | Meaning |
+|---|---|
+| `PATH` | Shortcut files or folders. Default: the Recent folders, desktops, and network shortcuts of every user, also deleted files |
+| `--all` | Read every shortcut of the volume |
+| `--clock-corrected` | NTFS: also correct the times of the shortcut file written on a wrong clock. The times of the target are not changed |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Microsoft's format ([MS-SHLLINK] 2.4) allows 260 characters in each of the description, relative path, working folder
-and icon strings; the arguments have no limit. Where one of the four is longer, `note` names it and its length, as the
-file counts it (`description is 300 characters long; the format allows 260, so other programs may show this shortcut
-differently`). The whole string is shown as stored. `jumplists` gives the same note for its shortcuts.
+Windows makes a shortcut in Recent when a user opens a file.
 
-Verified on the Hacking Case's eight XP shortcuts (the CD `Jul 28 2004`, serial `1A3A-D55E`; the share
-`\\4.12.220.254\TEMP`; the machine `n-1a9odn6zxk4lq`) and the Data Leakage Case PC's 24 (Windows 7).
+#### What lnk shows
+
+The times of the shortcut file; the target path, arguments, and working folder; the times and size of the target; the
+drive type, volume serial number, and label; the computer name and MAC address of the computer that made the target; and
+the USB device that belongs to the volume, when [`usb`](#usb) can pair it.
+
+**The times of the target are those that the shortcut recorded when it was last written**, not the times of the file now.
+A USB drive can show as a fixed drive. Text that has no Unicode form is read as Windows-1252, which can be wrong for other
+languages. The column `note` says what is damaged, or when two parts of a shortcut name different targets.
 
 ### jumplists
 
-List the entries of jump lists (Windows 7 and later): what each application's taskbar menu remembers.
+Lists the entries of Windows jump lists (Windows 7 and later): what the taskbar menu of each program remembers.
 
 ```
 cdexp jumplists [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `last_access`. The `target_*` times are the target's, which another computer can have written: they are left, with no note. It reads `clock-changes` first.
+#### Examples of jumplists
 
-Each PATH is an `.automaticDestinations-ms` or `.customDestinations-ms` file, or a folder for every one under it. With
-no PATH it reads every one in `Users\*\AppData\Roaming\Microsoft\Windows\Recent\AutomaticDestinations` and
-`CustomDestinations`, live and deleted. The file name is the application's AppID; `application` names it from a short
-table of common AppIDs (Explorer, Office, browsers, Notepad, ...), or from AppIDs computed from programs' usual paths
-and AppUserModelIDs (every Office program from 2003 on, 32- and 64-bit, Click-to-Run too; Sticky Notes, Getting
-Started, XPS Viewer, CCleaner), which say `computed from ...`; else `unknown AppID`. An AppID is a CRC-64 of the
-program's path, its folder written as a KNOWNFOLDERID, upper-cased and in UTF-16LE (or of the AppUserModelID a
-program sets); a jump list's file name drops its leading zeros.
+```sh
+cdexp jumplists web01 -o jumplists.csv
+```
 
-An automaticDestinations-ms file is an OLE compound file: one shortcut per stream, and a `DestList` stream with one
-record per entry. One row per DestList entry: `jumplist`, `user`, `app_id`, `application`, `kind` (`automatic (DestList
-vN)`: version 1 on Windows 7 and 8, 3 or 4 on Windows 10 and 11, 6 on Windows 11 build 28000, where an entry and the
-file itself can hold a property store, which a note counts and cdexp does not decode), `stream` (the entry number in hex), `entry`,
-`mru_position` (its place in DestList, 0 first: on the Data Leakage PC every list is newest first by `last_access`),
-`last_access` (UTC), `pinned`, `access_count` (version 2 and later only), `netbios_name`, `destlist_path`, then the
-shortcut's columns as [`lnk`](#lnk) gives them, `times`, `usb_volume` (as `lnk`'s: the USB device a removable
-volume's serial belongs to; on the Data Leakage PC, five entries name the first SanDisk stick and one the second,
-"IAMAN $_@") and `note`. A stream no DestList entry names, and an entry whose stream
-is missing, are listed too, with a note. A customDestinations-ms file (pinned items and application tasks) is a run of
-shortcuts: one row each, with no DestList columns. Such a file often holds the same shortcut many times over (a
-browser's tasks). Entries of one file that are the same in every column are one row, and `times` says how many the
-file holds; the summary's `repeated` counts the entries that are not rows of their own.
+#### Options of jumplists
 
-The compound file is read by [dissect.ole](https://github.com/fox-it/dissect.ole), with its directory walked without
-recursion and sector numbers past the end of the file refused. The DestList parser follows Joachim Metz's
-[Jump lists format](https://github.com/libyal/dtformats/blob/main/documentation/Jump%20lists%20format.asciidoc); the
-customDestinations reader is lifted from dissect.target's `JumpListFile`.
+| Option | Meaning |
+|---|---|
+| `PATH` | Jump list files or folders. Default: every one of every user, also deleted files |
+| `--clock-corrected` | NTFS: also correct the last access time written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Verified on the Data Leakage Case PC (Windows 7): 25 jump lists, 104 rows, among them the Explorer entries for the
-CD `IAMAN CD`, the USB drives `Authorized USB` (`5C75-4D3E`) and `IAMAN $_@` (`9E6A-5B82`), and the share
-`\\10.11.11.128\secured_drive`.
+#### What jumplists shows
+
+For each entry: the program, its position (0 is the newest), last access (UTC), if it is pinned, the number of accesses,
+and the same target details as [`lnk`](#lnk). The program is named from the ID of the file name; some IDs are unknown.
+Items that are the same many times show as one row, and `times` counts them.
 
 ### ps-history
 
-List PowerShell's command history: what was typed at a PowerShell prompt, as PSReadLine kept it.
+Lists the history of PowerShell commands of each user.
 
 ```
 cdexp ps-history [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-Each PATH is a history file, or a folder for every `*_history.txt` under it. With no PATH it reads every user's
-`Users\NAME\AppData\Roaming\Microsoft\Windows\PowerShell\PSReadLine\*_history.txt`, live and deleted:
-`ConsoleHost_history.txt` for `powershell.exe` and `pwsh.exe`, and one file for each other host program (Visual
-Studio Code's).
+#### Examples of ps-history
 
-One row per command, in the order entered: `history`, `user`, `deleted`, `history_modified`, `line` (where the
-command starts in the file), `command` (a command of several lines, which PSReadLine writes with a backtick at each
-line's end, is one row), `first_word`, `program`, `prefetch_executables`, `prefetch_run_count`,
-`prefetch_run_times` and `note`.
+```sh
+cdexp ps-history web01 -o history.csv
+```
 
-**The history records no times.** What the row can say about when:
+`PATH` names history files or folders. Without it, cdexp reads the history of every user, also deleted files.
 
-| Column | What it is | What it is not |
-|---|---|---|
-| `history_modified` | The file's own modified time: when its last line was written | The time of any line before the last |
-| `prefetch_run_times` | The last runs Prefetch kept (eight at most, newest first, UTC) of the program the command would start | The command's own time: the program may have been started by anything, any number of times. They are candidates |
+#### What ps-history shows
 
-`first_word` says what the command begins with, and so whether a program can be looked for at all:
+One row for each command, in the order that it was typed: user, line, command, and the program that it starts.
 
-| `first_word` | Meaning | `program` |
-|---|---|---|
-| `program` | An `.exe` or `.com`, by path or by name; or a bare name that is no cmdlet, alias or keyword, which PowerShell looks up on the PATH | Its file name in lower case, without the folder (`bettercap`, `nmap.exe`) |
-| `script` | A `.ps1`, `.bat`, `.cmd`, `.vbs`, `.js` or `.py` file | Its file name; Prefetch records the interpreter, not the script, so no run times are given |
-| `cmdlet` | A `Verb-Noun` name | empty: it runs inside PowerShell |
-| `built-in` | An alias or keyword (`cd`, `ls`, `if`) | empty |
-| `expression` | A variable, a bracket, a number, or a quoted string that is no path | empty |
+**The history records no times.** `history_modified` is when the file was last written: the time of the last line only.
+`prefetch_run_times` are the last runs of the program that Windows recorded. They do not show that this command made a
+run. Where Prefetch is off, there are no run times.
 
-Only the first command of a pipeline or of a `;`-separated line is looked at. A bare name is matched against
-Prefetch as `NAME.exe` and `NAME.com`; Prefetch cuts a program's name at 29 characters, and so does the match.
-Where Prefetch cannot be read, or is off (Windows Server, some SSD setups), the rows come without run times and a
-note says so. A command of more than 16,384 characters is cut there, with a note; a file of more than 200,000
-commands gives the first 200,000, and a note counts the rest.
-
+Only the first command of a line is examined for a program.
 
 ### shellbags
 
-List the folders Explorer kept view settings for: shellbags, which remain after the folders, drives and shares are
-gone.
+Lists the folders for which Windows Explorer kept view settings. **They stay after the folder, drive, or network share is
+gone.**
 
 ```
 cdexp shellbags [-v LABEL] [--clock-corrected] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-`--clock-corrected` (NTFS) adds `time_corrected`, `clock_note` and `time_estimated`, as [`browser-history`](#browser-history)
-does, for `key_written` and `folder_written`. The `item_*` times are the folder's own: they are left, with no note. It reads `clock-changes` first.
+#### Examples of shellbags
 
-Each PATH is an `NTUSER.DAT` or `UsrClass.dat`, or a folder for every one under it. With no PATH it reads every user's:
-`Users\*\NTUSER.DAT`, `Users\*\AppData\Local\Microsoft\Windows\UsrClass.dat`, and XP's `Documents and Settings\*\NTUSER.DAT`
-and `...\Local Settings\Application Data\Microsoft\Windows\UsrClass.dat`, each with its transaction logs replayed (as
-[`reg`](#reg) does). The keys read are `BagMRU` under `Software\Microsoft\Windows\Shell` and `ShellNoRoam` (NTUSER.DAT,
-XP's place) and under `Local Settings\Software\Microsoft\Windows\Shell` (UsrClass.dat, Vista and later).
+```sh
+cdexp shellbags web01 -o shellbags.csv
+```
 
-One row per folder, each followed by its subfolders: `hive`, `user`, `key` and `slot` (the registry key and value
-holding its shell item), `mru_position` (its place in the key's MRUListEx, 0 the most recent), `path`, `item_type` (the
-shell item's kind: `ROOT_FOLDER`, `VOLUME`, `FILE_ENTRY (folder)`, `NETWORK`, ...; a network share's item is named
-by its UNC path, which starts the path again: `\\10.11.11.128\secured_drive\Common Data`, not under the shell's
-`Network\10.11.11.128`), `key_written` (the last-written
-time of the key holding the value: it dates the change of that key's MRU position 0, so on the row at
-`mru_position` 0 it is when that item was last opened), `folder_written` (the folder's own subkey's last-written time:
-written when something inside it was opened or reordered, not when the folder itself was; a ZIP_CONTENT row's note says
-so, as it is easily read as the zip's opening), `item_modified`, `item_created` and `item_accessed` (the times inside the shell item:
-the folder's modified time when it was recorded, and its created and accessed times from the BEEF0004 extension block;
-MS-DOS date-times in UTC, rounded up to 2 seconds: on the Data Leakage PC, `C:\Windows`'s created
-03:20:08.96Z reads 03:20:10Z. A folder on a FAT or exFAT volume, which records its writer's local clock, has them
-converted to UTC by the machine's zone when Windows read them; a modified time before the created time is a copy's),
-`mft_entry` and `mft_sequence` (the folder's MFT reference, Windows 7 and later),
-`device` and `note`. A phone or camera opened in Explorer (Windows Portable Devices) is named as Explorer showed it
-("LG Q7"), and it and every folder on it carry `device`, `USB\VID_xxxx&PID_xxxx\SERIAL` from its interface path:
-the serial `usb` gives its portable device (on the Africa DFIR 2021 Windows 10 image, LMQ725K2C1B72A). Shell items
-cdexp does not decode (some URI, delegate and property-view items) are named
-`<UNKNOWN size=... type=...>`. A name an item keeps only in ANSI (a share's, a drive's, a folder's with no long name) is
-read as Windows-1252, an assumption, as [`lnk`](#lnk) says.
+#### Options of shellbags
 
-The walk and the shell item parser are lifted from dissect.target's `regf/shellbags.py`, with dissect.target's records
-replaced by these rows; a damaged item is kept with a note, and nesting deeper than 64 levels is cut short with one.
+| Option | Meaning |
+|---|---|
+| `PATH` | Registry files (`NTUSER.DAT`, `UsrClass.dat`) or folders. Default: every user |
+| `--clock-corrected` | NTFS: also correct times written on a wrong clock |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Verified on the Hacking Case (XP: 38 shellbags, among them `\\4.12.220.254\Temp` and mIRC's folders) and the Data
-Leakage Case PC (Windows 7: 125, among them `E:\RM#1\Secret Project Data` and `V:\Secret Project Data\final`).
+#### What shellbags shows
+
+For each folder: user, path (also network shares, and phones and cameras), position in the list, and times.
+
+| Column | Meaning |
+|---|---|
+| `key_written` | When the list last changed. It dates only the newest entry (`mru_position` 0) |
+| `folder_written` | When something inside the folder was opened or changed, not the folder itself |
+| `item_modified`, `item_created`, `item_accessed` | The times of the folder, as recorded then |
+
+A damaged entry is kept with a note.
+
 ### exif
 
-List what photos' EXIF says, and phone and camera videos' metadata (MP4 and QuickTime): the camera, when each
-picture or video was taken, and where.
+Shows the metadata of photos and videos: the camera, when each was taken, and where.
 
 ```
 cdexp exif [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
-Each PATH is an image file, or a folder for every image under it: by extension (JPEG, TIFF, HEIC/HEIF, PNG, WebP
-and the usual raw formats: DNG, CR2, NEF, ARW, ORF, RW2, RAF and others), or for a file with another extension, by
-its first bytes (see [File types](#file-types)), deleted files included. A folder gives at most 20,000 images, and
-at most 50,000 other files are read for their type; a note says when either cap is reached, and names the files
-found by their contents (whose rows' `note` says so too). With no PATH, every file the index has whose name is an
-image's, live and deleted, without reading any other for its type. Progress is logged as folders are searched and
-images read, which is also where a GUI job's cancel takes effect. One row per file:
+#### Examples of exif
 
-- `file`, `deleted`; `make`, `model`, `software`;
-- `datetime_original` (when the picture was taken), `datetime_digitized`, `datetime` (IFD0 DateTime: when the file
-  was last changed by the camera or software), with the fraction of a second when SubSecTime* gives one. With an
-  OffsetTime* (EXIF 2.31 on) the time carries that offset (`2024-05-01T09:59:58+02:00`). **Without one it is the
-  camera's own clock, in no stated zone: it is given as written, without `Z`, and is not UTC**; the row's `note` and
-  the closing notes say which times those are;
-- `latitude`, `longitude`: signed decimal degrees (south and west negative); `latitude_dms`, `longitude_dms`: as
-  stored, degrees, minutes and seconds with the N/S or E/W reference, then the three rationals themselves (`16° 0' 0"
-  S (16/1 0/1 0/1)`: whole degrees, as an editor leaves them); `altitude`: metres (below sea level
-  negative; one with no latitude and longitude, most often 0, is given with a note that it is likely not a
-  measurement: cameras write the GPS tags without a fix); `gps_time`: the GPS date and time stamp, UTC by the standard (`Z`); `map_datum` as recorded (usually
-  `WGS-84`). A position outside ±90/±180 or with a zero denominator is not given; `0, 0` is given with a note (a
-  receiver without a fix often writes it);
-- `orientation` (the number and its meaning), `width`, `height` (the EXIF image size); `duration` (a video's, in
-  seconds);
-- `media`: `image`, or `video`;
-- `copied`, `copied_basis`: when the file was created on this volume (UTC), where it is a copy that kept its source's
-  modification time, and how that shows; see below;
-- `note`: what could not be read, and why.
+```sh
+cdexp exif web01 -o photos.csv
+```
 
-MP4 and QuickTime videos (`.mp4`, `.m4v`, `.mov`, `.qt`, `.3gp`, `.3g2`, or any file whose first bytes are an MP4
-or QuickTime movie's) are read by cdexp's own reader of their metadata boxes (`cdexp/mp4meta.py`), never their media
-data. It reads the movie header (`mvhd`: its creation time, its modification time as `datetime`, and the
-duration), the first video track's size (`tkhd`), and the camera's own entries in each layout phones write: the user
-data's `©xyz` location and `©mak`, `©mod`, `©swr`, `©day` (Android, and QuickTime's older form), Apple's metadata
-keys (`com.apple.quicktime.location.ISO6709`, `.make`, `.model`, `.software`, `.creationdate`), and the 3GPP `loci`
-box. `datetime_original` is the camera's creation date where it gives one (Apple's carries the offset), else the
-movie header's creation time, which the format defines as UTC though some cameras write their local clock there;
-the row's `note` says which. A video's position is ISO 6709 decimal degrees as written (its `latitude_dms` and
-`longitude_dms` are empty), and `gps_edit_signs` gives only the whole-degree sign: a video records no GPS time.
-Videos in other formats (AVI, Matroska, WMV, MPEG, FLV, WebM, AVCHD and the like) are not read: the first note names
-them, deleted ones marked, and `summary.videos_not_read` counts them.
+`PATH` names files or folders. Without it, cdexp reads every file of the volume with an image name, also deleted ones.
+With a folder, it also finds images that have another extension.
 
-The tags are read by [ExifRead](https://github.com/ianare/exif-py) (BSD-3-Clause), which finds the EXIF block in
-JPEG, TIFF, HEIC, PNG, WebP and raw files. At most the first 16 MiB of a file are read for it, so damaged counts and
-offsets cannot make it read a whole large file; damaged EXIF (truncated, offsets out of range, huge counts, IFD
-loops) becomes a note on the row, never an error. MakerNotes and thumbnails are not read.
+#### What exif shows
 
-`gps_edit_signs` lists what says a GPS position may have been put in by hand or by software rather than by the
-camera's receiver, each a sign and not a finding: a position in whole degrees (a receiver's fix has minutes and
-seconds), no GPS time (a fix records one), and a file changed more than a minute after it was taken (DateTime after
-DateTimeOriginal), with the software that saved it. `stat` shows them as `GPS edit sign`. On the Africa DFIR 2021
-Windows 10 image, the two photos with GPS, from an LG phone, show all three: GIMP 2.10.18 saved them 13 minutes after
-they were taken, at (-16, 23) and (10, 11).
+Camera make and model, software, when the picture was taken, position (latitude, longitude, altitude), size, and for
+videos (MP4, QuickTime) the duration. Videos in other formats are not read, and a note names them.
 
-**Copies from a phone (`copied`, NTFS volumes only).** A photo or video copied from a phone over MTP keeps the phone's
-modification time, which has whole seconds and no zone. So the copy is created later than it was modified, at a whole
-second, and that second is the camera's own (`datetime_original`) to within 3 seconds, or a whole number of quarter hours
-from it, a zone's offset. `copied` is given only where all of that holds, and is when the copy was made, not when the
-picture was taken. A copy from a camera's card, an archive or a sync program looks the same, so the closing note says
-that the file does not tell which, how many have an odd second (FAT's modification times and a plain ZIP's are even),
-and the MTP devices the volume's registry names; `summary.copies` counts them. A file saved again after it was copied
-no longer shows it, and one with no `datetime_original` cannot. On the Africa DFIR 2021 Windows 10 desktop, 13 of the 15
-files in `Pictures/Contact` are such copies, made in six seconds on 2021-04-30 from 00:18:25 UTC, 20 seconds after
-`shellbags` has the phone's storage (an LG Q7) opened; the other two are the photos GIMP saved. On the Hacking Case
-and the Data Leakage PC, with 413 and 3,847 image files, none is.
+**A time without a time zone is the clock of the camera.** It is not UTC, and cdexp shows it without `Z`.
+
+#### Signs that a position was changed
+
+`gps_edit_signs` lists signs that a person or a program possibly wrote the position, and not the camera: whole degrees, no
+GPS time, or a file changed after it was taken. **Each is a sign, not a proof.**
+
+#### Copies from a phone
+
+On NTFS, `copied` shows when a photo was copied from a phone, when its times show this. A copy from a memory card or a
+sync program looks the same.
 
 ### carve
 

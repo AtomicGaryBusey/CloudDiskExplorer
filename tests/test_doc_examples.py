@@ -63,6 +63,7 @@ SKIP = [
     (r"^cdexp unified-log ", "no unified logs among the fixtures"),
     (r"^cdexp zfs-history ", "no saved ZFS disk among the fixtures"),
     (r"^cdexp sqlite ", "the example databases are not among the fixtures"),
+    (r"^cdexp mail-diff ", "needs a disk with a shadow copy and mail"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 
