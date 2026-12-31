@@ -396,12 +396,13 @@ def test_find_with_attributes_lists_the_files_linux_lists_them_for(image, kind, 
     assert set(found) == {top + "/etc" for top in tops} and all("user.folder" in n and "acl" in n.lower() for n in found.values())
     assert _found(capsys, path, "--with", "user-ea", "--type", "executable")[0] == {}
 
+    where = {"ntfs": "NTFS", "exfat": "exFAT", "hfs": "HFS+ and APFS"}
     for name, only in cli.WITH_ONLY.items():
         if fs in only:
             continue
         with pytest.raises(SystemExit) as said:
             cli.main(["find", path, "*", "--with", name])
-        assert str(said.value) == (f"--with {name}: cdexp looks for this on {'NTFS' if only == ('ntfs',) else 'exFAT'} only, "
+        assert str(said.value) == (f"--with {name}: cdexp looks for this on {where[only[0]]} only, "
                                    f"and this volume is {fs}")
     cli.main(["find", path, "*", "--with", "truncated-times"])              # any file system's times
     if kind == "xfs5":

@@ -22,13 +22,14 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import account, bounded, bulkhash
+from . import account, awake, bounded, bulkhash
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
 from .blob import RemoteError, kept_by_all_sources, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
 from .index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again, open_index, other_kind, other_source, recorded_problems
+from .names import EMOJI, shows_nothing, within
 from .unread import NOT_HERE, answered, unanswered
 
 APP_DIR = "clouddiskexplorer"
@@ -2423,24 +2424,27 @@ NTFS_ATTRIBUTE_TYPES = {
 }
 
 
-_EMOJI = ((0x2300, 0x23FF), (0x2600, 0x27BF), (0x2B00, 0x2BFF), (0x1F000, 0x1FAFF), (0xFE0F, 0xFE0F))
+_EMOJI = EMOJI + ((0xFE0F, 0xFE0F),)
 
 
 def _emoji(c: str) -> bool:
     """Emoji, emoji modifiers and VS16: the characters a zero-width joiner may join (the GUI uses the same
     ranges, frontend/src/format.ts)."""
-    return any(lo <= ord(c) <= hi for lo, hi in _EMOJI)
+    return within(c, _EMOJI)
 
 
 def _printable(name: str) -> str:
-    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly.
+    """Escape non-printable characters (\\xNN, \\uNNNN, \\UNNNNNNNN) so names can be typed back exactly, and those that show as
+    nothing or as a blank though they count as printable (names.shows_nothing), so that no two names look the same for them.
 
     A zero-width joiner between two emoji is part of an emoji sequence (a family, a profession, a flag)
     and is kept; anywhere else it is escaped like any invisible character. Half of a surrogate pair is written as
     the index stores it (\\uD83D, names.py), so a name reads the same in a listing, a manifest and a message."""
+    if name.isascii() and name.isprintable():
+        return name
     out = []
     for i, c in enumerate(name):
-        if c.isprintable() or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
+        if c.isprintable() and not shows_nothing(name, i) or (c == "\u200d" and 0 < i < len(name) - 1 and _emoji(name[i - 1])
                                and _emoji(name[i + 1])):
             out.append(c)
         else:
@@ -3521,6 +3525,10 @@ def cmd_stat(args):
     elif attributes:
         fields.append(("attributes", f"{attributes:#x} "
                                      f"({', '.join(attribute_names(attributes, session.volume.fs_type)) or 'none'})"))
+    if flags := _ntfs_extra(row).get("bsd_flags"):
+        from .apple import flag_names
+
+        fields.append(("flags", f"{', '.join(flag_names(flags))} ({flags:#x})"))
     if (held := _ntfs_extra(row)).get("posix_mode") is not None:        # Rock Ridge
         fields.append(("mode", attribute_names(held["posix_mode"], "hfs")[0][len("mode "):]))
         fields.append(("owner", f"uid {held['uid']}, gid {held['gid']}"))
@@ -3572,17 +3580,26 @@ def cmd_stat(args):
             fields.append(("links", owner["links"]))
             if owner["dtime"]:
                 fields.append(("deleted at", f"{_time(owner['dtime'] * 1_000_000_000)} (i_dtime)"))
-    from . import xattrs
+    from . import appledouble, xattrs
 
-    held = xattrs.details(session.volume, row)              # those of READ_ON
-    if held:
-        fields.append(("extended attributes", f"{len(held['attributes'])}" + (
-            "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")))
+    def attributes(what, held, note=""):
+        fields.append((what, f"{len(held['attributes'])}{note}"))
         for a in held["attributes"]:
             said = a["meaning"] or a["preview"]
             digest = f"  (SHA-256 {a['sha256']})" if a["sha256"] and "value_hex" not in a else ""
-            fields.append((f"  {a['name']}", f"{a['size']} bytes, {a['where']}" + (f": {said}" if said else "") + digest))
-        fields.extend(("  not read", p) for p in held["problems"])
+            fields.append((f"  {_printable(a['name'])}", f"{a['size']} bytes, {_printable(a['where'])}" + (f": {_printable(said)}" if said else "") + digest))
+        fields.extend(("  not read", _printable(p)) for p in held["problems"])
+
+    held = xattrs.details(session.volume, row)              # those of READ_ON
+    if held:
+        attributes("extended attributes", held, "  (the inode is read as it is now: a deleted entry's may hold another file)" if row["deleted"] else "")
+    if (shown := appledouble.mac_name(row["name"])) is not None:
+        fields.append(("name on a Mac", _printable(shown)))
+    if (leads := appledouble.link_of(session.volume, session.disk, row)) is not None:
+        fields.append(("link kept as a file", f"-> {_printable(leads)}"))
+    double = appledouble.details(session.volume, session.disk, session.index, row)
+    if double:
+        attributes("AppleDouble", double, "  (kept by macOS in a ._ file)")
     if session.volume.fs_type == "ntfs":
         from . import ntfsmeta
 
@@ -3671,10 +3688,12 @@ WITH_FILTERS = {
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
+    "mac-hidden": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x8000),
+    "mac-dataless": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x40000000),
 }
 IN_RECORDS = ("compressed-end",)       # ntfsfix.compressed_ends: found in the MFT, not in the index
 IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
-WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES, "metacopy": IN_INODES,
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES, "metacopy": IN_INODES,
              **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name",
                               *IN_RECORDS), ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
@@ -3688,7 +3707,7 @@ def with_filters(names, fs_type: str | None) -> tuple[list, list]:
         only = WITH_ONLY.get(name)
         if only and fs_type not in only:
             *first, last = ({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs", "f2fs": "F2FS",
-                             "erofs": "EROFS"}.get(fs, fs) for fs in only)
+                             "erofs": "EROFS", "hfs": "HFS+", "apfs": "APFS"}.get(fs, fs) for fs in only)
             where = f"{', '.join(first)} and {last}" if first else last
             raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
                              f"{fs_type or 'of another kind'}")
@@ -9991,7 +10010,8 @@ def main(argv=None, prog: str = "cdexp"):
     else:
         started = case._now()
     try:
-        with account.use(run), account.asked_by(account.Asker(log=log)):
+        with account.use(run), account.asked_by(account.Asker(log=log)), \
+                contextlib.nullcontext() if args.command == "gui" else awake.held():        # the GUI's jobs hold it, one by one
             returned = args.func(args)
         # a command's own exit status where it gives one: doctor's 1 when a required library is missing was dropped
         # here, so a script checking `cdexp doctor` always saw 0 (the engineering review's D-701)

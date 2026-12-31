@@ -698,7 +698,8 @@ The `cloud_search` step checks the cloud views' search box without any sign-in: 
 `/api/aws`, `/api/azure` and `/api/gcp` calls with fixed lists, so it runs in every sweep.
 
 It needs the `dev` extras (Playwright) and, once per machine, `.venv/bin/python -m playwright install
-chromium` (a headless Chromium, about 100 MB in `~/Library/Caches/ms-playwright`). It builds its test disks from the
+chromium` (a headless Chromium, about 100 MB in `~/Library/Caches/ms-playwright`). On an Ubuntu 24.04 server, install
+the package `libatomic1` first: Playwright's own Node does not start without it. The sweep builds its test disks from the
 fixtures (NTFS with metadata and shadow copies, five file systems with emoji names, LUKS, a 7z with an encrypted file
 list, an encrypted DMG and sparse bundle, a Hyper-V chain split across folders as a `parents:` source), starts
 `cdexp gui` on throwaway config and cache folders (no saved disk or key is touched), adds and indexes the disks through

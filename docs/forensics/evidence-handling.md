@@ -135,8 +135,9 @@ that it does:
   Cloud Disk Explorer counts these records (`corrupt_records`, `lost_records` in the index metadata) and does not stop the
   index. If the planner fails, Cloud Disk Explorer uses a plain walk.
 - **Unusual names:** names that are not valid Unicode stay visible. A lone UTF-16 surrogate shows as `\uD83D`, and a
-  non-UTF-8 byte shows as `\xff`. Invisible characters are escaped, but not a zero-width joiner between two emoji, which
-  is part of an emoji sequence.
+  non-UTF-8 byte shows as `\xff`. Invisible characters are escaped, also those that Unicode counts as printable (for
+  example U+3164). A zero-width joiner between two emoji, and the style of an emoji, are not escaped: they are part of the
+  emoji.
 - **Decompression bombs:** DMG chunks are never decompressed to more than their declared size. Cloud Disk Explorer refuses
   compressed streams that claim more.
 - **Optical images with more than one tree:** an ISO can carry ISO 9660, Joliet, Rock Ridge and UDF trees over the same

@@ -11,6 +11,7 @@ is written.
 
 from __future__ import annotations
 
+import codecs
 import struct
 
 from . import seeking
@@ -21,6 +22,7 @@ HEAD = 8192                 # bytes read from the start of a file
 OLE_MAGIC = bytes.fromhex("d0cf11e0a1b11ae1")
 
 # (offset, bytes, type, its usual extensions): the first match wins, so more specific signatures come first.
+APPLEDOUBLE, XSYM = "AppleDouble (what macOS keeps of another file)", "symbolic link kept as a file (XSym)"
 SIGNATURES = [
     (0, OLE_MAGIC, "OLE2 compound file", ()),            # refined from its directory (_ole)
     (0, b"PK\x03\x04", "ZIP archive", ("zip",)),           # refined from its first members (_zip)
@@ -54,20 +56,23 @@ SIGNATURES = [
     (0, b"\x4d\x3c\xb2\xa1", "pcap capture", ("pcap", "cap", "dmp")),       # nanosecond, little-endian
     (0, b"\xa1\xb2\x3c\x4d", "pcap capture", ("pcap", "cap", "dmp")),       # nanosecond, big-endian
     (0, b"\x0a\x0d\x0d\x0a", "pcapng capture", ("pcapng", "pcap", "cap")),  # section header block
-    (0, b"regf", "Windows registry hive", ()),
+    (0, b"regf", "Windows registry hive", ("",)),           # SYSTEM, SOFTWARE, SAM: no extension of their own
     (0, b"ElfFile\x00", "Windows event log (EVTX)", ("evtx",)),
     (0, b"!BDN", "Outlook data file (PST/OST)", ("pst", "ost")),
     (0, b"L\x00\x00\x00\x01\x14\x02\x00", "Windows shortcut (LNK)", ("lnk",)),
     (0, b"MZ", "Windows executable", ("exe", "dll", "sys", "scr", "ocx", "cpl", "drv", "efi", "mui", "com")),
     (0, b"\x7fELF", "ELF executable", ("so", "o", "elf", "")),
-    (0, b"\xca\xfe\xba\xbe", "Mach-O universal binary or Java class", ("class",)),
-    (0, b"\xcf\xfa\xed\xfe", "Mach-O executable", ("dylib",)),
+    (0, b"\xca\xfe\xba\xbe", "Mach-O universal binary or Java class", ("class", "dylib", "")),
+    (0, b"\xcf\xfa\xed\xfe", "Mach-O executable", ("dylib", "")),       # a program has no extension, as an ELF one
     (0, b"{\\rtf", "RTF document", ("rtf", "doc")),
     (0, b"\xe4\x52\x5c\x7b\x8c\xd8\xa7\x4d", "OneNote section", ("one",)),
     (0, b"BEGIN:VCARD", "vCard", ("vcf",)),
     (0, b"BEGIN:VCALENDAR", "iCalendar", ("ics",)),
     (0, b"<?xml", "XML document", ("xml", "plist", "config", "manifest", "xaml", "svg", "rss", "kml", "gpx")),
+    (0, b"<svg", "XML document", ("svg", "xml", "html", "htm")),           # an SVG without the XML header
     (0, b"bplist00", "binary property list", ("plist",)),
+    (0, b"\x00\x05\x16\x07\x00", APPLEDOUBLE, ()),            # ._NAME (appledouble.py)
+    (0, b"XSym\n", None, ()),                              # checked further: a symbolic link kept as a file
     (4, b"ftyp", None, ("mp4", "m4a", "m4v", "mov", "3gp", "heic", "heif")),   # refined by brand (_ftyp)
     (257, b"ustar", "tar archive", ("tar",)),
     (0, b"RIFF", None, ("avi", "wav", "webp", "ani")),                         # refined by form (_riff)
@@ -189,6 +194,12 @@ def identify(read, size: int | None = None) -> dict | None:
             if len(head) < 18 or struct.unpack_from("<I", head, 14)[0] not in (12, 40, 52, 56, 64, 108, 124):
                 continue
             kind = "BMP image"
+        elif magic == b"XSym\n":
+            from .appledouble import link_target        # one that only starts as a link is what else it is
+
+            if size != 1067 or link_target(head[:size], size) is None:
+                continue
+            kind = XSYM
         elif magic == b"ftyp":
             brand = head[8:12]
             kind, extensions = FTYP_KINDS.get(brand, ("MPEG-4 media", extensions))
@@ -236,19 +247,26 @@ def _iso_boxes(read, head: bytes, size: int | None) -> dict | None:
 
 
 def textual(head: bytes) -> bool:
-    """Whether the first bytes read as text (UTF-8, or UTF-16 with a byte order mark): no NUL, few control
-    characters."""
-    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return True
+    """Whether the first bytes read as text (UTF-8, or UTF-16 or UTF-32 with a byte order mark): few control
+    characters, and in UTF-8 no NUL. A byte order mark alone proves nothing: what follows must decode (the
+    engineering review's D-902)."""
     sample = head[:4096]
-    if not sample or b"\x00" in sample:
-        return False
-    try:
-        text = sample.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        if exc.start < len(sample) - 4:     # a character cut at the end of the sample is not an error
+    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
+        coding = "utf-32" if sample.startswith(b"\xff\xfe\x00\x00") else "utf-16"
+        try:
+            # not final: a character cut at the end of the sample is not an error
+            text = codecs.getincrementaldecoder(coding)().decode(sample).removesuffix("\x00")   # Windows' own end
+        except UnicodeDecodeError:
             return False
-        text = sample[:exc.start].decode("utf-8")
+    elif not sample or b"\x00" in sample:
+        return False
+    else:
+        try:
+            text = sample.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            if exc.start < len(sample) - 4:     # a character cut at the end of the sample is not an error
+                return False
+            text = sample[:exc.start].decode("utf-8")
     controls = sum(1 for c in text if ord(c) < 32 and c not in "\t\r\n\f\x1b")
     return controls <= len(text) // 100
 
@@ -258,7 +276,7 @@ def _every_type() -> list[str]:
     labels = [kind for _, _, kind, _ in SIGNATURES if kind] + [kind for _, kind, _ in ZIP_KINDS] + \
         [kind for _, kind, _ in OLE_KINDS] + [kind for kind, _ in FTYP_KINDS.values()] + \
         [kind for kind, _ in RIFF_KINDS.values()]
-    return list(dict.fromkeys(labels + ["OLE2 compound file", "BMP image", "MPEG-4 media", "RIFF data", "text"]))
+    return list(dict.fromkeys(labels + [XSYM, "OLE2 compound file", "BMP image", "MPEG-4 media", "RIFF data", "text"]))
 
 
 def _groups() -> dict[str, frozenset]:
@@ -329,6 +347,8 @@ def mismatch(name: str, found: dict | None) -> str | None:
     ext = extension(name)
     if ext in found["extensions"]:
         return None
+    if found["type"] == XSYM or found["type"] == APPLEDOUBLE and name.rsplit("/", 1)[-1].startswith("._"):
+        return None             # the extension is that of the file it leads to, or is about
     known = {e for _, _, _, exts in SIGNATURES for e in exts} | {e for _, _, exts in ZIP_KINDS for e in exts} | \
         {e for _, _, exts in OLE_KINDS for e in exts} | set(TEXTUAL)
     if found["type"] == "text":

@@ -61,7 +61,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -86,6 +86,7 @@ MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads 
 MAX_UNREAD_RANGES = 1000   # unread ranges one GET /unread lists (all are counted)
 MAX_UNREAD_ASKED = 256          # ranges asked of GET .../unread in one request (`ranges`)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
+COMPARED = ("no", "part", "live", "all")     # how much of a volume was looked up in a known-bad hash set, least first
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
 MAX_NESTING = 4            # open-inner on an image open-inner opened, at most this deep
@@ -208,17 +209,56 @@ class App:
         # {(disk, volume): {path: the sets that matched}}: files a finished hash-set job matched to a known-bad set
         # (note_known_bad), asked about before they are downloaded and marked in the folder view
         self._known_bad: dict[tuple[str, str], dict[str, str]] = {}
+        # {(disk, volume): {SHA-256: the sets that matched}}: the contents of those files, for what an export says of a copy
+        self._known_bad_contents: dict[tuple[str, str], dict[str, str]] = {}
+        # {(disk, volume): (the index build that was read, how much of it was looked up in a known-bad set)}, and
+        # {disk: how often its name was given up}
+        self._known_bad_compared: dict[tuple[str, str], tuple] = {}
+        self._forgotten: dict[str, int] = {}
 
     # -- known-bad files ------------------------------------------------------------------------
 
-    def note_known_bad(self, name: str, label: str, rows) -> None:
+    def times_forgotten(self, name: str) -> int:
+        with self.lock:
+            return self._forgotten.get(name, 0)
+
+    def known_bad_compared(self, name: str, label: str, build: str | None) -> str:
+        """How much of the volume hash-set jobs looked up in a known-bad set since the server started: the most that one job
+        did. `build`: the index it is asked for. A job that read another one says nothing of it: the disk can have changed."""
+        with self.lock:
+            read, compared = self._known_bad_compared.get((name, label), (None, "no"))
+            return compared if build and read == build else "no"
+
+    def note_known_bad(self, name: str, label: str, rows, compared: str = "no", build: str | None = None,
+                       at: int | None = None) -> None:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
-        live one at the same path are both asked about: the cautious reading)."""
-        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows
-                 if r.get("verdict") == "known-bad" and r.get("path")}
-        if found:
-            with self.lock:
+        live one at the same path are both asked about: the cautious reading). `at`: times_forgotten when the job started. If the
+        name was given up since, the rows are another disk's, and nothing is noted."""
+        rows = [r for r in rows if r.get("verdict") == "known-bad" and r.get("path")]
+        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows}
+        contents = {r["sha256"]: str(r.get("sets") or "a known-bad hash set") for r in rows if r.get("sha256")}
+        with self.lock:
+            if at is not None and at != self._forgotten.get(name, 0):
+                return
+            if found:
                 self._known_bad.setdefault((name, label), {}).update(found)
+                self._known_bad_contents.setdefault((name, label), {}).update(contents)
+            read, before = self._known_bad_compared.get((name, label), (None, "no"))
+            self._known_bad_compared[name, label] = (build, max(before if read == build else "no", compared, key=COMPARED.index))
+
+    def known_bad_contents(self, name: str, label: str, sha256: str) -> str | None:
+        """The sets, if a copy with this SHA-256 has the contents of a file that a hash-set job matched. Not by the path: a deleted and a
+        live file can have the same one, and the name of a disk can be given to another image (the commit's security review, 2026-12-30)."""
+        with self.lock:
+            return self._known_bad_contents.get((name, label), {}).get(sha256)
+
+    def forget_known_bad(self, name: str) -> None:
+        """The disk of this name was removed, or is another one now."""
+        with self.lock:
+            self._forgotten[name] = self._forgotten.get(name, 0) + 1
+            for held in (self._known_bad, self._known_bad_contents, self._known_bad_compared):
+                for key in [key for key in held if key[0] == name]:
+                    del held[key]
 
     def known_bad(self, name: str, label: str, path: str) -> str | None:
         with self.lock:
@@ -649,6 +689,7 @@ class App:
         except SystemExit as exc:   # a name opened through a cloud command: closed there first
             raise ApiError(409, scrub(exc), "cloud_opened") from None
         self.library.forget(name)  # a replaced URL takes effect on the next request
+        self.forget_known_bad(name)
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
     def _add_transient(self, name: str, url: str) -> dict:
@@ -672,6 +713,7 @@ class App:
         if previous is not None:
             release_source(previous)
         self.library.forget(name)
+        self.forget_known_bad(name)
         self.library.drop(name)
         try:
             layout = self._layout(name)
@@ -701,6 +743,7 @@ class App:
 
         placement.forget(name)
         self.library.forget(name)
+        self.forget_known_bad(name)
         # Images open-inner opened from it, at any depth, would read through handles left open and then fail on their
         # next reopen naming a disk that is gone: they are closed with it. (One opened from another opened image
         # stays open when that one is closed: its source names the saved disk itself, not the image's handles.)
@@ -714,6 +757,7 @@ class App:
         with self.lock:
             source = self.library.transient.pop(name, None)
         self.library.forget(name)
+        self.forget_known_bad(name)
         self.library.drop(name)
         if source:
             release_source(source)
@@ -1590,7 +1634,7 @@ class App:
                 raise
         except Exception:
             pass  # details only
-        from .. import account, xattrs
+        from .. import account, appledouble, xattrs
 
         try:
             with fs_locked(state):
@@ -1601,8 +1645,22 @@ class App:
             held = {"attributes": [], "problems": [account.NOT_READ]}
         except Exception:
             held = {"attributes": [], "problems": [account.NOT_READ]}
-        if held:
-            result["xattrs"] = held
+        if (shown := appledouble.mac_name(row["name"])) is not None:
+            result["mac_name"] = shown
+        try:
+            with fs_locked(state):
+                double = appledouble.details(state.open_volume(), state.disk_state.disk, state.require_index(), row)    # (cdexp stat shows the same)
+                leads = appledouble.link_of(state.open_volume(), state.disk_state.disk, row)
+            if leads is not None:
+                result["mac_link"] = leads
+        except ApiError as exc:
+            if exc.code == "source_waiting":
+                raise
+            double = {"attributes": [], "problems": [f"AppleDouble file: {account.NOT_READ}"]}
+        except Exception:
+            double = {"attributes": [], "problems": [f"AppleDouble file: {account.NOT_READ}"]}
+        if held or double:
+            result["xattrs"] = {part: [*(held or {}).get(part, ()), *(double or {}).get(part, ())] for part in ("attributes", "problems")}
         return result
 
     def find(self, name, label, query, told: dict | None = None):
@@ -2406,7 +2464,9 @@ class App:
 
         def work(job):
             job.account.index_short(short, account.rebuild(name, label))
-            return export(job, state, targets, output_path, deleted, anchor=anchor, left=left)
+            return export(job, state, targets, output_path, deleted, anchor=anchor, left=left,
+                          known_bad=lambda sha256: self.known_bad_contents(name, label, sha256),
+                          compared=lambda build: self.known_bad_compared(name, label, build))
         deleted = bool(body.get("deleted", False))
         title = f"Export {len(paths)} item(s) from {name} / {label}"
         anchor = self._output_anchor(output_path, body)
@@ -2664,7 +2724,7 @@ def _zone_of(state):
 
 
 def _ticket_route(parts) -> bool:
-    """The two download routes a single-use ticket opens (without the session token)."""
+    """The three download routes a single-use ticket opens (without the session token)."""
     return (len(parts) == 5 and parts[0] == "disks" and parts[2] == "volumes" and parts[4] == "download") or \
         (len(parts) == 3 and parts[0] == "disks" and parts[2] == "raw") or \
         (len(parts) == 4 and parts[0] == "jobs" and parts[2:] == ["result", "download"])

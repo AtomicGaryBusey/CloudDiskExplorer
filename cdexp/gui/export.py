@@ -95,15 +95,16 @@ def collect_targets(state: VolumeState, items: list, recursive: bool, streams: b
 
 
 def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str = COMMAND,
-           anchor=None, left: files.LeftOut | None = None) -> str:
-    """`left`: what collect_targets left out. `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
+           anchor=None, left: files.LeftOut | None = None, known_bad=None, compared=None) -> str:
+    """`left`: what collect_targets left out. `known_bad`: the known-bad sets that a hash-set job matched contents of this SHA-256 to, or None. `compared`: how much of the volume such jobs looked up, of an index build (App.known_bad_compared). `anchor` (outdir.OutputDir): the output folder, already checked by the caller and held open. Every folder and
     file is then made relative to it, and no part of the output path is created or followed (the security review's
     H2/H3). It is closed when the export ends."""
     written = {"rows": 0, "not_whole": 0}
     failures = {"count": 0, "requests": []}
     try:
         with FAILED_REQUESTS.counted() as failures:
-            return _export(job, state, targets, output, deleted, command, anchor, written, left or files.LeftOut())
+            return _export(job, state, targets, output, deleted, command, anchor, written, left or files.LeftOut(),
+                           known_bad or (lambda sha256: None), compared or (lambda build: "no"))
     finally:
         if failures["count"]:       # as an analysis's
             job.meta["read_failures"] = failures["count"]
@@ -120,7 +121,7 @@ def export(job: Job, state: VolumeState, targets: list, output: Path, deleted: b
 
 
 def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: bool, command: str, anchor,
-            written: dict, left: files.LeftOut) -> str:
+            written: dict, left: files.LeftOut, known_bad, compared) -> str:
     disk_state = state.disk_state
     if anchor is None:
         private.make_dirs(output)
@@ -166,12 +167,14 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
     done_bytes = copied = 0
     errors: list[str] = []
     cut: list[str] = []         # copies of files whose archive is cut short inside them: kept, but not whole files
+    matched: list[str] = []     # copies of files a hash-set job matched to a known-bad set: named, as nothing asked before
     partial: list[str] = []     # those, and every other copy that is not the whole file (write_row's answer)
     from .state import _not_pinned
 
     with state.index_lock:
         index = state.get_index()
         problems = [scrub(problem) for problem in index.problems()] if index is not None else []
+        job.meta["known_bad_compared"] = compared(index.build_id() if index is not None else None)
     # how THIS disk's sources read, not every source the GUI has opened (the review of F2's note, 2026-12-04)
     manifest, write = files.open_manifest(manifest_path, anchor,
                                           sources=lambda: _not_pinned(disk_state.source, disk_state.disk),
@@ -261,11 +264,15 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
             if result.get("cut_short"):
                 cut.append(scrub(f"{shown}: {result['notes']}"))
             times = manifest_times(entry, fs_type, zone)
+            sets = known_bad(result["sha256"])      # by what was copied, never by its path
+            if sets:
+                matched.append(scrub(f"{shown}: {sets}"))
             why = write_row([source, state.label, shown, result["size"], result["md5"], result["sha1"],
                              result["sha256"], entry["deleted"], *times,
                              datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), recorded(destination),
                              entry["ref"], command,
-                             "; ".join(filter(None, [*renamed, result.get("notes", ""), held]))],
+                             "; ".join(filter(None, [*renamed, result.get("notes", ""),
+                                                     sets and f"matched a known-bad hash set ({scrub(sets)})", held]))],
                       sha384=result.get("sha384"), recovery=recovery, zeros=result.get("zeros"),
                         not_whole=result.get("not_whole", ""))
             if why:
@@ -295,6 +302,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
         job.meta["cut_short"] = cut[:100]
     if partial:
         job.meta["not_whole"] = partial[:100]
+    if matched:
+        job.meta["known_bad"] = matched[:100]
     summary = f"Exported {copied} of {len(wanted)} file(s) to {output}"
     if anchor is not None:
         # Where the files are is the folder that was checked and held, whatever its path names by now.
@@ -311,6 +320,8 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
                     "every user of this computer")
     if partial:
         summary += f"; {len(partial)} not the whole file(s) copied from (first: {partial[0]})"
+    if matched:
+        summary += f"; {len(matched)} of them matched a known-bad hash set (first: {matched[0]})"
     if errors:
         summary += f"; {len(errors)} failed (first: {errors[0]})"
     if left.said():

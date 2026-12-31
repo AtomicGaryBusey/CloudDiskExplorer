@@ -562,6 +562,7 @@ def _profile_sids(software, user: str) -> list[str]:
 
 
 MAX_PROFILES = 10_000
+WINDOWS_11_BUILD = 22000     # the first build of Windows 11
 SERVICE_SIDS = {"S-1-5-18": "LocalSystem", "S-1-5-19": "LocalService", "S-1-5-20": "NetworkService"}
 
 
@@ -611,6 +612,13 @@ def summary(software, system=None) -> dict:
              "edition": _text(values, "EditionID"), "registered_owner": _text(values, "RegisteredOwner"),
              "registered_organization": _text(values, "RegisteredOrganization"),
              "system_root": _text(values, "SystemRoot"), "install_date": None, "install_time": None, "notes": opened}
+    # Windows 11 keeps "Windows 10" in ProductName (the comparison with Windows' own answers, 2026-12-30): said, not
+    # corrected, since the name and the build are both what the hive has. A server's name does not say Windows 10.
+    build = found["build"] or ""
+    if "windows 10" in (found["product_name"] or "").lower() and build.isascii() and build.isdigit() \
+            and len(build) <= 9 and int(build) >= WINDOWS_11_BUILD:
+        found["notes"].append(f"product_name is the registry's own text: Windows 11 keeps the name Windows 10 there, "
+                              f"and build {WINDOWS_11_BUILD} or later is Windows 11")
     # Why service_pack is empty, where it is (the MCP server's round r1221: null read as either "none" or "not read")
     if found["service_pack"] is None:
         raw = values.get("CSDVersion")

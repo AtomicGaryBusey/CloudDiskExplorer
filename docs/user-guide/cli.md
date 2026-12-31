@@ -1416,7 +1416,9 @@ prefetch is in [design/metadata-prefetch.md](../design/metadata-prefetch.md), an
   name cannot send escape sequences to your terminal, and you can type the escaped form back (see
   [Path syntax](#path-syntax)). One exception: a zero-width joiner (U+200D) between two emoji is part
   of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
-  Characters such as U+202E (right-to-left override) are always escaped. This applies to listings,
+  Characters such as U+202E (right-to-left override) are always escaped. So are characters that count as printable and show
+  as nothing or as a blank (U+3164, U+115F, U+2800, U+034F and the variation selectors), as two names could look the same
+  for them. The style of an emoji (U+FE0E, U+FE0F directly after it, or in a keycap) is shown as is. This applies to listings,
   `info`, `stat`, `sources`, the `azure`, `aws` and `gcp` listings, and to analysis output (`journal`,
   `logfile`, `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
 - **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `logfile`, `mlog`,
@@ -2637,7 +2639,8 @@ From the SOFTWARE hive, `Microsoft\Windows NT\CurrentVersion`: `ProductName`, `C
 (`CurrentBuildNumber`, else `CurrentBuild`; Windows XP's `CurrentBuild` reads "Obsolete data - do not use"), `UBR`,
 the service pack (`CSDVersion`), `DisplayVersion` or `ReleaseId`, `EditionID`, `RegisteredOwner`,
 `RegisteredOrganization`, `SystemRoot`, and the install date: `InstallDate` (seconds since 1970, UTC) and, on
-Windows 10 and later, `InstallTime` (a FILETIME). In `--json` (and the API's `found`) they are `product_name`,
+Windows 10 and later, `InstallTime` (a FILETIME). **Windows 11 keeps the name Windows 10
+in `ProductName`**: with build 22000 or later, `notes` says so. In `--json` (and the API's `found`) they are `product_name`,
 `current_version`, `build`, `update_build`, `service_pack`, `display_version`, `edition`, `registered_owner`,
 `registered_organization`, `system_root`, `install_date` and `install_time`, with `key` the key read; the last
 shutdown is `shutdown_time` (`control_set`, `shutdown_key`), the last logon `last_logon`, the profiles `profiles`,
@@ -2849,6 +2852,8 @@ Use the pattern `'*'` to search the whole volume.
 | `acl` | ext, XFS, Btrfs, F2FS and EROFS: an access or default ACL, which gives rights that the mode does not show | (not NTFS) |
 | `metacopy` | ext, XFS, Btrfs, F2FS and EROFS: overlayfs's mark of a file that is [metadata only](#metadata-only), whether it has contents of its own or not | (not NTFS) |
 | `compressed-end` | A file compressed by NTFS whose contents cdexp gave **wrong before 2026-12-28**: the last part still compressed, so its hash was wrong too. They are read right now. Use it to check an earlier report | not measured |
+| `mac-hidden` | APFS and HFS+: the `hidden` flag, with which the Finder does not show the file | (not NTFS) |
+| `mac-dataless` | APFS and HFS+: the `dataless` flag: the file's contents are in iCloud or another cloud service, and not on this disk | (not NTFS) |
 | `mixed-utc-offsets` | exFAT: times recorded at different UTC offsets, or some with an offset and some without: the times were written by devices set to different zones, or by one whose setting changed | (not NTFS) |
 
 `--with compressed-end` reads the MFT records of files whose size, or an alternate data stream's, is a whole number of clusters, and no
@@ -2926,14 +2931,18 @@ in its `[.ShellClassInfo]` section (`Recycle Bin (CLSID {645ff040-...})`): what 
 folder as. A Recycle Bin's own has that line; on any other folder it hides the folder's files from someone looking in
 Explorer. Windows uses it only when the folder has the read-only or system attribute.
 
-On APFS, a file can be `dataless`: macOS keeps the name and size of a file that is in iCloud only, and its contents are not on this disk. Where no
-block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so.
-
 A folder on APFS can be `dataless` too: macOS lists such a folder of iCloud only when somebody opens it, so on the disk it can hold nothing, or
 a part of its files. An empty listing of it does not show that the folder is empty. `ls` and `stat` of the folder say so, `tree` shows it with
 `(not all on this disk)`, and `info`, the build of the index and an export's manifest say that there are such folders. What the disk does hold of
 the folder is listed and read as usual. To index the volume again does not bring the other files back.
 (Before release 0.1.1, cdexp gave no word of this.) The mark was set in a test image for this: no folder that iCloud itself emptied has been examined.
+
+On APFS and HFS+, `owner` gives the numbers of the file's user and group (`uid 501, gid 20`; the first person made on a Mac
+is 501), which [`accounts`](#accounts) names, and `flags` gives the file's flags, as `ls -lO` on a Mac does: `hidden` (the Finder does not show it),
+`locked (uchg)`, `locked by the system (schg)`, `append-only`, `restricted (System Integrity Protection)`, `compressed` and others.
+`dataless` means that the file's contents are not on this disk: macOS keeps the name and size of a file that is in iCloud
+only. Where no block of the disk is recorded for such a file, `cat`, `cp` and every hash refuse it and say so. Anyone can hide a file with `chflags hidden`, and the flag is no evidence of who did so. `find --with mac-hidden` and
+`find --with mac-dataless` list the files that have them. A file whose name begins with a full stop is hidden too, with no flag.
 
 On ext2, ext3 and ext4, the inode is read for `owner` and `group` (the 32-bit uid and gid, `i_uid` with
 `i_uid_high`, with the names `/etc/passwd` and `/etc/group` on the same volume give them), `mode` (as `ls -l` shows
@@ -2954,9 +2963,11 @@ level into containers: a ZIP's first members name an Office Open XML document, w
 OpenDocument file, a JAR or an APK; an OLE2 compound file's directory (followed through its FAT and DIFAT) names a
 Word, Excel, PowerPoint, Outlook or Visio file of Office 97-2003; an MP4 or QuickTime file that begins with
 `skip`, `free`, `wide`, `pnot` or `uuid` boxes is walked to its `ftyp` box, or in an old QuickTime movie with none, to
-its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text. The extension is then
+its `mdat` or `moov` (at most eight boxes; a bare `mdat` first is too weak a mark alone). Text is recognized as text: UTF-8, or
+UTF-16 and UTF-32 with a byte order mark where what follows decodes. The extension is then
 compared with what that format uses: a mismatch is reported only when the extension is one the format table knows
-(`.jpg` holding a Word document, `.txt` holding a presentation); an unfamiliar extension, or contents no signature
+(`.jpg` holding a Word document, `.txt` holding a presentation), or when there is none and the format has one (a JPEG named `photo`; not a
+program of Linux or a Mac, nor a registry hive); an unfamiliar extension, or contents no signature
 fits, make no claim. `stat`, `find --type-mismatch`, `fat-orphans`, `udf-history` and the GUI API (`file_type`,
 `type_mismatch`) use it. On CFReDS's Data Leakage rm#2 stick all 17 documents in the orphaned tree were named this way:
 OLE2 and Office Open XML files under `.amr`, `.zip`, `.db`, `.7z`, `.jpg`, `.avi`, `.svg`, `.png`, `.one`, `.gif` and `.txt`.
@@ -2980,6 +2991,18 @@ present:
 | `object id`, `birth volume id`, `birth object id`, `domain id` | Distributed link tracking, `FSCTL_SET_OBJECT_ID` | Version 1 UUIDs show when and on which node (usually a MAC address) they were made; birth IDs survive copies to other machines |
 | `extended attributes`, `EA NAME` | `NtSetEaFile`, the EaBuffer of `NtCreateFile` | Each EA's size, `NEED_EA` flag, what it is when Windows writes it itself, and a printable preview |
 | `TxF` | Transactional NTFS (`CreateFileTransacted`) | The file took part in an NTFS transaction (`$TXF_DATA`) |
+
+**`AppleDouble`: what macOS keeps in `._NAME` files.** FAT, exFAT, NTFS and network shares have no place for a Mac file's extended attributes,
+Finder information and resource fork. macOS writes them in a second file, `._NAME`, in the same folder. In a ZIP file that a Mac made, it is in
+`__MACOSX/`. `stat` finds this file and lists what it holds, for example the address that the file was downloaded from. `stat` on the `._` file
+itself lists the same. A `._` file is an ordinary file: anyone can write one, and it stays when the file it is about is deleted elsewhere.
+
+On the same volumes, macOS keeps two more things in another form, and `stat` shows them:
+
+| Line | What it is |
+|---|---|
+| `name on a Mac` | The name as a Mac shows it. These file systems refuse some characters in a name (`" * : < > ? \ \|`, a space or a full stop at the end). macOS writes another character for each, U+F001 to U+F029, and `ls` shows these as `\uf022` |
+| `link kept as a file` | Where a symbolic link leads. macOS keeps it as a file of 1,067 bytes that starts with `XSym`. Linux and Samba do the same on some shares |
 
 On ext2, ext3, ext4, XFS, Btrfs, F2FS and EROFS, `stat` lists the entry's **extended attributes** (`cdexp/xattrs.py`), which `ls -l` on Linux
 does not show, those that only root may list included. Each has its size, where it is kept, and what it says:
@@ -3707,6 +3730,11 @@ event or a where-from), and one per event no file on the volume carries (`event`
 volume, or its attribute removed). `--all` adds every other file macOS marked (`marked`): sandboxed apps' own files
 carry the attribute too, with no event.
 
+**On any other volume, and in ZIP and tar files,** it reads the `._` files in which macOS keeps these attributes (see [stat](#stat)): a USB stick, a
+Windows share, an archive that a Mac made. `path` is then the file that the `._` file is about, and the `note` names the `._` file. The note also
+says when the file itself is not there. macOS leaves the quarantine out of some archives and keeps the where-from: `quarantined` and `flags` are
+then empty.
+
 Checked on a macOS 27.0.1 VM: Safari's two downloads matched their events by UUID, with the attribute's time equal to
 the event's; their URLs were only in `kMDItemWhereFroms` (Safari left the event's URL columns empty). The other
 4,822 marked files had no event (flags 0086, 0087, 0082 or 0081). `type` is named in the order of Apple's
@@ -3987,6 +4015,9 @@ allocated again`). The row keeps its hashes, but they are those of so many zeros
 [`fat-orphans`](#fat-orphans), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log) and
 the other recoveries of deleted files use the same words. Nothing is said of a live file, or of a deleted one that is
 empty or kept in its MFT record, nor of the part of a file past its valid data length.
+
+A file that has no hash is in no set, and that says nothing about it. The notes count these files by the reason: not read, cut short with
+their archive, partly on sectors that the acquisition could not read, or over `--max-size`.
 
 A set's rows are matched whole (feature `hashset-rows`). A file matches a row when every hash the row has equals the
 file's; it is set aside as known-good only when that row has a SHA-384, SHA-256 or SHA-1 (an NSRL RDS 2.x row, MD5 and SHA-1,
@@ -6271,6 +6302,9 @@ cdexp collect [-v LABEL] (-o OUTPUT | --dry-run) [-t TARGET ...] [--deleted] [--
 | `aws-linux` | SSM Agent logs, Run Command scripts with their output, sessions, credentials; cloud-init user data, output and state; EC2 Instance Connect scripts, sshd hook and auth logs; CloudWatch agent; AWS CLI credentials |
 | `gcp-windows` | Guest agent configuration and state (with the metadata server's mTLS key), startup scripts (deleted after they run), the Application event log, Google's sysprep, the `SOFTWARE` hive, OS Config, Ops Agent, gcloud credentials |
 | `gcp-linux` | Guest agent configuration and state, accounts it created from `ssh-keys`, `google_sudoers`, OS Login, startup scripts (deleted after they run) and the journal, OS Config, Ops Agent, gcloud credentials |
+
+The `macos` set has the history of Safari, Chrome, Edge, Brave, Vivaldi, Opera and Firefox and every `.DS_Store` file. It leaves out Apple Mail,
+Messages and Spotlight's stores, which are large, and the first two very private: take them with `cp -r` when you want them.
 
 Run `cdexp collect --list --verbose` for the exact patterns. Where each AWS and Google Cloud path comes from is
 in [Guest artifacts](../forensics/guest-artifacts.md). Some of these files contain secrets
@@ -9441,6 +9475,7 @@ error adds `(the SAS may have expired or been revoked)`, a 404 adds `(blob not f
 | `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
 | `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
 | `CDEXP_HASHLIB` | | `1`: on Windows ARM64, compute every hash with Python's own library, not Windows' (the hashes are the same: this repeats a result both ways). No effect elsewhere |
+| `CDEXP_ALLOW_SLEEP` | | Set to `1`, cdexp lets the computer go to sleep while it works. Otherwise, on macOS and Windows, a command or a GUI job that runs for more than a minute holds off idle sleep until it ends. The display still turns off, and a closed lid still puts the computer to sleep |
 | `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
 | `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
 | `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |

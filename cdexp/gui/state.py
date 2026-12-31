@@ -410,12 +410,17 @@ def _entry_json(row, fs_type: str | None = None) -> dict:
         cut = cut_short(row)
         if cut:
             out["cut_short"] = cut
-    if fs_type in ("ext", "xfs", "iso9660") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
+    if fs_type in ("ext", "xfs", "hfs", "apfs", "iso9660") and not row["deleted"]:      # the owner and group the index keeps (UNIX_READER 2)
         from ..cli import _ntfs_extra
 
         ids = _ntfs_extra(row)
         if isinstance(ids.get("uid"), int) and isinstance(ids.get("gid"), int):
             out["unix_owner"] = {"uid": ids["uid"], "gid": ids["gid"]}
+    if fs_type in ("hfs", "apfs"):
+        from ..apple import flag_names
+        from ..cli import _ntfs_extra
+
+        out["mac_flags"] = flag_names(_ntfs_extra(row).get("bsd_flags") or 0)
     return out
 
 

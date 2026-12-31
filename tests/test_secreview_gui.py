@@ -311,11 +311,43 @@ def test_gui_printable_matches_cli():
     samples += ["a\u0378b", "a\U000e0080b", "a\U0010fffeb"]  # unassigned in every version so far
     samples += ["\U0001f468\u200d\U0001f469\u200d\U0001f467", "\u200d\U0001f468", "\U0001f468\u200d", "x\u200dy",
                 "invoice\u2060.pdf", "a\nb\x1b[201~c", "tag\U000e0041", "\u2028\u2029\u00a0\u3000 "]
+    styles = ["\ufe0e", "\ufe0f"]
+    samples += [f"{c}{s}{after}" for c in ("", "a", "1", "#", "*", "\u2764", "\xa9", "\u2194", "\u25aa", "\u3299", "\U0001f3fb", "\u3164", "\ufe0f")
+                for s in styles for after in ("", "\u20e3", "\ufe0f", "b")]
     gui = _node_printable(samples)
     wrong = [(s, g, _printable(s)) for s, g in zip(samples, gui) if g != _printable(s)]
     assert not wrong, wrong[:10]
     # The escaped form is one line with no control character, so copied paths stay one per line.
     assert all(c.isprintable() or c == "\u200d" for g in gui for c in g)
+
+
+BLANKS = [0x34F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180D, 0x180F, 0x2800, 0x3164, 0xFE00, 0xFE0F, 0xFFA0, 0x16FE4, 0x1D159, 0xE0100, 0xE01EF]
+
+
+@pytest.mark.parametrize("code", BLANKS, ids=hex)
+def test_a_character_that_shows_as_nothing_is_escaped(code):
+    """They count as printable, so two names that look the same were listed the same."""
+    from cdexp.casereport import _md
+    from cdexp.cli import _unescape
+
+    name = f"report{chr(code)}.txt"
+    shown = _printable(name)
+    assert shown == (f"report\\u{code:04x}.txt" if code <= 0xFFFF else f"report\\U{code:08x}.txt")
+    assert _unescape(shown) == name                     # and it can be typed back
+    assert chr(code) not in _md(name)
+
+
+@pytest.mark.parametrize("name", ["\u2764\ufe0f.txt", "\u2764\ufe0e", "1\ufe0f\u20e3 first", "#\ufe0f\u20e3", "\xa9\ufe0f", "\U0001f3f3\ufe0f\u200d\U0001f308",
+                                  "\u304b\u3099", "e\u0301", "\ud55c\uae00"])
+def test_the_style_of_an_emoji_and_accents_stay(name):
+    from cdexp.casereport import _md
+
+    assert _printable(name) == name and "\ufe0f" * name.count("\ufe0f") in _md(name)
+
+
+def test_two_styles_or_a_style_after_a_letter_do_not_hide():
+    assert _printable("\u2764\ufe0f\ufe0f") == "\u2764\ufe0f\\ufe0f"
+    assert _printable("a1\ufe0f") == "a1\\ufe0f"
 
 
 # -- partial export copies; the server's error log -----------------------------------------------------

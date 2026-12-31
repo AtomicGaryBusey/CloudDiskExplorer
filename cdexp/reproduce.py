@@ -191,10 +191,16 @@ def _text(data: bytes) -> str:
     return data[:TEXT_CAP].decode("utf-8", "backslashreplace")
 
 
+def _utc_offset(at: float | None = None) -> int:
+    """This machine's offset from UTC, in seconds east, at that moment (now). Not `time.altzone`, which is summer time's all
+    year round where the zone has one."""
+    return time.localtime(at).tm_gmtoff
+
+
 def _platform() -> dict:
     return {"system": platform.platform(), "machine": platform.machine(), "python": platform.python_version(),
             "implementation": platform.python_implementation(), "zone": time.tzname, "tz_env": os.environ.get("TZ"),
-            "utc_offset_seconds": -time.timezone if not time.daylight else -time.altzone,
+            "utc_offset_seconds": _utc_offset(),
             "filesystem_encoding": sys.getfilesystemencoding(), "stdout_encoding_env": os.environ.get(
                 "PYTHONIOENCODING")}
 

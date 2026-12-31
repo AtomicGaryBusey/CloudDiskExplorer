@@ -9,7 +9,7 @@ import time
 import traceback
 from typing import Callable
 
-from .. import account, sourcereads
+from .. import account, awake, sourcereads
 from ..account import Cancelled      # raised by Job.check_cancelled, and by a read the cancel ended
 from .state import ApiError, scrub
 
@@ -99,7 +99,7 @@ class JobManager:
         def run():
             try:
                 try:
-                    with account.use(job.account), account.asked_by(job.asker), job.asker.ending():
+                    with account.use(job.account), account.asked_by(job.asker), job.asker.ending(), awake.held():
                         message = work(job)
                 finally:                    # before the status says it has ended, and however it ends
                     if job.account.short:

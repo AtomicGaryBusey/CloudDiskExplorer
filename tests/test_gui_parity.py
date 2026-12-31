@@ -6,6 +6,7 @@ Uses tests/fixtures/ntfs-slack.img.gz (index slack, a junction, an object ID) an
 Windows-made volume with a change journal and shadow copies).
 """
 
+import csv
 import gzip
 import io
 import json
@@ -669,6 +670,17 @@ def test_collect_holds_its_folder_as_export_does(gui, images, tmp_path):
                                               "output_identity": outdir.identity_of(held)})
     assert job["status"] == "done", job["message"]
     assert (held / "cdexp-manifest.csv").exists()
+
+
+def test_collect_names_the_files_matched_to_a_known_bad_set(gui, tmp_path):
+    """As an export does (tests/test_hashset.py runs the hash-set job itself)."""
+    first = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(tmp_path / "one")})
+    rows = list(csv.DictReader((tmp_path / "one" / "cdexp-manifest.csv").read_text(encoding="utf-8-sig").splitlines()))
+    path, sha256 = next((r["path"], r["sha256"]) for r in rows if r["sha256"])
+    assert "known_bad" not in first
+    gui.app.note_known_bad("ntfs-slack", _label(gui, "ntfs-slack"), [{"path": path, "verdict": "known-bad", "sets": "badset", "sha256": sha256}])
+    job = _run(gui, "ntfs-slack", "collect", {"targets": ["windows"], "output": str(tmp_path / "two")})
+    assert f"{path}: badset" in job["known_bad"] and len(job["known_bad"]) == sum(r["sha256"] == sha256 for r in rows) and "of them matched a known-bad hash set" in job["message"]
 
 
 def test_extracted_files_are_made_through_private_create(monkeypatch, tmp_path):

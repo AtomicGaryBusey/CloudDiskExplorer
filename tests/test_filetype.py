@@ -255,7 +255,7 @@ def test_every_type_cdexp_names_is_in_a_group():
     grouped = frozenset().union(*filetype.TYPE_GROUPS.values())
     plain = {"Windows shortcut (LNK)", "Windows registry hive", "Windows event log (EVTX)", "XML document",
              "binary property list", "Outlook data file (PST/OST)", "vCard", "iCalendar", "RIFF data",
-             "Windows animated cursor", "Windows thumbnail cache (Thumbs.db)"}
+             "Windows animated cursor", "Windows thumbnail cache (Thumbs.db)", filetype.APPLEDOUBLE, filetype.XSYM}
     assert set(filetype._every_type()) - grouped <= plain | {"HEIF image"}
     assert "HEIF image" in filetype.TYPE_GROUPS["image"] and all(filetype.TYPE_GROUPS.values())
     assert filetype.TYPE_GROUPS["image"] >= {"JPEG image", "PNG image", "BMP image", "HEIC image", "Photoshop image"}
@@ -302,3 +302,51 @@ def test_a_find_by_type_ends_when_the_source_is_gone_and_goes_on_past_a_damaged_
     monkeypatch.setattr(files, "open_entry", opening(RemoteError("no answer")))
     with pytest.raises(RemoteError):
         files.by_type(SimpleNamespace(fs_type="ntfs"), rows, gif)
+
+
+def _described(name, data):
+    said = filetype.describe(name, lambda offset, length: data[offset:offset + length], len(data))
+    return said["file_type"], said["type_mismatch"]
+
+
+@pytest.mark.parametrize("path, data, kind", [
+    ("/usr/local/bin/tool", b"\xcf\xfa\xed\xfe" + bytes(60), "Mach-O executable"),
+    ("/bin/ls", b"\xca\xfe\xba\xbe" + bytes(60), "Mach-O universal binary or Java class"),
+    ("/usr/bin/ls", b"\x7fELF" + bytes(60), "ELF executable"),
+    ("/Windows/System32/config/SYSTEM", b"regf" + bytes(60), "Windows registry hive"),
+])
+def test_what_has_no_extension_of_its_own_is_no_mismatch(path, data, kind):
+    """The engineering review's D-902: every program of a Mac was flagged, and so was each registry hive."""
+    assert _described(path, data) == (kind, None)
+    assert _described(path + ".jpg", data) == (kind, f"the extension .jpg does not fit the contents: {kind}")
+    assert _described("/photo", b"\xff\xd8\xff\xe0" + bytes(60))[1] == "no extension, but the contents are: JPEG image"
+
+
+def test_a_byte_order_mark_alone_makes_no_text():
+    """D-902: any file that began FF FE or FE FF was called text."""
+    noise = bytes(i * 73 % 251 for i in range(1, 600)) + b"\x00\xd8\x41\x00"      # ends with half a pair, in UTF-16LE
+    assert _described("/a.bin", b"\xff\xfe" + b"\x00\xdc" + noise) == (None, None)      # begins with the second half of one
+    assert _described("/a.bin", b"\xfe\xff" + b"\xdc\x00" + noise) == (None, None)
+    assert _described("/a.bin", b"\xff\xfe" + bytes(64)) == (None, None)                # NULs only
+    assert _described("/a.bin", b"\xff\xfe" + b"\x01\x00\x02\x00" * 40) == (None, None)  # control characters only
+
+
+@pytest.mark.parametrize("text", ["hello w\u00f6rld\r\n", "\u65e5\u672c text\n" * 900, "\U0001f600" * 3000])
+def test_text_with_a_byte_order_mark_is_text(text):
+    """The last one has its sample end inside a surrogate pair."""
+    assert text[0] != "\U0001f600" or ("\ufeff" + text).encode("utf-16-le")[4094:4096] == b"\x3d\xd8"    # a first half
+    for data in ("\ufeff" + text).encode("utf-16-le"), ("\ufeff" + text).encode("utf-16-be"), text.encode("utf-32"):
+        assert _described("/a.txt", data) == ("text", None)
+        assert _described("/a.jpg", data)[1] == "the extension .jpg does not fit the contents: text"
+
+
+def test_utf16_text_that_ends_with_a_nul_is_text():
+    assert _described("/a.txt", ("\ufeff" + "a line\r\n" * 30 + "\x00").encode("utf-16-le")) == ("text", None)
+    assert _described("/a.txt", "\ufeffshort\x00".encode("utf-16-le")) == ("text", None)
+    assert _described("/a.txt", ("\ufeff" + "ab\x00" * 90).encode("utf-16-le")) == (None, None)
+
+
+def test_an_svg_without_the_xml_header_is_xml():
+    data = b'<svg xmlns="http://www.w3.org/2000/svg"></svg>'
+    assert _described("/a.svg", data) == _described("/a.html", data) == ("XML document", None)
+    assert _described("/a.jpg", data)[1] == "the extension .jpg does not fit the contents: XML document"

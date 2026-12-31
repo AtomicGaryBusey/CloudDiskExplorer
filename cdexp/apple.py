@@ -125,7 +125,14 @@ def _xattr_name(name: str) -> str:
 
 
 UF_COMPRESSED = 0x20   # a BSD owner flag: the file's data is in its decmpfs attribute (or its resource fork)
-SF_DATALESS = 0x40000000   # the file's contents are not on the disk (iCloud and other cloud services)
+# The flags `chflags` sets, as lstat gives them (st_flags), and those macOS sets itself: APFS keeps them in the inode as they are.
+UF_HIDDEN = 0x8000
+SF_DATALESS = 0x40000000
+FLAGS = [(UF_HIDDEN, "hidden"), (0x2, "locked (uchg)"), (0x4, "append-only (uappnd)"), (0x1, "nodump"), (0x8, "opaque"),
+         (UF_COMPRESSED, "compressed"), (0x40, "tracked"), (0x80, "data vault"), (0x10000, "archived"),
+         (0x20000, "locked by the system (schg)"), (0x40000, "append-only by the system (sappnd)"),
+         (0x80000, "restricted (System Integrity Protection)"), (0x100000, "not removable (sunlnk)"),
+         (0x800000, "firmlink"), (SF_DATALESS, "dataless (its contents are not on this disk)")]
 MAX_CATALOG_NODES = 1 << 24
 
 
@@ -146,6 +153,12 @@ def _open_data(node):
     return fh
 
 
+def flag_names(value: int) -> list[str]:
+    """A file's flags (Entry.flags) as words, one that has none as its number."""
+    left = value & ~sum(bit for bit, _ in FLAGS)
+    return [name for bit, name in FLAGS if value & bit] + ([f"{left:#x}"] if left else [])
+
+
 def hfs_compressed_ids(fh) -> set[int]:
     """The catalog IDs of the files an HFS+ volume marks compressed (UF_COMPRESSED in the catalog record's BSD owner
     flags). libfshfs decompresses any file with a decmpfs attribute and does not say whether the flag is set; macOS
@@ -153,14 +166,15 @@ def hfs_compressed_ids(fh) -> set[int]:
     return _hfs_catalog(fh)[0]
 
 
-def hfs_catalog_facts(fh, damaged: list | None = None, links: HfsLinks | None = None
+def hfs_catalog_facts(fh, damaged: list | None = None, links: HfsLinks | None = None, flags: dict | None = None
                       ) -> tuple[set[int], set[int], dict[int, tuple[bytes, int | None]]]:
     """(IDs marked compressed, IDs whose resource fork continues in the extents overflow file, {ID: (Finder information,
-    when its name was put in its folder)} where there is either), in one catalog walk.
+    when its name was put in its folder)} where there is either), in one catalog walk. `flags` is filled with the flags of
+    those that have any, by ID.
     libfshfs (20260922) reads such a resource fork past its eighth extent from the data fork's overflow records: those
     forks are read here instead (hfs_data_forks)."""
     finder: dict = {}
-    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder, damaged=damaged, links=links)
+    found, _, overflowing = _hfs_catalog(fh, facts=True, finder=finder, damaged=damaged, links=links, flags=flags)
     return found, overflowing, finder
 
 
@@ -421,7 +435,8 @@ def _hfs_complete(fork, overflow_records, block: int) -> list[tuple[int, int]] |
 
 
 def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
-                 finder: dict | None = None, damaged: list | None = None, links: HfsLinks | None = None):
+                 finder: dict | None = None, damaged: list | None = None, links: HfsLinks | None = None,
+                 flags: dict | None = None):
     """(IDs marked UF_COMPRESSED, {ID: (data fork, resource fork)} for `forks_of`, each (size, [(byte offset, byte
     length)]) or None when its extents cannot all be found), from the catalog's leaf records; the catalog's own extents,
     and the forks', continued from the extents overflow file where they do not fit their eight. `finder` is filled with
@@ -448,6 +463,11 @@ def _hfs_catalog(fh, forks_of: set[int] | None = None, facts: bool = False,
             told = _finder_facts(data[record:record + 80])
             if told:
                 finder[struct.unpack_from(">I", data, record + 8)[0]] = told
+        if flags is not None and record + 80 <= len(data) and data[record:record + 2] in (b"\0\1", b"\0\2"):
+            # the system's flags and the owner's, a byte each; "hidden" is the Finder's invisible flag here
+            set_ = data[record + 40] << 16 | data[record + 41] | (UF_HIDDEN if data[record + 56] & 0x40 else 0)
+            if set_:
+                flags[struct.unpack_from(">I", data, record + 8)[0]] = set_
         if record + 42 <= len(data) and struct.unpack_from(">h", data, record)[0] == 2:   # a file record
             file_id, = struct.unpack_from(">I", data, record + 8)
             if data[record + 41] & UF_COMPRESSED:
@@ -497,6 +517,12 @@ class Entry:
     note: str | None = None         # what is odd in it: HFS+'s other names of folders, or of files not found
     embedded: bytes | None = None
     streams: list = field(default_factory=list)   # XattrStream: extended attributes and the resource fork
+    flags: int = 0                  # as lstat's st_flags (flag_names)
+    uid: int | None = None
+    gid: int | None = None
+
+
+HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
 
 
 HFS_NOT_SET = datetime(1904, 1, 1, tzinfo=timezone.utc)     # a date of 0
@@ -701,10 +727,11 @@ class HfsFS:
         self._slots: dict[int, tuple[int, int]] = {}    # catalog ID -> (its folder's, its position there) (_file_entry)
         self._overflowing: set[int] = set()   # resource forks past their eighth extent: read here, not by libfshfs
         self._finder: dict[int, tuple[bytes, int | None]] = {}      # catalog ID -> its Finder information, date added
+        self._flags: dict[int, int] = {}        # catalog ID -> its flags, of those with any
         self._links, self._linked = HfsLinks(), []
         damaged = [0]
         try:
-            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh, damaged, self._links)
+            self.compressed, self._overflowing, self._finder = hfs_catalog_facts(fh, damaged, self._links, self._flags)
         except (AppleError, OSError, struct.error) as exc:
             if isinstance(exc, BTreeDamaged):
                 self._names_missing(f"the catalog, which lists the volume's files, is damaged ({exc})")
@@ -880,7 +907,7 @@ class HfsFS:
                               f"private folder, which is not found there: what it holds is not known")
                 continue
             for name in ("kind", "size", "ref", "runs", "btime", "mtime", "ctime", "atime", "link", "attributes",
-                         "embedded", "streams", "added"):
+                         "embedded", "streams", "added", "flags", "uid", "gid"):
                 setattr(entry, name, getattr(target, name))
             left -= len(entry.streams)
             if left < 0:
@@ -899,6 +926,8 @@ class HfsFS:
                       btime=_ns(fe.creation_time), mtime=_ns(fe.modification_time),
                       ctime=_ns(fe.entry_modification_time), atime=_ns(fe.access_time), attributes=mode)
         entry.added = self._finder.get(entry.ref, (b"", None))[1]
+        entry.flags = self._flags.get(entry.ref, 0)
+        entry.uid, entry.gid = fe.owner_identifier, fe.group_identifier
         if entry.ref not in self._by_ref:               # (two records of a crafted catalog can have one ID)
             self._no_attributes.pop(entry.ref, None)    # of a try that the source did not answer
         refused = False
@@ -1384,6 +1413,8 @@ class ApfsFS:
         # When the name was put in this folder (the directory record's date_added): created, copied
         # or moved here. No API sets it, so it keeps the real time when the four above are forged.
         entry.added = _apfs_ns(de.value.date_added) or None
+        entry.flags = getattr(node, "bsd_flags", 0)
+        entry.uid, entry.gid = times.owner, times.group
         if kind == "symlink":
             try:   # the target is APFS's own attribute (dissect's readlink reads them all)
                 target = next(x for x in xattrs if x.name == "com.apple.fs.symlink")

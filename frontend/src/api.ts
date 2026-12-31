@@ -109,8 +109,13 @@ export interface Entry {
   xfs_recovery?: { inode: number | null; inode_low32: number | null; offset_in_directory: number | null; live_namesake: number | null };
   /** UDF: a File Entry read by its byte. */
   udf_recovery?: { entry_offset: number | null; unique_id: number | string | null; contents: string | null };
-  /** ext and XFS, a live entry in a listing: the ids its inode records. */
+  /** ext, XFS, APFS and HFS+, a live entry in a listing: the ids its inode records. */
   unix_owner?: { uid: number; gid: number };
+  /** APFS and HFS+: the file's flags as words (feature mac-flags); [] where it has none. */
+  mac_flags?: string[];
+  /** Single entry (feature appledouble): the name as a Mac shows it, and where a symbolic link kept as a file leads. */
+  mac_name?: string;
+  mac_link?: string;
   /** ext, single entry: the owner and mode its inode records, with the names the volume's passwd and group give. */
   owner?: {
     uid: number;
@@ -123,7 +128,7 @@ export interface Entry {
     links: number;
     dtime: string | null;
   } | null;
-  /** ext, XFS, Btrfs, F2FS and EROFS, single entry: its extended attributes (feature linux-xattrs). Absent where it has none. */
+  /** ext, XFS, Btrfs, F2FS and EROFS, single entry: its extended attributes (feature linux-xattrs); on any, those in its ._ file (appledouble). Absent where it has none. */
   xattrs?: {
     attributes: {
       name: string;
@@ -565,6 +570,8 @@ export const FIND_FILTERS = [
   "compressed-end",
   "dir-data",
   "ea",
+  "mac-dataless",
+  "mac-hidden",
   "metacopy",
   "mixed-utc-offsets",
   "object-id",
