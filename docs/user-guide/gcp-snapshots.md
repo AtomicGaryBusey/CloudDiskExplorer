@@ -6,7 +6,8 @@ Thus, for Google Cloud, `cdexp gcp open` starts a small reader VM in your projec
 1. It makes a disk from the snapshot.
 2. It attaches the disk, **read-only**, to a small VM (e2-small, with no external IP address and no service account).
 3. The VM gives cdexp the ranges of the raw disk that it asks for. A random token protects this. The VM does not
-   examine the data.
+   examine the data. The connection to the VM also uses TLS, with a certificate that the VM makes for itself (from version
+   0.1.1).
 4. cdexp connects to the VM through an [IAP TCP tunnel](https://cloud.google.com/iap/docs/using-tcp-forwarding).
 
 > [!CAUTION]

@@ -10,7 +10,8 @@ Each command that copies files (`cp`, `collect` and the cloud `preserve` command
 - **SHA-256 and SHA-384**
 - MD5 and SHA-1, because some hash sets and tools use only them.
 
-`check-image`, the custody records, the case record and the hash sets also have SHA-384 together with SHA-256.
+`check-image`, the custody records and the case record also have SHA-384 together with SHA-256. A hash set can also
+contain SHA-384.
 
 ## Seals
 
@@ -40,7 +41,9 @@ It puts each item in one of these classes:
 - broken now
 - vulnerable to a quantum computer
 - post-quantum hybrid
-- post-quantum.
+- post-quantum
+- symmetric
+- unknown.
 
 For a network capture, [`pcap`](cli.md#pcap) names the post-quantum key-exchange groups in the TLS messages.
 

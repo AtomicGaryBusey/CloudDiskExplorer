@@ -4809,7 +4809,7 @@ root from 192.168.210.131, 1,298 times.
 
 | File | What it holds | Format |
 |---|---|---|
-| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | glibc `struct utmp` records: 384 bytes (x86_64, and 32-bit x86), or 400 (64-bit ARM, RISC-V, LoongArch) |
+| `wtmp` | Every login, logout, boot (`BOOT_TIME`, user `reboot`, the kernel version as host), shutdown and run-level change | glibc `struct utmp` records: 384 bytes (x64, and 32-bit x86), or 400 (64-bit ARM, RISC-V, LoongArch) |
 | `btmp` | Failed logins (`lastb`) | the same |
 | `utmp` | Who was logged in when the system stopped (on `/run`, a tmpfs, so seldom on a disk image) | the same |
 | `lastlog` | Each account's last login: the record's number is the uid; a sparse file, so accounts that never logged in are skipped | 292-byte records, or 296 (64-bit ARM, RISC-V, LoongArch) |
@@ -6169,11 +6169,12 @@ deleted entry points to. A different file can use these clusters now. Thus, exam
 |---|---|
 | A path is not in the volume | It stops before it copies a file, and shows `not found: PATH` |
 | A file cannot be read | It shows `! PATH: ERROR`, and continues with the next file |
-| A copy stops before its end | It deletes that copy, and tells you |
+| A copy stops before its end | It deletes that copy, and tells you. One exception: it keeps the copy of an archive member that is cut short. `notes` then says `CUT SHORT`, and `not_whole` gives the cause |
 | You name a symbolic link, a device, a pipe or a socket | It copies nothing, because these have no contents |
 | Such an entry is below a folder that you copy | It shows the number of these entries at the end |
 
-Each file that you name and that cp could not copy has a row in the manifest. The `notes` of the row start with `NOT EXPORTED:` and give the
+Each file that cp could not copy has a row in the manifest. Links, devices, pipes and sockets below a folder are only
+counted. The `notes` of the row start with `NOT EXPORTED:` and give the
 cause. If a file could not be copied, the [exit status](#exit-status) is 1. If the only cause is that the source of the disk
 did not answer, it is 3.
 

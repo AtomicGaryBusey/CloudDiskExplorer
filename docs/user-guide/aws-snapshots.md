@@ -10,7 +10,7 @@ the snapshot, and it does not start a computer in your account:
 ## Before you start
 
 1. Install the `aws` extra. The commands in [Install](install.md) include it. If you do not use the lock file, use
-   `uv pip install -e ".[aws]"` in your copy of the repository.
+   `.venv/bin/pip install -e ".[aws]"` in your copy of the repository (on Windows, `.venv\Scripts\pip`).
 2. Sign in with the AWS CLI: `aws login --profile NAME` or `aws sso login`. You can also put keys in the environment.
 3. Make sure that your identity has the permissions in this table.
 

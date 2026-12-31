@@ -1,7 +1,7 @@
 # Apple disks and images
 
 For HFS+, APFS and LZFSE, the `apple` extra is necessary. The commands in [Install](install.md) include it. If you do not
-use the lock file, use `uv pip install -e ".[apple]"` in your copy of the repository.
+use the lock file, use `.venv/bin/pip install -e ".[apple]"` in your copy of the repository (on Windows, `.venv\Scripts\pip`).
 
 ## Disk images
 

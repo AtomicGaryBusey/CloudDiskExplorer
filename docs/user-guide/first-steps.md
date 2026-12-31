@@ -68,7 +68,7 @@ has one line for each file. The line includes this data:
 
 - The path of the file in the image
 - The times of the file
-- The MD5, SHA-1 and SHA-256 hashes.
+- The MD5, SHA-1, SHA-256 and SHA-384 hashes.
 
 **For a deleted file, always read the `notes` column of the manifest.** Other files can use the space of a deleted file.
 Thus, the copy is possibly not the same as the initial file. In this example, the note tells you that most of the space

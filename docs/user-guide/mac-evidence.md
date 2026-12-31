@@ -3,7 +3,7 @@
 These commands read the evidence on the volumes of a Mac. To open the disk or a backup of it, read
 [Apple disks and images](apple-disks.md) first.
 
-`cdexp collect` on the Data volume copies a set of files for triage. We examined each path on macOS 27. The set contains:
+`cdexp collect` on the Data volume copies a set of files for triage. We examined the paths on macOS 27. Some are for earlier versions. The set contains:
 
 - the unified logs and FSEvents
 - accounts, launchd items and login items
