@@ -2021,7 +2021,13 @@ and its first note starts `INCOMPLETE:`.
 - `path` (optional, a string or a list: record files anywhere, or folders, as the CLI's `PATH`; `recycle-bin-paths`), `contents_info`: true to type and hash each item's contents, on the volume or else in a shadow copy (`recycle-bin-contents-info`)
 - Works on any file system
 
-**Rows:** One row per item the Recycle Bin's records (INFO2, $I) name: `original_path`, `deleted`, `size`, `format`, `user`, `record`, `drive`, `purged`, `contents`, `contents_kind` (on NTFS, an item not on the volume names the shadow copies holding it: `not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the path in it), `contents_type`, `contents_type_mismatch`, `contents_sha256`, `contents_read_from` (with `contents_info`; else null), `members` and `members_total` (a recycled folder's files on the volume: `path` within it and `size`, at most 100; and their count), `folder_was_empty` (whether a recycled folder was empty when it was deleted: a string starting `no`, `yes` or `cannot be told`, then its basis; null for a file; feature `recycle-bin-was-empty`), `record_file`, `record_file_deleted`, `note` (CLI `recycle-bin`)
+**Rows:** One row per item the Recycle Bin's records (INFO2, $I) name, with `original_path`, `deleted`, `size`, `format`, `user`, `record`, `drive`, `purged`, `contents`, `contents_type`, `contents_type_mismatch`, `contents_sha256`, `record_file`, `record_file_deleted`, and:
+
+- `contents_kind` (on NTFS, an item not on the volume names the shadow copies holding it: `not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the path in it)
+- `contents_read_from` (with `contents_info`; else null)
+- `members` and `members_total` (a recycled folder's files on the volume: `path` within it and `size`, at most 100; and their count)
+- `folder_was_empty` (whether a recycled folder was empty when it was deleted: a string starting `no`, `yes` or `cannot be told`, then its basis; null for a file; feature `recycle-bin-was-empty`)
+- `note` (CLI `recycle-bin`)
 
 **Formats:** `csv`, `json`
 
@@ -2066,7 +2072,20 @@ and its first note starts `INCOMPLETE:`.
 - `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 64 characters, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
 - needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit
 
-**Rows:** One row per message: `store`, `user`, `deleted`, `folder`, `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset), `subject`, `sender`, `from`, `to`, `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them), `date` (from the transport headers, UTC), `recipients` (name, address, to/cc/bcc), `delivered`, `submitted`, `created`, `modified` (UTC), `conversation_topic`, `attachments` (names and sizes), `attachment_count`, `attachment_sha256`, `mime_parts` (the types of the message's parts, mbox and `.dbx`) (each attachment's, in that order; `-` for one not hashed; feature `mail-attachment-hashes`), `body_format` (`plain`, `html` or `rtf`: the first form the message keeps its body in), `body_length` and `body_preview` (up to the first 300 characters, cut at a word and ending `…` where the text goes on) of its text, `identifier`, `note`, `body` (the whole text, up to 1 MiB, with `bodies`), `cut_short` (what of the message is not whole in its store and why, else `null`: a size and hash in such a row are of what is there; `attachments` then says `cut short` or `not whole` after the size; feature `mail-cut-short`)
+**Rows:** One row per message, with `store`, `user`, `deleted`, `folder`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `identifier`, `note`, and:
+
+- `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset)
+- `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them)
+- `date` (from the transport headers, UTC)
+- `recipients` (name, address, to/cc/bcc)
+- `modified` (UTC)
+- `attachments` (names and sizes)
+- `attachment_sha256` (each attachment's, in that order; `-` for one not hashed; feature `mail-attachment-hashes`)
+- `mime_parts` (the types of the message's parts, mbox and `.dbx`)
+- `body_format` (`plain`, `html` or `rtf`: the first form the message keeps its body in)
+- `body_length` and `body_preview` (up to the first 300 characters, cut at a word and ending `…` where the text goes on) of its text
+- `body` (the whole text, up to 1 MiB, with `bodies`)
+- `cut_short` (what of the message is not whole in its store and why, else `null`: a size and hash in such a row are of what is there; `attachments` then says `cut short` or `not whole` after the size; feature `mail-cut-short`)
 
 - The summary counts `stores`, `messages`, `problems` and, where there are any, `cut_short`
 - Where Outlook messages were compared with Windows Search's index (`Windows.edb`, or Windows 11's `Windows.db`: feature `mail-windows-db`), `search_index` is the path of the index read (`null`: none), and `indexed_only` counts the messages only it holds (absent where none was read) (CLI `mail`)
@@ -2136,7 +2155,14 @@ and its first note starts `INCOMPLETE:`.
 - `path` (none: every file the index has named as an image, feature `exif-default-path`): a path or a list of them (image files, or folders for every image under them, by extension or by first bytes, deleted ones too)
 - Works on any file system
 
-**Rows:** One row per file: `file`, `deleted`, `make`, `model`, `software`, `datetime_original`, `datetime_digitized`, `datetime` (with their offset when OffsetTime* gives one, else the writer's local clock (the camera's or the software's) without `Z`), `latitude`, `longitude` (signed decimal degrees), `altitude` (metres), `gps_time` (UTC), `map_datum`, `orientation`, `width`, `height`, `note` (damaged EXIF and what was not given), `copied` and `copied_basis` (when a copy that kept its source's modification time, as one from a phone over MTP does, was created on this NTFS volume, and how that shows)
+**Rows:** One row per file, with `file`, `deleted`, `make`, `model`, `software`, `datetime_original`, `datetime_digitized`, `latitude`, `map_datum`, `orientation`, `width`, `height`, and:
+
+- `datetime` (with their offset when OffsetTime* gives one, else the writer's local clock (the camera's or the software's) without `Z`)
+- `longitude` (signed decimal degrees)
+- `altitude` (metres)
+- `gps_time` (UTC)
+- `note` (damaged EXIF and what was not given)
+- `copied` and `copied_basis` (when a copy that kept its source's modification time, as one from a phone over MTP does, was created on this NTFS volume, and how that shows)
 
 - The summary counts `files`, `with_exif`, `with_gps`, `unreadable` and `copies` (CLI `exif`)
 
@@ -2152,7 +2178,14 @@ and its first note starts `INCOMPLETE:`.
 - neither `path` nor `disk_offset`, or both, is `400` naming which
 - Works on any file system
 
-**Rows:** One row per ZIP member found by its signature, or end record: `offset` (the file's, or the disk's: `offset_base` says which, for `data_offset` and `central_offset` too; a scan of the volume's bytes gives `volume_offset`, `volume_data_offset` and `volume_central_offset` beside them, and the summary `offsets_from`, `next_offset_from` and `next_volume_offset`; feature `zipscan-offset-base`), `record` (`local`, `central`, `both`, `eocd`, `zip64-eocd`, `zip64-locator`), `name`, `method`, `flags`, `encrypted`, `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (as written, local, no zone), `mtime`, `atime`, `ctime` (extra fields, UTC), `data_offset`, `central_offset`, `external_attributes`, `comment`, `mismatch` (where the local header and central entry disagree), `implausible` (on an end record whose fields no archive can have, such as random bytes holding its signature: why), `note`
+**Rows:** One row per ZIP member found by its signature, or end record, with `name`, `method`, `flags`, `encrypted`, `crc`, `compressed_size`, `uncompressed_size`, `mtime`, `atime`, `data_offset`, `central_offset`, `external_attributes`, `comment`, `note`, and:
+
+- `offset` (the file's, or the disk's: `offset_base` says which, for `data_offset` and `central_offset` too; a scan of the volume's bytes gives `volume_offset`, `volume_data_offset` and `volume_central_offset` beside them, and the summary `offsets_from`, `next_offset_from` and `next_volume_offset`; feature `zipscan-offset-base`)
+- `record` (`local`, `central`, `both`, `eocd`, `zip64-eocd`, `zip64-locator`)
+- `dos_time` (as written, local, no zone)
+- `ctime` (extra fields, UTC)
+- `mismatch` (where the local header and central entry disagree)
+- `implausible` (on an end record whose fields no archive can have, such as random bytes holding its signature: why)
 
 - The summary counts `bytes`, `members`, `paired`, `mismatched`, `end_records` and `end_records_implausible`, and gives `next_offset` when the 256 MiB cap cut the range (CLI `zipscan`; feature `zipscan-implausible`)
 
@@ -2339,7 +2372,12 @@ and its first note starts `INCOMPLETE:`.
 - Works on any file system
 - `preview`: characters of each document's text in `text_preview` (1 to 65536; default 300; feature `doc-meta-preview`)
 
-**Rows:** One row per document: `file`, `deleted`, `format` (`OLE`, `OOXML`, `PDF`), `title`, `subject`, `author`, `last_saved_by`, `created`, `last_saved`, `last_printed` (UTC), `editing_time`, `revision`, `application`, `producer`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`, `category`, `text_preview` (an OOXML document's text, feature `doc-meta-text`; a Word 97-2003 `.doc`'s, feature `doc-meta-doc-text`, with `note` saying why one has none), `note`, `recovery` (how far a deleted document's bytes can be taken for its own: `stat`'s words, or with `recovered` those of the analysis that recovered it, else `null`; feature `doc-meta-recovery`)
+**Rows:** One row per document, with `file`, `deleted`, `title`, `subject`, `author`, `last_saved_by`, `created`, `last_saved`, `editing_time`, `revision`, `application`, `producer`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`, `category`, `note`, and:
+
+- `format` (`OLE`, `OOXML`, `PDF`)
+- `last_printed` (UTC)
+- `text_preview` (an OOXML document's text, feature `doc-meta-text`; a Word 97-2003 `.doc`'s, feature `doc-meta-doc-text`, with `note` saying why one has none)
+- `recovery` (how far a deleted document's bytes can be taken for its own: `stat`'s words, or with `recovered` those of the analysis that recovered it, else `null`; feature `doc-meta-recovery`)
 
 - The summary counts `documents`, `read` and, with `by_content`, `by_content`, with `recovered`, `recovered` and `recovered_read`
 - `recovered_not_documents` and `recovered_unread` count the recovered files looked at and left out, each named in a note (CLI `doc-meta`)
@@ -2368,7 +2406,13 @@ and its first note starts `INCOMPLETE:`.
 - `collapse`: true for one row per run of one message (`collapsed`, `last_time`; feature `text-logs-collapse`; a "message repeated N times" line joins the row it repeats, N added to `repeated`: feature `text-logs-collapse-repeated`)
 - `address`: one IP address or host name, for every line and login record naming it in time order, with `summary.address` (feature `text-logs-address`; not with `collapse` or `group`)
 
-**Rows:** One row per line: `file`, `line`, `time` (UTC), `time_local`, `time_from`, `time_before` (a continuation's upper bound: the next timed line's time), `year_from` (what a syslog line's year rests on: a boot wtmp records, the file's last-write time, or with no zone known the last-write time in UTC, where `time` is null and `time_local` given), `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or null), `host`, `program`, `pid`, `address`, `user`, `request`, `status`, `size`, `referrer`, `agent`, `message`, `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's)
+**Rows:** One row per line, with `file`, `line`, `time_local`, `time_from`, `host`, `program`, `pid`, `address`, `user`, `request`, `status`, `size`, `referrer`, `agent`, `message`, and:
+
+- `time` (UTC)
+- `time_before` (a continuation's upper bound: the next timed line's time)
+- `year_from` (what a syslog line's year rests on: a boot wtmp records, the file's last-write time, or with no zone known the last-write time in UTC, where `time` is null and `time_local` given)
+- `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or null)
+- `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's)
 
 - The summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems` (CLI `text-logs`)
 
@@ -2384,7 +2428,17 @@ and its first note starts `INCOMPLETE:`.
 - `files_matching`: a glob or a list of them, only prefetch files that loaded a file whose path matches (any case; the paths begin with a device, so begin with `*`), those files in a `files_matching` column (feature `prefetch-files-matching`)
 - Works on any file system
 
-**Rows:** One row per prefetch file: `executable`, `executable_path` (its full path among the files it loaded; null, with a note, when not there), `executable_volume` (the device it starts with: `\VOLUME{...}` or `\DEVICE\HARDDISKVOLUMEn`), `executable_volume_serial` (that device's serial, from the file's `volumes`, to match a volume), `executable_relative` (the path within that volume), `prefetch_hash`, `version` (17, 23, 26, 30, 31), `run_count`, `last_run`, `run_times` (list, up to 8, most recent first), `volumes` (list of `serial`, `created`, `device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same executable name did, which tells apart a host such as rundll32.exe's runs; null with no other; feature `prefetch-only-here`), `files` (list, at most 1024, with `files: true`; else null), `files_total`, `file`, `compressed`, `note`
+**Rows:** One row per prefetch file, with `executable`, `prefetch_hash`, `run_count`, `last_run`, `files_total`, `file`, `compressed`, `note`, and:
+
+- `executable_path` (its full path among the files it loaded; null, with a note, when not there)
+- `executable_volume` (the device it starts with: `\VOLUME{...}` or `\DEVICE\HARDDISKVOLUMEn`)
+- `executable_volume_serial` (that device's serial, from the file's `volumes`, to match a volume)
+- `executable_relative` (the path within that volume)
+- `version` (17, 23, 26, 30, 31)
+- `run_times` (list, up to 8, most recent first)
+- `volumes` (list of `serial`, `created`, `device_path`)
+- `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same executable name did, which tells apart a host such as rundll32.exe's runs; null with no other; feature `prefetch-only-here`)
+- `files` (list, at most 1024, with `files: true`; else null)
 
 - In CSV the lists are compact JSON
 - The notes name files not read, and the summary counts `files` and `unreadable` (CLI `prefetch`)
@@ -2412,7 +2466,11 @@ and its first note starts `INCOMPLETE:`.
 - `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
 - Windows
 
-**Rows:** One row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists, joined by file name: `program`, `ran` (`yes` or `no run recorded`), `last_run`, `last_run_from`, `prefetch_runs`, `prefetch_files`, `prefetch_first`, `userassist_runs`, `bam_last`, `users`, `shimcache`, `amcache`, `jump_list`, `uninstall_entry`, `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere), `sources`, `paths`, `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
+**Rows:** One row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists, joined by file name, with `program`, `last_run`, `last_run_from`, `prefetch_runs`, `prefetch_files`, `prefetch_first`, `userassist_runs`, `bam_last`, `users`, `shimcache`, `amcache`, `jump_list`, `uninstall_entry`, `sources`, `paths`, and:
+
+- `ran` (`yes` or `no run recorded`)
+- `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere)
+- `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
 
 **Formats:** `csv`, `json`
 
@@ -2456,7 +2514,11 @@ and its first note starts `INCOMPLETE:`.
 
 **Options:** Each row's `basis` (`logged`, `record order`, `before first boot`, `written late`) and the summary's `stretches` are as in the [CLI guide](../user-guide/cli.md#clock-changes) (feature `clock-changes-basis`). `check_times`: up to 200 ISO 8601 times (strings) to judge by the rules `clock_corrected` follows, in the summary's `checked_times`: `time`, `utc`, `verdict` (`corrected`, `after_correction`, `ambiguous`, `inferred`, `slow`, `measured`, `estimated`, `not_known`, `no_wrong_clock_shown`, `not_checked`), `corrected` (or `null`), `estimated` (the time by an offset estimated or measured for its session, or `null`: never a corrected time), `note` (feature `clock-changes-check-times`)
 
-**Rows:** One row per system clock change Windows logged: `logged`, `old_time`, `new_time`, `jump_seconds`, `large`, `wrong_since` and `logged_again` (a clock set back), `already_past_old`, `slow_since`, `stamped_early` and `past_old_by` (a clock set forward over times the log had already written: slow since a boot, feature `clock-changes-slow`; `past_old_by`, a set-back in another log that explains them, feature `clock-changes-past-old-by`), `events_in_window`, `source`, `reason`, `process`, `user`, `log`, `record` (CLI `clock-changes`; feature `clock-changes`)
+**Rows:** One row per system clock change Windows logged, with `logged`, `old_time`, `new_time`, `jump_seconds`, `large`, `already_past_old`, `slow_since`, `events_in_window`, `source`, `reason`, `process`, `user`, `log`, and:
+
+- `wrong_since` and `logged_again` (a clock set back)
+- `stamped_early` and `past_old_by` (a clock set forward over times the log had already written: slow since a boot, feature `clock-changes-slow`; `past_old_by`, a set-back in another log that explains them, feature `clock-changes-past-old-by`)
+- `record` (CLI `clock-changes`; feature `clock-changes`)
 
 **Formats:** `csv`, `json` For an inner image, the summary's `guest_clock` (feature `clock-changes-guest-clock`): `offset_seconds`, `guest_shutdown`, `host_modified`, `host_file`, and the times it stands for, `from` and `until`, or `not_offered`, why there are none
 
@@ -2480,7 +2542,10 @@ and its first note starts `INCOMPLETE:`.
 - `earlier` (true: earlier versions of live files too), `no_hash`
 - F2FS only
 
-**Rows:** One row per deleted file whose inode copies are left in the node log: `path`, `name`, `kind`, `size`, `state`, `node_id`, `parent_inode`, `copies`, `inode_block`, `modified`, `changed`, `accessed`, `created`, `data` (begins `only zeros` where all that was hashed is zeros), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (null where the blocks are another's now or since, or part of the file is not known) (CLI `f2fs-deleted`)
+**Rows:** One row per deleted file whose inode copies are left in the node log, with `path`, `name`, `kind`, `size`, `state`, `node_id`, `parent_inode`, `copies`, `inode_block`, `modified`, `changed`, `accessed`, `created`, `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, and:
+
+- `data` (begins `only zeros` where all that was hashed is zeros)
+- `sha256` (null where the blocks are another's now or since, or part of the file is not known) (CLI `f2fs-deleted`)
 
 **Formats:** `csv`, `json`
 
@@ -2613,7 +2678,12 @@ and its first note starts `INCOMPLETE:`.
 - `no_hash`
 - ReiserFS only
 
-**Rows:** One row per deleted file found in the journal's and leaves' leftovers: `path`, `name`, `kind`, `size`, `object`, `parent_object`, `name_note` (what is uncertain of the name or the folder, whose key may have been given again), `transaction`, `journal_block`, `leaf_block`, `modified`, `changed`, `accessed`, `data` (as `f2fs-deleted`'s), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (as `f2fs-deleted`'s), `found_in` (CLI `reiserfs-deleted`)
+**Rows:** One row per deleted file found in the journal's and leaves' leftovers, with `path`, `name`, `kind`, `size`, `object`, `parent_object`, `transaction`, `journal_block`, `leaf_block`, `modified`, `changed`, `accessed`, `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, and:
+
+- `name_note` (what is uncertain of the name or the folder, whose key may have been given again)
+- `data` (as `f2fs-deleted`'s)
+- `sha256` (as `f2fs-deleted`'s)
+- `found_in` (CLI `reiserfs-deleted`)
 
 **Formats:** `csv`, `json`
 
@@ -2642,7 +2712,12 @@ and its first note starts `INCOMPLETE:`.
 - `no_hash` (true: do not read free blocks for `file_type` and `blocks_sha256`)
 - XFS only
 
-**Rows:** One row per deleted inode that still holds extents, and per freed directory name whose inode was used again: `inode`, `names`, `deleted`, `modified`, `accessed`, `created`, `blocks`, `size_up_to`, `extents`, `blocks_state` (as `xfs-log`'s, or beginning `not known to be the file's blocks`), `file_type`, `blocks_sha256` (both only where that begins `free now`), `note` (says `only zeros` where all that was hashed is; feature `only-zeros`), `generation` (the file's, as `xfs-log` gives it)
+**Rows:** One row per deleted inode that still holds extents, and per freed directory name whose inode was used again, with `inode`, `names`, `deleted`, `modified`, `accessed`, `created`, `blocks`, `size_up_to`, `extents`, `file_type`, and:
+
+- `blocks_state` (as `xfs-log`'s, or beginning `not known to be the file's blocks`)
+- `blocks_sha256` (both only where that begins `free now`)
+- `note` (says `only zeros` where all that was hashed is; feature `only-zeros`)
+- `generation` (the file's, as `xfs-log` gives it)
 
 - A name ending `(a freed entry: perhaps an earlier file with this number)` may be another file's
 - The summary counts `deleted_inodes`, `free` (`free now`), `used again` (free now, with a later use in the log), `named by another too` (free now, and named by a file that was deleted later), `not compared` (free now, and not compared with those that other deleted files name), `partly free`, `reused`, `named` and `names_only` (CLI `xfs-deleted`; feature `xfs-deleted`)
@@ -2656,7 +2731,13 @@ and its first note starts `INCOMPLETE:`.
 - `no_hash` (true: do not read the free blocks of files no longer there), `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records)
 - XFS only
 
-**Rows:** One row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too: `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `names` (joined by ` | `; one ending `(a freed entry: perhaps an earlier file with this number)` or `(a freed entry of a TYPE: ...)` may be another file's; paths are the folders' at the time, and one with `(directory inode N...)` in it has a folder the log does not place), `inode_now`, `blocks_state` (`free now (they may still have been overwritten while free, and the file may have been changed after this copy)` (with `; modified again after this copy: TIME in the freed inode` after it where the log shows that), either `free now` with `; by their own headers, N of M blocks are WHAT of inode I: used again since, or the file's own data made to look so` after it (the hash is given all the same), `free now, but used again later in the log (as metadata: ...)`, `used again later in the log (inode N, generation G)`, or the free space B+tree's `partly free` or `reused`; `; only zeros: ...` after it where all that was hashed is zeros, feature `only-zeros`), `sha256` (only with the first and the third: of what the blocks hold now, which may not be the file's), `extents_from`, `attributes`, `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex), `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read)
+**Rows:** One row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too, with `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `inode_now`, `extents_from`, `attributes`, and:
+
+- `names` (joined by ` | `; one ending `(a freed entry: perhaps an earlier file with this number)` or `(a freed entry of a TYPE: ...)` may be another file's; paths are the folders' at the time, and one with `(directory inode N...)` in it has a folder the log does not place)
+- `blocks_state` (`free now (they may still have been overwritten while free, and the file may have been changed after this copy)` (with `; modified again after this copy: TIME in the freed inode` after it where the log shows that), either `free now` with `; by their own headers, N of M blocks are WHAT of inode I: used again since, or the file's own data made to look so` after it (the hash is given all the same), `free now, but used again later in the log (as metadata: ...)`, `used again later in the log (inode N, generation G)`, or the free space B+tree's `partly free` or `reused`; `; only zeros: ...` after it where all that was hashed is zeros, feature `only-zeros`)
+- `sha256` (only with the first and the third: of what the blocks hold now, which may not be the file's)
+- `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex)
+- `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read)
 
 - The summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (CLI `xfs-log`; feature `xfs-log`)
 
@@ -2689,7 +2770,12 @@ and its first note starts `INCOMPLETE:`.
 - none
 - ext3 and ext4 only
 
-**Rows:** One row per block a journal transaction logged: `sequence`, `committed`, `state` (`intact` or not; `in the log` when it would be replayed on the next mount), `journal_block`, `block`, `block_type` (superblock, group descriptors, bitmaps, inode table, directory, extent tree block, xattr block, other, or `revoked`), `group`, `inodes`, `changes` (inode fields and extents that differ between the copy and the volume now; `changes_json` gives each copy's `generation` too), `entries` (directory entries, with the deleted ones in rec_len slack)
+**Rows:** One row per block a journal transaction logged, with `sequence`, `committed`, `journal_block`, `block`, `group`, `inodes`, and:
+
+- `state` (`intact` or not; `in the log` when it would be replayed on the next mount)
+- `block_type` (superblock, group descriptors, bitmaps, inode table, directory, extent tree block, xattr block, other, or `revoked`)
+- `changes` (inode fields and extents that differ between the copy and the volume now; `changes_json` gives each copy's `generation` too)
+- `entries` (directory entries, with the deleted ones in rec_len slack)
 
 - The summary's `transactions`, `intact` and counts by type
 
