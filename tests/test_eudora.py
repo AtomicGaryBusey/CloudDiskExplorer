@@ -53,3 +53,32 @@ def test_a_mailbox_made_to_be_hard_to_read_is_read_in_little_time(hard):
     begun = time.monotonic()
     rows, _ = mbox.read(hard, "In.mbx")
     assert rows and all(len(r["note"] or "") < 30_000 for r in rows) and time.monotonic() - begun < 20
+
+
+@pytest.mark.parametrize("kind", [b"multipart/mixed; boundary*=us-ascii''B1", b"multipart/mixed; boundary*0=B; boundary*1=1", b"multipart/mixed; x=\"boundary=no\"; boundary=B1",
+                                  b"multipart/mixed;\r\n\tboundary='B1'"])
+def test_parts_that_are_there_are_never_hidden(kind):
+    """What says that a message was taken apart is what reads it: a boundary written in another way is the same to both."""
+    mark = b"'B1'" if b"'B1'" in kind else b"B1"
+    body = b"--" + mark + b"\r\nContent-Type: application/zip; name=a.zip\r\n\r\nPK\r\n--" + mark + b"--\r\n"
+    (row,), _ = mbox.read(message(b"x", b"Content-Type: " + kind + b"\r\n", body), "In.mbx")
+    assert [a["name"] for a in row["attachments"]] == ["a.zip"]
+
+
+def test_parts_that_the_headers_do_not_account_for_are_said():
+    (row,), _ = mbox.read(message(b"x", b"Content-Type: multipart/mixed\r\n", b"--B1\r\nContent-Type: application/zip\r\n\r\nPK\r\n--B1--\r\n"), "In.mbx")
+    assert "lines that begin a part of a message" in row["note"] and "application/zip" in row["body_preview"]
+
+
+def test_a_first_line_that_only_looks_like_eudoras_hides_nothing():
+    for line in b"From ???@??? no date\n", b"From ???@??? \n":
+        rows, notes = mbox.read(line + b"Subject: a\n\nHi\nFrom x\nSubject: b\n\nHo\n", "f")
+        assert [r["subject"] for r in rows] == ["a", "b"] and not notes
+    assert mbox.read(b"From ???@??? Fri Mar 10 09:04:22 1995", "f") == ([], ["no message is read: its first line is not whole"])
+
+
+def test_a_message_longer_than_is_read_says_so_whatever_eudoras_marks_took(monkeypatch):
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 5000)
+    marks = b"<x-flowed>\r\n" * 300
+    (row,), _ = mbox.read(message(b"long", b"", b"Hello\r\n" + marks + b"x" * 5000), "In.mbx")
+    assert "only the first 5000 of its" in row["cut_short"]

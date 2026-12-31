@@ -5,6 +5,8 @@ From Eudora 7.1's own source (Computer History Museum, 2016): GetTimeMT in servi
 
 from __future__ import annotations
 
+import email
+import email.policy
 import re
 
 STARTS = b"From ???@??? "
@@ -12,12 +14,17 @@ STARTS = b"From ???@??? "
 SEPARATOR = re.compile(rb"^From [ \t]{0,20}[^ \t\r\n]{0,300}[ \t]{1,20}(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)[^ \t\r\n]{0,20}[ \t]{1,20}"
                        rb"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[^\r\n]*\r?\n", re.MULTILINE | re.IGNORECASE)
 END_OF_HEADERS = re.compile(rb"\r?\n\r?\n")
-FIELD = re.compile(rb"^(Content-Type|Content-Transfer-Encoding)[ \t]*:((?:[^\r\n]|\r?\n[ \t])*)(?:\r?\n|\Z)", re.MULTILINE | re.IGNORECASE)
-BOUNDARY = re.compile(rb"boundary[ \t]*=[ \t]*\"?([^\"\r\n;]{1,200})", re.IGNORECASE)
-CHARSET = re.compile(rb"charset[ \t]*=[ \t]*\"?([A-Za-z0-9_.:+-]{1,60})", re.IGNORECASE)
+FIELD = re.compile(rb"^(?:Content-Type|Content-Transfer-Encoding)[ \t]*:[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*(?:\r?\n|\Z)", re.MULTILINE | re.IGNORECASE)
+PART = re.compile(rb"^--[^\r\n]{1,200}\r?\nContent-", re.MULTILINE | re.IGNORECASE)          # what begins a part
 MARKS = re.compile(rb"^</?x-(?:html|flowed|rich)(?:[ \t][^>\r\n]{0,300})?>[ \t]*\r?\n?", re.MULTILINE | re.IGNORECASE)
 SAVED = re.compile(rb"^Attachment Converted: *\"?([^\"\r\n]{1,1000})", re.MULTILINE)
+MAX_HEAD = 1 << 20              # bytes of headers
 MAX_SAVED = 20                  # attachments named in a note
+
+
+def is_eudora(data: bytes) -> bool:
+    """Whether a mailbox begins as Eudora begins each message. One whose first line only looks like it is an mbox like others."""
+    return data.startswith(STARTS) and SEPARATOR.match(data) is not None
 
 
 def _decoded(value: bytes, body: bytes) -> bool:
@@ -37,18 +44,25 @@ def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
     if split is None:
         return raw, [], None
     head, body = raw[:split.start()] + b"\n", raw[split.end():]
-    fields = {m[1].lower(): m[2] for m in reversed(list(FIELD.finditer(head)))}        # the first of each
-    kind = fields.get(b"content-type", b"")
-    boundary = BOUNDARY.search(kind)
-    if boundary and re.search(rb"^--" + re.escape(boundary[1]), body, re.MULTILINE):
+    if len(head) > MAX_HEAD:
         return raw, [], None
-    encoding = fields.get(b"content-transfer-encoding")
-    keep = encoding is not None and not _decoded(encoding, body)
-    html = re.search(rb"^<x-html", body, re.MULTILINE | re.IGNORECASE) or not boundary and kind.strip().lower().startswith(b"text/html")
-    charset = CHARSET.search(kind)
-    kept = FIELD.sub(b"", head) + b"Content-Type: text/" + (b"html" if html else b"plain") + (b"; charset=" + charset[1] if charset else b"") + b"\n"
-    if keep:
-        kept += b"Content-Transfer-Encoding: " + encoding.strip() + b"\n"
+    # by the parser that reads the message after this: another reading of the same headers could hide parts from it
+    said = email.message_from_bytes(head[head.find(b"\n") + 1:], policy=email.policy.compat32)
+    kind, boundary = said.get_content_type(), None
+    try:
+        boundary, charset = said.get_boundary(), said.get_content_charset()
+    except Exception:           # noqa: BLE001 - a parameter that cannot be read
+        charset = None
+    if kind.startswith("multipart/") and boundary and re.search(rb"(?:^|\r)--" + re.escape(boundary.encode("ascii", "surrogateescape")), raw, re.MULTILINE):
+        return raw, [], None
+    encoding = str(said.get("Content-Transfer-Encoding") or "").encode("ascii", "replace")[:100]
+    html = re.search(rb"^<x-html", body, re.MULTILINE | re.IGNORECASE) or kind == "text/html"
+    kept = FIELD.sub(b"", head) + b"Content-Type: text/" + (b"html" if html else b"plain")
+    if charset and re.fullmatch(r"[A-Za-z0-9_.:+-]{1,60}", charset):
+        kept += b"; charset=" + charset.encode("ascii")
+    kept += b"\n"
+    if encoding and not _decoded(encoding, body):
+        kept += b"Content-Transfer-Encoding: " + b" ".join(encoding.split()) + b"\n"
     line = raw[:raw.find(b"\n")].decode("ascii", "replace").strip()
     notes, saved = [f"Eudora put it here at {line.split(None, 2)[-1][:60]}, by the computer's own clock, whose zone it does not give"], []
     for found in SAVED.finditer(body):
@@ -58,4 +72,6 @@ def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
     if saved:
         notes.append("its text says that Eudora saved attachments apart, as (a sender can write such a line too): " +
                      ", ".join(saved[:MAX_SAVED]) + (" and more" if len(saved) > MAX_SAVED else ""))
-    return kept + b"\n" + MARKS.sub(b"", body), notes, kind.split(b";")[0].decode("ascii", "replace").strip()[:100].lower() or "text/plain"
+    if PART.search(body):
+        notes.append("its text has lines that begin a part of a message, which its headers do not account for: read it whole")
+    return kept + b"\n" + MARKS.sub(b"", body), notes, kind[:100]

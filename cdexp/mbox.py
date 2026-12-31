@@ -39,7 +39,7 @@ def bounds(data: bytes) -> list[tuple[int, int]]:
     """(start, end) of each message: from one "From " line at a line's start to the next. A body line that starts
     with "From " is written ">From " by mail programs, so it does not split a message."""
     starts = []
-    for found in (eudora.SEPARATOR if data.startswith(eudora.STARTS) else FROM_LINE).finditer(data, 0, MAX_MBOX):
+    for found in (eudora.SEPARATOR if eudora.is_eudora(data) else FROM_LINE).finditer(data, 0, MAX_MBOX):
         starts.append(found.start())
         if len(starts) > MAX_MESSAGES:
             break
@@ -288,16 +288,19 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     spans = bounds(data)
     if len(spans) >= MAX_MESSAGES:
         notes.append(f"more than {MAX_MESSAGES} messages: the rest are not listed")
-    out = []
+    if data and not spans:
+        notes.append("no message is read: its first line is not whole")
+    out, of_eudora = [], eudora.is_eudora(data)
     for number, (offset, end) in enumerate(spans, 1):
         try:
             # Sliced to what is parsed, so a huge message is not copied whole
             raw, kept = data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], None
             size = end - offset
-            if data.startswith(eudora.STARTS):
+            if of_eudora:
                 restored, said, kind = eudora.as_kept(raw)
                 if kind is not None:
-                    size += len(restored) - len(raw)        # what is parsed is not what is stored
+                    if size == len(raw):        # what is parsed is not what is stored; one longer than is read stays so
+                        size = len(restored)
                     raw, kept = restored, (said, kind)
             out.append(message(raw, folder, number, offset, bodies, size=size, kept=kept))
         except Exception as exc:

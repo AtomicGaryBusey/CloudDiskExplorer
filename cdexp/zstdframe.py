@@ -55,6 +55,12 @@ MAX_FRAMES = 10_000             # of one file, one after another
 STEP = 1 << 16
 
 
+def damaged(count: int) -> str:
+    """A decoder finds damage only some way after it: of what came out before, the last can be wrong too (2026-12-31: seen with
+    each decoder in random damaged frames)."""
+    return f"its compressed data is damaged: {count} bytes of the message came out before that was found, and the last of them can be wrong"
+
+
 def frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
     """Every frame of `data`, one after another, decompressed to at most `limit` bytes in all, and why that is not the whole:
     None too where the limit was reached. What came out before a damaged place is given. ZstdUnavailable with no decoder."""
@@ -74,7 +80,7 @@ def frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
             try:
                 out += engine.decompress(piece, max_length=limit - len(out))
             except zstd.ZstdError:
-                return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+                return bytes(out), damaged(len(out))
             at += len(piece)
         at -= len(engine.unused_data) if engine.eof else 0
     return bytes(out), None
@@ -93,7 +99,7 @@ def _frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
             while len(out) < limit and (piece := reader.read1(min(STEP, limit - len(out)))):
                 out += piece
     except zstandard.ZstdError:
-        return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+        return bytes(out), damaged(len(out))
     if len(out) >= limit:
         return bytes(out), None
     # the reader gives a frame that is cut short without a word: decoded again, which is bounded by what came out
@@ -109,7 +115,7 @@ def _frames(data: bytes, limit: int) -> tuple[bytes, str | None]:
             try:
                 engine.decompress(piece)
             except zstandard.ZstdError:
-                return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+                return bytes(out), damaged(len(out))
             at += len(piece)
         at -= len(engine.unused_data)
     return bytes(out), None
