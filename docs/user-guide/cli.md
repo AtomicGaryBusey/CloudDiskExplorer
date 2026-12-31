@@ -80,7 +80,7 @@ The examples are written for macOS and Linux shells. On Windows:
 
 | Command | What it does | Needs the index |
 |---|---|---|
-| [`doctor`](#doctor) | Check this machine's cdexp: the Python build and its hashing speed, libraries and extras, helper programs, folders | no |
+| [`doctor`](#doctor) | Check what this computer's cdexp has and lacks | no |
 | [`about`](#about) | Show the version, the licence, and Cloud Disk Explorer's independence from Microsoft, Amazon and Google | no |
 | [`add`](#add) | Save a disk source (URL, URL file, `ebs://`, `optical:`, `spaces:`, or image path) under a short name | no |
 | [`sources`](#sources) | List saved names (`--tree`: grouped by tenant, subscription, resource group, ...) | no |
@@ -89,8 +89,8 @@ The examples are written for macOS and Linux shells. On Windows:
 | [`info`](#info) | Show the VHD footer, size, written ranges, cache path and volumes | no |
 | [`pageranges`](#pageranges) | List the byte ranges of the disk that were ever written | no |
 | [`zone`](#zone) | Show, set or clear a volume's zone of record (local times beside UTC; UTC beside FAT's local times) | no |
-| [`hashset`](#hashset) | Files hashed (MD5, SHA-1, SHA-256, SHA-384) and looked up in hash sets: known-good ones (as NIST's NSRL) set aside, known-bad ones flagged | no |
-| [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, identifiers, the software that formatted or last wrote it, and when | no |
+| [`hashset`](#hashset) | Hash files and look them up in known-good and known-bad sets | no |
+| [`volinfo`](#volinfo) | What a volume records about itself: label, serial number, and dates | no |
 | [`index`](#index) | Build (or rebuild) the file index for a volume | builds it |
 | [`ls`](#ls) | List a directory | yes |
 | [`tree`](#tree) | Show a directory tree | yes |
@@ -98,24 +98,24 @@ The examples are written for macOS and Linux shells. On Windows:
 | [`stat`](#stat) | Show all metadata for one entry | yes |
 | [`cat`](#cat) | Write a file, or an NTFS alternate data stream, to stdout | yes |
 | [`read`](#read) | Raw bytes at a byte offset of the disk or of a volume, read-only; a hex dump on a terminal | no |
-| [`case`](#case) | Open a case: until it is closed, each command is logged to its examination record, each line chained to the one before by its SHA-256; set the authority; verify | no |
-| [`seal`](#seal) | Make your seal key; seal an export manifest, a custody record or the case record (ML-DSA-87 and Ed25519 signatures); verify a seal offline | no |
+| [`case`](#case) | Keep an examination record of your commands | no |
+| [`seal`](#seal) | Sign a manifest, custody record, or case record, and verify it | no |
 | [`cp`](#cp) | Extract files with MD5, SHA-1, SHA-256 and SHA-384 hashes and a CSV manifest | yes |
 | [`check-disk`](#check-disk) | What was written outside every partition, explained or reported | no |
-| [`check-image`](#check-image) | EnCase (E01), AFF and AFF4 images, and DMGs: check every chunk or page and the stored hashes, or a sample of the chunk checksums | no |
-| [`check-volume`](#check-volume) | NTFS: check `$MFTMirr`, the backup boot sector, `$BadClus`, and `$Extend/$Reparse` and `$ObjId` against the files. ReFS: check the boot record, superblocks, checkpoints, table copies, metadata pages and allocation. Also FAT, exFAT, UDF, XFS version 5 and Btrfs | yes |
+| [`check-image`](#check-image) | Check an image against its stored hashes and checksums | no |
+| [`check-volume`](#check-volume) | Check a file system for damage and signs of tampering | yes |
 | [`check-archive`](#check-archive) | Read every member of an archive and check it against the archive's CRC-32s and checksums | no |
 | [`journal`](#journal) | NTFS and ReFS: list the change journal with reasons and reconstructed paths, filters, rules and a summary | yes |
-| [`logfile`](#logfile) | NTFS: list the `$LogFile`: each logged operation, the MFT record it acts on, and the names and times it writes | yes |
+| [`logfile`](#logfile) | NTFS: list the `$LogFile` | yes |
 | [`mlog`](#mlog) | ReFS 3.x: list the metadata log as a timeline of creates, renames, moves, hard links and deletes | yes |
-| [`mft-search`](#mft-search) | NTFS: the MFT records that lie anywhere on a volume, for one whose `$MFT` is lost and for what is left of one from before a format | no |
-| [`udf-history`](#udf-history) | UDF: files and folders earlier directory versions name that the current tree no longer reaches, with their data | yes |
-| [`fat-orphans`](#fat-orphans) | FAT: deleted directories no directory names any more, found in free clusters, and what each still lists | yes |
-| [`ext-deleted`](#ext-deleted) | ext2/3/4: deleted inodes from every inode table, with the names and earlier extents the journal still holds | yes |
-| [`ext-journal`](#ext-journal) | ext3/4: the jbd2 journal's transactions and the blocks each logged, with inode changes and directory entries | yes |
+| [`mft-search`](#mft-search) | NTFS: find file records anywhere on a volume | no |
+| [`udf-history`](#udf-history) | UDF: files that earlier folder versions still name | yes |
+| [`fat-orphans`](#fat-orphans) | FAT: deleted folders found in free space | yes |
+| [`ext-deleted`](#ext-deleted) | ext: deleted files | yes |
+| [`ext-journal`](#ext-journal) | ext: the journal's transactions | yes |
 | [`systemd-journal`](#systemd-journal) | Linux: the entries of systemd's journal files, with those no list in the file leads to | yes |
-| [`index-slack`](#index-slack) | NTFS and ReFS: recover deleted, renamed and moved entries from directory index slack (`$I30` on NTFS; node slack and, with `--old-pages`, old directory pages on ReFS) | yes |
-| [`check-times`](#check-times) | NTFS: cross-check timestamps against `$I30`, `$UsnJrnl` and `$LogFile` (optional; reads about as much as indexing) | yes |
+| [`index-slack`](#index-slack) | NTFS, ReFS: deleted entries left in folder indexes | yes |
+| [`check-times`](#check-times) | NTFS: compare file times with other records | yes |
 | [`collect`](#collect) | Extract a built-in triage artifact set | yes |
 | [`timeline`](#timeline) | Write a Sleuth Kit bodyfile of every indexed entry | yes |
 | [`diff`](#diff) | Compare two volumes: files added, removed and changed | yes (both) |
@@ -126,17 +126,17 @@ The examples are written for macOS and Linux shells. On Windows:
 | [`azure disks`](#azure-disks) | List managed disks and snapshots | no |
 | [`azure open`](#azure-open) | Grant a read-only SAS on a snapshot (optionally snapshot a disk first) and save it | no |
 | [`azure renew`](#azure-renew) | Grant a new SAS for a name opened with `azure open` | no |
-| [`azure preserve`](#azure-preserve) | Copy a saved disk server-side into a storage container you control, verify it, and record the chain of custody | no |
+| [`azure preserve`](#azure-preserve) | Copy a disk into your storage, verify it, and record custody | no |
 | [`azure close`](#azure-close) | Revoke the SAS, and optionally delete a snapshot that Cloud Disk Explorer created | no |
 | [`aws accounts`](#aws-accounts) | Show the AWS account and identity you are signed in as | no |
 | [`aws disks`](#aws-disks) | List EBS volumes and your snapshots in a region | no |
 | [`aws open`](#aws-open) | Save an EBS snapshot under a name (optionally snapshot a volume first) | no |
-| [`aws preserve`](#aws-preserve) | Copy a saved EBS snapshot inside your account (same or another region), verify the copy, optionally lock it in governance mode, and record the chain of custody | no |
+| [`aws preserve`](#aws-preserve) | Copy a snapshot in your account, verify it, and record custody | no |
 | [`aws close`](#aws-close) | Forget it, and optionally delete a snapshot that Cloud Disk Explorer created | no |
 | [`gcp projects`](#gcp-projects) | List the Google Cloud projects you can see | no |
 | [`gcp disks`](#gcp-disks) | List persistent disks and snapshots in a project | no |
 | [`gcp open`](#gcp-open) | Start a reader VM for a snapshot (optionally snapshot a disk first) and save it | no |
-| [`gcp preserve`](#gcp-preserve) | Make a snapshot of a saved snapshot in an evidence project, check it, and record the chain of custody | no |
+| [`gcp preserve`](#gcp-preserve) | Copy a snapshot into an evidence project and record custody | no |
 | [`gcp close`](#gcp-close) | Delete the reader VM and its disk, and optionally a snapshot Cloud Disk Explorer took | no |
 | [`gcp cleanup`](#gcp-cleanup) | List or delete reader disks left after Google deleted their reader at its time limit | no |
 | [`gui`](#gui) | Start the local graphical browser | no |
@@ -663,90 +663,60 @@ Deleting a FAT file marks its entry and frees its clusters; the index lists it a
 
 ### Output conventions
 
-- **stdout** carries the command's result: listings, file contents, JSON, bodyfiles.
-- **stderr** carries progress, notes, warnings, and a network statistics line such as
-  `12 requests, 3.4 MiB downloaded, 210 cache hits, 0 unwritten pages skipped`. Every line on stderr is
-  escaped as a whole (see below), errors included, since messages quote names, labels and library
-  error text from the evidence.
-- **Names from the disk are never printed raw.** Any character that Python does not consider
-  printable (control characters, and Unicode format and separator characters other than space) is
-  shown as an escape: `\xNN` up to U+00FF, `\uNNNN` up to U+FFFF, else `\UNNNNNNNN`. A crafted file
-  name cannot send escape sequences to your terminal, and you can type the escaped form back (see
-  [Path syntax](#path-syntax)). One exception: a zero-width joiner (U+200D) between two emoji is part
-  of an emoji sequence (a family, a rainbow flag) and is shown as is; anywhere else it is escaped.
-  Characters such as U+202E (right-to-left override) are always escaped. So are characters that count as printable and show
-  as nothing or as a blank (U+3164, U+115F, U+2800, U+034F and the variation selectors), as two names could look the same
-  for them. The style of an emoji (U+FE0E, U+FE0F directly after it, or in a keycap) is shown as is. This applies to listings,
-  `info`, `stat`, `sources`, the `azure`, `aws` and `gcp` listings, and to analysis output (`journal`,
-  `logfile`, `mlog`, `index-slack`, `check-archive`, ...) when it goes to a terminal.
-- **CSV and JSON written to a file or a pipe** keep names exactly as stored. In CSV (`journal`, `logfile`, `mlog`,
-  `index-slack` and its `--extract` manifest, `check-archive --csv`), a text cell that starts with `=`,
-  `+`, `-`, `@`, a tab, a carriage return or `'` gets one `'` in front, so a spreadsheet shows it as text
-  instead of running it as a formula. Drop the first `'` of such a cell to get the exact value. JSON is
-  never changed. The export manifest (`cdexp-manifest.csv`) has the same guard (since 2026-10-15).
-- **A CSV file written with `-o`** starts with a UTF-8 byte-order mark, so Excel, opened with a double click, reads
-  its names correctly (without one it takes UTF-8 for the ANSI code page: `café` becomes `cafÃ©`). Stdout and pipes
-  get no mark. The export manifest has none either: it is the evidence record that `seal` and the case report read,
-  so in Excel open it with **Data > From Text/CSV**, file origin UTF-8. The provenance file's SHA-256 is of the
-  bytes written, the mark included.
-- **Names that are not valid Unicode** are kept as text: half of a UTF-16 surrogate pair (NTFS, exFAT,
-  FAT and UDF allow any 16-bit unit) as `\uD83D`, and bytes that are not UTF-8 (ext, XFS, Rock Ridge)
-  as `\xff`. These file systems cannot hold a `\` in a name, so the text cannot be mistaken for
-  another file's name. Such files read and export normally (exported names replace `\` with `_`).
-- **Sizes** in listings are human-readable (`B`, `K`, `M`, `G`, `T`, in powers of 1024). `stat`
-  and the manifest give exact byte counts.
-- **SAS tokens are not printed.** URLs are shown without their query string, for example
-  `https://md-xxxx.blob.storage.azure.net/xxxx/abcd`. Error messages have URL query strings
-  removed too (see [Exit status](#exit-status)).
-- **0 rows, and why.** The analyses of what programs and systems record (`browser-history`, `biome`, `burns`, `crypto-inventory`, `doc-meta`, `ds-store`,
-  `evtx`, `execution`, `exif`, `explorer`, `forte-agent`, `fsevents`, `google-drive`, `grep`, `installs`, `jumplists`, `launched`, `lnk`,
-  `logins`, `mail`, `packages`, `pcap`, `persistence`, `prefetch`, `ps-history`, `quarantine`, `recent`, `recycle-bin`, `search-index`, `shellbags`, `spotlight`, `sqlite`,
-  `srum`, `sticky-notes`, `systemd-journal`, `tasks`, `tcc`, `text-logs`, `unified-log`, `webapps` and `yara`) say why when they give no row: a first note that starts `0 rows:`, with what
-  was looked for and how much of it was found, and one word in the summary's `no_rows`:
+- **The result goes to the output (stdout).** Progress, notes, and warnings go to the error output (stderr).
+- **Names from the disk are never printed raw.** A character that cannot be printed, or that shows as nothing or a blank
+  (for example U+202E, U+3164, U+2800, variation selectors), is written as `\xNN` or `\uNNNN`, so that two names cannot look
+  the same and a file name cannot send commands to your terminal. Emoji are shown as they are. You can type the written form
+  back (see [Path syntax](#path-syntax)).
+- **Names that are not valid Unicode** are kept as `\uD83D` or `\xff` text. The files read and export normally.
+- **CSV and JSON in a file or pipe keep names exactly.** In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab, a return,
+  or `'` gets one `'` in front, so that a spreadsheet does not run it. Remove the first `'` to get the value. JSON does not
+  change.
+- A CSV file written with `-o` starts with a byte-order mark, so Excel reads it correctly. The export manifest has none:
+  open it in Excel with **Data > From Text/CSV**, UTF-8.
+- Sizes in listings are in K, M, G, T (1024). `stat` and the manifest give exact bytes.
+- **Access tokens in URLs are never printed.**
 
-  | `no_rows` | Meaning |
-  | --- | --- |
-  | `not read` | Something of the kind is there and was not read, or perhaps not whole; or a folder that may hold it could not be read when the volume was indexed. |
-  | `left out` | There are records or files of the kind, all outside what was asked for (a filter, or the default places). |
-  | `not found` | Nothing of the kind was found on the volume. |
-  | `empty` | All that was found was read whole, and holds no record (`grep`, `yara`: no match). |
+#### No rows, and why
 
-  Where several reasons apply, `no_rows` is the first of them in this order, and the note gives each: a volume is not
-  called `empty` while anything that was looked for was not read. `launched` gives the reasons of the analyses it joins.
-  `not found` and `empty` say what the volume holds now, not that something never was there.
+When an analysis gives no row, the first note starts `0 rows:` and the summary's `no_rows` says why:
+
+| `no_rows` | Meaning |
+| --- | --- |
+| `not read` | Something is there and was not read, or not whole, or a folder could not be read |
+| `left out` | There are records, but your filters or the default places left them out |
+| `not found` | Nothing of this kind was found |
+| `empty` | All was read, and holds no record |
+
+**`not found` and `empty` describe the volume now. They do not mean that something was never there.** When several reasons
+apply, the first one in the table is given.
 
 ### Timestamps
 
-The index stores timestamps as nanoseconds since the Unix epoch, in UTC. The CLI prints them as
-`YYYY-MM-DDTHH:MM:SSZ` (UTC, whole seconds), `-` when absent, and `?` when out of range.
+cdexp shows times in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `-` means none, `?` out of range.
 
-| Field | `stat` label | NTFS | ext2/3/4, XFS | FAT, exFAT |
-|---|---|---|---|---|
-| `btime` | created | `$STANDARD_INFORMATION` creation | inode creation time (`crtime`) only; not set if the filesystem has none (for example ext inodes of 128 bytes). There is no fallback to the change time. | FAT creation time (which `dissect.fat` calls `ctime`) |
-| `mtime` | modified | `$STANDARD_INFORMATION` modification | modification time | modification time |
-| `ctime` | changed (metadata) | `$STANDARD_INFORMATION` MFT entry change | inode change time | not set |
-| `atime` | accessed | `$STANDARD_INFORMATION` access | access time | access time (FAT records a date only) |
-| `fn_btime` | $FILE_NAME created | `$FILE_NAME` creation | not set | not set |
-| `fn_mtime` | $FILE_NAME modified | `$FILE_NAME` modification | not set | not set |
+| Field | NTFS | ext, XFS | FAT, exFAT |
+|---|---|---|---|
+| created | `$STANDARD_INFORMATION` | Only if the file system keeps it | FAT creation time |
+| modified | `$STANDARD_INFORMATION` | Modification | Modification |
+| changed (metadata) | MFT entry change | Inode change | None |
+| accessed | Access | Access | Access (FAT: date only) |
+| `$FILE_NAME` times | A second set | None | None |
 
-On NTFS, a `$STANDARD_INFORMATION` time that is earlier than its `$FILE_NAME` counterpart can
-indicate timestomping. `stat` and `timeline` include both sets of times.
+On NTFS, a normal time earlier than its `$FILE_NAME` time can show that someone changed times. `stat` and `timeline` show
+both.
 
-**Two clocks.** Every time has a UTC value and a local one: the local time of the machine or medium it belongs to,
-with its UTC offset. File systems record one of the two. NTFS, ReFS, ext, XFS, APFS and HFS+ record UTC, and the local
-time comes from the volume's zone of record. FAT records the writer's wall clock with no zone (exFAT does too when an
-entry has no UTC offset), and its UTC comes from the zone of record; exFAT entries with an offset record both. The
-zone of record is the examiner's (see [`zone`](#zone)), else the one the system on the volume was set to (what
-[`timezone`](#timezone) finds: a Windows SYSTEM hive's rules applied as Windows applies them, or a tz database zone
-from /etc/localtime, Android or iOS), else that of another volume of the same disk that is already indexed. Without
-one, a UTC time has no local companion, and a FAT time no UTC one: it is shown as its wall clock, without a `Z`.
-Nothing is assumed, and every pair says what it rests on. A wall-clock time in an hour a daylight-saving change repeats
-is ambiguous (both readings are given), and one in an hour it skips never happened on that clock; both are flagged.
+#### UTC and local time
 
-`stat` shows both clocks for each time and the zone with its source; `ls -l --times local|both` and the GUI's
-properties show them too; `timeline` puts FAT's wall-clock times on UTC when there is a zone of record (and says so).
-Until 2026-10-21 FAT times were converted through the zone of the machine running Cloud Disk Explorer, so an index built
-elsewhere showed other times; FAT indexes are rebuilt.
+NTFS, ReFS, ext, XFS, APFS, and HFS+ record UTC. FAT, and exFAT without an offset, record the local clock with no zone. The
+**zone of record** turns one into the other: the one you set with [`zone`](#zone), else the one the system was set to (see
+[`timezone`](#timezone)), else that of another volume of the disk that is already indexed. **Without a zone, cdexp assumes
+nothing**: a local time shows without `Z`. A time in an hour that daylight saving repeats or skips is marked.
+
+`stat` shows both clocks; `ls -l --times local|both` and the GUI do too. **FAT indexes made before 2026-10-21 used the zone of
+the computer that ran cdexp**; they are built again.
+
+On HFS+, a date of 0 is given as none. See [Optical disc and Apple disk images](#optical-disc-and-apple-disk-images).
 
 ## Commands
 
@@ -5910,21 +5880,19 @@ Error messages never show the access token of a URL. Set `CDEXP_DEBUG=1` to see 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration directory: saved names, SAS files, keys, Azure state, GUI launch files |
-| `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache directory: downloaded pages, audit logs, indexes |
+| `CDEXP_CONFIG` | `~/.config/clouddiskexplorer` | Configuration folder: saved names, keys, cloud state |
+| `CDEXP_CACHE` | `~/.cache/clouddiskexplorer` | Cache: downloaded data, indexes, audit logs |
 | `CDEXP_URL` | | The URL used when `DISK` is `-` |
-| `CDEXP_KEEP_OPENSSL_CONF` | | `1`: a packaged build keeps `OPENSSL_CONF`, `OPENSSL_CONF_INCLUDE`, `OPENSSL_MODULES` and `OPENSSL_ENGINES`, which it otherwise takes out for itself and the programs it starts, because they make OpenSSL load code from outside the package. For a proxy or FIPS setup that needs them. Other installs always keep them |
-| `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source that gives no strong ETag (as `--strict-source`); see [Files, keys and caches](#files-keys-and-caches) |
-| `CDEXP_REUSE_UNVERSIONED` | the GUI's setting, off in a fresh install | `1`: for a web source that gives no strong ETag, give bytes already read again without asking the source (as `--reuse-unversioned`); `0`: ask the source at every read, whatever the setting |
-| `CDEXP_HASHLIB` | | `1`: on Windows ARM64, compute every hash with Python's own library, not Windows' (the hashes are the same: this repeats a result both ways). No effect elsewhere |
-| `CDEXP_ALLOW_SLEEP` | | Set to `1`, cdexp lets the computer go to sleep while it works. Otherwise, on macOS and Windows, a command or a GUI job that runs for more than a minute holds off idle sleep until it ends. The display still turns off, and a closed lid still puts the computer to sleep |
-| `CDEXP_DEBUG` | | If set to a non-empty value, unexpected errors also print a traceback (with SAS tokens removed) |
-| `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of every request to an HTTP or HTTPS source (and `preserve`'s). Some servers refuse a client library's own (one was reported answering `python-requests` with HTTP 406). A value with a line break or other control character is refused before any request |
-| `AWS_PROFILE` | | The default `--profile` of the `aws` subcommands |
+| `CDEXP_STRICT_SOURCE` | | `1`: refuse a web source with no strong version marker. See [Files, keys and caches](#files-keys-and-caches) |
+| `CDEXP_REUSE_UNVERSIONED` | the GUI setting, off at first | `1`: reuse bytes from such a source; `0`: ask at every read |
+| `CDEXP_ALLOW_SLEEP` | | `1`: let the computer sleep while cdexp works. Else, on macOS and Windows, a job of more than a minute holds off idle sleep. A closed lid still sleeps |
+| `CDEXP_USER_AGENT` | `cdexp/VERSION` | The User-Agent header of web requests |
+| `CDEXP_DEBUG` | | Set it to show more about an unexpected error |
+| `CDEXP_HASHLIB` | | Windows ARM64: `1` computes hashes with Python's library, to repeat a result both ways |
+| `CDEXP_KEEP_OPENSSL_CONF` | | Packaged builds: `1` keeps the OpenSSL settings, for a proxy or FIPS setup |
+| `AWS_PROFILE` | | The default profile of the `aws` commands |
 
-The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are unset.
-`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` are not consulted. `CDEXP_GUI_URL` is used only by the
-frontend development server; see `frontend/README.md`.
+The older names `AZVHD_CONFIG` and `AZVHD_CACHE` are still read when the new ones are not set.
 
 ## Files, keys and caches
 
@@ -5969,30 +5937,15 @@ range. It never holds a URL token. Requests made before a disk could be opened a
 
 ## Known issues
 
-These are current behaviors to be aware of:
-
-- **Storage Spaces:** simple, mirror and parity spaces. A mirror imaged during a repair is read from the
-  lowest-numbered copy given, which may be the stale one (not seen on a real image yet; `check-disk` compares the
-  copies).
-- **EFS** files are exported as ciphertext; Cloud Disk Explorer does not decrypt them.
-- **ReFS:** compressed data (LZ4/ZSTD, ReFS 3.9+) is not decoded yet: no volume with compressed data could be
-  made to test against. Indexing a 3.9 or later volume says so once in a note, since which files are compressed
-  cannot be told; on ReFS 1.x the note says block reference counts are not read. Changes that are only in the metadata log are not replayed; `mlog` lists them
-  (`in_checkpoint = no`).
-- **Data Deduplication:** deduplicated files are rebuilt from the chunk store (reparse formats 0x0201, Windows Server
-  2012 R2; 0x0102, 2016; and 0x0103, 2019 and later; checked on 2012 R2, 2016, 2019, 2022 and 2025), large files over
-  several streams or a chained stream map included, and writes far into a file (past 128 MiB on 2016 and 2019). The
-  earlier contents of a file written to since it was optimized are kept in the
-  chunk store and can be read (`cat --before-recall`). See [findings](../findings/data-deduplication.md).
-- **Cloud placeholder** files are reported as unreadable (their data is elsewhere).
-- **Optical and Apple images:** CDI, cue sheets with several sessions in one FILE, and APFS volumes encrypted by a Mac's own hardware are not read. Images written by
-  Alcohol 120%, Nero, CloneCD or DiscJuggler themselves have not been tested; their formats were checked against CDEmu's
-  libmirage.
-- **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or
-  `gcp cleanup --yes`. Google Cloud does not say which parts of a disk were written, so unwritten
-  regions are read rather than skipped.
-- **XFS B+tree-format directories** (very large directories) are read during the walk rather than
-  prefetched. That costs a few round trips per such directory; none occurred on the test disks.
+- **Storage Spaces:** a mirror imaged during a repair is read from the lowest-numbered copy given, which can be the old one.
+  `check-disk` compares the copies.
+- **EFS** files are exported encrypted. cdexp does not decrypt them.
+- **ReFS:** compressed data (3.9 and later) is not decoded. Changes that are only in the metadata log are not applied; `mlog`
+  lists them.
+- **Cloud placeholder** files cannot be read, because their data is elsewhere.
+- **Optical and Apple images:** CDI, cue sheets with several sessions in one file, and APFS volumes encrypted by Mac hardware
+  are not read. Images of Alcohol 120%, Nero, CloneCD, and DiscJuggler themselves were not tested.
+- **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or `gcp cleanup --yes`.
 
 ## Walkthrough: an end-to-end investigation
 
