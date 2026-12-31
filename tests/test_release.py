@@ -863,21 +863,26 @@ def test_a_constant_imported_inside_a_function_that_ran_is_attributed_to_it(tmp_
     assert outside["modules"] == ["pkg/unused.py"]               # idle() did not run: its import is not followed
 
 
-def test_a_release_page_is_the_notes_up_to_their_changes_with_where_the_rest_is(tmp_path):
+def test_a_release_page_is_the_table_and_what_is_known_with_where_the_rest_is(tmp_path):
     """tools/release.py publish: the whole notes run past a GitHub release body's 125,000 characters, so the page is
-    their release line and validated functions, then the release files (the archive by its SHA-256)."""
+    their release line, the table of validated functions and what is known to be wrong, then the release files (the archive
+    by its SHA-256). The lists of changed code under the table went past the limit too (0.1.1: GitHub refused the page)."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location("release_tool", Path(__file__).parents[1] / "tools" / "release.py")
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)
     (tmp_path / "RELEASE-NOTES.md").write_text("# CloudDiskExplorer 9.9.9\n\nReleased.\n\n## Validated functions "
-                                               "changed\n\n| f | met |\n\n## Changes\n\n" + "x" * 200_000,
+                                               "changed\n\n| f | met |\n\n### f\n\n" + "- code: `y`\n" * 20_000
+                                               + "\n## Changes\n\n### Known in this release\n\n- A fault.\n\n"
+                                               "<!-- marker -->\n\n### A change\n\n" + "x" * 200_000,
                                                encoding="utf-8")
     archive = tmp_path / "release.tar.gz"
     archive.write_bytes(b"archive")
     body = tool.page_body(tmp_path, "9.9.9", archive)
-    assert body.startswith("# CloudDiskExplorer 9.9.9") and "| f | met |" in body and "x" * 100 not in body
+    assert body.startswith("# CloudDiskExplorer 9.9.9") and "| f | met |" in body and "x" * 100 not in body and "code: `y`" not in body
+    assert "## Known in this release\n\n- A fault.\n\n## The release files" in body and "marker" not in body
+    assert "is listed in `RELEASE-NOTES.md`" in body
     assert hashlib.sha256(b"archive").hexdigest() in body and len(body) < 125_000
 
 

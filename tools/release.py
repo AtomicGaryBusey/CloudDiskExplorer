@@ -472,10 +472,15 @@ def rebuild(folder: Path, out: Path, signers: Path) -> int:
 
 
 def page_body(folder: Path, version: str, archive: Path) -> str:
-    """A release page's text: the notes up to their Changes section (the release line and the validated functions),
-    then where the rest is. The whole notes run past a GitHub release body's 125,000 characters."""
+    """A release page's text: the release line, the table of the validated functions, what is known to be wrong, then
+    where the rest is. A GitHub release body has at most 125,000 characters: the whole notes run past it, and from
+    0.1.1 the lists of changed code under the table do too."""
     notes = (folder / "RELEASE-NOTES.md").read_text(encoding="utf-8")
-    head = notes.split("\n## Changes", 1)[0].rstrip()
+    before, _, changes = notes.partition("\n## Changes")
+    head, lists, _ = before.partition("\n### ")
+    head = head.rstrip() + ("\n\nThe changed code of each function is listed in `RELEASE-NOTES.md`." if lists else "")
+    if (known := changes.partition("\n### Known in this release\n")[2]):
+        head += "\n\n## Known in this release\n\n" + known.partition("\n### ")[0].partition("\n<!--")[0].strip()
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     return (head + "\n\n## The release files\n\n"
             f"- `RELEASE-NOTES.md`: the whole notes, every change in words.\n"
