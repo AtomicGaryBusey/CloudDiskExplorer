@@ -1,88 +1,67 @@
 # GUI HTTP API reference
 
-`cdexp gui` serves a JSON API under `/api` and the built frontend at every other path. The server is
-`cdexp/gui/server.py` (a stdlib `ThreadingHTTPServer`); server-side state is in
-`cdexp/gui/state.py`, background jobs in `cdexp/gui/jobs.py`, and exports in
-`cdexp/gui/export.py`. This page documents the API as implemented there. The frontend's typed
-client is `frontend/src/api.ts`.
+`cdexp gui` runs a local web server. It serves a JSON API under `/api`, and the graphical interface at every other path.
+This reference is for people who write scripts or programs that use the API.
 
-The API is meant for the bundled frontend and for local scripts and tests. It has no versioning
-guarantee yet.
-
-- [Connecting](#connecting)
-- [Request processing](#request-processing)
-- [Authentication](#authentication)
-- [Request bodies](#request-bodies)
-- [Responses and errors](#responses-and-errors)
-- [Data types](#data-types)
-- [Endpoints](#endpoints)
-- [Static files](#static-files)
-- [Error code index](#error-code-index)
-- [Example session](#example-session)
+**The API can change between versions.** It has no version guarantee yet. To find out what a server can do, read
+`features` from [`GET /api/info`](#get-apiinfo).
 
 ## Connecting
 
 | Item | Value |
 |---|---|
-| Address | `http://127.0.0.1:PORT`. The server binds to `127.0.0.1` only. `PORT` is `--port`, or a random free port. |
-| Protocol | HTTP/1.0 (`BaseHTTPRequestHandler` default): one request per connection. Downloads to an HTTP/1.1 client are answered as HTTP/1.1 with a chunked body and `Connection: close`. |
-| Token | Printed by `cdexp gui --no-browser` in the URL fragment: `http://127.0.0.1:PORT/#token=TOKEN`. 32 random bytes, URL-safe base64. New each run. |
+| Address | `http://127.0.0.1:PORT`. The server accepts connections from this computer only. `PORT` is `--port`, or a free port. |
+| Protocol | HTTP/1.0, one request for each connection. A download to an HTTP/1.1 client is answered with HTTP/1.1, in chunks, and the connection then closes. |
+| Token | `cdexp gui --no-browser` prints it in the address: `http://127.0.0.1:PORT/#token=TOKEN`. A new token is made each time the server starts. |
 
 ## Request processing
 
-Every request goes through these steps, in order:
+The server checks each request in this order:
 
-1. **Host check.** The `Host` header must be exactly `127.0.0.1:PORT` or `localhost:PORT`. Otherwise
-   the response is `421` with code `bad_host`. This applies to static files too.
-2. **Method.** `OPTIONS`, `PUT` and `PATCH` always get `405` (`method`). For paths outside `/api`,
-   only `GET` and `HEAD` are allowed (`405` otherwise) and the request is served as a
-   [static file](#static-files).
-3. **Path parsing.** The path after `/api/` is split on `/` **before** percent-decoding, so an
-   encoded slash (`%2F`) stays inside one segment. This is how volume labels such as `lvm:vg/lv`
-   are passed: `/api/disks/web01/volumes/lvm%3Avg%2Flv/ls`. Encode disk names, labels and job IDs
-   with `encodeURIComponent` or equivalent.
-4. **Query string.** Parsed with blank values kept. If a parameter repeats, the last value wins.
-5. **Authentication.** See [Authentication](#authentication). Failure: `401` (`bad_token`).
-6. **Routing.** `HEAD` is routed like `GET`; the response has headers but no body. An unknown route
-   gets `404` (`no_route`).
+1. **Host.** The `Host` header must be `127.0.0.1:PORT` or `localhost:PORT`. If not: `421`, `bad_host`.
+2. **Method.** `OPTIONS`, `PUT`, and `PATCH` get `405`, `method`. Paths outside `/api` accept only `GET` and `HEAD`, and serve
+   [static files](#static-files).
+3. **Path.** The path after `/api/` is split at each `/` before it is decoded. Thus `%2F` stays inside one part. Encode disk
+   names, volume labels, and job IDs (for example with `encodeURIComponent`):
+   `/api/disks/web01/volumes/lvm%3Avg%2Flv/ls`
+4. **Query.** Empty values are kept. When a parameter occurs twice, the last value is used.
+5. **Token.** See [Authentication](#authentication). If it is wrong: `401`, `bad_token`.
+6. **Route.** `HEAD` works like `GET`, with no body. An unknown route gets `404`, `no_route`.
 
 ## Authentication
 
-Every `/api` request must send the session token in a header:
+Send the token in a header with every `/api` request:
 
 ```
 X-Cdexp-Token: TOKEN
 ```
 
-The token is compared in constant time. It is **never** accepted in a query string or a cookie.
+**The server never accepts the token in a query string or a cookie.**
 
-The only exception is a download that carries a ticket: `GET` or `HEAD` on
-`/api/disks/{disk}/volumes/{label}/download`, `/api/jobs/{id}/result/download` or `/api/disks/{disk}/raw` with a
-`ticket` query parameter needs no token. A ticket opens only the kind of route it was issued for. Any other route with a `ticket` parameter still needs the token. The
-ticket alone decides what is downloaded. Tickets are issued by
-[`POST .../download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket), which needs the token.
+The one exception is a download with a **ticket**: `GET` or `HEAD` on `/api/disks/{disk}/volumes/{label}/download`,
+`/api/jobs/{id}/result/download`, or `/api/disks/{disk}/raw`, with a `ticket` parameter. A ticket opens only the kind of route
+that it was made for, and the ticket decides what is downloaded. To get one, send
+[`POST .../download-ticket`](#post-apidisksdiskvolumeslabeldownload-ticket) with the token.
 
 ## Request bodies
 
-`POST` endpoints read an optional JSON body:
+A `POST` request can carry a JSON object.
 
 | Condition | Result |
 |---|---|
-| No body (`Content-Length` absent or `0`) | Treated as `{}` |
-| `Content-Length` over 1 MiB (1,048,576 bytes) | `413`, `too_large` |
-| `Content-Type` does not contain `application/json` | `415`, `bad_content_type` |
-| Not valid JSON | `400`, `bad_json` |
-| Valid JSON but not an object | `400`, `bad_json` |
-| `Content-Length` not an integer, or negative | `400`, `bad_request` |
+| No body | Read as `{}` |
+| Body over 1 MiB (1,048,576 bytes) | `413`, `too_large` |
+| `Content-Type` is not `application/json` | `415`, `bad_content_type` |
+| Not valid JSON, or not an object | `400`, `bad_json` |
+| `Content-Length` is not a number of 0 or more | `400`, `bad_request` |
 
-Requiring `application/json` means a browser on another origin cannot send the body without a CORS
-preflight, and preflights (`OPTIONS`) are always refused.
+A web page from another site cannot send such a request: the browser would first ask with `OPTIONS`, which the server refuses.
 
 ## Responses and errors
 
 ### Headers
 
-Every response, including static files and errors, has:
+Every response has these headers:
 
 | Header | Value |
 |---|---|
@@ -91,17 +70,14 @@ Every response, including static files and errors, has:
 | `X-Frame-Options` | `DENY` |
 | `Cross-Origin-Opener-Policy` | `same-origin` |
 | `Cross-Origin-Resource-Policy` | `same-origin` |
-| `Server` | `cdexp-gui` (no Python version) |
+| `Server` | `cdexp-gui` |
 
-JSON responses also have `Content-Type: application/json`, `Content-Length`, and
-`Cache-Control: no-store`. No response ever has `Access-Control-*` headers.
-
-Before a JSON body is sent, the server replaces any occurrence of the query string (SAS token) of
-any open disk with `<redacted>`.
+A JSON response also has `Content-Type: application/json`, `Content-Length`, and `Cache-Control: no-store`. No response has
+`Access-Control-*` headers. Before it sends JSON, the server replaces the access token of every open disk with `<redacted>`.
 
 ### Errors
 
-Errors are JSON objects:
+An error is a JSON object:
 
 ```json
 {"error": "volume 0 is not indexed yet", "code": "not_indexed", "job": null}
@@ -109,14 +85,12 @@ Errors are JSON objects:
 
 | Key | Meaning |
 |---|---|
-| `error` | A human-readable message. URL query strings, and anything that looks like a SAS query (`sig=`, `sv=`, `se=` and similar parameters), are replaced with `?<redacted>`. |
-| `code` | A short machine-readable code. See the [error code index](#error-code-index). |
-| others | Some errors add fields. `not_indexed` adds `job`: the ID of a running index build for the volume, or `null`. `rate_limited` adds `retry_after`: seconds to wait. |
+| `error` | A message for people. Query strings and access tokens in it are replaced with `?<redacted>`. |
+| `code` | A short code for programs. See the [error code index](#error-code-index). |
+| Other keys | `not_indexed` adds `job`: the ID of an index job that runs for the volume, or `null`. `rate_limited` adds `retry_after`, in seconds. |
 
-An unexpected exception gives `500` with code `internal` and the message
-`ExceptionType: message` (scrubbed). It is also printed, scrubbed, on the server's stderr. A job that fails
-unexpectedly prints one line there too, `cdexp gui: job ID (KIND) failed at FILE:LINE: ExceptionType: message`,
-scrubbed and with control characters escaped; no traceback is printed.
+An unexpected error gives `500`, `internal`, and the message `ExceptionType: message`. The server also prints it, and prints one
+line when a job fails in an unexpected way.
 
 ## Data types
 
