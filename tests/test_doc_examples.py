@@ -64,6 +64,9 @@ SKIP = [
     (r"^cdexp zfs-history ", "no saved ZFS disk among the fixtures"),
     (r"^cdexp sqlite ", "the example databases are not among the fixtures"),
     (r"^cdexp mail-diff ", "needs a disk with a shadow copy and mail"),
+    (r"^cdexp dedup ", "no Data Deduplication volume among the fixtures"),
+    (r"^cdexp (reiserfs-deleted|f2fs-deleted) ", "no saved ReiserFS or F2FS disk among the fixtures"),
+    (r"^cdexp udf-history ", "no saved UDF disc among the fixtures"),
     (r"^cdexp pageranges web01$", "needs an Azure page blob: a local image has no written ranges"),
 ]
 

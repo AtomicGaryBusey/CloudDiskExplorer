@@ -4962,53 +4962,16 @@ archive tool can show one name and extract a different file. Extra or hidden dat
 
 ### check-volume
 
-Check the NTFS structures that a tool which hides data, tampers with startup or writes the MFT directly
-changes: the MFT mirror, the backup boot sector, the bad-cluster list, and the two volume-wide indexes
-of reparse points and object IDs.
+Checks the structures of a file system for damage and for signs of hiding data or tampering. It never repairs.
 
 ```
 cdexp check-volume [-v LABEL] [--json] [--extract-bad DIR] [--extract-slack DIR] [--extract-unowned DIR]
                    [--ram-slack] [--integrity] DISK
 ```
 
-| Check | Compares | Reported when | Clean volumes |
-|---|---|---|---|
-| `mftmirr` | The first four MFT records with `$MFTMirr` (as in `check-times`) | A record differs | 0 |
-| `boot` | The boot sector (VBR) with its backup copy | The copy differs: the finding names the regions (jump, OEM ID, BIOS parameter block, boot code, signature). A copy that can't be found is a `note` | match on all four test volumes |
-| `badclus` | The clusters `$BadClus:$Bad` allocates, which are those NTFS marks bad | Any: a virtual disk has no bad sectors, and marking healthy clusters bad hides data from the file system | 0 |
-| `reparse` | `$Extend/$Reparse:$R` (one entry per reparse point: tag and file reference) with every file's `$REPARSE_POINT` | An entry whose file record is free or holds another file, an entry whose file has another tag or none, a file whose reparse point is not listed | 0 (46-196 reparse points per volume) |
-| `slack` | File system slack (after the last whole cluster) and volume slack (after the file system, to the partition's end, less the backup boot sector) | Any non-zero byte: Windows leaves both empty (`--extract-slack DIR` exports them) | All zeros on four volumes |
-| `unowned` | `$Bitmap` with the clusters every attribute of every in-use MFT record maps | Clusters marked used that no file owns (`--extract-unowned DIR` exports them) | 0 |
-| `overalloc` (note) | Each stream's allocated size with its size | Whole clusters allocated beyond the size: extra clusters a disk editor gave a file, or an application's preallocation | 0-3 per volume, all logs and databases |
-| `boot` | `$Boot`'s allocated size | Not 8,192 bytes (16 sectors): extra clusters given to the boot file | 8,192 |
-| `clustersize` (note) | The cluster size with Windows' default for the volume's size | A different size (chosen at format time; larger clusters leave more slack) | default |
-| `ramslack` (with `--ram-slack`) | Every file's last sector after its end | Non-zero bytes: Windows writes zeros, also after truncating a file (tested on Server 2022); ntfs-3g keeps old bytes. Reads one sector per file: 2-3 minutes on a Windows system volume over the network | 0 of 165,000 files |
-| `dirdata` | Every directory's attributes | A directory with an unnamed `$DATA` attribute (hidden data: NTFS never creates one) | 0 |
-| `objid` | `$Extend/$ObjId:$O` (one entry per object ID, with the file reference) with every file's `$OBJECT_ID` | The same three cases for object IDs | 0 |
+It works on NTFS, FAT, exFAT, UDF, XFS version 5, Btrfs, and ReFS.
 
-NTFS updates a file's reparse point or object ID and its index entry in one transaction, so they agree
-on a healthy volume. A tool that writes the MFT directly (to plant a junction, change where a link
-points, or remove a file without NTFS) updates one side only, and Windows tools that enumerate reparse
-points through the index then don't see the change. The `reparse` and `objid` checks parse the whole
-`$MFT` again (from the cache after indexing: about 2 s on a Windows Server system volume).
-
-The backup boot sector is not always in the same place. NTFS formats put it in the volume's last
-sector, outside the sector count the boot sector gives (Windows Server 2016). A volume extended later
-(Azure OS disks that were resized: Server 2019 and 2022) counts the whole partition, and the copy is
-the sector just past the partition. On a BitLocker data volume it was also past the partition, but
-encrypted with the volume, so `check-volume` reads it through the volume key. All three places are
-tried.
-
-A volume whose own boot sector cannot be read, or holds zeros or something else, is opened by the copy in either of the
-first two places. The volume's description, the index build and the `boot` check say so, with the copy's place. Formatting a volume again
-leaves the old copy at its end, so this is done only where nothing else is recognised (no other file system, encryption,
-container, RAID or LVM member, or swap); what is listed may still be what an earlier format held.
-
-Where `$MFT` has damaged records, the checks go on without them. An index entry that names one is not reported, as there
-is nothing to compare it with, and `unowned` clusters may be those of its file.
-
-`--extract-bad DIR` writes each bad-cluster run to `DIR/badclus-LCN-COUNT.bin` with its MD5 and
-SHA-256.
+#### Examples of check-volume
 
 ```
 $ cdexp check-volume web01
@@ -5024,173 +4987,65 @@ objid: 15 index entries, 15 files with object IDs
 0 finding(s)
 ```
 
+#### Options of check-volume
+
+| Option | Meaning |
+|---|---|
+| `--extract-bad DIR` | NTFS: save the data of clusters that are marked bad |
+| `--extract-slack DIR` | NTFS: save the data after the file system |
+| `--extract-unowned DIR` | NTFS: save clusters that are marked used but have no file |
+| `--ram-slack` | NTFS: also examine the end of the last sector of every file |
+| `--integrity` | Btrfs and ReFS: also check the data itself. On a cloud disk, this downloads it |
+| `--json` | Print the details as JSON |
+| `-v`, `--volume LABEL` | The volume |
+
+A finding is a reason to examine a place. It is not proof of tampering.
+
+#### On NTFS
+
+cdexp compares things that Windows keeps in step: the copy of the first file records, the backup boot sector, the list of
+bad clusters, the indexes of links and object IDs, and which clusters have a file. It also reports data in places where
+Windows leaves zeros. On a sound volume, these checks find nothing.
+
+When file records are damaged, the checks continue without them, and clusters that look unused can belong to them.
+
 #### On FAT
 
-On FAT12, FAT16 and FAT32, `check-volume` looks at what chkdsk looks at, and reports it without repairing anything
-(`cdexp/fatcheck.py`, which reads the boot sector, the FATs and the directories itself, not through the parser the
-volume is browsed with). None of the NTFS and ReFS options apply.
-
-| Check | Reported when |
-|---|---|
-| `fat-copies` | A FAT differs from the first (`inconsistent`; a `note` when FAT32's mirroring is turned off) |
-| `boot` | FAT32's backup boot sector (sector 6) differs from the boot sector, by region |
-| `fsinfo` | FSInfo's free count is not the FAT's (`note`: Windows does not always keep it current), or it has no signatures |
-| `dirty` | FAT[1]'s clean-shutdown bit is clear (in use, or removed without ejecting), or its hard-error bit (`note`) |
-| `bad` | Clusters marked bad (`note`) |
-| `chain` | A live file's or folder's cluster chain loops, runs into a free or bad cluster or out of the data area, or is shorter than its size needs (its end is lost) or longer |
-| `folder` | A folder has a sector of zeros, or another false end mark, with entries after it (`inconsistent`: the check goes on after it, as `ls` does). Or clusters are lost, and these folders end where a whole sector of zeros begins (`note`: the lost names can have been there, or the folder only ends there) |
-| `cross-link` | Two chains share clusters: once per pair, with the count and the first shared cluster |
-| `lost-directory` | A lost chain that starts with a directory's `.` entry (what chkdsk recovers as FOUND.000\DIR0000): its cluster, the cluster its `..` names (0: it was in the root), and its entries with their sizes; it is walked like the root, so its files' chains are checked under it and not listed again |
-| `lost` | Clusters in use that no file or folder reaches, as chains: each one's first cluster, volume byte offset, length and first bytes (what chkdsk gathers into FOUND.000) |
-| `unread` | A part of a FAT, a folder, the backup boot sector or FSInfo cannot be read, because the image or disk is damaged there: how many bytes, from where, and what is not known for it |
-
-A place that cannot be read does not end the check: everything else is checked. The entries of a damaged FAT are taken
-from the other FAT when the two are kept the same. When a folder could not be read whole, or a chain could not be followed
-to its end, clusters that nothing reaches may belong to what was not read. They are then listed as a `note`, not as lost,
-and so is a folder that nothing reaches. A disk's source that does not answer is not damage: it ends the check, as before.
-
-Windows' own volumes check clean (the FAT16 and FAT32 test volumes, and FSInfo's count is the FAT's), and so does
-the CFReDS Data Leakage USB stick: a quick-formatted, empty FAT32 file system whose old folders (`fat-orphans`) are in
-free clusters, which this check does not look at. It read the stick's two FATs and boot sectors over HTTP in 1.6 s.
+The checks of chkdsk, without repair: the copies of the FAT, the boot sector and its backup, the dirty and bad marks,
+broken or shared cluster chains, and clusters that no file reaches.
 
 #### On exFAT
 
-On exFAT (`exfatcheck.py`, written from Microsoft's exFAT specification and reading the volume's bytes itself, not
-through the parser it is browsed with), `check-volume` checks, and never repairs:
-
-- the boot region: the boot checksum in sector 11 against sectors 0 to 10, the backup region's (sectors 12 to 23)
-  the same, and the two regions against each other, VolumeFlags and PercentInUse left out as the checksum leaves them
-  out (`boot`);
-- VolumeDirty (not unmounted cleanly) and MediaFailure (`dirty`, notes), and PercentInUse against the allocation
-  bitmap (`percent`, a note: Linux's mkfs.exfat leaves it 0);
-- the up-case table's checksum (`upcase`) and the allocation bitmap's size (`bitmap`);
-- every live directory entry set: its SetChecksum, its NameLength against its File Name entries, its NameHash against
-  the name up-cased with the volume's own table, ValidDataLength not past DataLength, and AllocationPossible against
-  its cluster (`entry-set`);
-- each live file's and folder's clusters: a contiguous run when NoFatChain is set (whose FAT entries the specification
-  leaves undefined, so they are not judged), the FAT chain otherwise, which may not loop, run into a free or bad
-  entry or out of the heap, and must hold the clusters DataLength needs (`chain`);
-- folders with a sector of zeros and entries after it, and, when clusters are lost, the folders that end where a whole
-  sector of zeros begins (`folder`, as on FAT);
-- clusters two files share (`cross-link`), a file's clusters the allocation bitmap marks free (`bitmap`: a later write
-  could take them), and clusters the bitmap marks in use that nothing reaches (`lost`, with each run's first bytes);
-- with two FATs (TexFAT), the second against the first (`fat-copies`, a note).
-
-A part of the FAT, a folder, the allocation bitmap or the up-case table that cannot be read is said (`unread`), and the
-rest is checked, as on FAT. Nothing is said to be free, in use or lost on the strength of a part that was not read.
-
-The FAT entries of clusters no file reaches are not judged: the allocation bitmap, not the FAT, says what is free, and
-writers leave old values there. Volumes three writers made check clean: Linux's `mkfs.exfat`, macOS's `newfs_exfat`
-and Windows 11's Format-Volume (`tests/fixtures/make-exfat-macos.sh`, `make-exfat-windows.ps1`), with files written,
-deleted, and fragmented into a FAT chain.
+The boot region and its checksums, the up-case table, every directory entry and its checksum, the clusters of every file,
+and clusters that are marked used but that no file reaches.
 
 #### On UDF
 
-On UDF, `check-volume` checks what ECMA-167 keeps in more than one place and what the volume says of itself
-(`cdexp/udfcheck.py`; the anchors and sequences read from the volume's bytes, the tree and space bitmaps through the
-UDF reader). Nothing is repaired, and none of the NTFS and ReFS options apply.
-
-| Check | Reported when |
-|---|---|
-| `anchor` | Fewer than two of the anchors at sectors 256, N-256 and N (`note`: an unfinalized disc, or an image shorter than the volume), anchors naming different sequences, or one failing its CRC |
-| `descriptor` | A descriptor in the main or reserve volume descriptor sequence fails its tag checksum or CRC, the reserve sequence is missing (`note`), or a descriptor's two copies differ (the byte where they first do) |
-| `integrity` | The logical volume integrity descriptor is open (`note`: not closed after the last write; not said of write-once discs, whose VAT keeps the counts); when closed: its free blocks are not the space bitmap's, a file's unique ID is at or past its next unique ID, or its file and directory counts are not the tree's (`note`) |
-
-Windows 11's own UDF 2.01 and 2.50 volumes check clean, their counts and free blocks the tree's and bitmap's, and so
-does another writer's UDF image. The CFReDS Data Leakage CD-R gives one note: only the anchor at 256, as an
-unfinalized write-once disc has (1.4 s over HTTP).
+The structures that the disc keeps in more than one place. A disc that was not finished can give notes.
 
 #### On XFS
 
-On XFS version 5, `check-volume` checks the CRC32C that Linux writes into every block of the volume's own structures
-(`cdexp/xfscheck.py`, which reads the volume's bytes itself). The other commands read a damaged block as far as it goes, and say so of the inode, list of extents and folder blocks
-they read a file or folder through: a folder is among the unreadable ones ("in part" where it could be listed), and `stat`, `cat`, a
-hash and an export have a note for a file. Of extended attributes, and of what no file is read through, only `check-volume` says it.
-Nothing is repaired, and none of the NTFS and ReFS options apply.
-
-| Check | Reported when |
-|---|---|
-| `checksum` | A block's checksum is wrong: it was damaged after Linux wrote it, or changed by something else than Linux. Checked are each allocation group's superblock copy and headers, the B+trees (free space, inodes, free inodes, owners, shared blocks), every inode in use or free, lists of extents, folders' blocks, extended attributes, symbolic links' targets, and each quota record of a user, group or project |
-| `misplaced` | The checksum is right, and the block says that it belongs somewhere else, or it has another volume's UUID. For a quota record: it is another owner's, or of another kind of quota |
-| `magic` | What lies where a structure should be is not one, by its first bytes |
-| `pointer`, `twice` | A structure names a place that is not in the volume or is of the wrong level, or two structures have the same block |
-| `unread`, `not checked`, `limit` | What could not be read or followed, and so was not checked |
-
-A right checksum does not show that a block was never edited: it is no signature, and a tool that knows XFS writes a
-new one. Not checked: files' contents (XFS keeps no checksum of them), the log's records (`xfs-log` checks those), the
-realtime device, and quota records of a volume that keeps them in a metadata folder (a newer form, which the coverage names).
-XFS version 4 has no checksums, and is refused.
-
-Files are read without the two sectors at the start of their allocation group (the superblock's copy and the inode header, AGI), so
-damage there is told by `check-volume` only (on version 4, by nothing). A volume of either version whose first group has lost its AGI opens where nothing else is
-recognised, and its description and its index say so. So does one whose superblock is lost, by the copy in the next group or the one
-after it; a volume of one group keeps no copy. `xfs-deleted` names each group whose AGI is lost: its deleted inodes are not looked for.
-
-A volume cut off while it was mounted has changes in its log that are not in place. There the `magic`, `misplaced`,
-`pointer` and `twice` findings are notes, as an interrupted write can account for them, and the coverage says so.
-`LABEL@replayed` is refused: its blocks are changed in memory, and Linux would write their checksums anew.
-
-Every XFS version 5 test volume that Linux wrote checks clean, those it was cut off from too.
+Version 5 only: the checksums that Linux writes into its own structures. **A right checksum does not show that nothing
+was edited**: a tool that knows XFS writes a new one. File contents and the log are not checked here; see
+[`xfs-log`](#xfs-log). A volume that was copied while mounted gives some findings as notes.
 
 #### On Btrfs
 
-On Btrfs, `check-volume` checks what Linux's `btrfs scrub` does (`cdexp/btrfscheck.py`, which reads the volume's bytes itself): every copy of
-every block of the volume's trees, and with `--integrity` every copy of all data that has a checksum. The other commands check a block or
-sector as they read it, and use another copy where one is sound. So damage in a second copy, and in what no file is read through, is
-seen here alone. Nothing is repaired, and no other option applies.
-
-| Check | Reported when |
-|---|---|
-| `superblock` | A copy of the superblock (at 64 KiB, 64 MiB and 256 GiB) fails its checksum, is not one, says that it belongs somewhere else, or differs from the first. Not said of what names the log tree, for which Linux writes the first copy alone |
-| `tree-block` | A copy of a tree block fails its checksum, or has another address, volume ID or generation than it should. The finding says whether another copy is sound |
-| `pointer` | A block has a right checksum and holds what cannot be: another level, too many items, keys out of order, or a place where the volume has no chunk |
-| `data` (with `--integrity`) | A copy of a sector of data fails its checksum, cannot be read, or was never read by whoever made the image. The finding names the file and the byte in it: one file, where snapshots or reflinks share the data |
-| `unread`, `not checked`, `limit` | What could not be read or followed, and so was not checked |
-
-`--integrity` reads all data that has a checksum, so on a disk in the cloud it downloads it; without it the coverage says how many bytes that is.
-The coverage also counts the files written without checksums (`nodatacow`), whose data cannot be checked, and says whether there
-is a log tree, which a volume has that was not unmounted cleanly. Not checked: parity and the mirrors of the RAID0, RAID10, RAID5 and RAID6 profiles, and
-subvolumes that are partly deleted. A right checksum does not show that nothing was edited: it is no signature, and a tool that knows Btrfs writes a
-new one.
-
-Two volumes of Linux 6.8, damaged on purpose, gave what `btrfs scrub` gives: the same sectors of the same file, one block repaired from its
-second copy, and one with no sound copy. The volumes in cdexp's tests that Linux wrote check clean.
+Every copy of the trees, as `btrfs scrub` does, and with `--integrity` every copy of the data that has a checksum. Parity
+and subvolumes that are partly deleted are not checked. A right checksum does not show that nothing was edited.
 
 #### On ReFS
 
-On a ReFS volume `check-volume` checks the structures that would show damage or editing after Windows wrote
-them (`cdexp/refs/check.py`). Each passed on all the test volumes (Windows Server 2012 R2, 2019, 2022 and 2025); `allocation` gives one note on the 2019 volume (below).
+The boot record, superblocks, checkpoints, table copies, and checksums of pages, and which clusters are used.
 
-| Check | Reported when |
-|---|---|
-| `boot` | The boot record's checksum fails, or its backup in the volume's last sector differs (or is missing: a note) |
-| `superblock` | A copy of the three (clusters 30, N-2, N-3) is missing, or they name different checkpoints |
-| `checkpoint` | A checkpoint is unreadable or fails its self-checksum |
-| `tables` | The two copies of the container table, or of the object table, list different keys |
-| `pages` | A metadata page of any table fails its checksum (CRC-64/NVME or SHA-256), or a table is unreadable |
-| `integrity` | With `--integrity`: a cluster of an integrity stream fails its checksum. This reads the data of every such file, so it is off by default; without it the coverage says how many bytes that is, from the metadata alone |
-| `volume information` | The volume information's two copies differ, or its backup (row 0x540's cluster) gives another creation time; or the volume was upgraded in place: the backup boot record or the backup of the volume information names an earlier ReFS version (a note: a newer Windows mounted it; Windows rewrites the boot record's version but not its backup's). Its coverage line gives the creation time and the time of the last mount (the layout published by Nordvik et al. 2019 and Prade et al. 2019; see [prior work](../findings/refs-1x-2x-prior-work.md)) |
-| `allocation` | The allocators mark a cluster in use that holds data but that nothing on the volume points at (a note), or mark a cluster free that a table or a file uses (inconsistent). It reads the metadata and only the few clusters that are allocated with nothing pointing at them |
+#### What is not checked
 
-The `allocation` coverage line accounts for every allocated cluster (on ReFS 1.x, every 16 KiB block):
-referenced by a table, a file or a system object; the metadata log's reserved space; the boot area, superblocks
-and checkpoints; pages only the older checkpoint still reaches; structures that are on every clean test volume
-without a pointer (the backup of the volume information, at cluster 35; the metadata log's two control
-records, written alternately); and what is left,
-all-zero or holding data. On the test volumes nothing is in use and marked free, and the only allocated data
-nothing points at is one earlier copy of a metadata page on the Server 2019 volume. How the allocators are read
-is in `cdexp/refs/allocation.py`.
-
-The `--extract-*` and `--ram-slack` options apply to NTFS only.
+When a part cannot be read or followed, the result says `unread` or `not checked`. Do not take such a part as sound.
 
 ### journal
 
-List the change journal: every recorded change, with its reasons and a path reconstructed from the journal
-itself. NTFS keeps it in `$Extend/$UsnJrnl:$J`; ReFS in the data of `Change Journal` in its metadata directory
-(object 0x520), as version 3 records whose 128-bit IDs are the file IDs Windows reports, shown as
-`0xDIRECTORY:0xFILE` (`--ref 0x706` selects a directory's records and its files'). On the four ReFS test
-volumes every deletion, rename and move Windows made is in the journal with its full path, including files
-in a deleted directory.
+Lists the change journal of NTFS or ReFS: every recorded change to files, with the reason and the path. **It often shows
+files that were deleted long ago.**
 
 ```
 cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,NAME] ...]
@@ -5199,115 +5054,7 @@ cdexp journal [-v LABEL] [--format csv|json|bodyfile] [-o FILE] [--reason NAME[,
               [--rules FILE|default] [--summary] [--clock-corrected] DISK
 ```
 
-| Option | Meaning |
-|---|---|
-| `--format` | `csv` (default), `json` (one record per line) or `bodyfile` (for `mactime`; the journal time fills all four time columns and the reasons follow the name) |
-| `-o FILE` | Write to FILE instead of stdout |
-| `--reason NAME` | Only records with any of these reasons: `FILE_CREATE`, `FILE_DELETE`, `RENAME_OLD_NAME`, `RENAME_NEW_NAME`, `DATA_OVERWRITE`, `DATA_EXTEND`, `DATA_TRUNCATION`, `BASIC_INFO_CHANGE`, `SECURITY_CHANGE`, `STREAM_CHANGE`, `CLOSE`, ... (the `USN_REASON_` prefix is optional). Repeatable, or comma-separated |
-| `--since`, `--until` | Only records in this time range (ISO 8601; UTC unless the time says otherwise) |
-| `--name GLOB` | Only records of files that had a matching name (`*` and `?`; any case): every record of such a file, under its other names too (created as one name and renamed to the one matched, or renamed away and deleted under another), so its whole lifecycle; repeatable, any of them (the API's `name` takes a string or a list; feature `journal-name-lifecycles`) |
-| `--ref SEGMENT[-SEQUENCE]` | Only records of this MFT segment, or of files in it; `SEGMENT-SEQUENCE` as the `file` column shows it (`223154-6`) for that one file, not every file that reused the segment. A note and `summary.ref_records` count its own records as listed (`own`) and as the journal has them before any filter (`own_in_journal`), its renames (`renames`, by RENAME_OLD_NAME) and its files' (`children`) |
-| `--under PATH` | Only records whose reconstructed path is inside this folder (any case); a record the journal and the volume can no longer place (its path starts with `<parent N-S>`) is left out, and a note says so. With `--lifecycles`, a file that was in the folder is followed from then on wherever it goes, and the files of a folder that was recycled are followed into the bin, so their moves and deletions are there: on the Africa DFIR 2021 Windows 10 desktop, 579 files under a user's folder had read `no delete record`, as Windows moves a file it deletes to `/$Extend/$Deleted` first. `deleted_as` is `recycled with its folder: ...` for a file with no record of its own since its folder went to the bin (with or without `--under`) |
-| `--keep-unresolved` | With `--under`: keep those records too, as they may be inside the folder (a deleted folder's files often are) |
-| `--lifecycles` | One row per file (MFT segment and sequence) of the records listed, in the order each first appears: `path` (its last), `names` (a JSON list of its paths in order), `name_times` (a JSON list, in the same order, of the time of the record where each name was first seen: a rename's own time, not the file's creation), `first`, `last`, `created`, `deleted`, `deleted_as` (for a deleted file: `download placeholder: ...` when it was deleted under a browser's partial-download name, `.crdownload` (Chromium), `.part` (Firefox), `.partial` (Internet Explorer, the old Edge) or `.download` (Safari), a download given up, failed or finished under another name; `replaced: ...` when another file took its name within 60 s, as a finished download takes its placeholder's; `recycled: ...` when it was renamed into a Recycle Bin (`$Recycle.Bin`, XP's `RECYCLER`, Windows 9x's `RECYCLED`), naming its path there and when, and whether and when it was deleted from it after (a file in the bin and never deleted from it has `recycled` too; so has a file deleted where it lay inside a bin with no rename of its own among the records, as the files of a recycled folder are, which is an inference from its path and says so; a recycled file that kept another name outside the bin while it lay there, a hard link (Windows' disc burning links the files it stages into the Burn folder), says `but one name only`, and `names_outside_bin` lists its names there with when each was last seen (a JSON list of `path` and `last_seen`, at most 16; feature `journal-names-outside-bin`), since only that one name was recycled (on the CFReDS Data Leakage PC, nine files whose Burn/Burn links were recycled on 2015-03-24 while their Desktop/temp names were wiped the next day); one moved out of the bin again is not `recycled`: if it was deleted later, where it was, it is `deleted`, and says when it was in the bin and where it was restored to); `no delete record: ...` when `file_now` says the file is gone from the volume and no `FILE_DELETE` of it is among the records listed (`deleted` stays empty; it names the file's last record, which the deletion came after, and why the record can be missing: left out by the listing's filters, or never written); else `deleted`. The renames into a bin and the deletes there are seen before `--exclude`, so excluding the bin keeps `recycled`. The journal does not record who or what deleted a file, so `deleted` is not "deleted by the user", and the first three rest on the file's name or folder, which any program can choose; `summary.deleted_as` counts each), `records`, `closes` and `reasons` (all of them). Where a file took a name another gave up (deleted, or renamed away) in the same folder within 60 s, `took_name_of` says which and how, and the other's `name_taken_by` says by whom, in either order: Windows 10 frees a deleted name at once and writes its `FILE_DELETE` record when the last handle closes, so that record can come after the new file took the name, at the same instant, and both then say so (`... 0 s before its deleted record`): a replacement, as a browser's download leaves it (an empty placeholder deleted and the partial file renamed onto its name); `file_now`, as on the records; and `hard_links`, the names its `HARD_LINK_CHANGE` records give (a JSON list): names added to or taken from the file as hard links, one file under more than one name at once (on the DFIR CTF 2021 Windows 10 image, 2,386 files had more than one this way, Windows' driver store among them). `overwritten_before_delete` says when a file's contents were written over in place and its very next record is its delete, within 2 s: what SDelete leaves where it does not rename the file (feature `journal-overwritten-before-delete`; `summary.overwritten_before_delete` counts them: null where no such overwrite is among the records listed, or not every file was gathered). It is a mark to look at, not a verdict: Windows, Defender, installers and others do it to databases, logs and temporary files of their own (on that image 31 files of 65,023, one of them wiped by SDelete). `wipe_renames` says when a file was renamed five times or more within 2 s of each other in one folder, each time to a new name of the same length, as SDelete (26 names, AAAA to ZZZZ), Eraser (seven names of random characters on the image below) and similar tools do to wipe a file's name before deleting it (feature `journal-wipe-renames`; `summary.wipe_renames` counts them: 0 for none, null where the records listed have no renames, or where files past the 1,000,000 gathered were renamed and none of those gathered was wiped so; `names` still has the name before). On the CFReDS Data Leakage PC it marks the 10 files wiped while Eraser ran and no other. Another tool may wipe without renaming: an empty value does not say that a file was not wiped. `path_before_delete` and `path_now`, on the records too (features `journal-path-before-delete`, `journal-path-now`): Windows 10 and later delete a file by renaming it into `/$Extend/$Deleted` under a name of digits, and `path_before_delete` says where it was before (its folder's earlier name too, when that was deleted the same way; empty where the journal no longer has the rename), which `--under` and `deleted_as` go by as well; `path_now` is the path of a file still on the volume, the record's own when it still has that name (a file with several hard links has several paths: one is given). On the DFIR CTF 2021 Windows 10 image all 3,361 such records are traced back. A download renamed onto a name no other file had (Chrome's `Unconfirmed NNN.crdownload` to its name, with no placeholder) takes no other file's name: `took_name_of` stays empty, and `renamed_from` gives the `.crdownload` name. All three are on the DFIR CTF 2021 Windows 10 image: the placeholder 0 to 1 s before, an earlier copy deleted 11 to 18 s before, and plain renames. Without `--lifecycles`, the records carry `took_name_of` (on the file's FILE_CREATE or RENAME_NEW_NAME records) and `name_taken_by` (on the other's FILE_DELETE or RENAME_OLD_NAME records) too, found over every record whatever the filters. API `lifecycles`, feature `journal-lifecycles` (`journal-replacements` for the records' columns, `journal-name-times` for `name_times`, `journal-deleted-as` for `deleted_as`) |
-| `--lifecycle-reason NAME[,NAME]` | With `--lifecycles`: only the files one of whose records has one of these reasons, each with all its records (created, deleted and every name). `--reason` filters the records first, so a lifecycle built from them holds only those records; repeatable |
-| `--closes-only` | One row per change: only the CLOSE record that ends it. Windows writes a record for each step of a change (a new file is often FILE_CREATE, then DATA_EXTEND, then CLOSE), and the last one holds all its reasons. A rename's CLOSE row still names the old path in `renamed_from`. A change still open when the disk was copied has no CLOSE record, so it is not listed |
-| `--exclude PATTERN` | Leave out records whose reconstructed path, or `path_before_delete`, matches (`*` and `?`, any case; repeatable): `--exclude '*/~$*'` drops Office's lock files |
-| `--rules FILE` | Only records that match a rule (format below); `default` uses the built-in set |
-| `--summary` | Totals instead of records: changes by reason, deletions and renames by directory, the busiest minutes for deletion, and rule matches |
-| `--clock-corrected` | Adds `time_corrected` and `clock_note` to each record Windows wrote on a wrong clock that a large clock change later set right, as `evtx --clock-corrected` does (it reads `clock-changes` first); `time` stays as recorded, and `--since` and `--until` go by it. Not with `--summary`, `--lifecycles` or `--format bodyfile`; NTFS only |
-
-The journal's records are in the order they were made, so they can check a correction: on the Africa DFIR 2021 Windows
-10 desktop, the last record before the clock was set back reads 16:19:12.8, corrected 14:19:14.36, and the next one,
-on the right clock, 14:19:14.45. Where the clock ran a stretch twice nothing is corrected, but a record's `usn` against
-the step back shows which time round it is from.
-
-The summary's `listed` and `journal_records` count the records listed and those the journal holds (`N of M records
-listed` in the note).
-
-CSV columns: `usn`, `time` (100 ns), `reasons`, `file` and `parent` (segment-sequence), `name`, `path`,
-`attributes`, `source` (`DATA_MANAGEMENT` and the other source-info flags, set when Windows itself made
-the change for a service such as replication), `security_id`, `version`, `renamed_from` (on a RENAME_NEW_NAME record,
-the path its RENAME_OLD_NAME record gave the same file), `file_now` (on NTFS: whether the record's own file, its MFT
-segment and sequence, is `on the volume` now, or `deleted` with its MFT record free or holding another file),
-`took_name_of`, `name_taken_by`, `path_before_delete` and `path_now` (as under `--lifecycles`), `recycled` (below), and
-`rules` with `--rules`. `path` is the one the journal gives the file then, not today's, so two files can have one
-path: on the Africa DFIR 2021 Windows 10 desktop, Chrome made and deleted a placeholder `SDelete.zip` (1307-14) as the
-download started, then renamed the download (1179-10) to that name; `file_now` shows the first deleted, its record now
-holding another file, and the second on the volume. `--name` also keeps a
-RENAME_NEW_NAME record whose `renamed_from` ends in a matching name, so a file renamed away from a name is followed to
-its new one in the same run.
-A name that starts with `=`, `+`, `-` or `@` is written with a `'` in front (see
-[Output conventions](#output-conventions)); in a bodyfile, `%` and `|` in names are written as `%25` and
-`%7C`, as for [`timeline`](#timeline).
-
-**Where the file is now.** `file_now` and `path_now` are about the record's own file, by MFT segment and sequence
-number, so a file that reused the segment is never taken for it. `path_now` is empty for a file that is gone.
-Junctions and symbolic links have it too.
-
-**The Recycle Bin.** Explorer deletes a file by renaming it into the bin, which writes no `FILE_DELETE`. That comes
-only when the bin is emptied, under the bin's name for the file (`$RABCDEF.txt`). So a list of `FILE_DELETE` records
-does not show when the user deleted the file, and a namesake's delete (a download's placeholder, an earlier copy) is
-easily taken for it. `recycled` says what a record has to do with a bin, and on what basis:
-
-- on a rename into a bin: `moved into the Recycle Bin from PATH`, by the journal's rename.
-- on a delete inside a bin: `deleted from the Recycle Bin, not from where it was kept`, with where it, or the recycled
-  folder it lay in, was moved from and when. The basis is the journal's rename or, where the journal no longer has it, the
-  bin's own record of the item (`$I...` or `INFO2`, a deleted one too, which is then said). With neither, it says that
-  nothing tells where the file was before.
-- on a delete outside a bin: `perhaps a move into the Recycle Bin, not certain`, when a record of the bin names the same
-  path (its drive letter is not compared) within 60 s of the delete, and the journal has no rename to that item's name
-  in the bin. The file may have been copied into the bin and the original deleted; a file made under the item's name is
-  named where the journal has one. It can also be another file of the same path. A file elsewhere on the volume that has the item's name does not
-  count as that rename: only its whole path in the bin does. Where a limit or a missing folder leaves something
-  untold, the row says so. No real image tested has such a row.
-- empty: neither the journal nor the bin's records tie the record to a bin. That does not say the user did not recycle
-  the file.
-
-`summary.moved_to_bin` counts the moves in the whole journal, before any filter, and a note says when a
-`--reason FILE_DELETE` list leaves them out. On the CFReDS Data Leakage PC, 33 deletes were from the bin, all of
-them with the rename, about 19 hours before. On the DFIR CTF 2021 Windows 10 image, the one file recycled is a rename
-at 18:22:17, and the only `FILE_DELETE` of its path, at 18:19:55, is another file's.
-
-`took_name_of` and `name_taken_by` need no option. They cost little: about a second of processor time in ten on the
-Data Leakage PC's 317,137 records.
-
-One change to a file is written as several records, each repeating the reasons so far; the last one
-adds `CLOSE`. Filter with `--reason CLOSE` for one line per change.
-
-**Paths.** A journal record names only the file and its parent's reference. The parent's name comes
-from the journal's own records for that directory: the name it had most recently before the record,
-or, when the journal no longer holds one (it is circular), a later one, such as the directory's own
-deletion record. If neither exists, the live directory's path is used when its sequence number still
-matches; otherwise the path starts with `<parent SEGMENT-SEQ>`, or with `<parent SEGMENT-SEQ, not read>` when
-the disk's source did not give that directory's record (`file_now` says so for the file's own). On three clean Windows systems, every
-one of 551,956 records got a full path, including files in folders deleted long before.
-
-**Rules.** The format of ntfstool's `usn.analyze` (by thewhiteninja, MIT): a JSON list of
-
-```json
-{"id": "lsass-dump", "description": "...", "severity": "high",
- "rule": {"filename": "lsass.*\\.(dmp|dump)", "reason": ["+FILE_CREATE", "+CLOSE"]}}
-```
-
-A record matches when `filename` (a regular expression) matches its whole name, each `+FLAG` in
-`reason` (and `attributes`) is set, and each `-FLAG` is clear. Two differences: names are matched
-ignoring case, as NTFS compares them (ntfstool matches case-sensitively, so its own rule for
-`mimikatz.exe-XXXXXXXX.pf` misses the upper-case Prefetch name Windows writes), and a rule can also
-have `path`, a regular expression for the whole reconstructed path. The built-in set
-(`cdexp/rules/journal-default.json`, our own) looks for credential-theft tools that ran (their
-Prefetch files), LSASS dumps, copies of credential hives and `ntds.dit`, the PsExec service, deleted
-event logs and Prefetch files, server-side scripts (web shells), archives (staging), and scripts or
-programs placed directly in temporary or public folders. Include `+CLOSE` in a rule to match each
-change once.
-
-On clean Azure images the built-in rules match the Azure agent's packages (`archive-created`) and
-the event logs that image preparation deletes from `System32/winevt/EventLogs` (`event-log-deleted`);
-check the dates.
-
-Windows writes version 2 records (all 551,956 on three test volumes). Version 3 records (128-bit file
-IDs: ReFS, or NTFS when asked for) are read too. Version 4 records (range tracking: changed byte ranges,
-no name or time) are counted and not listed.
+#### Examples of journal
 
 ```sh
 cdexp journal web01 --summary
@@ -5316,325 +5063,254 @@ cdexp journal web01 --rules default
 cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body -d > journal.csv
 ```
 
+#### Options of journal
+
+| Option | Meaning |
+|---|---|
+| `--format` | `csv` (default), `json`, or `bodyfile` for `mactime` |
+| `-o`, `--output FILE` | Write to a file |
+| `--reason NAME` | Only records with these reasons, for example `FILE_DELETE` |
+| `--since TIME`, `--until TIME` | Only this time window |
+| `--name GLOB` | Files that had a matching name, under all their names |
+| `--ref SEGMENT[-SEQUENCE]` | Only this file record, or the files in it |
+| `--under PATH` | Only files in this folder |
+| `--keep-unresolved` | With `--under`: also files whose folder is not known |
+| `--exclude PATTERN` | Leave out matching paths. Can be repeated |
+| `--closes-only` | One row for each change, in place of one for each step |
+| `--lifecycles` | One row for each file: its history |
+| `--lifecycle-reason NAME` | With `--lifecycles`: only files that had this reason |
+| `--rules FILE` | Only records that match rules. `default` uses the rules of cdexp |
+| `--summary` | Totals, in place of records |
+| `--clock-corrected` | Also correct times written on a wrong clock |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What a row shows
+
+Time, reasons, name, path, the file record, and `file_now` (whether the file is still there). The path is the one that the
+journal gives then, so two files can have the same path.
+
+One change makes several records; the last one has `CLOSE`. Use `--reason CLOSE` or `--closes-only` for one line for each
+change.
+
+**The journal keeps only recent changes.** Old records are overwritten.
+
+#### The Recycle Bin
+
+**A file that a user deletes with Explorer is moved, so it has no `FILE_DELETE` record.** That record comes only when the
+bin is emptied, under the name of the bin. So a list of `FILE_DELETE` records does not show when the user deleted a file.
+The column `recycled` says what a record has to do with the bin, and on what basis. `perhaps` means that it is not certain.
+An empty value does not prove that the file was not recycled.
+
+#### Rules
+
+A rule file is a JSON list:
+
+```json
+{"id": "lsass-dump", "description": "...", "severity": "high",
+ "rule": {"filename": "lsass.*\\.(dmp|dump)", "reason": ["+FILE_CREATE", "+CLOSE"]}}
+```
+
+`filename` is a regular expression for the whole name, without regard to case. `+FLAG` must be set and `-FLAG` must be
+clear. A rule can also have `path`. The rules of cdexp look for password theft tools, password dumps, copies of
+credential files, deleted logs, web shells, and archives. **Some also match normal programs**, such as the Azure agent:
+check the dates.
+
+Names that start with `=`, `+`, `-`, or `@` have `'` in front. See [Output conventions](#output-conventions).
+
 ### logfile
 
-NTFS only. List the `$LogFile`, NTFS's transaction log (`cdexp/logfile.py`): each logged operation, the MFT
-record it acts on, and the names and times it writes.
+NTFS only. Lists the transaction log of NTFS (`$LogFile`): each change to the structures, with the names and times that it
+wrote.
 
 ```
 cdexp logfile [-v LABEL] [--record SEGMENT] [--format csv|json|bodyfile] [-o FILE] DISK
 ```
 
-NTFS logs each change to its metadata before it makes it: a redo operation and an undo operation, the MFT
-record or index buffer they act on, and the bytes they write. `logfile` reads every record still in the log
-and decodes what it can: index entries added and deleted (the name, the directory and the four
-`$FILE_NAME` times), new MFT records (their sequence number and name), attributes created and deleted, and
-writes to `$STANDARD_INFORMATION` (the times and file attributes they set). The log is circular, so it holds
-the most recent changes only. Its records carry no time of their own: the times listed are the ones the
-logged bytes write. A record that runs onto the next pages is joined from them; where an older record runs
-onto pages that a newer one now continues on, the newer one has them, and `logfile` says how many older
-records it could not list whole (with their LSNs). Of a log larger than 256 MiB (Windows makes it 64 MiB at most, unless
-someone sets a larger one), the part up to its newest records is read, and `logfile` and `check-times` say that older ones
-were not. A damaged part of the log costs the records of the log pages it lies in, and both commands say how much that
-was. What `check-times` finds by the log is then a `note` where a later change to that file can have been in the damaged
-part, by the log sequence numbers it held; elsewhere it stays `inconsistent`. A `note` is also, by a
-log read in part, what it finds of a file whose MFT record was changed after the newest record read.
+#### Examples of logfile
 
-| Column | Meaning |
+```sh
+cdexp logfile web01 -o logfile.csv
+```
+
+#### Options of logfile
+
+| Option | Meaning |
 |---|---|
-| `lsn`, `transaction` | the log sequence number (the order of events) and the transaction |
-| `redo`, `undo` | the operations, by NTFS's names (`AddIndexEntryRoot`, `InitializeFileRecordSegment`, ...); `Checkpoint` for a restart record |
-| `record` | the MFT record acted on; for an index entry, the record of the file the entry names |
-| `attribute` | the attribute acted on, where the log itself shows which one it is (from the record images and the attributes it adds); otherwise empty |
-| `path` | the file's path as the log names it, learned in LSN order (empty until the log names the record; forgotten when the record is deallocated) |
-| `now` | the path the record has in the volume today; a record used again since can belong to another file |
-| `created` ... `accessed` | the times the logged bytes write, when they write any |
-| `file_attributes`, `details` | the `$STANDARD_INFORMATION` file attributes written; what else was decoded (for example `attributes ARCHIVE -> HIDDEN`) |
-| `in_copy` | `yes` when the record is only in a copy of its log page, not in the log's circular area (see below) |
+| `--record SEGMENT` | Only the changes to one file record |
+| `--format csv\|json\|bodyfile`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-`--record SEGMENT` keeps the operations on one MFT record. Example, on the test volume
-(`tests/fixtures/ntfs-logfile.vhd.xz`): a file created, renamed, moved and set hidden shows as each of these
-steps, with the times Windows wrote; a file created and deleted, and a second file that took its MFT record
-with the next sequence number, show under their own names.
+#### What logfile shows
 
-**Copies of log pages.** Between its restart pages and its circular area, the log keeps copies of log pages:
-two tail pages in LFS 1.1, and in LFS 2.0 (Windows 8 and later, while the volume is mounted) 32 "fast" pages
-written in turn. A copy can be newer than the page it copies, so `logfile` reads every version of each page.
-On a volume taken while mounted (a snapshot of a running VM, a VHD copied while attached), the newest records
-can be in the copies only: in the test VHDX copied while attached, the last three files written before the
-copy are in the fast pages alone. Those rows say `in_copy = yes`, and `logfile` says how many there are.
-Windows 8 and later turn a log back into 1.1 at a clean dismount; a fast page from while it was mounted can
-still hold an older record.
+The order number, the operation, the file record, the path, and the times that the change wrote. `path` is the name as the
+log gives it; `now` is the path of that record today, which can be another file. `in_copy` `yes` means that the record is
+only in a copy of a log page.
 
-Checked against two volumes made by Windows: one detached cleanly (LFS 1.1) and one VHDX copied while
-attached (LFS 2.0) (`tests/test_logfile.py`).
+**The records have no time of their own**, and the log keeps only the most recent changes. Damaged or unread parts are
+named, and [`check-times`](#check-times) gives its findings as notes where they can be affected.
 
 ### dedup
 
-NTFS only. List every stream in the volume's Data Deduplication chunk stores, with the files that name it, and
-rebuild the streams no file names: the contents of files deleted or rewritten since they were optimized.
+NTFS only. Lists the streams of Windows Data Deduplication, and recovers those that no file names any more. These are the
+contents of files that were deleted or written over.
 
 ```
 cdexp dedup [-v LABEL] [--extract DIR] [--max-size BYTES] [--format csv|json] [-o FILE] DISK
 ```
 
-A deduplicated file's reparse point names a stream: its list of chunks (a stream map) in the chunk store.
-Deleting the file, or writing it over and optimizing it again, leaves the old stream map and its chunks in the
-store, and Windows lists the stream in a delete log in the store. They stay until garbage collection runs (by
-default weekly). Until then `dedup` rebuilds them, every chunk checked against its SHA-512 digest.
+#### Examples of dedup
 
-| Column | Meaning |
+```sh
+cdexp dedup web01
+cdexp dedup web01 --extract recovered
+```
+
+#### Options of dedup
+
+| Option | Meaning |
 |---|---|
-| `store`, `container`, `sequence` | the chunk store's GUID, the stream container file, the stream's sequence number in it |
-| `size`, `chunks` | the file's size as the stream describes it, and its number of chunks |
-| `status` | `in use` (a file's reparse point names it); `in delete log` (no file names it, and Windows' delete log lists it: its file was deleted, or rewritten with its new data in another stream; this value was `deleted` before 2026-11-25); `unused` (no file names it and the log does not list it) |
-| `files` | the files that name it; a deleted file whose MFT record still holds its reparse point is named with ` (deleted)` |
-| `recovered`, `sha256` | for a stream no file names: `yes` and the SHA-256 of the rebuilt contents, or `no:` and why |
+| `--extract DIR` | Save each stream that no file names, with a list `cdexp-recovered.csv` |
+| `--max-size BYTES` | Do not build streams larger than this (default 16 GiB; 0 for no limit) |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-`--extract DIR` writes each stream no file names to `DIR` as `{STORE}-{CONTAINER}-{SEQUENCE}.bin`, with a
-manifest, `cdexp-recovered.csv`. The deleted files' names are usually gone (their MFT records are free and
-reused); the size, contents and hash remain. Streams larger than `--max-size` (16 GiB by default; 0 for no
-limit) are listed but not rebuilt: a stream map can name one chunk many times, so a crafted one a few MB long
-could describe terabytes.
+#### What dedup shows
 
-On test volumes from Windows Server 2012 R2, 2016, 2019, 2022 and 2025 with garbage collection turned off, three deleted
-files and a file overwritten and optimized again were all rebuilt, each matching the hash Windows gave it before
-(`tests/test_dedup.py`; [findings](../findings/data-deduplication.md#what-the-chunk-store-keeps-after-a-delete)).
+| `status` | Meaning |
+|---|---|
+| `in use` | A file names it |
+| In the delete log | No file names it: its file was deleted or rewritten |
+
+`recovered` says `yes`, with the SHA-256, or `no:` and why. Each part is checked against its hash. The names of the deleted
+files are usually gone.
+
+**Windows removes old streams from time to time** (by default each week). Work on an image from before that.
 
 ### reiserfs-deleted
+
+ReiserFS: lists deleted files and folders that the journal or free space still describes.
 
 ```
 cdexp reiserfs-deleted [-v VOLUME] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
-ReiserFS's journal logs whole blocks, leaves of the tree among them, so a leaf as it was before a file's deletion is
-often still there. This reads the journal's committed transactions (a descriptor and a commit block that agree) and
-lists every file and folder whose stat data a logged leaf holds and the live tree does not, from its newest copy:
-its name and folder from a logged directory entry, its times, and the data its logged items name (a direct item's
-bytes from the journal's copy; an indirect item's blocks, which may have been reused: `live_overlap`, `reused_by`). The journal
-is a ring (8,193 blocks by default), so only its latest transactions are there. Columns as `f2fs-deleted`'s, with
-`object` and `parent_object` (dir_id/objectid keys), `name_note`, `transaction`, `journal_block` (the copy used) and
-`leaf_block` (the block it was a copy of) in place of `state`, `node_id`, `parent_inode`, `copies` and `inode_block`,
-no `created`, and `found_in`; `data_map`, `runs_complete` and the rule for `sha256` as `f2fs-deleted`'s (blocks that only a logged copy of a tree node had since keep their hash: that
-node may never have been written there). `data` also says how many bytes are in holes. On the test image Linux wrote, the deleted `/gone.txt` comes back whole.
+#### Examples of reiserfs-deleted
 
-When the tree shrinks (files deleted), the leaves it lets go of stay in their blocks until written over: the blocks
-the bitmaps mark free are read too, and one that still looks like a leaf is read as the journal's copies are
-(`found_in`: `journal` or `free space`, or, on a volume that was not unmounted, `journal, not replayed yet: not
-deleted` for a file Linux puts in the tree when it next mounts the volume, which indexing says too; a free-space find has no `transaction`, and where both hold an object the
-journal's newest copy is used, and of copies in free space alone the one with the newest change time). A file is given as
-its newest copy left has it, which need not be its last state.
+```
+cdexp reiserfs-deleted nas -v 1
+```
 
-ReiserFS soon gives a deleted object's key to another one. `name_note` says where that leaves the name or the folder
-uncertain: a name found only in free space, in another leaf than the file, may be another file's; and a file whose folder
-was deleted, and the folder's key given to a new one, is listed as `(folder DIR_ID/OBJECTID)/NAME`, not under the new
-folder (told by the generation number in the folders' stat data; without one, the note says it may be so). On a volume Linux wrote with 1,200 files deleted with their folder
-(`make-reiserfs-busy.sh`), free space alone gives back all 1,200 objects and 1,127 of their names, every content
-identical; the journal's copies give all 1,200. At most 16,777,216 free blocks are read (a note says when there are
-more).
+`--no-hash` does not compute SHA-256.
+
+#### What it shows
+
+Name and folder, times, where the data is, and if the space was used again (`live_overlap`, `reused_by`). The column
+`found_in` says journal or free space.
+
+**Check names and data.** ReiserFS soon gives the number of a deleted file to another one, so a name or folder can belong
+to another file; `name_note` says where this is uncertain. A file is shown as its newest copy, which is not always its
+last state. The journal keeps only recent changes.
 
 ### f2fs-deleted
+
+F2FS (much used by Android): lists deleted files from the old copies that the file system keeps until it cleans them.
 
 ```
 cdexp f2fs-deleted [-v VOLUME] [--earlier] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
-F2FS writes every change of a node to a new block and leaves the old one until its segment is cleaned, so a deleted
-file's inode is often still there, with its own name (`i_name`) and its folder's inode number. This reads the segment
-summary area and every node segment, and lists each file whose inode copy is no longer the live one: `deleted: its
-node ID is free`, or `deleted: its node ID is another file's now` (a different generation number); with
-`--earlier`, earlier versions of live files too. One row per file, from its newest copy (`copies` counts them). A file
-an fsync wrote after the last checkpoint, on a volume that was not unmounted, is in the log only until Linux mounts the
-volume: it is listed too, as `not deleted: synced after the last checkpoint`, and indexing the volume says how many
-there are (the index has them as the checkpoint does, or not at all).
+#### Examples of f2fs-deleted
 
-| Column | Meaning |
+```
+cdexp f2fs-deleted phone -v 1 --earlier
+```
+
+#### Options of f2fs-deleted
+
+| Option | Meaning |
 |---|---|
-| `path` | the live folder named by the copy's parent inode, and its own name; `(folder inode N)/name` when that folder is gone too |
-| `name`, `kind`, `size` | its own name, file or folder, and its size |
-| `unread_bytes` | how many of its bytes are not read (no block address for them) |
-| `state`, `node_id`, `parent_inode`, `copies`, `inode_block` | why it is listed, its node ID, its folder's, how many copies were found, and the block of the copy used |
-| `modified`, `changed`, `accessed`, `created` | the copy's times (`created` with extra attributes, as Android uses) |
-| `data` | `inline: held in the inode copy`, or how many bytes the copy's own addresses and the nodes still its own name. It begins `only zeros` where all of the data was read (for the SHA-256) and is zeros: F2FS discards a deleted file's blocks by default, and a drive may then give zeros for them; it can have other causes ([which](#deleted-files-that-read-as-zeros)). Of a compressed file it says how much is in compressed clusters, and `not read: ...` when one no longer decompresses: such a file has no `sha256` |
-| `data_runs` | volume byte OFFSET+LENGTH ranges of those blocks, in file order, adjacent ones merged |
-| `data_map`, `runs_complete` | each run with its place in the file, `FILEOFF@VOLOFF+LEN` (a hole, or a part no record names, never moves a later run), and whether the runs and inline bytes cover the whole file |
-| `live_overlap` | a live file holds some of those blocks now: the data was written over |
-| `reused_by` | what else was given some of those blocks later, though it may be deleted too: the bytes there are not this file's. On F2FS it is from the segment summaries, which say what each block was last written as (as of the checkpoint); on ReiserFS from the tree and from the other copies found, so a later file of which no copy is left is not seen, and `not known: ...` where there were too many blocks to compare. Empty: no reuse is known |
-| `file_type`, `type_mismatch` | from the data as named |
-| `sha256` | of what the blocks hold now (not with `--no-hash`). None where `live_overlap` or `reused_by` says some are another's now or since, or that this is not known (an earlier version of a live file shares the blocks not written since, and keeps its hash), or where part of the file is not known |
+| `--earlier` | Also earlier versions of files that exist |
+| `--no-hash` | Do not compute SHA-256 |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume VOLUME` | The volume |
 
-On the test images Linux wrote, the deleted `/gone.txt` comes back whole (its 21 bytes are inline in the copy). On
-the CFReDS Moto E chip-off's userdata it lists 11,737 deleted files, most of them Android's atomic rewrites (each
-earlier version of a settings file is an inode deleted when the new one was renamed over it); over the network it
-took 14.5 minutes.
+#### What it shows
+
+One row for each file, from its newest old copy: path, size, state, times, and where the data is.
+
+`live_overlap` and `reused_by` say that the data was given to another file: the bytes there are then not those of this
+file, and cdexp gives no hash. Android replaces files often, so many rows are earlier versions of settings files. A large
+disk in the cloud takes some minutes.
 
 ### udf-history
 
-UDF: list the files and folders that earlier versions of the directories still name, and recover them.
+UDF discs: lists files and folders that earlier versions of the folders still name, and recovers them. Discs that can be
+written only once keep every earlier version.
 
 ```
 cdexp udf-history [-v LABEL] [--extract FOLDER] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
-On write-once media (CD-R, DVD±R), and on rewritable discs Windows writes the same way (a virtual partition with a
-Virtual Allocation Table), nothing is overwritten: each change to a directory writes a new File Entry for it, and the
-table points at the newest. The older ones stay on the disc, with each directory as it was then, naming files and
-folders since deleted or renamed and the File Entries that say where their data is. A deleted name in the current
-directory often names nothing any more (Windows clears its address), but the earlier version still does.
+#### Examples of udf-history
 
-`udf-history` reads every block of the volume for File Entries (each checked by its tag checksum and descriptor CRC),
-groups them by Unique ID, and rebuilds names and parents from every directory version it finds. It lists the entries
-the current tree does not reach, with:
+```
+cdexp udf-history dvd --extract recovered
+```
 
-| Column | Meaning |
+#### Options of udf-history
+
+| Option | Meaning |
 |---|---|
-| `path` | The latest name and folder an earlier version gives |
-| `kind` | file or folder |
-| `earlier_names` | Names it had before (a rename: `design` before `de`), joined with ` \| ` |
-| `earlier_names_json` | The same as a JSON list, one item per name whatever it holds |
-| `renamed` | When it got another name in the same folder: the first version of the folder that has the new name, with its modified time and offset, and the version before it. The rename came between the two. One item per rename, joined with ` \| `, at most 32. It says so where the two times are the other way round. A move to another folder is not in it |
-| `renamed_json` | The same as a JSON list: `from` and `to` (lists of names), `written` and `offset` (the version with the new name), `before_written` and `before_offset`, `order_uncertain` |
-| `unique_id`, `versions` | Its UDF Unique ID, and how many File Entries for it are on the disc |
-| `version_times` | With more than one: each File Entry's byte offset, size (a file's) and modified time, in the order found, the one the row describes marked `(this row)` (on the Data Leakage CD, `/de`'s three: two at 20:54:42, the row's at 20:58:06); at most 32 |
-| `last_named` | The modified time and offset of the parent folder's latest version that still names it (a rename keeps it named: `/de` was named `de` there) |
-| `removed` | The modified time and offset of the next version of that folder, the first that no longer names it: writing it is the removal (rm#3's five folders: one root version at 20:58:06Z). Empty when the folder's versions do not show it; `with its folder PATH: TIME (@OFFSET)` when its folder still named it to the end and that folder, or the nearest one above with a removal found, was removed then; a sentence when no later version was found |
-| `removal` | The same in plain words: "removed from its folder when the folder was written at T2; the version before, written at T1, still listed it as 'NAME'", or "went with its folder PATH, removed when the folder above that was written at T2 (inferred: ...)" (rm#3's 17 files), or "last listed as 'NAME' by its folder's version written at T1; no later version of the folder was found". Empty where the folder's versions do not show it. A time with none recorded is said so, in both this and `last_named`. |
-| `entry_offset` | The volume byte of the File Entry its row describes: `cat`, `stat`, `cp` and the API read the file as `@at:ENTRY_OFFSET` |
-| `contents` | `recorded` (its data extents are written), `recorded (in the file entry)`, `not recorded` (with how many bytes are, when some are), or `directory`; with a note when the file is not whole (`not whole: only N of its SIZE bytes could be read`), a note when a live file's data is in the same place, and when all that was hashed is [only zeros](#deleted-files-that-read-as-zeros) |
-| `inside` | for a folder: how many files (and how many with data recorded) and folders were found under it, and the path prefix of their rows; `nothing under it found` when none |
-| `data_runs` | Where its data is: `OFFSET+LENGTH` volume byte ranges, `;` between extents, to read with [`read`](#read). Unrecorded extents (allocated but not written, or sparse) are left out, so do not sum the lengths to place a byte in the file: use `data_map` |
-| `data_map`, `runs_complete` | each recorded run with its place in the file, `FILEOFF@VOLOFF+LEN` (an unrecorded extent never moves a later run), and whether the runs cover the whole file |
-| `unread_bytes` | how many bytes of the file's runs lie in sectors the disk image says its acquisition could not read (EWF, AFF, AFF4): zeros in the image, not the disc's bytes, so the contents and the `sha256` have those zeros in them whatever `runs_complete` says. Empty when the image keeps no such record (a raw image); a note says which |
-| times, `size` | From its latest File Entry that has recorded extents |
+| `--extract FOLDER` | Save each file that has data, with a list `cdexp-recovered.csv` |
+| `--no-hash` | Do not compute SHA-256 |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
 
-Each file whose data is recorded also gets `file_type` and `type_mismatch` (see [File types](#file-types)) and its
-`sha256`, read from its data runs (`--no-hash` skips reading them). `--extract FOLDER` writes each such file there
-(names sanitized, never overwriting), with a `cdexp-recovered.csv` manifest of paths, sizes and SHA-256 hashes (`size` is what was written; `note` says when that is not the
-whole file); `extracted` names the copy. In the GUI
-it is **Analyze > Earlier directory versions…**.
+#### What udf-history shows
 
-On CFReDS's Data Leakage rm#3 disc, `renamed` dates the renames of the five folders to between 5 and 30 seconds each.
-
-Checked on CFReDS's Data Leakage rm#3 disc: the five folders the current tree shows only as deleted names come back
-with their 17 files, under the names they were renamed to (`design` became `de`, and so on), and the files recovered
-are identical, byte for byte, to the same files on the scenario's USB stick (rm#2), recovered there by `fat-orphans`.
+The latest path, earlier names, when it was renamed or removed, times, size, and where the data is. `contents` says if the
+data was recorded. `unread_bytes` counts data that the image could not read.
 
 ### fat-orphans
 
-FAT: find deleted directories that no directory names any more, and list what each still holds.
+FAT: finds deleted folders that no other folder names any more, and lists what each one holds. It is useful after a quick
+format.
 
 ```
 cdexp fat-orphans [-v LABEL] [--no-hash] [--format csv|json] [-o FILE] DISK
 ```
 
-A directory's first cluster begins with its `.` entry (naming that cluster) and its `..` entry (naming its parent).
-When a directory and its parent are deleted and the parent's own entry or cluster is reused, nothing leads to the
-directory any more, but its cluster still holds its entries. `fat-orphans` reads the start of every free cluster,
-keeps those that begin with a `.` entry naming themselves, leaves out the deleted directories the index already
-reaches, and lists each one (`orphan@CLUSTER`) and then its entries. An orphan's own name and times were in its
-parent's entry for it: when another orphan still lists it (as rm#2's orphan@3 lists `design`, orphan@4), that entry's
-row is the folder's only row, with its name and times, and its `contents` says how many entries it has and where they are ("directory
-of N entries, listed as the rows of orphan@4"); otherwise the orphan has a row of its own, with `name` empty and `name_from`
-"unrecoverable", its times from its own `.` entry (which Windows writes when it makes the folder; FAT's local clock,
-as every FAT time) and `contents` its entry count ("directory of N entries"). Each folder appears once.
-`parent`, from its `..` entry, is where it was. Every row has a `path` built that way, so it stands alone:
-`/(orphan@3: name lost)/design/winter_storm.amr`. The notes say how much was searched ("searched 261119 clusters ...:
-the 261119 the first FAT marks free; 7 begin a directory, 0 of them still reachable from the tree"), so no rows means
-none were found, not that nothing was read. When nothing is found and the root names nothing either, not even deleted entries, a note says
-recovery by directory is unlikely, with why (and how many FAT entries are overwritten), and points to `carve`;
-`summary.recovery_unlikely` is true.
-
-`end_check` says, for each file whose contents are read, whether they end at the recorded size as the file's type
-ends: a JPEG's `FF D9` marker, a PNG's `IEND` chunk, a GIF's trailer byte (one byte: weak), a PDF's `%%EOF` (only
-line ends, spaces or zeros after it), a ZIP's end record with its comment (and so the formats made of ZIP, such as
-.docx). Other types read `not checked: no end mark is checked for this type`, and a file not read `not checked:
-contents not read`. The reading is one contiguous run of clusters, an assumption: a file that does not end as its type
-should may be fragmented, partly overwritten, or have bytes its writer put after the end; one that does is not thereby
-right in the middle. `summary.files_not_ending_as_their_type` counts them. On the live files of the CFReDS Hacking
-Case and Data Leakage PC images (up to 150 of each type: JPEG, PNG, GIF, PDF, ZIP, .docx), all but 2 GIFs ended as
-their type.
-
-A free cluster can also begin with a `.` entry that names **another** cluster: the directory was written under another
-geometry (an earlier format with another cluster size or data start), or a directory's cluster was copied there. Both
-`.` and `..` must be directory entries of size 0. Such a directory does not fit this volume's geometry, so it is listed apart
-(`directory` is `unplaced@BYTE`, the volume byte it is at): one row for it (`first_cluster` is the number its `.`
-entry records), then one for each entry after `.` and `..`, up to the end mark or the first slot that is no entry,
-within one of this volume's clusters. Names, sizes and times are shown; **nothing is read by the cluster numbers they
-record**, so there is no hash, `data_runs` or `data_offset`, and `stat` and `cat` by `@entry_offset` say so.
-`summary.unplaced_directories` counts them; the first 4,096 are listed and the rest counted in a note. Only the start
-of each free cluster is looked at, so a directory that begins inside a cluster of this volume is not found.
-
-Where there are such directories, the boot sectors of earlier FAT file systems outside the partitions, those that
-[`check-disk`](#check-disk) names, are tried on them. A directory fits one if it lies exactly where that file system has the cluster
-its `.` entry names. Its rows then name the volume (`at:OFFSET:SIZE`) that opens the earlier file system, with the
-folder's files; `fat-orphans` itself still reads nothing by it. The rows of one that none fits say how many were tried.
-`summary.volume_geometry` is this volume's own `cluster_size` and `data_start`, to tell it from theirs. `summary.unplaced_boot_sectors` lists each boot sector tried
-(`offset`, `fs`, `volume`, `cluster_size`, `data_start` as a byte of this volume, and `directories`, how many fit it, `alike` and `alike_more`: volumes of other boot sectors that place the same ones), those that fit first, and a note says it, also where none was found, none fits, or some of that space could not be read. The 64 that fit the most and 32
-that do not are listed, while the rows name one for every directory that any of them places; `summary.unplaced_boot_sectors_more` counts the rest (`fitting`, `others`), each of them tried too. Where more than
-2 GiB are written outside the partitions, only the first 256 MiB of them are looked at: `unplaced_boot_sectors_more.bytes_not_looked_at` and the
-note say how much was not (`check-disk` reads it all). Both are `null` where they were not looked for, as for a volume that is not one run of the
-disk; the note says why.
-
-Two or more of them can tell the geometry they were written under: each records its own cluster's number, so for each
-cluster size FAT has (512 bytes to 256 KiB) it gives the byte where the data area would start, and directories of one
-format agree on one pair. `summary.unplaced_geometries` lists the pairs that at least two directories with different numbers
-agree on, most of them first (`cluster_size`, `data_start` as a byte of this volume, which can be before it, and `directories`,
-how many), and a note says it. It is an inference, stronger the more of them agree, for when no boot sector fits;
-nothing is read by it.
-
-FAT entries holding values no FAT writes (not free, a cluster number, the bad mark or an end mark) were overwritten
-by other data: the clusters they cover are searched too, and a note gives their count and range. On FAT32 the notes
-also set the free count against FSInfo's, and say when the second FAT differs from the first. On rm#2's earlier FAT32
-(`-v at:16384:4004495360`) partition 0's boot sector overwrote the first FAT from cluster 9472: 296 entries hold
-impossible values, which accounts for 296 of the 313 clusters FSInfo counts free and the FAT does not; the other 17
-are boot sector bytes that happen to read as possible values. Its second FAT reads as zeros.
-
-Then its entries, read as
-[deleted entries](#deleted-fat-entries) are: name, kind, size, first cluster, `contents`
-(`contiguous and free` or why not), how the name was found, times (the writer's local time, without a `Z`), and the
-byte offset of the entry. A file whose contents are readable also gets `data_runs` (`OFFSET+LENGTH`, as `udf-history`
-gives them, for [`read`](#read)), `file_type` and `type_mismatch` (see [File types](#file-types)), and its `sha256`
-(`--no-hash` skips reading the files). `parent` is the
-directory `..` names when the volume still knows it (the root, a live directory, or a deleted one with `(deleted)`),
-another orphan (`orphan@N`), or the bare cluster number.
-
-Each entry is also a file the other commands take, by its byte offset: `cat DISK @ENTRY_OFFSET`, `stat`, `cp`, and
-the API's `entry`, `ls` and `download` (so the MCP server's `read_file` and `hash_files`). On FAT, `@N` for an offset
-the index has no entry at is the 8.3 directory entry at byte N of the volume, decoded where it is: its long name from
-the long-name entries before it in the same cluster, its contents read as a [deleted entry's](#deleted-fat-entries)
-(one contiguous run from its first cluster, while those clusters are free). Its path is
-`/(directory entry at N)/NAME`, and a note says it is not in the index (the API's `carved`). An offset no entry can be
-at (not a multiple of 32, outside the root directory and the data area, all zeros, a long-name entry, the volume label
-or a `.` entry) is refused with the reason. Any 8.3 entry works this way, carved ones too (see
-[`read --fat-entries`](#read)). udf-history's files, whose `@N` would be cdexp's own entry number on UDF, open as
-`@at:ENTRY_OFFSET` (see [Path syntax](#path-syntax)).
-
-It reads the first 64 bytes of every free cluster (in batches, with progress), which on a large remote volume means
-reading across all of its free space. A deleted directory's FAT chain was freed, so where its first cluster is full of
-entries, the free clusters after it that look like a directory's middle (entries up to an end mark, not a new
-directory's `.`) are read as its next, past at most 8 clusters of something else: Windows writes files' data between
-a growing directory's clusters (a Windows 11 test folder sat in clusters 6, then 8 to 12, with a file's data in 7).
-That is an assumption, and every entry read that way says so (`name_from` here; `entry read in` in `stat`, for the
-deleted entries the index lists too); clusters looked at that way are capped at 65,536 per volume. In the GUI it is
-**Analyze > Orphaned directories…**. Lost directories whose clusters are still allocated (what chkdsk turns into
-`FOUND.000`) are `check-volume`'s `lost-directory` findings.
-
-When orphaned directories are found while the live file system is all but empty and holds no deleted entries, a note
-says that is what a quick format leaves (new FATs and an empty root over the old data): deleting the files would
-have left their entries in the root, marked deleted. It is said as consistent with a reformat, not proof. Whether an
-orphan's own entries are marked deleted is no sign either way: Windows 11 left a deleted folder's file entry unmarked
-(`winorph.vhd`). On the CFReDS Data Leakage USB stick: 7 directories of earlier files, 0 live entries, 1 of 261,120
-clusters in use. The same are fields of the summary, beside the notes: `consistent_with_quick_format`, `live_entries`,
-`deleted_entries`, `clusters_in_use` and `clusters_total`, and the orphans counted as `orphans_with_own_row` and
-`orphans_named_by_another` (with `orphaned_directories`, `directories_found`, `free_clusters`,
-`impossible_fat_entries` and `fat_copies_differ`).
+#### Examples of fat-orphans
 
 ```sh
 cdexp fat-orphans usb01
 cdexp fat-orphans usb01 --format json -o orphans.jsonl
 ```
 
-Columns not named above: for each entry, `first_cluster`, `entry_offset` (the byte offset of its directory entry), `created`, `modified` and `accessed`, `data_offset` (where its data starts on the volume) and `unread_bytes`.
+#### Options of fat-orphans
+
+| Option | Meaning |
+|---|---|
+| `--no-hash` | Do not read the files to compute SHA-256 |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+It reads the start of every free cluster, which on a large disk in the cloud takes time.
+
+#### What fat-orphans shows
+
+One folder, then its entries: name, kind, size, times (local time of the computer that wrote them), and where the data is.
+A folder whose name is lost shows as `orphan@N: name lost`. To read a file, give [`cat`](#cat) its `@ENTRY_OFFSET`.
+
+#### How sure the result is
+
+- **cdexp reads a file as one piece of clusters.** A file that was in pieces, or partly written over, can be wrong.
+  `end_check` says if the file ends as its type does. That does not prove that its middle is right.
+- A folder from an earlier format does not fit the volume. cdexp lists it apart, and reads none of its files.
+- No rows means that none was found. A note says when recovery by folder is unlikely; then try [`carve`](#carve).
+- A note can say that the result looks like a quick format. That is not proof.
+
+For clusters that are still marked used, see [`check-volume`](#check-volume).
 
 ### yara
 
