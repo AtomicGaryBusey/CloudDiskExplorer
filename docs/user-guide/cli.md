@@ -5713,60 +5713,14 @@ before you rely on it.
 
 ### check-disk
 
-List what was written outside every partition, name the structures that explain it, and report the rest.
-No file system tool looks there, so it can hide data.
+Lists what was written outside every partition, names the structures that explain it, and reports the rest. No file system
+tool looks there, so data can be hidden there.
 
 ```
 cdexp check-disk [--json] [--extract DIR [--extract-all]] DISK
 ```
 
-On an Azure disk the written regions come from Get Page Ranges, so the rest of the disk is never read; in a VMDK,
-qcow2 or VDI image they come from the image's own allocation tables (grains, clusters or blocks it stores, with its
-parent's or backing file's where a snapshot leaves them; `written ranges from: the image's allocation tables`); on
-a raw image, or one over a raw backing file, the unpartitioned space is scanned for non-zero sectors. Google Cloud
-does not say which parts of a disk were written, so a disk read from it is scanned too, and `written ranges from`
-says why. Each region gets a name:
-
-| Name | What it is |
-|---|---|
-| MBR, protective MBR, GPT header and entries, backup GPT, VHD footer | The partition tables and the VHD footer. Only a GPT copy whose CRC-32s hold says how long its entries are (over the usual 16 KiB is said); a damaged one gets no more than the usual array |
-| `unexplained: data in a GPT's unused entries`, `unexplained: data after the end of a GPT header` | Bytes no GPT keeps there, whatever its checksums say: a deleted entry's remains, or data put there |
-| NTFS backup boot sector of volume N | Just past an NTFS partition (extended Azure volumes) |
-| The sector after BitLocker volume N | That volume's backup boot sector, encrypted with it |
-| Stale VHD footer, stale GPT header, its partition entries | Left at an earlier end of a disk that was resized (all three Azure Windows OS disks tested) |
-| A 16-byte identifier at 64 KiB | On Azure disks made from most marketplace images, Windows and Linux (not Debian 12, AlmaLinux 9 or Azure Linux 3); one value for a group of images; undocumented |
-| VhdePref data (`Pref` and `ferP` headers) | Written by the Azure platform: at 128 KiB on Linux images, after the stale footer on resized Windows OS disks; undocumented. A list of the blocks the image reads while booting, which the Azure host fetches ahead of a new VM ([finding](../findings/azure-undocumented-disk-structures.md)). A `ferP` record list covers only its records that are extents of this disk (and at most 2 MiB), not the rest of the run |
-| Mirror copies differ | A Storage Spaces mirror whose copies disagree in that range (`#NAME,copy=N` reads each). This range and a stripe that does not match its parity lie inside the space, so each also gets `files`: for each indexed volume it overlaps, the files whose data is there (as `check-image` names them), or `not indexed` |
-| GRUB boot loader | GRUB's core.img before the first partition (BIOS Linux disks): as many sectors as the block list in its first sector names, or a sector that contains `GRUB` |
-| Boot sector of a file system the partition table does not list | A FAT12/16/32, exFAT or NTFS boot sector (55 AA and a plausible parameter block): an earlier format of the disk, or a hidden volume. It names the `-v at:OFFSET:SIZE` label that opens it and the partitions it overlaps, and a note repeats it. For each partition it overlaps it says which came first: `earlier than partition N` when the partition starts inside one of its structures (its FATs, say) and the partition's first sector does not read as that structure, so the partition was written over it; otherwise `likely earlier`, since only the partition table speaks for the partition, and an edit of the table can change that. The JSON's `file systems not listed` rows carry it as `later`: `{"partition", "earlier": true or null, "evidence"}`. What its fields place is named after it: a FAT32's FSInfo, boot code and backup boot sectors, the FATs (FAT12/16: and the root directory), exFAT's boot and backup boot regions and FAT, NTFS's backup boot sector. A backup whose main boot sector is gone is told by its hidden-sectors field (its volume's place on the disk); one of a listed volume, past its end, means the partition is smaller than its file system. On CFReDS's Data Leakage rm#2, a FAT32 over the whole stick at 16384, under the partition made later at 64 KiB (`earlier than partition 0`: the partition starts inside its FATs): its root directory was in that partition, so little of it remains |
-| Fill (still unexplained) | Sectors each holding one short byte pattern repeated (1 to 16 bytes), as fill and wipe tools write: `unexplained: each sector one short byte pattern repeated`, or `unexplained: FF bytes repeated` (erased flash, or a wipe). Different patterns are named alike, so a run filled in turn is one region (rm#2's 1 MiB at 2002255872 alternates `cc 33` and `c3` sectors). They stay findings, flagged and extracted with the rest: up to 16 bytes a sector can still carry data, and which tool wrote one is not known. `fill_pattern` gives the first sector's repeated unit (`cc 33`) and, where it is one, the single-byte pass of Gutmann's method that writes the same bytes (`same_bytes_as`): the same bytes, not an attribution, since one byte repeated is a common fill. A pattern on no such pass is said to match none. It also gives every sector's: `by_sector` (each repeated unit, how many sectors, the first one's offset), `other_units_sectors` (of units past the first 16), `runs` (the first 16 runs of one unit, in order) and `runs_total`; the text output says the same in a line under the region |
-| Written, all zeros | Written but empty |
-| `not readable: REASON` | A part of the image that cannot be read (see [Parts of the image that cannot be read](#parts-of-the-image-that-cannot-be-read)), marked `!`: what it holds is not known. It is counted neither as written nor as zeros, and is not extracted |
-| **unexplained** | Anything else with data: a finding, marked `!`, with its first bytes |
-
-A region that lies in a FAT or exFAT file system found outside the partition table (a reformatted disk's earlier
-one) has `placed`: that file system's offset, the region's bytes within its `-v at:` volume, and the areas they are in
-(reserved sectors, FATs, root directory, clusters N to M, or past its last cluster). It is by that boot sector's
-fields, so it assumes they describe what was there, and does not show whether the bytes are that file system's or
-were written over it since.
-
-Where part of the space cannot be read, the rest is checked, and the report says how many bytes were not read (`not
-readable`, and `not readable in a volume` for a volume's first sector or sector 0, by which a backup boot sector or the
-partition table is known). Data next to such a row may be `unexplained` only because the start of its structure was
-lost. Past the first MiB of one damaged area, three sectors of each further MiB are tried; when none can be read, the
-whole MiB counts as not readable. Of a split set read only to its missing part, `incomplete` says which part is missing:
-the disk goes on past what was checked.
-
-Of a VMDK that keeps the map of its grains twice (VMware's and qemu's sparse ones do), `grain tables` says whether the two
-copies agree, and how many grains only one of them has. Every command reads by the first copy. Where a sector of it cannot be
-read, holds only zeros or names a place past the file's end, and the second copy has something better there, the second is
-used, and a warning says so: other programs can show zeros there.
-
-A name covers only the sectors of the structure its marker starts, never the rest of a written run; large
-runs are read in pieces. A name is a reading of the contents, so data disguised as one of these structures
-would get its name:
-every region is listed with its offset and size, and `--extract-all` exports them all, not only the
-unexplained ones (`--extract`). Every file gets its MD5 and SHA-256.
+#### Examples of check-disk
 
 ```
 $ cdexp check-disk web01
@@ -5780,8 +5734,25 @@ unexplained: 0 region(s), 0 bytes
       136365211648 +512              58 non-zero  stale VHD footer for a 127.000 GiB disk (creator 'wa') ...
 ```
 
-On seven test disks, one region was unexplained: a random-looking sector just past the only partition of
-an Azure Disk Encryption Linux data disk.
+#### Options of check-disk
+
+| Option | Meaning |
+|---|---|
+| `--extract DIR` | Save the unexplained regions, with their MD5 and SHA-256 |
+| `--extract-all` | With `--extract`: save every region |
+| `--json` | Print the results as JSON |
+
+#### What check-disk reports
+
+Each region gets a name, for example the partition tables, the boot sector backup of a volume, a boot loader, or the boot
+sector of a file system that the partition table does not list. **`unexplained` means data that no known structure
+explains, marked `!`.**
+
+A name comes from what the data looks like. Data that someone made to look like a known structure gets its name, so
+`--extract-all` can be useful. Parts that cannot be read are reported, and data next to them can show as unexplained.
+
+On Azure disks, cdexp reads only the written parts. In VMDK, qcow2, and VDI images it uses the tables of the image. On raw
+images and Google Cloud disks it reads the space to find data.
 
 ### check-image
 
@@ -5862,56 +5833,17 @@ full check.
 
 ### check-times
 
-Cross-check NTFS timestamps against three records that NTFS keeps in step with the MFT. A tool that
-writes the MFT directly, such as SetMace, changes `$STANDARD_INFORMATION` and `$FILE_NAME` without
-updating them; timestomping through the Windows API (`SetFileTime`) updates them as NTFS itself does,
-so it is not reported here (`find --with truncated-times` and the time pattern cover that).
-
-On other file systems it checks what those keep. On APFS, each entry's times against each other and against when it
-was added to its folder (`apfs-order`, `apfs-added`). On FAT and exFAT, each entry whose accessed time is earlier than
-its created time (`fat-order`, `exfat-order`): a copy sets the access time, so one before the creation was carried
-over by a tool, set by hand, or a clock changed. It is compared at the access time's resolution (a day on FAT, 2 s on
-exFAT, whose created time has hundredths) and only on one clock (exFAT times with a UTC offset and without are not
-compared). This is the flag `stat` and the entry's `times` give, listed for the whole volume, deleted entries too,
-from the index alone. `--only`, `--history` and `--also` are NTFS's.
+Compares the times of NTFS files with other records that NTFS keeps. **A program that writes the file table directly can
+change times without changing these records**, so differences can show tampering.
 
 ```
 cdexp check-times [-v LABEL] [--only mftmirr|i30|records|usn|logfile|history ...] [--json]
                   [--history] [--also SOURCE[:VOLUME] ...] DISK [PATH]
 ```
 
-| Option | Meaning |
-|---|---|
-| `PATH` | Check this directory and everything under it (default `/`) |
-| `--only CHECK` | Run only this check; repeat for several |
-| `--json` | Print the coverage and findings as JSON |
-| `--history` | Also use older copies of the volume: every Volume Shadow Copy of it, and the `--also` sources (see below) |
-| `--also SOURCE[:VOLUME]` | An older snapshot of the same disk: a saved name, URL or image path, with the volume label (default: the same label). Accepted only if its NTFS volume serial number matches. Repeatable |
+On APFS, FAT, and exFAT it checks what those systems keep. `--only`, `--history`, and `--also` are for NTFS.
 
-| Check | Compares | Reported when | Clean volumes |
-|---|---|---|---|
-| `mftmirr` | The first four MFT records with their copies in `$MFTMirr` (a few KiB; also done at every index build) | A record differs; the finding says which copy is intact | 0 |
-| `i30` | Each file's `$SI` created and modified times with the copies in its directory's `$I30` index entry, which NTFS updates together | The created time differs (`inconsistent`); the modified time is more than a minute behind the entry (`note`) | 0 of 163,000-250,000 entries |
-| `records` | The MFT records alone, with no log: each file's eight `$SI` and `$FILE_NAME` times. NTFS writes `$FILE_NAME`'s from the clock, to 100 ns | All eight are at whole seconds (`note`): written directly, as SetMace does, or extracted with whole-second times and then renamed or moved, which copies `$SI` to `$FILE_NAME` | 0 of 80,091 files (a Windows 7 system volume) |
-| `usn` | `$SI` created with the time of the file's `FILE_CREATE` record in `$Extend/$UsnJrnl:$J` | Later than the record; or more than a minute earlier with no `BASIC_INFO_CHANGE` record (an API time change) and no file-name tunneling (a name freed in the same directory within 15 s) to explain it | 0 |
-| `logfile` | `$SI` created with the value NTFS logged in `$LogFile` when it created the record's current instance, plus later logged changes | They differ and the journal shows neither an API change nor tunneling | 0 |
-
-The check is optional because it reads every directory's `$I30` index buffers, the 64 MiB `$LogFile`
-and the allocated part of the journal: 110-185 MiB on a Windows Server system volume, about a minute
-from outside Azure (20 s once cached). Each check prints its coverage. Where the change journal or the `$LogFile` was not read, or the log not whole, a note
-says so: no finding is then no proof. Where the image's acquisition could not read all of the change journal, or of an older copy's that is
-used with it, a finding that rests on a missing `BASIC_INFO_CHANGE` record is a `note`, not `inconsistent`: that record can be in the lost part.
-So is one of `logfile` where there is no change journal, or it does not reach back to the file's creation: NTFS does not log every change made
-through Windows' API.
-The journal and the log only
-reach back so far (on the test volumes, days to weeks of journal and the last hours of log), so a file
-changed earlier is checked by `i30` alone. MFT records that are damaged in an older copy are counted, not compared. A file whose times were also changed through the API is
-excused by `usn` and `logfile`, since that change explains a difference; `i30` still checks it.
-
-When neither the journal nor the log is left to compare with (no journal records, and no logged creation of any
-file checked), the result says so in a note and points at `find --with truncated-times`: times changed through
-`SetFileTime` then leave only their own form. Times before the volume's own creation are not reported: Windows setup
-and copies keep files' times, so on one Windows 7 system volume 78,559 of 80,101 files had one.
+#### Examples of check-times
 
 ```
 $ cdexp check-times web01
@@ -5926,32 +5858,31 @@ logfile: log records 209298; files whose creation the log still holds 1614
     (a direct MFT write such as SetMace)
 ```
 
-**Older copies (`--history`).** The live journal and log are circular, so they forget. A shadow copy,
-or an older Azure snapshot of the same disk, keeps the journal and log as they were when it was
-taken. With `--history`:
-
-- The journals of all copies are stitched by journal ID and USN (a USN is the record's offset in the
-  journal and only grows), and the logs by LSN. Each copy's window is printed (`copy ...` lines).
-- A gap between copies (records lost between them) and a journal whose ID changed (it was deleted and
-  recreated, for example with `fsutil usn deletejournal`) are reported as notes.
-- The `usn` and `logfile` checks use the stitched records, but only from the newest gap onwards: a
-  gap could hide the record that excuses a difference.
-- A fourth check, `history`, compares each file's `$SI` created time in every older copy with today's
-  (same MFT record and sequence number). A creation time changes only through the API, which the
-  journal records, or through a direct MFT write. If the stitched journal covers everything since the
-  copy and holds no `BASIC_INFO_CHANGE` record for the file, the change is reported as
-  `inconsistent`; if the journal doesn't reach back that far, as a `note`.
-
-Each copy adds its MFT, journal and log to what is read: another 100-200 MiB per copy on a Windows
-Server system volume, much less for shadow copies, which share unchanged blocks with the live volume.
-
 ```sh
-cdexp check-times web01 --history                       # every shadow copy of the volume
-cdexp check-times web01 --history --also web01-march    # plus an older snapshot of the same disk
+cdexp check-times web01 --history
+cdexp check-times web01 --history --also web01-march
 ```
 
-See [findings/ntfs-timestamps-on-real-systems.md](../findings/ntfs-timestamps-on-real-systems.md) for
-the measurements behind each rule.
+#### Options of check-times
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Check this folder and everything below it (default `/`) |
+| `--only CHECK` | Run only this check. Can be repeated |
+| `--history` | Also use older copies: every shadow copy of the volume, and the `--also` disks |
+| `--also SOURCE[:VOLUME]` | An older snapshot of the same disk |
+| `--json` | Print the results as JSON |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What it does not find
+
+**A time that was changed through the normal Windows functions updates the other records, so this command does not report
+it.** Use `find --with truncated-times` for that. The journal and the log keep only some days or hours. When a record is not
+there, the result says so, and no finding is then not proof. Times from before the volume was made are not reported: setup
+and copies keep file times.
+
+With `--history`, older copies add their journals and logs. A gap between them is reported. It reads more data for each
+copy.
 
 ### timeline
 
@@ -6008,78 +5939,27 @@ during that period. Use [`clock-changes`](#clock-changes) to see the periods.
 
 ### diff
 
-Compare the indexes of two volumes and list the files that were added, removed, changed, moved or deleted. Typical
-uses: a shadow copy against the live volume, snapshots of the same disk taken on different days, or two backups.
+Compares two volumes and lists the files that were added, removed, changed, moved, or deleted. Use it for a shadow copy
+against the live volume, two snapshots of a disk, or two backups.
 
 ```
 cdexp diff [-a LABEL] [-b LABEL] [--root-a FOLDER] [--root-b FOLDER] [--under PATH] [--exclude PATTERN]...
-           [--deleted] [--hash | --hash-changed] [--into-images] [--folder-depth N] [--noise include|exclude|only] [--older-first] [--older-first-likely] [--hash-max-size BYTES]
-           [--hash-estimate] [--fetch-limit BYTES] [--label-a NAME] [--label-b NAME] [--only CHANGE]...
-           [--format txt|csv|json] [-o FILE] DISK_A DISK_B
+           [--deleted] [--hash | --hash-changed] [--into-images] [--folder-depth N] [--noise include|exclude|only]
+           [--older-first] [--older-first-likely] [--hash-max-size BYTES] [--hash-estimate] [--fetch-limit BYTES]
+           [--label-a NAME] [--label-b NAME] [--only CHANGE]... [--atime] [--json] [--format txt|csv|json]
+           [-o FILE] DISK_A DISK_B
 ```
 
-`--format csv` gives the rows as a table, and `--format json` (or `--json`) as a list. `-o` writes them to a file, with
-`FILE.provenance.json` beside it.
+#### Examples of diff
 
-A file whose only change is its accessed time is counted in the summary's `accessed_only`, with a note, and not
-listed: reading a file sets it, so they are many. `--atime` (API `atime: true`) lists each as `modified`, its detail
-`accessed only: A -> B`. A file with no accessed time on a side is not counted, nor is one whose contents `--hash`
-finds to differ. The note names the first 5, and `summary.accessed_only_files` the first 20 by path (`path`,
-`accessed_a`, `accessed`; feature `diff-accessed-named`).
-
-A changed record number makes a file `modified` too (`record 40 -> 52`): another file took its name. On Btrfs, UDF, ISO 9660, in
-archives, and on SquashFS, cramfs and EROFS, cdexp's numbers are only a file's place in the list or in the image, so they are not
-compared. There a file whose created time differs is `modified` (`created A -> B`). One of the same size, modified time and
-created time is told by `--hash` alone.
-
-Every row carries its own `created` and `modified` time (side B's; side A's for a removed file) and, where side A had
-the file (modified, moved, deleted in B), `modified_a`, A's modified time: an added file, inside an image too, is dated
-without an `ls` of its own. FAT's times are its writer's local clock, with no zone.
-
-Every row says whether it is `noise`: a change the system makes on its own, which rarely matters in a diff:
-macOS's `.Spotlight-V100`, `.fseventsd`, `.TemporaryItems` and `.DocumentRevisions-V100` trees, AppleDouble `._`
-files and `.DS_Store`; Windows Search's index data (`ProgramData/Microsoft/Search/Data`), browser caches
-(Internet Explorer's own: `INetCache/IE` and `Temporary Internet Files/Content.IE5`, Windows XP's too, their `Low` copies, and an
-app container's INetCache; Chrome's caches, Firefox's cache2), Windows' certificate revocation cache
-(`AppData/LocalLow/Microsoft/CryptnetUrlCache`) and `pagefile.sys`, `hiberfil.sys`, `swapfile.sys`. The
-Trash and the Recycle Bin, Prefetch and event logs are not noise: they are often evidence. Nor are INetCache's other
-folders: `Content.Outlook` holds copies of attachments opened from Outlook, `Content.Word` Word's AutoRecover and
-temporary files, and `Content.MSO` Office's copies of opened documents. The summary's `noise` counts it per
-kind of change, and a note says how much of each kind it is; `--noise exclude` leaves it out, `--noise only` lists
-it alone (`counts` then counts the rows listed). Text output marks it `[noise]`.
-
-Every row also names its `category`, to filter by: `cookies` (Internet Explorer's `Cookies` and `INetCookies`,
-Chrome's and Firefox's cookie stores), `certificate cache`, `Office copies` (INetCache's `Content.Outlook`, `.Word`,
-`.MSO`), `browser cache`, `search index`, `macOS metadata`, `swap`, `browser history`, `event logs`, `registry` (hives
-and their logs), `NTFS metadata` or `Windows upkeep` (what Windows writes as it runs: signature catalogs, the update
-database, reliability data, restore points' own files), else none. A category is not noise: cookies name
-the sites visited and stay in every view, as the last five do. `Windows upkeep` goes by a file's name and place, which
-anyone can give a file; the WMI repository, `Syscache.hve`, Prefetch files and scheduled tasks are not in it, as they are
-evidence. On the USB case's VM, 177 of 1,500 rows have no category (604 before the last five). The summary's `categories` counts the rows of each, and a note lists them.
-On the USB case's VM, about 60 of 387 rows left by `--noise exclude` were cookie files.
-
-A note gives the changes by folder: the ten folders with the most, each with its total, a count per kind of change
-and how many are noise (the GUI's API lists up to 100 in its summary's `by_folder`). A change counts in the folder it is in, cut
-to `--folder-depth` levels below the root compared (default 3: a change to `/Users/alice/AppData/Local/x` counts in
-`/Users/alice/AppData`); a change at the top counts in `/`.
-
-**Inside disk images.** A disk image that changed (a `.vhd`, `.vmdk`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso` or
-`.dmg` file) is a `modified` row saying so. With `--into-images` (API `into_images`) what is inside it is compared
-too: each side's image is opened where it lies (as `inner:SOURCE#VOLUME:PATH` would open it), its largest file system
-indexed in the cache, and the two compared as volumes are, one level deep, up to 8 images. Their changes are rows of
-their own, with paths `IMAGE#PATH` (`/disk.img#/home/alice/notes.txt`) and details starting `inside the image`; a note
-counts each image's changes, or says why one could not be opened, and the rest of the diff is kept. The summary's
-`inside_images` gives each image's counts and its own `sides_order`: `older` is empty where the times cannot order
-the inner disks for certain (an inner disk shows a moment no later than its image's acquisition), with
-`images_older` (which image was acquired first) and, where the contents suggest it, `likely_older`, an inference.
-
-#### What a hashed diff would read
-
-`--hash` reads whole files on both sides, and with `--into-images` inside each changed image too: hours, or money, for
-large files on a cloud disk. `--hash-estimate` (API `hash_estimate`) says how much before it is run. Give it the options
-the run will have (`--hash-changed`, `--into-images`, `--deleted`, `--under`, `--exclude`, ...); `--hash` itself is not needed. It reads no
-file's contents. It opens and indexes the images inside as the run would, reading their file systems' tables, and the run
-then uses the same indexes.
+```sh
+$ cdexp diff history.vhd history.vhd -a 0@vss1 -b 0 --deleted --label-a "shadow copy 1" --label-b live
+D /$Orphan/g1.txt   (not in A: made and deleted between them)
+...
+M /$MFT   (size 262144 -> 2621440)
++ /late.txt
++ /mid.txt
+```
 
 ```sh
 $ cdexp diff before.vhd after.vhd --deleted --hash-estimate
@@ -6091,153 +5971,53 @@ max_size  files_a  bytes_a  files_b  bytes_b  possible_files  possible_bytes  wh
 no limit       22  6767965       22  6767965               7            2602  (volumes)
 ```
 
-Each row is what a `--hash-max-size` of `max_size` would read, smaller files included, so choose the limit by looking
-down the table. A limit given with `--hash-max-size` gets a row of its own, and the notes speak of it. `--json` gives the
-rows as a list.
-
-| Column | Meaning |
-|---|---|
-| `where` | `(volumes)`: the two volumes compared; an image's path: the files inside it; `(all)`: these together, when there are images |
-| `max_size` | The limit in bytes; `no limit` (null in JSON) for a run without one |
-| `files_a`, `bytes_a`, `files_b`, `bytes_b` | What is certainly read on each side: files of one size at one path, and files matched as moved by record or created time |
-| `possible_files`, `possible_bytes` | The most that is read beside them, both sides together: files that left one path and files of the same size that appeared at another, which `--hash` matches by contents. How many of them are read depends on those contents |
-| `fetch_a`, `fetch_b`, `fetch_both` | For a remote source (a cloud disk, a URL), the bytes that would be fetched for these files, the possible ones included: whole pages of cdexp's cache, less what it holds already and what the disk never wrote. `fetch_both` counts a page both sides need once. Empty for a side where no file's place is known, and on a local source |
-| `fetch_unknown_files`, `fetch_unknown_bytes` | Files not in the `fetch` columns, as where they lie on the disk is not known: those of a shadow copy, of an unlocked volume whose sectors do not map to the disk one to one, inside a RAR, 7z or compressed tar, on some file systems |
-
-What it cannot know: a file's own metadata and the reader's read-ahead (up to 1 MiB, where it reads a file without
-knowing its place) can add to the fetch; a file that turns out unreadable is read less far; and a disk image of the same
-size and times on both sides is looked inside only if its contents turn out to differ, which a note says, naming the
-first 5. Its files are then not in the table. On a source with no strong version marker nothing read is kept, so a page
-several files share is fetched for each (a note says so). The same where the cache's disk is full.
-
-So an estimate is not a limit. To be sure that a run downloads no more than an amount, give it as `--fetch-limit BYTES`
-(API `fetch_limit`). Every request for bytes of a remote disk is counted before it is made, by the length it asks for: files'
-contents, metadata, read-ahead, an index the command has to build, and a request that failed and is made again. The one
-that would go over is not made. The command ends with an error, as **the comparison is not whole**, and an `--output`
-file is not written. Pages in the cache cost nothing, so a second run goes on where the first stopped, if the source's
-pages are kept. The lists that a cloud gives of a disk's used ranges are not counted.
-
-A directory either index could not read when it was built (`index`) holds entries only one side lists: they are
-left out of the comparison instead of being reported as removed or added, and a warning names the directories and
-counts the entries (`not_compared` and `unread_directories` in the JSON summary).
-
+#### Options of diff
 
 | Option | Meaning |
 |---|---|
-| `DISK_A`, `DISK_B` | The two disks. They can be the same disk, with different volumes. |
-| `-a`, `--volume-a LABEL` | Volume of `DISK_A` (default `auto`) |
-| `-b`, `--volume-b LABEL` | Volume of `DISK_B` (default `auto`) |
-| `--root-a`, `--root-b FOLDER` | Compare from these folders (a Time Machine backup's own dated folder is found by itself) |
-| `--under PATH` | Only entries inside this folder, as a path relative to the folders compared |
-| `--exclude PATTERN` | Leave out entries whose whole path matches (`*` and `?`, ignoring case), as [`find --exclude`](#find); repeatable. `--exclude '*/AppData/*'` leaves out every profile's AppData |
-| `--deleted` | Include deleted entries (see below) |
-| `--hash` | Compare contents (SHA-256) where kind, size and times agree, and find moved copies by contents. Reads those files on both sides |
-| `--hash-changed` | Compare contents only of the files whose entries differ already (time, record or streams, with the same size) and of moved ones, inside images too with `--into-images`. Far less to read than `--hash`, but a file whose contents alone changed is not found, and no move is matched by contents. With `--into-images` a changed image is not itself read: its `hash` says whether its largest file system was compared inside, or that nothing of its contents was checked (it could not be opened, or more images changed than are looked inside) |
-| `--hash-max-size BYTES` | With `--hash` or `--hash-changed`, read no file larger than this: its `hash` column says `not hashed: larger than BYTES bytes (--hash-max-size)`, and no move is matched by its contents |
-| `--hash-estimate` | Read no file's contents and compare nothing: print what `--hash` would read under each maximum size (see [below](#what-a-hashed-diff-would-read)) |
-| `--fetch-limit BYTES` | Stop, with an error, before the remote sources are asked for more than this many bytes (see [below](#what-a-hashed-diff-would-read)). `0`: read only what the cache holds. Without it there is no limit |
-| `--older-first` | Swap the sides when B is the earlier, so `added` is what appeared and `removed` what went (see below) |
-| `--older-first-likely` | As `--older-first`, and also when only the sides' own file times say B is likely the earlier (`sides_order`'s `likely_older`, an inference): the summary's `swapped_on` and a note say so |
-| `--label-a`, `--label-b NAME` | What to call A and B in the output (`shadow copy 2026-10-01`, `seized`); the JSON result's summary keeps them as `a` and `b` |
-| `--only CHANGE` | Show only `added`, `removed`, `modified`, `moved`, `deleted` or `undetermined`. Can be repeated. |
-| `--json` | Print a JSON list of `{change, path, kind, size, detail}` (and `from` for a move) instead |
+| `DISK_A`, `DISK_B` | The two disks. They can be the same disk with different volumes |
+| `-a`, `--volume-a LABEL` and `-b`, `--volume-b LABEL` | The volumes (default `auto`) |
+| `--root-a`, `--root-b FOLDER` | Compare from these folders |
+| `--under PATH`, `--exclude PATTERN` | Only these entries, or not these |
+| `--deleted` | Also deleted entries |
+| `--hash` | Compare the contents (SHA-256) of files with equal size and times, and find moves by contents |
+| `--hash-changed` | Compare contents only of files whose entries differ |
+| `--hash-max-size BYTES` | Do not read files that are larger |
+| `--hash-estimate` | Only say how much `--hash` would read |
+| `--fetch-limit BYTES` | Stop with an error before more than this is downloaded |
+| `--into-images` | Also compare the contents of disk images that changed |
+| `--atime` | List files whose only change is the access time |
+| `--noise include\|exclude\|only` | System changes, for example caches |
+| `--only CHANGE` | Only `added`, `removed`, `modified`, `moved`, `deleted`, or `undetermined`. Can be repeated |
+| `--older-first`, `--older-first-likely` | Swap the sides when B is the earlier one |
+| `--label-a`, `--label-b NAME` | Names of the sides in the output |
+| `--folder-depth N` | How deep the summary by folder goes (default 3) |
+| `--format txt\|csv\|json`, `--json`, `-o`, `--output FILE` | The format, and a file to write, with a `.provenance.json` beside it |
 
-Entries are matched by path (ignoring case when both volumes are NTFS, FAT or exFAT). When several entries share a
-path (a second record planted under a name already in use, or a case-only twin), each is kept: they are paired by
-path and record number (when both volumes have the same file system), then by path, and any left over are added or
-removed, with the detail `N entries share this path`. A file counts as **modified** when its kind, size, modification
-time, MFT segment or inode number, or set of streams differs, and with `--hash` when its contents differ (`contents
-differ (SHA-256)`): a file rewritten with the same size and a forged timestamp shows up only with `--hash`.
-With `--hash`, each changed file also says what was done with its contents (`[hash: ...]`, the JSON's `hash`):
-`same` (read on both sides, equal: something else changed), `differs`, `not hashed: sizes differ` (no need: the
-sizes already say they differ), `unreadable on side A` (`B`, `both sides`), or `cut short on side A` (`B`, `both
-sides`) for a file whose archive ends inside it: what there is of it is not compared as if it were the whole, or
-`cannot be told: 512 bytes on side A lie on sectors the acquisition could not read` (or side B, or both): what the
-image has there is not the evidence's, so equal hashes would not make the files the same, nor other ones different.
-Such a pair with nothing else to tell it apart is **undetermined** (`?`), neither modified nor left out, and
-`summary.never_read` counts the files (see [The manifest](#the-manifest)). Without
-`--hash` too, a file cut short on one side only (or not at the same place on both) is **modified**, with that detail,
-though its size and time are those the archive records for the whole; a file moved by its contents is
-`same`, and a file moved by its record or its created time and size has its two copies compared too (`; contents
-differ (SHA-256)` in its detail when they do: a file moved and then changed). Side A's copy is the file A had: for a
-file deleted in B (`--deleted`), A's live entry, not B's deleted one; a file made after A and moved before B has none
-(`not on side A: made after A`, then, for a file B keeps a deleted entry of at its old place, whether its contents are the same as that entry's: `the same as its old deleted entry in B`, `differs from` it (its clusters may have been used again since) or it `unreadable`). Rows that are not a pair of files (added, removed, directories) have none. The summary counts them.
-Directories count only when they appear, disappear or move.
+#### What a hashed diff would read
 
-**One time offset for every file.** When three or more matching files have modified times that differ, and at least
-80% of them differ by the same amount (to the minute), a note names it (`B = A +7:00`, and `summary.time_offset_minutes`):
-that is a time zone or a clock between the two sides, not that many edits. The same files copied to FAT (which keeps
-local time) and to NTFS, HFS+ or a UDF disc show this. The files are still listed as modified; their sizes, or
-`--hash`, say whether the contents changed.
+`--hash` reads whole files on both sides, which can take hours, or cost money, on a disk in the cloud. Run
+`--hash-estimate` first, with the same options: it reads no file contents, and shows how much each size limit would read.
+An estimate is not a limit. To be sure that no more than an amount is downloaded, use `--fetch-limit`: the command then
+stops with an error, and says that the comparison is not whole.
 
-**Moves.** A file removed from one path and added at another is listed once, as `moved` (`R FROM -> TO`), when exactly
-one candidate matches it, and the detail says how:
+#### What a result means
 
-- `same record and created time`: the same MFT segment or inode (NTFS, ReFS, ext, XFS, APFS, HFS+, where a file
-  keeps it when it moves) and the same created time, which a move keeps. A record freed and used again by another
-  file or folder has that one's created time: it is not taken for a move, and a note counts them (the summary's
-  `records_reused`). Where either side has no created time (ext3), the record alone decides, and the detail says
-  `same record (no created time on both sides to check it by)`. A moved directory is matched this way too and
-  listed once (`directory, same record and created time`): its contents are compared at the new place;
-- `same created time and size`: on file systems whose record numbers do not follow a file (FAT and exFAT, where they
-  are a directory entry's place), or when the record changed;
-- `same contents (SHA-256) and size`: with `--hash`, for a copy made at the new place and the old one removed.
+**Without `--hash`, a file that was changed and then given its old size and times shows as not changed.**
 
-A match is evidence, not proof: two files with the same size and creation time are rare but possible, and a reused
-MFT record can carry another file's number. On FAT and exFAT a move row also says that when it moved is not recorded: a move writes a new
-directory entry carrying the file's own times, and neither keeps a change time, so its modified time is not the
-move's.
+| Change | Meaning |
+|---|---|
+| `added`, `removed` | Only on one side |
+| `modified` | Type, size, time, record, or streams differ; with `--hash`, also contents |
+| `moved` | The same file at a new path. **This is evidence, not proof** |
+| `deleted` | Present in A, only a deleted entry in B (`--deleted`) |
+| `undetermined` | The contents could not be compared, for example because of parts that were not read |
 
-**Deleted entries.** With `--deleted`, deleted entries are read on both sides. A file live in A that B has only as a
-deleted entry is `deleted` (`live in A, deleted in B`); a deleted entry in B that A does not have was made and deleted
-between the two (`not in A: made and deleted between them`). A path deleted on both sides is not listed. Without the
-option, deleted entries are left out on both sides. Either kind of deleted entry can be the old place of a move: on
-FAT and exFAT a move leaves the old entry deleted, so a file made after A and moved before B is `added`, not `moved`
-(A never had it), its detail beginning `made and moved between them`, and `from` naming where it was made; the
-summary's `added_then_moved` counts them (Digital Corpora's NGDC drive, 2012-07-03 against 2012-07-16: four PDFs made in
-the root and moved into `NGDC things`).
+A note tells when all changed times differ by the same amount: probably a time zone or a clock, not edits. Folders that
+could not be read are left out, with a warning.
 
-A modified file named as a disk image (`.vmdk`, `.vhd`, `.vhdx`, `.e01`, `.dd`, `.img`, `.raw`, `.iso`, `.dmg`) says
-so, with the call that diffs what is inside it, ready to use: `--into-images` in the same call, or the two
-[`inner:`](#the-disk-argument) sources with the disks' names and volumes filled in and quoted for a shell (`a disk
-image: diff what is inside it in the same call with --into-images (API into_images: true), or on its own: cdexp diff
-'inner:usb-0703#0:/VM.vmdk' 'inner:usb-0716#0:/VM.vmdk'`).
-
-A shadow copy against the live volume (the test fixture `history.vhd`, on which a script made and deleted files
-between and after its shadow copies), lines shortened:
-
-```sh
-$ cdexp diff history.vhd history.vhd -a 0@vss1 -b 0 --deleted --label-a "shadow copy 1" --label-b live
-D /$Orphan/g1.txt   (not in A: made and deleted between them)
-...
-M /$MFT   (size 262144 -> 2621440)
-+ /late.txt
-+ /mid.txt
-```
-
-**Where each side is compared from.** The JSON summary's `roots` gives each side's folder (`a`, `b`: `/` for the
-whole volume) and whether diff chose it (`a_chosen`, `b_chosen`: a Time Machine backup's own folder, picked with no
-`--root-a` or `--root-b`). `--under` and `--exclude`, and the matching of one side's paths with the other's, are
-relative to those folders, so an exclude written as the volume's absolute path does not match a side compared from
-inside one. A row's `path` is the whole path on its volume, the folder included: do not put the folder in front of it.
-
-**Which side is earlier.** The JSON summary's `sides_order` says which side shows the earlier moment (`older`: `A`,
-`B` or null) and why (`basis`): a shadow copy is earlier than the volume it is a copy of; otherwise shadow copies'
-creation times and EnCase (E01) images' acquisition times in UTC are compared (the summary's `acquired` gives both
-images' as their headers say). An inner disk (`inner:DISK#PATH`, a VMDK in an E01) has no header of its own and
-takes the acquisition of the image it is a file in. That is a bound, not the moment: its contents are no later than
-that, and can be much earlier. So an inner disk is the earlier side only when its image was acquired before the
-other side's own exact time; two inner disks, or an inner disk whose image was acquired after the other side, are
-not ordered (`older` null), and `images_older` says which image was acquired first. `likely_older` is given
-beside them, as an inference and never as `older`, when the side whose image was acquired later holds entries dated
-after the other side's image was acquired: it was then written to after that, if those file times are true (they
-can be set, and a guest's clock can be wrong). `basis` says all this, and the
-summary's `acquired_from` names whose time each side's is. When B is the earlier, a note says so: `added` then means in the earlier side only.
-`--older-first` swaps the sides in that case, with their roots and labels, so the changes read forward in time
-(`swapped` true, and a note).
-
-Output lines start with `+` (only in B), `-` (only in A), `M` (in both, changed), `R` (moved) or `D` (deleted). The
-counts, the labels and the filters go to stderr.
+A change that the system makes by itself is marked `[noise]`. The Trash, Recycle Bin, Prefetch, and event logs are not
+noise.
 
 ### unlock
 
@@ -6954,23 +6734,31 @@ configuration folder is lost.
 
 ### gui
 
-Start the graphical browser: a local web server on 127.0.0.1 plus a browser page.
+Starts the graphical browser: a web server on your computer only (127.0.0.1), and a page in your browser.
 
 ```
 cdexp gui [--port PORT] [--no-browser] [--exit-on-stdin-eof]
 ```
 
+#### Examples of gui
+
+```sh
+cdexp gui
+```
+
+#### Options of gui
+
 | Option | Meaning |
 |---|---|
-| `--port PORT` | Port to listen on (default: a random free port) |
-| `--no-browser` | Print the session URL, which includes the session token, instead of opening a browser |
-| `--exit-on-stdin-eof` | Stop when standard input reaches end of file. For a program that runs `cdexp gui` as a child with a pipe as its stdin (an MCP server, for example): when the parent closes the pipe or dies, even by `SIGKILL`, `cdexp gui` stops and cleans up as after Ctrl+C. Input written to the pipe is ignored. Don't use it with stdin redirected from `/dev/null`, which ends at once |
+| `--port PORT` | The port (default: a free port) |
+| `--no-browser` | Print the address, which holds the session token, and do not open a browser |
+| `--exit-on-stdin-eof` | Stop when the standard input ends. For a program that starts `gui` |
 
-Stop it with Ctrl+C. See [gui.md](gui.md).
+Stop it with Ctrl+C. See [the GUI guide](gui.md).
 
 ### case
 
-`--seal` seals the record at its close (`case close --seal`) when it is written, asking for the seal passphrase first (`--passphrase-stdin` reads it from standard input); `--timestamp` with it adds a trusted timestamp from the service `seal tsa` named; see [seal](#seal).
+Keeps an examination record: a log that cdexp writes while you work.
 
 ```
 cdexp case open DIR [--name NAME] [--authority TEXT]
@@ -6984,118 +6772,49 @@ cdexp case verify [DIR] [--json]
 cdexp case report [DIR] [--format markdown|json] [-o FILE]
 ```
 
-The examination record: a log Cloud Disk Explorer writes as you work. `case open` opens a case in the folder
-`DIR` (made if needed). Until `case close`, every `cdexp` command you run, in any terminal, adds two lines to
-`DIR/examination-record.jsonl`: one as it starts and one as it ends, so a command that is killed, or a machine
-that stops, still leaves the line it started with. With no case open, nothing is recorded; `case show` says which
-case is open, and the GUI's title bar shows it (`Case: NAME · recording`, or `No case open`).
+#### Examples of case
 
-Each line is one JSON object:
+```
+cdexp case open case42 --name "Case 42" --authority "Warrant 17"
+cdexp case note "The second disk was attached at 14:05"
+cdexp case close
+```
 
-| Key | Meaning |
-|---|---|
-| `seq` | The line's number, from 0 |
-| `prev` | The SHA-256 of the line before it (64 zeros on the first line) |
-| `event` | `case opened`, `case reopened`, `command started` (written as a command starts: its `command`, `options` and `started`), `command` (written as it ends), `gui` (a GUI request, below), `authority`, `note` and `bookmark` (below), `case closed`, or `libraries` (below) |
-| `case`, `authority` | The case's name, and what the work is done under, as `case authority` last set it |
-| `examiner`, `host`, `pid`, `build` | Your user name, the computer, the process, and the exact build ([Version](#version)) |
-| `libraries` | The versions of the libraries the build reads data with, as a digest: the first 16 hex digits of the SHA-256 of their sorted JSON. The first line naming a digest comes after a `libraries` line that lists the versions themselves (`digest`, `libraries`), so a library upgraded in the middle of a case shows |
-| `command`, `options` | The command (`ls`, `hashsets add`) and its options. A secret's value (`--recovery-password`, `--passphrase`) is written as `(given; not recorded)`; a file holding one is named, its contents are not. A URL is written as its scheme and host, with its last path segment only when that is a file name (`https://host/…/disk.vhd`; otherwise `https://host/(path not recorded)`), a query can hold a SAS token, and a share link's token can be in its path. A URL with a user name or password in it is not written at all, and a source with an `@` anywhere after its first `://` is written as `(a source with credentials in it; not recorded)`. A `chain:`, `parents:`, `inner:` or other source with a URL in it is written as its kind and its URLs only, `(its other parts not recorded)`: a `+` or `#` inside a URL splits it into pieces that cannot be told from the source's other parts |
-| `started`, `ended`, `status` | UTC times, and the exit status (0 for success; see [Exit status](#exit-status)) |
-| `start_seq` | On a `command` line: the `seq` of its `command started` line |
-| `output_cut` | `true` where the program that the output went to stopped reading before its end (`cdexp ls ... \| head`), so what was seen is not all of it. The `status` is 0 there. Only there when it is so |
-| `exports` | For `cp`, `collect` and other exports: each manifest written to, the rows the command added to it, how many of them are of copies that are not whole files (`not_whole`, only when there are any), and the manifest's SHA-256 after. The GUI's `gui job ended` line has the same for an export, a collect and a carve (`[]` when it copied nothing) |
+#### What is recorded
 
-`case authority TEXT` sets the authority recorded from then on, for example a warrant and its scope, or
-consent. An image can be searched again later under another authority (*United States v. Ganias*, 2d Cir. 2016,
-en banc, left that question open), so set it each time it changes. `case authority ''` clears it.
+`case open` opens a case in the folder `DIR`. Until `case close`, every `cdexp` command in any terminal adds lines to
+`DIR/examination-record.jsonl`: when it starts and when it ends. Each line has the time, your user name, the computer,
+the version, the command and options, the exit status, and the hash of the line before. Passwords are not written.
+The GUI records what it reads and exports while a case is open. Browsing is not recorded.
 
-**Notes and bookmarks.** `case note TEXT` adds your own note to the record (`-` reads it from standard input; up
-to 65,536 characters), as a `note` line with its `text` and `at` (UTC). `case bookmark DISK PATH` adds a `bookmark`
-line for one entry of the evidence, addressed as for [stat](#stat) (a path, or `@N`), with your `--note` as its
-`text`. Its `item` says where the entry is and what it was when you bookmarked it: `disk` (written as every line
-writes a source: a URL as its host and file name), `volume`, `fs`, `path`, `ref`, `kind`, `size`, `deleted`, and
-`times_ns` (its `btime`, `mtime`, `ctime` and `atime` that the file system keeps, in nanoseconds since 1970;
-`times_local` true on FAT, whose times are the writer's local clock with no zone). With `--hash`, cdexp reads the
-file and adds its `sha256`, and for a deleted file whose clusters are in use again, or not known not to be, a
-`sha256_note` that says so. A line written through the API by someone other than the examiner the record names (an
-agent, through the MCP server) carries `written_by`, and `case notes` shows it. Notes and bookmarks are chained like every other line, so one changed or removed later
-shows in `case verify`. `case notes` lists them in the record's order (`--json`: the lines themselves). They need an
-open case: with none, nothing is recorded and the command says so.
+`case authority TEXT` records what the work is done under, for example a warrant and its scope. Set it each time it changes.
 
-**Tamper evidence.** `case verify` checks the chain. If a line before the last line was changed, removed or added, the
-line after it fails, and the exit status is 1. **`case verify` cannot find these changes from the record alone:**
+#### Notes and bookmarks
 
-- Lines that were removed from the end of the record
-- A change to the last line
-- A rewrite of every line from the changed line to the end.
+`case note TEXT` adds your own note (`-` reads it from standard input). `case bookmark DISK PATH` records one entry of the
+evidence, with its place and times, and with `--hash` also its SHA-256. `case notes` lists them.
 
-To find them, you need the hash of the last line (SHA-256). `case close` and `case verify` print this hash, with the
-SHA-384 of the whole record file beside it (`record_sha384`). Put the two hashes in your notes or report, where a later
-rewrite cannot reach them. Then compare them with the hashes that `case verify` prints. The record is a file on your
-computer. It is not signed.
+#### Check the record
 
-**Report sections.** `case report` drafts three sections for your report from a record. Every section is marked as
-a draft for you and counsel: it paraphrases the rules and is not legal advice. What must not be missed before it is
-signed comes first, under "Before this draft is signed": how many copies are not the whole files they were copied from,
-how many downloads are not, of how many copies of deleted files that is not known, and which manifests or GUI exports
-the draft could not check. `case report` prints the same on stderr.
-- **The record:** whether it verifies, its last hash, the period, the authorities recorded (and how many actions
-  had none), the sources, the actions with how many ended in an error, and each command that started and has no
-  line saying it ended (killed, or the machine stopped), with its process; likewise each GUI request and each job a
-  GUI request started (an analysis, an export) with no end line: the GUI stopped while it ran. The bookmarked entries
-  (`case bookmark`), each with its line, time, source, volume, path, kind, size and SHA-256 (when taken), and how
-  many notes the record holds. The text of notes and of bookmarks' notes is not copied in: it is your own, and a
-  draft may be disclosed. A job still running
-  when its case is closed ends in that case's record all the same, its line marked `after_case_closed`. GUI lines from before 2026-11-25 have no start line, so they are not listed.
-- **Tools and their limits** (ISO/IEC 27042 9.2): each build the record names (flagged when it had uncommitted
-  changes, or is not the build drafting the report), the libraries each one read data with, as the record names
-  them (an action recorded before cdexp named them gets the drafting build's, said so), the validation report that covers each action
-  (actions no report covers are listed), and the limits the tool does not report at the time.
-- **Certification drafts** (FRE 902(14) for copied data, 902(13) for records the process generates): the build, the
-  hash algorithm and each export's manifest. Each manifest's SHA-256 is checked against the one recorded, and each
-  copy is hashed again against its manifest row (`matches`, `differs`, `missing` or `unreadable`): every row, however many,
-  counted (the table lists 200; the JSON data lists up to 100,000 and counts the rest). A copy that matches and is not the
-  whole file reads `matches its manifest row, but the copy is not the whole file: REASON`: such rows are listed after
-  the first 200 too, and statement 4 counts them. The GUI's exports are checked like `cp`'s; one recorded before
-  2026-12-23 is named as not checked, since the record did not name its manifest then. The draft says each copy was
-  hashed again only when every manifest was read in full and every copy was found and read; else it gives how many were, and a
-  warning at its top says that the others are not certified. An export that could not be is named, and its copies are
-  not certified by the draft. A manifest that no longer begins with what was recorded (another file at its path, or
-  one edited) is said to be that, and none of its copies is checked; rows that no
-  export in the record added (another tool, or cdexp with no case open) are counted and said, and not checked; when more
-  rows are listed than the recorded exports added, the draft says how many, and that which ones is not known.
-  SHA-256 is justified by second-preimage resistance of the hash the manifest keeps.
-  The rule's notice requirement
-  is stated. What only the certifier can say (who they are, their qualification, how they know, the declaration) is
-  left as a `[bracketed]` placeholder. The GUI's downloads (a file, a byte range, a saved result) are listed after
-  the exports with the SHA-256 and size of the bytes the server sent and whether the response ended: they have no
-  manifest, and the program does not know where the browser saved them, so hash each saved copy and compare. A
-  download recorded before 2026-11-25 has no hash (a saved result's has, from that day).
-- **The tool's part of an expert disclosure** (Rule 16(a)(1)(G), Rule 26(a)(2)(B)): its description, the versions
-  used, validation and limits. The witness's own opinions, bases, qualifications and history are left to the
-  witness.
+`case verify` checks that the lines are linked. A change before the last line makes the next line fail.
 
-`-o FILE` writes the draft and never writes over an existing file.
+**It cannot find from the record alone that lines were removed from the end, that the last line was changed, or that
+everything after a change was written again.** `case close` and `case verify` print the hash of the last line. Keep it
+in your notes or report, and compare it later. The record is not signed; for that, see [`seal`](#seal).
 
-`case open` on a folder that already has a record verifies it first, and refuses one that does not verify. The
-record does not replace your notes: it says what was run, not why.
+#### Drafts for your report
 
-A command's line is written when the command ends. A process that is killed (rather than stopped with Ctrl+C)
-leaves no line. A record that cannot be written gives a warning on stderr, and the command's result still stands.
-A `cdexp gui` running while a case is open records what it reads and exports, and what changes state, one
-line per request (`"event": "gui"`): file downloads (the GUI's file views among them), raw byte reads, the
-registry and the accounts, network, system and USB views, analysis result downloads, and every `POST` and `DELETE`
-(adding a disk, indexing, exports, analyses, unlocking, opening and closing cloud disks). Each line has `action`
-(the route without the disk and volume: `GET download`, `POST analysis journal`), `disk`, `volume`, `query`,
-`body` and `status` (`ok`, or the HTTP error status). The body of an unlock or a storage key is written as
-`(given; not recorded)`. A download by single-use ticket is recorded only once the ticket is redeemed, with the
-file the ticket names (`"by": "ticket"`); a request with neither the session token nor a valid ticket is not
-recorded. Browsing is not recorded: listing folders, finding files, an entry's metadata,
-and polling jobs. Each line is written after its response is sent. The `gui` command gets a line of its own when
-it stops.
+`case report` drafts sections: the record, the tools and their limits, certifications, and the tool part of an expert
+disclosure. **Each section is a draft for you and counsel. It is not legal advice.** Text in `[brackets]` is for you to
+write. It hashes the exported copies again where it can, and lists at the top what it could not check. `-o` never writes over a
+file.
+
+A process that is killed leaves no line for its command. The record says what was run, not why. It does not replace your
+notes.
 
 ### seal
+
+Signs a file that cdexp wrote, so that a change can be found: an export manifest, a custody record, or the case record.
 
 ```
 cdexp seal key [--passphrase-stdin]
@@ -7105,54 +6824,32 @@ cdexp seal tsa [URL] [--clear]
 cdexp seal verify SEAL --trust FINGERPRINT,FINGERPRINT [--tsa-roots PEM] [--json]
 ```
 
-A seal is a signed statement about one file Cloud Disk Explorer wrote: an export manifest (`cdexp-manifest.csv`), a
-custody record (`azure`, `aws` or `gcp preserve`), or the case record (`examination-record.jsonl`) at a checkpoint.
-It says what was observed, never a conclusion: the file's name, size, SHA-256 and SHA-384, its counts (a manifest's
-rows, rows NOT EXPORTED and copies that are not whole files; the record's lines and last hash), the build that sealed it, and the time by this
-computer's clock, marked as not attested. The design is docs/design/evidence-seal-keys.md and
-evidence-seal-statement.md.
+A seal states what was seen: the name, size, SHA-256 and SHA-384 of the file, its counts, the version, and the time of the
+computer. It gives no conclusion.
 
-- **The key:** `seal key` makes one pair once: ML-DSA-87 (FIPS 204, a post-quantum signature) and Ed25519. It is
-  saved in the configuration folder (`seal-key.json`, readable by your account only), encrypted under a passphrase
-  of at least 12 characters (scrypt, then AES-256-GCM). It is never replaced: move it away to make another. It
-  prints the two fingerprints; `seal fingerprints` prints them again, with no passphrase. Give them to whoever will
-  verify your seals by a route other than the seals: they are what a verifier trusts.
-- **Sealing:** `seal file PATH` asks for the passphrase each time (none is kept), signs, and writes
-  `PATH.seal.json` beside the file, never over one there. Both signatures are over the same canonical statement:
-  ML-DSA-87 with the context string `cdexp-seal-v1`, Ed25519 over that string, a NUL and the statement.
-- **Verifying:** `seal verify` needs no key and no network. Each check is one line, `ok` or `NOT`:
-  - the seal parses and its statement is canonical;
-  - its signers are the keys it carries, and both are among the fingerprints given with `--trust`;
-  - the ML-DSA-87 signature holds, and the Ed25519 signature holds (both are needed: one alone fails the seal);
-  - the file beside it, of the name it seals, has the size, SHA-256 and SHA-384 sealed.
+#### Make a key
 
-  For a manifest that is as sealed, a `note:` line says how many of its copies are not the whole files they were copied
-  from, counted from the manifest, so for older seals too; it fails nothing (`--json`: `not_whole`).
+`seal key` makes one pair of keys once: ML-DSA-87, a post-quantum signature, and Ed25519. A passphrase of at least 12
+characters encrypts it. The key is never replaced. It prints two fingerprints; `seal fingerprints` prints them again. Give
+them to the person who will check your seals, **by another route than the seals.**
 
-  It exits 1 if any check fails. A seal moved beside another file fails, and so does a changed or stripped
-  signature or a changed statement.
+#### Sign and check
 
-**Sealing as you go:** `--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve` and
-`case close` asks for the passphrase and checks it before the command starts (a mistyped one cannot cost a long
-export), then seals what the command wrote: the manifest (a manifest listing files NOT EXPORTED is sealed too), the
-custody record, or the record at its close. `--passphrase-stdin` reads it from standard input. A manifest sealed
-again after a later export into its folder gets `cdexp-manifest.csv.seal-TIME.json`: a seal is never replaced.
-`--timestamp` with `--seal` adds a trusted timestamp, under the rules of `seal file --timestamp` below: the service
-must be named first (the command stops before any work if none is), and if no timestamp comes back no seal is
-written. The work the command did is kept and said to be NOT sealed; `seal file` seals it later.
+`seal file PATH` asks for the passphrase each time and writes `PATH.seal.json` beside the file. `--passphrase-stdin` reads
+it from standard input. `seal verify SEAL --trust F1,F2` needs no key and no network, and exits with 1 if a check fails.
+It checks the form, the keys, both signatures, and the size and hashes of the file.
 
-**A trusted timestamp** (RFC 3161) shows a seal existed by a time an authority signed, not only by this computer's
-clock. None is asked for unless you choose: there is no default service. `seal tsa URL` names one (your lab's, or a
-public one); `seal tsa` shows it and `seal tsa --clear` forgets it. Then `seal file --timestamp` sends the service
-the SHA-384 of the seal's two signatures, and nothing else: the service sees your address and the time. If no
-timestamp comes back, no seal is written. The token is kept in the seal; `seal verify` checks it:
-- the token parses and asks for that digest with the nonce sent;
-- the authority's signature holds, by a certificate made for timestamping only, whose validity holds the time;
-- with `--tsa-roots PEM` (the authority's root certificates), its chain to one of them. Without that option the
-  chain is not checked; the line is marked `--`.
+`--seal` on `cp`, `collect`, `azure preserve`, `aws preserve`, `gcp preserve`, and `case close` seals what the command
+wrote.
 
-The time and the authority's name are printed. Today's timestamp authorities sign with classical keys (RSA,
-ECDSA); the seal's own signatures are post-quantum.
+#### A trusted time
+
+A seal holds only the clock of your computer, unless you ask for a timestamp. `seal tsa URL` names a timestamp service
+(there is no default), `seal tsa` shows it, and `--clear` removes it. `--timestamp` sends the service a hash of the
+signatures and nothing else. `seal verify --tsa-roots PEM` also checks the chain of its certificate; without it, the chain
+is not checked. Timestamp services of today use classical signatures.
+
+See also [Post-quantum forensics](post-quantum-forensics.md).
 
 ## Version
 
