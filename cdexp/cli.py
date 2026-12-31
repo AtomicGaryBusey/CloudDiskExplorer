@@ -8556,8 +8556,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                        "and attachments, and the deleted messages each format still holds")
     p.add_argument("path", nargs="*", metavar="PATH", help="a .pst, .ost or .dbx file or an mbox file, or a folder "
                                                            "for every one under it (default: every .pst, .ost and "
-                                                           ".dbx the index has, and every mbox beside a "
-                                                           "Thunderbird .msf)")
+                                                           ".dbx the index has, every mbox beside a "
+                                                           "Thunderbird .msf, and every NAME.mbox and "
+                                                           "/var/mail file that begins as one)")
     p.add_argument("--bodies", action="store_true", help="give each message's whole text in a `body` column (from "
                                                          "its plain, HTML or RTF body; up to 1 MiB of text each)")
     p.add_argument("--message", action="append", metavar="IDENTIFIER",

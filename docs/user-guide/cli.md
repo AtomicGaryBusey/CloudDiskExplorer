@@ -5359,7 +5359,9 @@ cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] 
 ```
 
 With no PATH, every `.pst` and `.ost` the index has, live and deleted, and every mbox file with a Thunderbird index
-(`.msf`) beside it (`Profiles/*/Mail/ACCOUNT/Inbox`, `Sent`, `Drafts`, ...). A PATH may be a store, an mbox file (any
+(`.msf`) beside it (`Profiles/*/Mail/ACCOUNT/Inbox`, `Sent`, `Drafts`, ...). So is every file that begins as an mbox and
+has the name `NAME.mbox` or `mbox`, or is in `/var/mail` or `/var/spool/mail` (release 0.1.1 and earlier did not read these, and gave
+no word of it). An mbox with any other name is read only when you give its path. A PATH may be a store, an mbox file (any
 file that starts with a `From ` line), or a folder for every one of these in it. An mbox is read in this process by
 Python's email package; `folder` is the account and folder (`pop3.live.com/Inbox`), `date` the message's Date header,
 and `submitted` the same time. Thunderbird only marks a message it deletes (X-Mozilla-Status 0x0008) until the folder

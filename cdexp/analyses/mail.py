@@ -11,10 +11,15 @@ from ..norows import Looked
 from .. import registry
 from collections import Counter
 import argparse
+import contextlib
 import re
 from ..ops import (MAIL_COLUMNS, MAIL_DIFF_COLUMNS, MATCH_SECONDS, MAX_ADDRESS_TEXT, MAX_MAIL_DIFF_MESSAGES, MAX_OE_ACCOUNTS, MAX_STORES_SUMMARISED, OE_ACCOUNTS, OE_ADDRESS_VALUES, Result, UNREAD_MAIL, _mail_address, _ns_text, _search_person, _simple_result)
 
 
+# mbox files with no index of Thunderbird beside them, by name (an export of Apple Mail is NAME.mbox/mbox) or folder (each
+# user's mail on Linux and other Unix systems; the last two on a volume that is /var alone). Those that begin as one are read.
+MBOX_NAMED = ("name LIKE '%.mbox' OR name = 'mbox' OR parent_path LIKE '%/var/mail' OR parent_path LIKE '%/var/spool/mail' "
+              "OR parent_path IN ('/mail', '/spool/mail')")
 MAPI_STORE = re.compile(r"mapi[0-9]{0,4}", re.IGNORECASE)     # an indexed Outlook item's store: mapi15, mapi16, ...
 
 
@@ -272,11 +277,12 @@ def run_mail(session, opts, log) -> Result:
     """Mail stores: Outlook's .pst and .ost (mailstore.py, libpff in a separate process), Outlook Express's .dbx
     folders (dbx.py), and mbox files such as
     Thunderbird's folders (mbox.py), each named, or under each folder named, or with none every one the index has,
-    live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, or any file
+    live and deleted: one row per message. An mbox is a file with a Thunderbird index (.msf) beside it, one whose name or
+    folder says so and that begins as one (MBOX_NAMED), or any file
     named that starts with a "From " line."""
     import re as _re
 
-    from .. import dbx, mailstore, mbox, pstcarve, shortcuts
+    from .. import dbx, files, mailstore, mbox, pstcarve, shortcuts
 
     index = session.index
     # --message IDENTIFIER: one message's whole body without every other message's text (the MCP server's eval round
@@ -299,6 +305,16 @@ def run_mail(session, opts, log) -> Result:
                           if e["kind"] == "file"), None)
             if entry is not None:
                 found.setdefault((entry["path"], entry["deleted"]), entry)
+        for row in list(index.db.execute(f"SELECT * FROM entries WHERE kind = 'file' AND size > 0 AND ({MBOX_NAMED})")):
+            if folders is not None and not any(row["path"].lower().startswith(f.lower()) for f in folders):
+                continue
+            try:
+                with contextlib.closing(files.stream(session.volume, session.disk, row)) as chunks:
+                    begins = mbox.is_mbox(next(chunks, b""))
+            except Exception:       # why it cannot be read is said where the stores are read, not here
+                begins = True
+            if begins:
+                found.setdefault((row["path"], row["deleted"]), row)
     log(f"reading {len(found)} mail store(s); libpff runs in a separate process")
     problems = []
     not_read, no_reader = [], []    # stores whose messages are missing; of them, Outlook's with no libpff here

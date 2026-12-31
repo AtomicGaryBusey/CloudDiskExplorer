@@ -357,6 +357,11 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
 - [ ] The two programs in the Windows package (`cdexp.exe`, `CloudDiskExplorer.exe`) have uv's icon, not the product's.
 - The macOS and Linux packages install command-line programs and no app in a folder of apps, so there is no other place for one.
 
+## Mail that is not read, and not said (2026-12-30)
+
+- [x] mbox files with no Thunderbird index beside them, by name or in `/var/mail`: read since 2026-12-30.
+- [ ] Maildir (a file for each message in `cur` and `new`; Dovecot, Postfix, KMail) is not read, and `mail` does not say that such folders are there.
+
 ## The question before a known-bad file (2026-12-30)
 
 - [x] The GUI asks before a view or a download of a file that a hash-set job matched to a known-bad set. An export does not ask. Since 2026-12-30 it
