@@ -1336,7 +1336,18 @@ Windows XP to 8 use an older log format. cdexp applies such a log only when the 
 
 If the first block of the hive is damaged, cdexp reads the hive with the copy of that block in its log, and a note says so.
 
-Logs that do not continue the hive are reported, not applied. `reg --apply-unordered-logs` applies them anyway. It starts at the
+**Logs that do not continue the hive.** Windows 11 writes a hive to its file from time to time, and does not change the hive's sequence
+number. Then it uses a log again, from its start. From that moment until the hive is closed, the newest changes are only in logs that
+do not continue the hive. In a test on a running Windows 11, its own SOFTWARE and SYSTEM hives were in this state.
+
+- If the logs are newer than the hive, cdexp applies them, as Windows does. It takes them as newer only when a page in the logs has a
+  key that was written after each key of the hive. A note says so, and gives the two times.
+- If not, cdexp does not apply them, and a note says so. They can be older than the hive.
+
+> **Warning.** Version 0.1.1 and earlier never apply such logs. For a computer that was on, or that lost its power, they can thus
+> show old values. Their note says that the newest changes are missing. Read the hive again with a later version.
+
+`reg --apply-unordered-logs` applies such logs also when they are not shown to be newer. It starts at the
 first entry that the logs have, applies only entries with correct hashes, and stops at the first gap. The result is unverified,
 and can be older than the hive.
 

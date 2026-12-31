@@ -5,8 +5,10 @@ does not only agree with the writer. The time zone values were taken from real W
 Case, Windows XP, and Digital Corpora's NPS 2011 Drug Traffic image, Windows 7); see docs/research-log.md.
 """
 
+import hashlib
 import json
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -149,6 +151,102 @@ def test_new_format_logs_are_replayed_in_sequence_with_hashes_checked():
     # never entries older than the hive's own (they are in it already)
     _, report = registry.open_hive(primary, [hw.new_log(5, [[(page * 512, data)]], bins_size)], True)
     assert report.applied == 0 and not report.out_of_sequence
+
+
+def _windows_hive(case: str) -> tuple[bytes, list[bytes], dict]:
+    """(hive, [its logs], what Windows shows) of tests/fixtures/registry-dirty-win11.tar.xz."""
+    import tarfile
+
+    with tarfile.open(Path(__file__).parent / "fixtures" / "registry-dirty-win11.tar.xz") as tar:
+        hive, *logs = [tar.extractfile(f"{case}/HIVE{end}").read() for end in ("", ".LOG1", ".LOG2")]
+        return hive, logs, json.loads(tar.extractfile(f"{case}/windows.json").read())
+
+
+@pytest.mark.parametrize("case, applied, unordered", [("ordered", 1, False), ("unordered-newer", 2, True), ("unordered-nothing-newer", 0, False)])
+def test_a_hive_is_shown_as_windows_shows_it(case, applied, unordered):
+    """Hives and logs read from the clusters while Windows 11 had them loaded. In `unordered-newer` the newest key is only in log
+    entries that do not follow the hive's number: until 2026-12-31 it was left out."""
+    primary, logs, windows = _windows_hive(case)
+    hive, report = registry.open_hive(primary, logs)
+    assert (report.applied, report.out_of_sequence, report.dirty) == (applied, unordered, True)
+
+    def walk(key, path=""):
+        yield {"path": path, "last_write_filetime": key.cell.LastWriteTime, "class": key.class_name or "",
+               "values": [{"name": v.name, "type": v.type, "size": len(v.data), "sha256": hashlib.sha256(v.data).hexdigest()} for v in key.values()]}
+        for sub in key.subkeys():
+            yield from walk(sub, (path + "\\" if path else "") + sub.name)
+    found = {k["path"]: k for k in walk(hive.root())}
+    wanted = {k["path"]: k for k in windows["keys"]}
+    for keys in found, wanted:
+        for key in keys.values():
+            key["values"].sort(key=lambda v: v["name"])
+    assert found == wanted
+    if unordered:
+        text, = report.warnings
+        assert "entries 2 to 3 do not follow" in text and "23:25:04 UTC" in text and "23:25:01 UTC" in text and "do not have entry 1:" in text
+
+
+def test_log_entries_that_do_not_follow_are_not_applied_unless_shown_to_be_newer():
+    """A hive that is newer than its logs would be rolled back. Its newest key can be on a page that the logs do not have, and is
+    then still there after it: only a newest key on a page of the logs shows that they are the newer ones."""
+    primary, logs, _windows = _windows_hive("unordered-newer")
+    (entry2,), (entry3,) = ([bytes(log[512:512 + struct.unpack_from("<I", log, 516)[0]])] for log in sorted(logs, key=lambda log: log[524]))
+    head = logs[0][:512]
+    times = dict(registry._key_times(primary))
+    assert len(times) == 5 and registry.open_hive(primary, [head + entry2 + entry3])[1].applied == 2       # both in one log
+
+    def applied(hive=primary, *entries):
+        return registry.open_hive(hive, [head + b"".join(entries or (entry2, entry3))])[1]
+
+    newest = max(times.values())
+    logged = max(time for _at, time in registry._key_times(registry.open_hive(primary, logs)[0].fh.getvalue()))
+    for time, want in (newest, 2), (logged - 1, 2), (logged, 0), (logged + 10**9, 0):       # as a hive written later than its logs has it
+        hive = bytearray(primary) + bytes(4096)                                             # on a page of its own, which no log has
+        place = len(hive) - 4096
+        hive[place:place + 32] = struct.pack("<4sII20x", b"hbin", place - 4096, 4096)
+        root = 4096 + struct.unpack_from("<I", hive, 36)[0]
+        listed = 4096 + struct.unpack_from("<I", hive, root + 4 + 28)[0]
+        first = 4096 + struct.unpack_from("<I", hive, listed + 8)[0]
+        cell = bytearray(hive[first:first + 96])
+        struct.pack_into("<Q", cell, 8, time)
+        struct.pack_into("<I", cell, 4 + 20, 0)
+        assert cell[4:6] == b"nk"
+        hive[place + 32:place + 128] = cell
+        struct.pack_into("<I", hive, listed + 8, place + 32 - 4096)
+        struct.pack_into("<I", hive, 40, len(hive) - 4096)
+        report = registry.replay(bytes(hive), [head + entry2 + entry3])[1]
+        assert report.applied == want, (time, newest, logged)
+        assert want or any("do not follow" in note for note in report.notes) and "newest changes are missing" in report.warnings[0]
+    # a gap: only the run that ends with the newest entry is used; and an entry with a bad hash ends a log
+    def numbered(entry, number):
+        body = bytearray(entry)
+        struct.pack_into("<I", body, 12, number)
+        struct.pack_into("<Q", body, 24, registry.marvin32(bytes(body[40:])))
+        struct.pack_into("<Q", body, 32, registry.marvin32(bytes(body[:32])))
+        return bytes(body)
+    assert numbered(entry3, 3) == entry3
+    report = applied(primary, numbered(entry3, 9), numbered(entry2, 4))         # 4 is what an earlier round left in the log
+    assert report.applied == 1 and report.sequence == (9, 9) and "entries 9 to 9" in report.warnings[0]
+    assert applied(primary, entry3[:-1] + bytes([entry3[-1] ^ 1])).applied == 0
+    clean = bytearray(primary)
+    struct.pack_into("<I", clean, 8, 2)                                        # Windows would not look at the logs
+    assert applied(bytes(clean), numbered(entry3, 9)).applied == 0
+
+
+def test_the_times_of_keys_are_read_of_any_bytes():
+    import random
+
+    primary, logs, _windows = _windows_hive("unordered-newer")
+    chance = random.Random(7)
+    for _ in range(400):
+        data = bytearray(primary)
+        for _ in range(chance.randrange(1, 30)):
+            data[chance.randrange(36, len(data))] = chance.choice((0, 1, 8, 32, 255, chance.randrange(256)))
+        data = data[:chance.randrange(4096, len(data) + 1)] if chance.random() < .3 else data
+        assert len(list(registry._key_times(data))) <= len(data) // 8
+        if data[:4] == b"regf":
+            registry.replay(bytes(data), logs)
+    assert registry._filetime_text(2**64 - 1).startswith("at a time out of range")
 
 
 def test_a_dirty_hive_that_has_all_its_logs_hold_is_not_said_to_lack_it():

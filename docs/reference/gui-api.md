@@ -487,6 +487,7 @@ A flag says that this server has something that the first API did not have. Read
 | `xfs-checksums-said` | an XFS file's or folder's inode, list of extents and folder blocks that fail their checksum are in `entry_note`, `X-Cdexp-Damage-Passed` and the index's unreadable folders |
 | `btrfs-contents-checked` | `X-Cdexp-Damage-Passed` tells of a Btrfs file's sectors that fail their checksum too, and `sent` in the examination record has `damage_passed` |
 | `partial-dirs` | an index job's `partial_dirs` |
+| `registry-newer-logs` | log entries that do not follow a registry file's sequence number are applied when they are shown to be newer than the file |
 | `mail-eudora` | `mail` reads Eudora's `.mbx` files |
 | `mail-eml` | `mail` reads `.eml` and `.emlx` files, with `file_ref` |
 | `mail-maildir` | `mail` reads Maildir folders. `file_ref` (`@N`) of a row is taken as `message` too |
@@ -1581,7 +1582,7 @@ One key of a registry file on this volume, as [`cdexp reg`](../user-guide/cli.md
 | `hive` | required | The path of the registry file. Case is ignored on NTFS, FAT, exFAT, and ReFS |
 | `key` | root | The key path, with `\\` or `/` |
 | `segments` | none | Use it in place of `key` when a name holds `/` or `\\`: a JSON list of names from the root, such as `["Software","JavaSoft","Prefs","/I/P/Scan"]` (feature `registry-segments`) |
-| `out_of_sequence` | false | Also apply log entries that do not follow the file's sequence number. **They can be older than the file**: a note marks them, and `replay.out_of_sequence` counts them |
+| `out_of_sequence` | false | Also apply log entries that do not follow the file's sequence number and are not shown to be newer than the file. **They can be older than it.** A note says so. `replay.out_of_sequence` is `true` when entries that do not follow were applied, asked for or not (feature `registry-newer-logs`) |
 | `clock_corrected` | false | Also give `written_corrected`, `written_estimated`, and `clock_note` for each key, from the clock changes that Windows logged. The response then also has `clock_corrected` (counts) and `clock_notes`. NTFS only (else `400`). The first call can take a minute |
 
 Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}], "notes",

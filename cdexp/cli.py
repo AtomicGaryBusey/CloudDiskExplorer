@@ -8600,8 +8600,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="NTFS: beside each key time Windows wrote on a wrong clock that a large clock change later set "
                         "right, the corrected time and by how much, as timeline --clock-corrected does")
     p.add_argument("--apply-unordered-logs", action="store_true",
-                   help="also apply transaction log entries that do not follow the hive's sequence number (Windows "
-                        "may have rewritten the hive since): shown flagged as unverified, as they can be older than "
+                   help="also apply transaction log entries that do not follow the hive's sequence number and are not shown to be "
+                        "newer than it (Windows may have rewritten the hive since): shown flagged as unverified, as they can be older than "
                         "the hive; nothing is written to the evidence")
     p.add_argument("--segment", dest="segments", action="append", metavar="NAME",
                    help="instead of KEY, each key's name from the root, as it is (repeat it); for a name that holds "

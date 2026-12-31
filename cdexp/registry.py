@@ -10,9 +10,9 @@ and to the hive later, so the newest data can be only in the log:
   even a hive whose sequence numbers match can lag behind its logs. Each entry carries a sequence number, the dirty
   pages it wrote, and two Marvin32 hashes. Entries are applied in sequence order from the hive's secondary sequence
   number, each only if both hashes check, stopping at the first entry that does not follow or does not check.
-  Entries that do not follow the hive's sequence number at all (Windows may have rewritten the hive since) are not
-  applied unless asked (`out_of_sequence`): then from the first of them on, flagged as unverified, since they can show
-  keys older than the hive's own.
+  Entries that do not follow the hive's sequence number at all are applied where they are shown to be newer than the
+  hive (`_newer`). Else they are not (Windows may have rewritten the hive since), unless asked (`out_of_sequence`): then
+  from the first of them on, flagged as unverified, since they can show keys older than the hive's own.
 
 Nothing is written to the evidence: the replay works on a copy in memory. Hives are parsed by dissect.regf, and their
 names and values decoded as Windows does by hivecells.py. The
@@ -23,6 +23,7 @@ read for comparison, and regipy is the independent reader the tests check this m
 from __future__ import annotations
 
 import collections
+import datetime
 import struct
 from dataclasses import dataclass, field
 
@@ -195,7 +196,6 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
     for log in logs:
         for entry in _hvle_entries(log, len(primary), report):
             entries.setdefault(entry[0], entry)
-    hive = bytearray(primary)
     expected = report.sequence[1]
     ahead = sorted(seq for seq in entries if seq > expected)
     if out_of_sequence and expected not in entries and ahead:
@@ -208,34 +208,13 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
                             f"(nothing is written to the evidence)")
         report.out_of_sequence = True
         expected = ahead[0]
-    bins_size = None
-    while expected in entries:
-        _seq, bins_size, pages = entries[expected]
-        end = BASE_BLOCK + bins_size
-        if end > limit:
-            report.notes.append(f"log entry {expected} gives an impossible hive size; replay stopped there")
-            break
-        if len(hive) < end:
-            hive.extend(bytes(end - len(hive)))   # the hive grew: its new bins are only in the log
-        for offset, data in pages:
-            if BASE_BLOCK + offset + len(data) > end:
-                report.notes.append(f"log entry {expected} writes past the hive's end; replay stopped there")
-                bins_size = None
-                break
-            hive[BASE_BLOCK + offset:BASE_BLOCK + offset + len(data)] = data
-        else:
-            report.applied += 1
-            expected += 1
-            continue
-        break
-    if report.applied:
-        struct.pack_into("<II", hive, 4, expected - 1, expected - 1)
-        struct.pack_into("<I", hive, 40, entries[expected - 1][1])
-        report.sequence = (expected - 1, expected - 1)
-        del hive[BASE_BLOCK + entries[expected - 1][1]:]
+    hive, report.applied = _apply(primary, entries, expected, limit, report)
+    expected += report.applied
     later = sorted(seq for seq in entries if seq > expected)
     if later and not report.applied and report.dirty and _adds_nothing(primary, entries, later):
         report.held = (later[0], later[-1])
+    elif later and not report.applied and report.dirty and (newer := _newer(primary, entries, later, limit, report)) is not None:
+        return newer, report
     elif later and not report.applied:
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
@@ -247,6 +226,92 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
         report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
                             f"or damaged")
     return hive, report
+
+
+def _apply(primary: bytes, entries: dict, first: int, limit: int, report: Replay) -> tuple[bytearray, int]:
+    """(a copy of the hive with the entries applied from `first` on, as far as each follows the last; how many those are)."""
+    hive, expected, bins_size = bytearray(primary), first, None
+    while expected in entries:
+        _seq, bins_size, pages = entries[expected]
+        end = BASE_BLOCK + bins_size
+        if end > limit:
+            report.notes.append(f"log entry {expected} gives an impossible hive size; replay stopped there")
+            break
+        if len(hive) < end:
+            hive.extend(bytes(end - len(hive)))   # the hive grew: its new bins are only in the log
+        if any(BASE_BLOCK + offset + len(data) > end for offset, data in pages):
+            report.notes.append(f"log entry {expected} writes past the hive's end; replay stopped there")
+            break
+        for offset, data in pages:
+            hive[BASE_BLOCK + offset:BASE_BLOCK + offset + len(data)] = data
+        expected += 1
+    if expected > first:
+        struct.pack_into("<II", hive, 4, expected - 1, expected - 1)
+        struct.pack_into("<I", hive, 40, entries[expected - 1][1])
+        report.sequence = (expected - 1, expected - 1)
+        del hive[BASE_BLOCK + entries[expected - 1][1]:]
+    return hive, expected - first
+
+
+def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: Replay) -> bytearray | None:
+    """The hive with the entries applied that do not follow it, where they are shown to be newer than all of it; else None.
+
+    Windows 11 writes a hive's pages into its file on its own and leaves the sequence numbers as they were. The next change
+    starts the other log again, over entries that the hive already has: from then on no entry follows the hive's number, and
+    the newest changes are only in the logs (measured 2026-12-31, and Windows shows them). Files can also be the other way
+    round, with a hive newer than its logs, which would roll it back. A change to a key sets that key's time and logs its
+    page. So the logs are the newer ones where a page of theirs has a key that was written after every key of the hive. A
+    newest key on a page that is not theirs says nothing: it would still be there after a roll back."""
+    first = last = order[-1]
+    while first - 1 in entries and first - 1 >= order[0]:       # a log that was started again can still have older entries after
+        first -= 1                                              # its new ones: only the last run without a gap is used
+    report_from, trial = report.sequence[1], Replay(dirty=True)
+    hive, applied = _apply(primary, entries, first, limit, trial)
+    if applied != last - first + 1:
+        return None
+    blocks = {block for seq in range(first, last + 1) for offset, data in entries[seq][2]
+              for block in range(offset // 512, -(-(offset + len(data)) // 512))}
+    alone = max((time for _at, time in _key_times(primary)), default=0)
+    logged = max((time for at, time in _key_times(hive) if at // 512 in blocks), default=0)
+    if logged <= alone:
+        return None
+    report.applied, report.sequence, report.out_of_sequence = applied, trial.sequence, True
+    lost = report_from, first - 1
+    report.warn(f"the hive's last write did not finish, and its logs' entries {first} to {last} do not follow the hive's secondary "
+                f"sequence number ({lost[0]}). They are applied, because they are newer than the hive: their newest key was written "
+                f"{_filetime_text(logged)}, and the newest key of the hive alone {_filetime_text(alone)}. Windows applies such entries "
+                f"too. The logs do not have " + (f"entry {lost[0]}" if lost[0] == lost[1] else f"entries {lost[0]} to {lost[1]}") +
+                ": Windows writes them to the hive before it uses a log again, but the files do not show that it did")
+    return hive
+
+
+def _filetime_text(value: int) -> str:
+    try:
+        return (datetime.datetime(1601, 1, 1) + datetime.timedelta(microseconds=value // 10)).isoformat(" ", "seconds") + " UTC"
+    except OverflowError:
+        return f"at a time out of range ({value})"
+
+
+def _key_times(data: bytes | bytearray):
+    """(where its time is in the hive bins, that time as a FILETIME) of each key that the root leads to. What is damaged is left
+    out. Each cell is looked at once, and no more list entries than the hive has room for."""
+    size, room = len(data) - BASE_BLOCK, len(data) // 4
+    cells, seen = [struct.unpack_from("<I", data, 36)[0]], set()
+    while cells:
+        at = cells.pop()
+        if at in seen or at % 8 or at + 8 > size:
+            continue
+        seen.add(at)
+        kind, start = bytes(data[BASE_BLOCK + at + 4:BASE_BLOCK + at + 6]), BASE_BLOCK + at + 4
+        if kind == b"nk" and at + 36 <= size:
+            yield at + 8, struct.unpack_from("<Q", data, start + 4)[0]
+            if struct.unpack_from("<I", data, start + 20)[0]:
+                cells.append(struct.unpack_from("<I", data, start + 28)[0])
+        elif kind in (b"li", b"ri", b"lf", b"lh"):
+            step = 4 if kind in (b"li", b"ri") else 8
+            count = min(struct.unpack_from("<H", data, start + 2)[0], (size - at - 8) // step, room)
+            room -= count
+            cells.extend(entry[0] for entry in struct.iter_unpack("<I4x" if step == 8 else "<I", data[start + 4:start + 4 + step * count]))
 
 
 def _adds_nothing(primary: bytes, entries: dict, order: list[int]) -> bool:

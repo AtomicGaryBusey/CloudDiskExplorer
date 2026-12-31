@@ -1,0 +1,335 @@
+{
+ "unordered-newer": {
+  "made_by": "Windows 10.0 build 26200",
+  "how": "New hive: a key written and flushed; Windows wrote it into the hive file by itself; another key written and flushed, for which Windows started the other log again (entry 1 is gone). Read right after that.",
+  "page_changed_by_hand": false,
+  "changed_by_hand": "only the node and clock sequence of the time-based GUIDs in the base blocks (they hold the machine's network address), with the checksums set again, before Windows loaded the copy",
+  "sequence_numbers": [
+   2,
+   1
+  ],
+  "log1_entries": [
+   3
+  ],
+  "log2_entries": [
+   2
+  ],
+  "note": "paths are from the hive root; the root key itself is the empty path",
+  "keys": [
+   {
+    "path": "",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 22,
+      "sha256": "94058368fee5d5ccd06fa25ad269f338caaa045d1b6ddd0769c2f8cf06112b8f"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "first\\first 0",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first\\first 1",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first\\first 2",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 24,
+      "sha256": "b7f594b6180509d31b498be429bc05e70b91684158140991679c4e23833a68c3"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "second\\second 0",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second\\second 1",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second\\second 2",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   }
+  ]
+ },
+ "unordered-nothing-newer": {
+  "made_by": "Windows 10.0 build 26200",
+  "how": "As unordered-newer, then left alone until Windows had written those entries too into the hive file.",
+  "page_changed_by_hand": false,
+  "changed_by_hand": "only the node and clock sequence of the time-based GUIDs in the base blocks (they hold the machine's network address), with the checksums set again, before Windows loaded the copy",
+  "sequence_numbers": [
+   2,
+   1
+  ],
+  "log1_entries": [
+   3
+  ],
+  "log2_entries": [
+   2
+  ],
+  "note": "paths are from the hive root; the root key itself is the empty path",
+  "keys": [
+   {
+    "path": "",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 22,
+      "sha256": "94058368fee5d5ccd06fa25ad269f338caaa045d1b6ddd0769c2f8cf06112b8f"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "first\\first 0",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first\\first 1",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "first\\first 2",
+    "last_write_filetime": 134432331019774241,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 24,
+      "sha256": "b7f594b6180509d31b498be429bc05e70b91684158140991679c4e23833a68c3"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "second\\second 0",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second\\second 1",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "second\\second 2",
+    "last_write_filetime": 134432331047157424,
+    "class": "",
+    "values": []
+   }
+  ]
+ },
+ "ordered": {
+  "made_by": "Windows 10.0 build 26200",
+  "how": "A hive made, unloaded and loaded again; a key written and flushed. Read right after that.",
+  "page_changed_by_hand": false,
+  "changed_by_hand": "only the node and clock sequence of the time-based GUIDs in the base blocks (they hold the machine's network address), with the checksums set again, before Windows loaded the copy",
+  "sequence_numbers": [
+   4,
+   3
+  ],
+  "log1_entries": [
+   3
+  ],
+  "log2_entries": [
+   2
+  ],
+  "note": "paths are from the hive root; the root key itself is the empty path",
+  "keys": [
+   {
+    "path": "",
+    "last_write_filetime": 134432331113479808,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "after",
+    "last_write_filetime": 134432331113479808,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 22,
+      "sha256": "3ee13e7253d5b7cd12e616503f0950a078514a3283f70d5c283e7c63e56425b3"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "after\\after 0",
+    "last_write_filetime": 134432331113479808,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "after\\after 1",
+    "last_write_filetime": 134432331113479808,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "after\\after 2",
+    "last_write_filetime": 134432331113479808,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "before",
+    "last_write_filetime": 134432331111741056,
+    "class": "",
+    "values": [
+     {
+      "name": "text",
+      "type": 1,
+      "size": 24,
+      "sha256": "ddadd37240cc3aa4f1dab0cd60eb1980190e0feb93646ce438df99b70c7060a0"
+     },
+     {
+      "name": "number",
+      "type": 4,
+      "size": 4,
+      "sha256": "9d9f290527a6be626a8f5985b26e19b237b44872b03631811df4416fc1713178"
+     },
+     {
+      "name": "bytes",
+      "type": 3,
+      "size": 40,
+      "sha256": "5faa4eec3611556812c2d74b437c8c49add3f910f10063d801441f7d75cd5e3b"
+     }
+    ]
+   },
+   {
+    "path": "before\\before 0",
+    "last_write_filetime": 134432331111741056,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "before\\before 1",
+    "last_write_filetime": 134432331111741056,
+    "class": "",
+    "values": []
+   },
+   {
+    "path": "before\\before 2",
+    "last_write_filetime": 134432331111741056,
+    "class": "",
+    "values": []
+   }
+  ]
+ }
+}

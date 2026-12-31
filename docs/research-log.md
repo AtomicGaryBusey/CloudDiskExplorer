@@ -947,9 +947,19 @@ name the zone without the registry. `cdexp timezone` reads it, and `cdexp reg` r
   write to a hive, call RegFlushKey, then read the clusters of the hive and its logs from the raw volume, by the runs that
   FSCTL_GET_RETRIEVAL_POINTERS gives. Those are the files as a power cut would leave them. RegFlushKey writes to the system: use
   it on a test machine only, never on evidence. In 12 such states cdexp gave what Windows gave: keys, times, classes, value names,
-  types and data. Nine hives that the system used were equal too: 434,233 keys and 820,601 values. Not shown: whether Windows can
-  leave its newest changes only in log entries that do not follow the hive's sequence number, which cdexp reports and does not
-  apply.
+  types and data. Nine hives that the system used were equal too: 434,233 keys and 820,601 values.
+- **The newest changes can be only in log entries that do not follow the hive (2026-12-31, Windows 11 build 26200).** Windows writes a
+  hive's pages into its file on its own and leaves the sequence numbers as they were. The next flush starts the other log again, over
+  its old entries. From then until the hive is unloaded, no entry follows the hive's secondary number. Four test hives did this each
+  time. So did hives of a Windows that had run for about two hours: SOFTWARE (8010 and 8009, entries 8055 to 8057) lacked 2 keys,
+  showed 2 that were gone, and had 17 old key times; SYSTEM (8612 and 8611, entries 8697 to 8705) had 3 old key times. With all entries
+  applied, the names and times were Windows' own. Nothing in the base blocks says that the entries had reached the file. Until this
+  day cdexp applied none of them.
+  - **The rule.** The logs are newer where a page of theirs holds a key written after every key of the hive. That the newest key does
+    not get older is not enough: a newest key on a page that no log has is still there after a roll back. The Magnet image above fails
+    the test, as it must. Only the last run of entries without a gap is applied: after its new entries, a log can still have older ones.
+  - **Not known:** a hive and logs copied from a running system at different moments, on a computer whose clock was set back in
+    between, can pass the test and be rolled back. The note gives both times.
 - **exFAT records a UTC offset per timestamp.** On the NGDC 2012 "Tracy external" drive (Washington DC, July 2012)
   383 timestamps carry +04:00, 47 carry -04:00 and 5 carry +07:00. An exFAT image made on this Mac (macOS 27.0.1, at
   UTC-07:00) explains it: macOS wrote offset byte 0x9C (+07:00) and a local time of UTC+7, so UTC comes out right but
