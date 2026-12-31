@@ -335,6 +335,8 @@ The owner: "I do want carving available in the GUI." `cdexp carve` and the GUI's
   in part, with the flag as the only word of it.
 - [ ] UTF-16 text with no byte order mark (any platform): the GUI's file viewer shows it wrongly, Latin text as UTF-8 with NUL characters
   between the letters, Korean, Japanese and Russian as Windows-1252. Let the reader choose the encoding. `file type` says "not recognized".
+- [ ] The `macos` set of `collect` leaves out Apple Mail and Messages, Spotlight's stores, the `.DS_Store` files, and the history of browsers other than
+  Safari, Chrome and Firefox (Edge, Brave). Decide for each whether it belongs in a triage set: some are large or very private.
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
 - [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
 - [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
