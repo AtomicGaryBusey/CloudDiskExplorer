@@ -82,3 +82,39 @@ def test_a_message_longer_than_is_read_says_so_whatever_eudoras_marks_took(monke
     marks = b"<x-flowed>\r\n" * 300
     (row,), _ = mbox.read(message(b"long", b"", b"Hello\r\n" + marks + b"x" * 5000), "In.mbx")
     assert "only the first 5000 of its" in row["cut_short"]
+
+
+@pytest.mark.parametrize("headers", [
+    b"Content-Type: multipart/mixed; boundary*=utf-8''%C3%A9\r\n", b"Content-Type: multipart/mixed; boundary=\xe9\r\n", b"X: y\rContent-Type: multipart/mixed; boundary=B1\r\n",
+    b"Content-Type: multipart/mixed; boundary=B1\rX: y\r\n", b"Content-Transfer-Encoding: base64\rX: y\r\n", b"X: y\rContent-Transfer-Encoding: base64\r\n",
+    b"no header\r\nContent-Type: multipart/mixed; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\nContent-Type: multipart/mixed; boundary=B2\r\n",
+    b"Content-Type: multipart/mixed; charset*=utf-8''%C3%A9; boundary=B1\r\n", b"Content-Type: multipart/mixed; boundary=B1\r\n\tContent-Type: text/html\r\n"])
+def test_the_text_is_shown_whatever_the_headers_are(headers):
+    rows, notes = mbox.read(message(b"x", headers, b"Meet at nine, by the gate.\r\n"), "In.mbx", True)
+    assert len(rows) == 1 and not notes and "Meet at nine, by the gate." in rows[0]["body"] and rows[0]["cut_short"] is None
+
+
+def test_a_fault_in_what_eudora_left_costs_no_message(monkeypatch):
+    monkeypatch.setattr(mbox.eudora, "as_kept", lambda raw: 1 / 0)
+    rows, notes = mbox.read(message(b"x", b"", b"Hi\r\n"), "In.mbx")
+    assert [r["subject"] for r in rows] == ["x"] and not notes
+
+
+def test_the_text_is_shown_under_random_headers():
+    import random
+
+    given = [b"Content-Type: multipart/mixed; boundary=B1", b"Content-Type: text/html", b"Content-Transfer-Encoding: base64", b"Subject: s", b" folded", b"junk",
+             b"Content-Transfer-Encoding: quoted-printable", b"Content-Type: multipart/mixed; boundary=\"\xe9\"", b"\tboundary=B1", b"Content-Type:",
+             b"content-type : text/plain; charset=utf-16", b"Content-Type: message/rfc822", b"Content-Type: multipart/alternative; boundary*0=B; boundary*1=1"]
+    pick = random.Random(3)
+    for _ in range(3000):
+        headers = b"".join(pick.choice(given) + pick.choice([b"\r\n", b"\n", b"\r"]) for _ in range(pick.randrange(6)))
+        rows, notes = mbox.read(LINE + headers + b"\r\nMARK the gate at nine\r\n", "In.mbx", True)
+        assert len(rows) == 1 and not notes and "MARK" in rows[0]["body"], headers
+
+
+def test_text_that_is_still_base64_is_decoded():
+    import base64
+
+    (row,), _ = mbox.read(message(b"x", b"Content-Transfer-Encoding: base64\r\n", base64.encodebytes(b"The gate at nine, or the bridge at ten if it rains again.")), "f", True)
+    assert row["body"].startswith("The gate at nine")

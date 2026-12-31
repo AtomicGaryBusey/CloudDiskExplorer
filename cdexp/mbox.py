@@ -297,7 +297,10 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
             raw, kept = data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], None
             size = end - offset
             if of_eudora:
-                restored, said, kind = eudora.as_kept(raw)
+                try:
+                    restored, said, kind = eudora.as_kept(raw)
+                except Exception:       # noqa: BLE001 - the message is given as it is stored
+                    kind = None
                 if kind is not None:
                     if size == len(raw):        # what is parsed is not what is stored; one longer than is read stays so
                         size = len(restored)
