@@ -3,47 +3,10 @@
 On this page you install Cloud Disk Explorer, open a disk image, and copy files out of it. You use the command line
 first, and then the graphical interface. A cloud account is not necessary: the practice image is in the repository.
 
-Python 3.11 to 3.14 and Git are necessary. To get them, read the page for your system:
-[Mac](install-mac.md), [Linux](install-linux.md) or [Windows](install-windows.md). If you did all the steps there, continue
-with step 2 on this page.
-
 ## 1. Install Cloud Disk Explorer
 
-Install Cloud Disk Explorer from a copy of its repository. It is not on PyPI.
-
-On macOS and Linux, type these commands:
-
-```sh
-git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git && cd CloudDiskExplorer
-python3 -m venv .venv
-.venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock
-.venv/bin/pip install --no-deps -e .
-. .venv/bin/activate
-```
-
-On Windows, type these commands in PowerShell:
-
-```powershell
-git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
-cd CloudDiskExplorer
-python -m venv .venv
-.venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
-.venv\Scripts\pip install --no-deps -e .
-Set-Alias cdexp "$PWD\.venv\Scripts\cdexp.exe"
-```
-
-The last command lets you type `cdexp` in this terminal. If you open a new terminal, go to the `CloudDiskExplorer`
-folder and type the last command again.
-
-Then examine the installation:
-
-```sh
-cdexp doctor
-```
-
-This command shows the Python build, the libraries and the other programs that Cloud Disk Explorer can use. The word
-`MISSING` is not an error. The line below it tells you what you cannot do without that part. For this page, the parts
-that are `MISSING` below `extras` or `programs` are not necessary.
+Do the steps on the page for your system: [Mac](install-mac.md), [Linux](install-linux.md) or [Windows](install-windows.md).
+Then continue here, in the same terminal and in the `CloudDiskExplorer` folder.
 
 ## 2. Open the practice image
 
