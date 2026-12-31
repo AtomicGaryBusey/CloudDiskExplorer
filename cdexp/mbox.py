@@ -10,13 +10,15 @@ HTML turned into text), with its whole text only when asked for.
 
 from __future__ import annotations
 
+import binascii
 import itertools
 import email
 import email.policy
 import email.utils
+import datetime
 import re
 
-from . import mailstore
+from . import eudora, mailstore
 
 MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
@@ -39,7 +41,7 @@ def bounds(data: bytes) -> list[tuple[int, int]]:
     """(start, end) of each message: from one "From " line at a line's start to the next. A body line that starts
     with "From " is written ">From " by mail programs, so it does not split a message."""
     starts = []
-    for found in FROM_LINE.finditer(data, 0, MAX_MBOX):
+    for found in (eudora.SEPARATOR if eudora.is_eudora(data) else FROM_LINE).finditer(data, 0, MAX_MBOX):
         starts.append(found.start())
         if len(starts) > MAX_MESSAGES:
             break
@@ -61,23 +63,61 @@ def _date(value) -> tuple[str | None, int | None]:
         return None, None
     try:
         when = email.utils.parsedate_to_datetime(str(value))
-    except Exception:
+        if when.tzinfo is None:
+            return None, None
+        return when.astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), int(when.timestamp() * 1e9)
+    except Exception:           # noqa: BLE001 - no date, or one that is outside the calendar as UTC (the last hours of year 9999)
         return None, None
-    if when.tzinfo is None:
-        return None, None
-    seconds = when.timestamp()
-    return when.astimezone(__import__("datetime").timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), int(seconds * 1e9)
+
+
+BASE64_LINE = re.compile(r"[A-Za-z0-9+/]+={0,2}")
+
+
+def _unbased(stored: str, charset: str) -> bytes:
+    """The text of a part that its header calls base64, with nothing of it lost: what decodes to text, or has the look that
+    encoders give it, is decoded, and lines that are no base64 (a mailing list's, below it) stay. All other stays as it is stored:
+    words decode to noise."""
+    lines = stored.splitlines()
+    end = next((at for at, line in enumerate(lines) if line.strip() and BASE64_LINE.fullmatch(line.strip()) is None), len(lines))
+    end = next((at + 1 for at, line in enumerate(lines[:end]) if "=" in line), end)          # nothing after the padding is decoded
+    coded = [line.strip() for line in lines[:end] if line.strip()]
+    whole, kept = "".join(coded), stored.encode("utf-8", "surrogateescape")
+    if not whole or len(whole.rstrip("=")) % 4 == 1:
+        return kept
+    text = binascii.a2b_base64(whole + "=" * (-len(whole) % 4))
+    width = len(coded[0])
+    if width < 60 or len(coded[-1]) > width or any(len(line) != width for line in coded[:-1]):
+        try:
+            if not all(c.isprintable() or c.isspace() for c in text.decode(charset)):
+                return kept
+        except (LookupError, ValueError):
+            return kept
+    rest = "\n".join(lines[end:])
+    return text + (b"\n" + rest.encode("utf-8", "surrogateescape") if rest.strip() else b"")
+
+
+def _stored(part) -> str | None:
+    """A part's text as it is stored, a byte outside ASCII as a surrogate; None where it has parts. Not by get_payload(), which
+    decodes such bytes by the character set that the part names, and raises where that is none."""
+    stored = getattr(part, "_payload", None)
+    return stored if isinstance(stored, str) else None
 
 
 def _text(part) -> str:
     try:
-        payload = part.get_payload(decode=True) or b""
+        charset = part.get_content_charset() or "utf-8"
+        how, stored = str(part.get("Content-Transfer-Encoding") or "").strip().lower(), _stored(part)
+        if stored is not None and how == "base64":
+            payload = _unbased(stored, charset)
+        else:
+            payload = part.get_payload(decode=True) or b""
+            if stored is not None and "uue" in how and payload != stored.encode("utf-8", "surrogateescape"):
+                payload += b"\n" + stored.encode("utf-8", "surrogateescape")          # what the decoder leaves out is in it
     except Exception:
         return ""
-    charset = part.get_content_charset() or "utf-8"
     try:
         return payload.decode(charset, "replace")
-    except LookupError:
+    except (LookupError, ValueError):           # no codec of that name, or one that takes no such bytes whatever is asked (idna)
         return payload.decode("cp1252", "replace")
 
 
@@ -91,6 +131,59 @@ def _parts(msg):
     for sub in msg.get_payload():
         if hasattr(sub, "get_content_type"):
             yield from _parts(sub)
+
+
+# what writers put before the first part for programs older than MIME
+USUAL_OUTSIDE = re.compile(r"(?:This is (?:a|an) (?:cryptographically signed |OpenPGP/MIME signed |S/MIME signed |multi-?part |MIME-encapsulated )?message"
+                           r"(?: in MIME format| \(RFC 4880(?: and 3156)?\))?\.?)?", re.IGNORECASE)
+OUTSIDE = "[text outside the message's parts, which mail programs do not show]"
+
+
+def _attached(part) -> bool:
+    """Whether a part is given as a file: one that names it or says so, and one that is no text, with a name or without."""
+    return bool(_name(part)) or str(part.get("Content-Disposition") or "").strip().lower().startswith("attachment") or \
+        not part.is_multipart() and part.get_content_maintype() not in ("text", "multipart")
+
+
+def _name(part) -> str | None:
+    try:
+        return part.get_filename()
+    except Exception:           # noqa: BLE001 - a character set that is none, in the name's own form (RFC 2231)
+        return "(a name that cannot be read)"
+
+
+def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
+    """([("plain" or "html", text)] of the message's parts in order, [text that is outside its parts]). Of the forms of one text
+    (multipart/alternative) one is given, the plain one if there is one; every other text part is. Until 2026-12-31 only
+    the first of a message was, and nothing said that there were more."""
+    outside, left = [], [MAX_PARTS]
+
+    def walk(node):
+        left[0] -= 1
+        kind = node.get_content_type()
+        if left[0] < 0 or kind == "message/rfc822":
+            return []
+        if node.is_multipart():
+            if node.get_content_maintype() == "multipart":
+                outside.extend(text for text in (node.preamble, node.epilogue) if text)
+            found = [walk(sub) for sub in node.get_payload() if hasattr(sub, "get_content_type")]
+            if node.get_content_maintype() == "message":        # a report's fields are the headers of what is in it
+                found = [[("plain", "\n".join(f"{name}: {value}" for name, value in sub.items()))] + texts
+                         for sub, texts in zip(node.get_payload(), found)]
+            if kind != "multipart/alternative":
+                return [text for texts in found for text in texts]
+            said = [texts for texts in found if any(text.strip() for _, text in texts)]
+            return next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
+        if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
+            outside.append(_text(node))
+            return []
+        if node.get_content_maintype() != "text" or _attached(node) and kind != "text/x-moz-deleted":
+            return []
+        return [("html" if kind == "text/html" else "plain", _text(node))]
+
+    texts = walk(msg)
+    told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
+    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))]
 
 
 def mime_parts(msg, cut_short: bool) -> str:
@@ -123,11 +216,12 @@ UUENCODED = re.compile(r"^begin [0-7]{3} \S", re.MULTILINE)
 
 
 def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = False, size: int | None = None,
-            lost: str | None = None, everywhere: bool = False, envelope: bool = True) -> dict:
+            lost: str | None = None, everywhere: bool = False, envelope: bool = True, kept: tuple | None = None) -> dict:
     """One message's row, as mailstore.py makes them for Outlook. `raw` may be cut short (`size` is its whole
     length): at most the "From " line and MAX_MESSAGE bytes after it are given. `lost`: why the store no longer has all
     of the message, in words (dbx.py), which are missing at its end, or `everywhere` in it.
-    `envelope`: whether it begins with that line (a message in a file of its own does not)."""
+    `envelope`: whether it begins with that line (a message in a file of its own does not). `kept`: of a message that
+    Eudora took apart, (what to say of it, the type that its headers gave)."""
     cut = raw.find(b"\n", 0, MAX_ENVELOPE)       # the "From " line: the envelope sender and the time it arrived
     head, rest = (b"", raw) if not envelope else (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
     parsed = (len(head) + 1 if envelope else 0) + MAX_MESSAGE         # how far into it
@@ -135,8 +229,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
-    plain = html = None
-    attachments = []
+    attachments, of_files = [], 0
     altered = []            # Thunderbird's marks of an attachment deleted or detached from this copy
     # A message longer than MAX_MESSAGE is parsed to there: an attachment in it may be cut, and one with damaged
     # encoding decodes to other bytes than were sent. Neither gets a hash, which would match nothing and look like
@@ -151,10 +244,10 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     for count, part in enumerate(_parts(msg)):
         if count >= MAX_PARTS:
             break
-        forwarded = part is not msg and part.get_content_type() == "message/rfc822"
+        forwarded = part.get_content_type() == "message/rfc822"
         if part.is_multipart() and not forwarded:
             continue
-        name = part.get_filename()
+        name = _name(part)
         if forwarded and not name:
             inner = part.get_payload(0) if isinstance(part.get_payload(), list) and part.get_payload() else None
             subject = " ".join(str((inner or {}).get("Subject") or "").split())[:200] if inner is not None else ""
@@ -163,11 +256,11 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         apart = part.get("X-Apple-Content-Length") is not None and not part.is_multipart() and not str(part.get_payload() or "").strip()
         if part.get_content_type() == "text/x-moz-deleted":
             altered.append(f"{name or 'an attachment'} deleted in Thunderbird (text/x-moz-deleted: its name kept, "
-                           f"its contents gone)")
+                           f"its contents gone: what its place holds is in the body)")
         elif external:
             altered.append(f"{name or 'an attachment'} detached by Thunderbird, saved outside the message at "
                            f"{str(external)[:300]}")
-        if name or forwarded or (part.get("Content-Disposition") or "").lower().startswith("attachment"):
+        if forwarded or _attached(part):
             try:
                 if forwarded:           # the forwarded message as it was attached: its bytes, an .eml
                     inner = part.get_payload(0)
@@ -182,9 +275,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             # anywhere, decode to the same bytes and are not damage (the parser's own defect list has both: the
             # second adversarial review of 2026-11-12: such attachments lost their hash)
             damaged = False
-            if (part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
-                text = part.get_payload(decode=False)
-                damaged = isinstance(text, str) and BASE64_TEXT.fullmatch("".join(text.split())) is None
+            if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
+                text = _stored(part)
+                damaged = not part.is_multipart() if text is None else BASE64_TEXT.fullmatch("".join(text.split())) is None
             if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":
                 if cut_short or damaged or not length:
                     if cut_short or damaged:
@@ -204,14 +297,22 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
                     not_whole.append(f"{str(name or 'an attachment')[:200]}: "
                                      + (f"{CUT}: {lost or unclosed}" if part is last else f"not the whole file: {lost}")
                                      + ("; its size and sha256 are of what is there" if digest else ""))
+            of_files += 1
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest, **partial})
-        elif part.get_content_type() == "text/plain" and plain is None:
-            plain = _text(part)
-        elif part.get_content_type() == "text/html" and html is None:
-            html = _text(part)
-    form, body = ("plain", mailstore._lines(plain)) if plain else ("html", mailstore.html_text(html)) if html else \
-        (None, "")
+    texts, outside = _texts(msg)
+    form = next((kind for kind, text in texts if text), None)
+    shown, room = [], mailstore.MAX_BODY_SOURCE         # HTML costs time to read: so much of a message, not of each part
+    for kind, text in texts:
+        shown.append(mailstore._lines(text) if kind == "plain" else mailstore.html_text(text[:room]))
+        room -= min(len(text), room) if kind == "html" else 0
+    body = "\n\n".join(text for text in shown if text)
+    last_text = OUTSIDE + "\n" + mailstore._lines("\n\n".join(outside)) if outside else ""
+    given = body[:mailstore.MAX_BODY]
+    if outside:         # it has a place within the limit, however long the body is
+        form, place = form or "plain", max(mailstore.MAX_BODY - len(last_text), mailstore.MAX_BODY // 2)
+        given = (body[:place] + "\n\n" if body else "") + last_text[:mailstore.MAX_BODY - min(len(body), place)]
+        body = (body + "\n\n" if body else "") + last_text
     status = msg.get("X-Mozilla-Status")
     try:
         flags = int(str(status).strip(), 16) if status else 0
@@ -223,16 +324,26 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
+    if outside:
+        notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
+                     f"at the end of the body, under a line that says so. It begins {outside[0][:100]!r}")
+    if sum(1 for _ in itertools.islice(_parts(msg), MAX_PARTS + 1)) > MAX_PARTS:
+        notes.append(f"it has more than {MAX_PARTS} parts: the text and the attachments of the rest are not given")
+    if of_files > len(attachments):
+        notes.append(f"it has {of_files} attachments: {len(attachments)} are listed")
+    if sum(len(text) for kind, text in texts if kind == "html") > mailstore.MAX_BODY_SOURCE:
+        notes.append(f"its HTML is longer than {mailstore.MAX_BODY_SOURCE} characters: the text of the rest is not given")
     notes.extend(altered)
+    notes.extend(kept[0] if kept else ())
     if unhashed:
         notes.append("not hashed, as the bytes here are not the whole file: " + ", ".join(unhashed[:10]))
     if msg.get("X-Mozilla-Altered") and not altered:
         notes.append(f"X-Mozilla-Altered: {str(msg.get('X-Mozilla-Altered'))[:200]} (Thunderbird changed this copy)")
-    if not altered:
+    if not altered and not kept:
         # the message's type says whether it ever had room for an attachment: not of a message cut short, nor of one
         # whose text holds a uuencoded file, the way before MIME
         kinds = {part.get_content_type() for part in itertools.islice(_parts(msg), MAX_PARTS)}
-        structure = None if cut_short or ends_early or lost or UUENCODED.search(plain or "") else \
+        structure = None if cut_short or ends_early or lost or UUENCODED.search(body) else \
             "multipart/mixed" if "multipart/mixed" in kinds else msg.get_content_type()
         said = mailstore.attachment_note(body, len(attachments), structure)
         if said and (ends_early or lost):
@@ -259,7 +370,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             # attachments Thunderbird marks as deleted or detached from this copy: 0 says none is marked, so a Sent
             # copy with none was not stripped by Thunderbird's own commands (the MCP server's round r1217)
             "attachments_removed": len(altered),
-            "mime_parts": mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
+            "mime_parts": f"{kept[1]} (its headers; Eudora keeps the text alone)" if kept else
+            mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
             "cut_short": "; ".join(not_whole) or None,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
@@ -269,7 +381,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "delivered": None, "submitted": date_ns, "created": None, "modified": None,
             "conversation_topic": None, "attachments": attachments, "body_format": form, "body_length": len(body),
             "body_preview": mailstore.preview(body),
-            "body": body[:mailstore.MAX_BODY] if bodies else None,
+            "body": given if bodies else None,
             "offset": offset, "envelope": head.decode("utf-8", "replace").strip()[5:][:200] or None,
             # A news post names its groups (RFC 5536); a mail message does not
             "newsgroups": str(msg.get("Newsgroups") or "").strip()[:MAX_HEADER] or None,
@@ -285,12 +397,24 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
     spans = bounds(data)
     if len(spans) >= MAX_MESSAGES:
         notes.append(f"more than {MAX_MESSAGES} messages: the rest are not listed")
-    out = []
+    if data and not spans:
+        notes.append("no message is read: its first line is not whole")
+    out, of_eudora = [], eudora.is_eudora(data)
     for number, (offset, end) in enumerate(spans, 1):
         try:
             # Sliced to what is parsed, so a huge message is not copied whole
-            out.append(message(data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], folder, number, offset,
-                               bodies, size=end - offset))
+            raw, kept = data[offset:min(end, offset + MAX_ENVELOPE + MAX_MESSAGE)], None
+            size = end - offset
+            if of_eudora:
+                try:
+                    restored, said, kind = eudora.as_kept(raw)
+                except Exception:       # noqa: BLE001 - the message is given as it is stored
+                    kind = None
+                if kind is not None:
+                    if size == len(raw):        # what is parsed is not what is stored; one longer than is read stays so
+                        size = len(restored)
+                    raw, kept = restored, (said, kind)
+            out.append(message(raw, folder, number, offset, bodies, size=size, kept=kept))
         except Exception as exc:
             notes.append(f"message {number} at byte {offset}: not parsed ({type(exc).__name__})")
     return out, notes

@@ -6,8 +6,11 @@ import pytest
 
 from cdexp import zstdframe
 
-zstandard = pytest.importorskip("zstandard")
-FRAME = zstandard.ZstdCompressor().compress(b"abcdefgh" * 50000)
+try:
+    from compression.zstd import compress           # Python 3.14
+except ImportError:
+    compress = pytest.importorskip("zstandard").ZstdCompressor().compress
+FRAME = compress(b"abcdefgh" * 50000)
 
 
 def test_a_frame_whole_padded_and_limited():
@@ -17,7 +20,7 @@ def test_a_frame_whole_padded_and_limited():
 
 
 def test_a_frame_that_makes_far_more_is_read_only_to_the_limit():
-    bomb = zstandard.ZstdCompressor().compress(bytes(64 << 20))
+    bomb = compress(bytes(64 << 20))
     assert zstdframe.decompress(bomb, 65536) == bytes(65536)
 
 
@@ -39,3 +42,11 @@ def test_no_decoder_is_said(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", without)
     with pytest.raises(zstdframe.ZstdUnavailable, match="Python 3.14, or the zstandard package"):
         zstdframe.decompress(FRAME, 10)
+
+
+def test_frames_one_after_another_and_what_is_said_of_damage():
+    two = compress(b"one " * 1000) + compress(b"two")
+    assert zstdframe.frames(two, 1 << 20) == (b"one " * 1000 + b"two", None) and zstdframe.frames(two, 10) == ((b"one " * 3)[:10], None)
+    assert zstdframe.frames(two[:-2], 1 << 20)[1] == "its compressed data ends early"
+    out, why = zstdframe.frames(two + b"plain", 1 << 20)
+    assert out == b"one " * 1000 + b"two" and "4003 bytes of the message came out before that was found, and the last of them can be wrong" in why

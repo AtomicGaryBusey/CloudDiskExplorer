@@ -430,6 +430,8 @@ What this server is and what it can do.
 | `home` | The home folder of the user who runs the server |
 | `about` | The text that `cdexp about` prints |
 
+`features` does not change while the server runs, so ask for it once for each server that you start. Other fields can change.
+
 #### Feature flags
 
 A flag says that this server has something that the first API did not have. Read the flags to find out what a server can do.
@@ -485,6 +487,7 @@ A flag says that this server has something that the first API did not have. Read
 | `xfs-checksums-said` | an XFS file's or folder's inode, list of extents and folder blocks that fail their checksum are in `entry_note`, `X-Cdexp-Damage-Passed` and the index's unreadable folders |
 | `btrfs-contents-checked` | `X-Cdexp-Damage-Passed` tells of a Btrfs file's sectors that fail their checksum too, and `sent` in the examination record has `damage_passed` |
 | `partial-dirs` | an index job's `partial_dirs` |
+| `mail-eudora` | `mail` reads Eudora's `.mbx` files |
 | `mail-eml` | `mail` reads `.eml` and `.emlx` files, with `file_ref` |
 | `mail-maildir` | `mail` reads Maildir folders. `file_ref` (`@N`) of a row is taken as `message` too |
 | `damage-passed` | the header `X-Cdexp-Damage-Passed` of `download` and `view` |
@@ -1628,8 +1631,8 @@ These parameters add fields. Each one reads more of the disk:
 | `types=1` | `file_type` and `type_mismatch` |
 | `type_mismatch=1` | The same, and keeps only files whose contents do not fit their extension (reads at most 200,000 files) |
 | `owner=1` | `owner`, on ext |
-| `allocated=1` | `allocated`: the bytes that the file takes on the volume. `null` when not known, for example for contents kept in the file's own record. **For a deleted file, another file can hold those blocks now** (feature `find-allocated`) |
-| `shared=1` | `shared_bytes`, `shared_with` (up to 5 paths), `shared_with_more`, `shared_cut` (the count is not complete): what other live entries share, such as clones and hard links. Run the `owner` analysis first, or you get `409 extents_not_built` (feature `find-shared`) |
+| `allocated=1` | `allocated`: the bytes that the file takes on the volume. `null` when not known, for example for contents kept in the file's own record. Holes take no space. It can be more than `size`, and is 0 for an empty file. On F2FS, EROFS, and ReiserFS it can be up to a block too small. **For a deleted file, another file can hold those blocks now** (feature `find-allocated`) |
+| `shared=1` | `shared_bytes`, `shared_with` (up to 5 paths), `shared_with_more`, `shared_cut` (the count is not complete): what other live entries share, such as clones and hard links. Deleted entries are not counted. All four are `null` for a folder, a stream, an entry that is not in the index, and encrypted APFS. Run the `owner` analysis first, or you get `409 extents_not_built` (feature `find-shared`) |
 
 `ls` takes `types`, `owner`, `allocated`, and `shared` too.
 
@@ -1712,7 +1715,7 @@ Downloads a file or an NTFS stream.
 
 **To download a part**, add `offset` and `length`, or `tail`, in bytes (decimal, or hex with `0x`). This does not work with a
 `variant` (feature `download-range`). The parts of a file, joined, are the same as the whole download. An `offset` after the end
-gives no bytes.
+gives no bytes. `tail` counts from the recorded size. If the data ends before that size, the read fails.
 
 **Read to the end of the stream.** There is no `Content-Length`, because the recorded size of a file can be wrong. An HTTP/1.1
 download is complete only when its last, empty chunk comes. If a read fails, the server cuts the connection, so you never get a
@@ -1738,11 +1741,11 @@ file that only looks complete.
 | Header | When | Meaning |
 |---|---|---|
 | `X-Cdexp-Kind`, `X-Cdexp-Link`, `X-Cdexp-Link-Cut` | A link | For a symbolic link, the download is the text of the target, not a file's contents. The target is given up to 4,000 characters |
-| `X-Cdexp-Cut-Short` | A cut archive | How much of the file is there. The download stops there |
+| `X-Cdexp-Cut-Short` | A cut archive | How much of the file is there. A download is broken off there: the connection is cut. `view` ends normally |
 | `X-Cdexp-Never-Read` | Sectors that could not be read at acquisition | How many bytes, and where. **A hash of the download is not the file's.** For a file over 16 MiB it can say that this is not known yet. Not given for `slack`, `record-slack`, and `ea` |
 | `X-Cdexp-Damage-Passed` | Damage on the volume | The file was found or read past damage, or it is a compressed EROFS file whose whole index is zeros. **Its bytes and hash can be wrong.** For a large file on Btrfs, read the entry again after the download (feature `damage-passed`) |
 | `X-Cdexp-Data-Errors` | A floppy image | Bytes that were read with an error. They can be right (feature `floppy-data-errors`) |
-| `X-Cdexp-Recovery` | A deleted file | Two numbers: the clusters read, and how many are in use again, so that those bytes are a later file's. Or `unknown`. **0 in use means free now, not proven to be this file's** (feature `deleted-clusters-in-use`) |
+| `X-Cdexp-Recovery` | A deleted file | Two numbers: the clusters read, and how many are in use again, so that those bytes are a later file's. Or `unknown`, also when another deleted file names the same free clusters. **0 in use means free now, not proven to be this file's.** No header: the file is not deleted, or it is a deleted file that is empty or kept in its MFT record (feature `deleted-clusters-in-use`) |
 | `X-Cdexp-Only-Zeros` | A deleted file | It reads as zeros: `whole`, or `first N` bytes that were looked at. The disk does not say why (feature `only-zeros`) |
 | `X-Cdexp-Second-Fat` | A damaged FAT | Two numbers: the links of the file's chain that came from the second FAT, and all its links |
 
@@ -1772,8 +1775,9 @@ evidence**. Use it to check a range before you rely on its hash. It reads nothin
 Response `200`: `volume`, `offset`, `length`, `known`, `unread_bytes`, `range_count`, `ranges` (the first 1,000), `truncated`. With
 `ranges`: `volume`, `known`, `unread_bytes`, and `results`, one for each range.
 
-**`known: false` means that nothing is known**, for example because a raw image keeps no such record. It does not mean that
-everything was read. `note` says why.
+**`known: false` means that nothing is known**, and `unread_bytes` is then `null`. It does not mean that everything was read. `note`
+says why: for example, a raw image keeps no such record, or the volume is not one range of the disk (LVM, a storage space, a shadow
+copy). With `ranges`, bytes that are in two ranges count twice.
 
 Errors: `400 bad_request`, `400 past_end`.
 
@@ -1852,7 +1856,8 @@ A path can name another folder a moment after you check it. With `output_identit
 device number and file number (`st_dev` and `st_ino`), as whole numbers or text.
 
 - The folder must exist. It is opened once, before the job starts, and never through a link.
-- Each file is made inside that open folder, never through a link and never over a file.
+- Each file is made inside that open folder, never through a link and never over a file. If a link is found later under the folder,
+  that file is not exported (`NOT EXPORTED`). If the link is in place of the manifest, the job stops.
 - If it is not the folder that you named, you get `409 output_changed`, and nothing is written.
 - In the manifest, `output` is then the place **inside the folder**, not a full path.
 - The job has `output_identity` and `output_path_names_it`. **`false` means that the path names another folder now, or nothing**;
@@ -1886,7 +1891,8 @@ Asks a job to stop. There is no body. The response is the [job](#job), with `can
 - **Export:** stops before the next file. The file that was being copied is removed.
 - **Index build:** the unfinished index is never used. An older index stays.
 - **Analysis:** the rows found so far are kept, and `partial_rows` counts them. The summary has `cancelled: true`, and the first
-  note says how far the job got. **They are not the whole result** (feature `analysis-partial`).
+  note says how far the job got. **They are not the whole result**, and notes that a full run gives at its end can be missing
+  (feature `analysis-partial`).
 
 Errors: `404 no_job`.
 
@@ -2089,12 +2095,14 @@ Windows event logs. Works on any file system.
 **Rows:** One row per record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`,
 `data` (JSON), `chunk`, `recovered`. `recovered` says why the header of the file does not count this record, or is `null`.
 
-The notes name damaged chunks and records. The summary has `files`, `records`, `shown`, `recovered`, and `problems`.
+The notes name damaged chunks and records. The summary has `files`, `records`, `shown`, `recovered`, `problems`, and `audit_policy`:
+for each Security log, what Windows was set to write to it (feature `evtx-audit-policy`).
 
 **With `ranges`,** the rows come from the headers of each log: `file`, `format` (`evtx` or `evt`), `oldest_record`, `oldest_written`,
 `newest_record`, `newest_written`, `chunks` (how many 64 KiB chunks the file has room for), `chunks_with_records`, `header_chunks` (the
 count in the file's header), `next_record`, `dirty`, `read` (`headers`, `whole file`, or `not read`), and `note`.
 
+- `oldest_written` and `newest_written` are UTC, and `null` for a log with no record.
 - **Oldest and newest are by record number, not by time.** A note says when the oldest was written after the newest.
 - `next_record` can be out of date when the log was not closed correctly. The note then says so.
 - The summary has `ranges`, `files`, `with_records`, `not_read`, `dirty`, and `written_out_of_order`.
@@ -2113,13 +2121,14 @@ Works on any file system.
 | `kinds` | A list of `visit`, `search`, `download`, `host` |
 | `after`, `before` | ISO 8601 times. `after` is included, `before` is not |
 | `search_urls` | `true`: one row for each visit of a search's URL. By default, the visits of one search are one row (feature `browser-searches`) |
-| `search_once` | `true`: one row for the same search terms in each database, with `times_seen` and `last_time`. Not with `search_urls` (feature `browser-search-once`) |
+| `search_once` | `true`: one row for the same search terms in each database. It is the first search, so `time` is the first time. Later ones are merged into it: see `times_seen` and `last_time`. Not with `search_urls` (feature `browser-search-once`) |
 | `no_ad_hosts` | `true`: leave out visits to a short list of advertising and measuring hosts. Searches and downloads always stay |
 | `clock_corrected` | `true`, on NTFS: add `time_corrected` and `clock_note` for times that Windows wrote on a wrong clock (feature `browser-clock-corrected`) |
 
 **Rows:** One row per event, with `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`,
 `search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`,
-`total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, and:
+`total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, `url_kind` (what the URL points at, such as `web`; feature
+`browser-url-kind`), and:
 
 | Column | Meaning |
 |---|---|
@@ -2149,6 +2158,7 @@ The first four are `null` with `search_urls`.
 | `searches_merged` | With `search_once` |
 | `ad_hosts_left_out` | With `no_ad_hosts`: the rows left out, by domain |
 | `url_accounts` | Each account: `account`, `parameter`, `host`, `rows`, `first`, `last` |
+| `url_kinds` | The count of each `url_kind` |
 | `tor_browsers` | Each Tor Browser folder, used or not: `path`, `user`, `created`, `deleted`, `data_folders`, `started` (`null`: not known), `written_at_start`, `written_at_start_deleted`, `history` |
 
 Its notes name each database and table that could not be read, and each log that was applied.
@@ -2159,10 +2169,11 @@ Its notes name each database and table that could not be read, and each log that
 
 **Options:**
 
-- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`, every Maildir, and every `.eml` and `.emlx`)
+- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox`, `NAME.mbx` or `mbox` or is in `/var/mail` or `/var/spool/mail`, every Maildir, and every `.eml` and `.emlx`)
 - `bodies`: true for each message's whole text in `body` (default false)
 - `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 800 characters (64 before feature `mail-maildir`), a `file_ref`, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
-- needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit
+- Outlook stores need `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit. Without it they are not read:
+  the first note says so, and the summary has `missing_readers`
 
 **Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `file_ref`, `note`, and:
 
@@ -2580,10 +2591,12 @@ Windows Prefetch files: which programs ran, and when. Works on any file system.
 | `run_times` | Up to 8 run times, newest first |
 | `executable_path` | Its full path, from the files that it loaded. `null` with a note when the path is not there |
 | `executable_volume`, `executable_volume_serial`, `executable_relative` | The device in that path, the serial number of that volume, and the path inside it |
+| `executable_on_this_volume`, `executable_path_here` | If that volume is this one, by its serial number (`null`: not known), and the path as this volume's index has it |
+| `executable_candidates_here` | When `executable_path` is `null`: files with that name on this volume |
 | `volumes` | Each volume: `serial`, `created`, `device_path` |
 | `files_total`, `files` | How many files it loaded, and with `files: true` up to 1024 of them |
 | `files_matching` | With that option: the files that matched |
-| `loaded_only_here` | Up to 20 files that no other prefetch file of the same program has. It tells apart the runs of a host program such as `rundll32.exe` (feature `prefetch-only-here`) |
+| `loaded_only_here` | Up to 20 files that no other prefetch file of the same program has. It tells apart the runs of a host program such as `rundll32.exe`. `null` when there is no other prefetch file of that program (feature `prefetch-only-here`) |
 | `file`, `version`, `compressed`, `note` | The prefetch file, its format version (17, 23, 26, 30, or 31), and if it is compressed |
 
 With `list`, the columns are `executable`, `prefetch_hash`, `file`, `size`, `file_created`, and `file_modified`.
@@ -2912,7 +2925,8 @@ Older copies of files and folders in the log of an XFS file system.
 | `no_hash` | `true`: do not read the free blocks of files that are gone |
 | `log_volume` | For an external log: the label of the volume on this disk that has it. cdexp checks its UUID |
 
-**Rows:** One row per inode copy, folder block, or note of freed space in the log, oldest first. The columns are `lsn`, `state`,
+**Rows:** One row per inode copy, folder block, or note of freed space in the log, oldest first. Records from before the log's tail
+are included: they are older than what the volume still needs. The columns are `lsn`, `state`,
 `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`,
 `extents_from`, `link`, `block`, `directory`, `entries`, `entries_json`, `inode_now`, `attributes`, and:
 
@@ -2951,7 +2965,8 @@ Deleted files on ext2, ext3, and ext4, with what the journal still has of them.
 | `earlier_files` | `false`: leave out earlier files that had the same inode number |
 | `hash` | `false`: do not read the files that can be recovered. There is then no `sha256` |
 
-**Rows:** One row per deleted file, and one per earlier file of the same inode number that the journal has.
+**Rows:** One row per deleted file, and one per earlier file of the same inode number that the journal has. A file is deleted when
+its inode has a deletion time **or** no links, so `deleted` can be empty.
 
 | Columns | Meaning |
 |---|---|
@@ -3052,7 +3067,7 @@ Compares this volume (A) with another (B).
 | Option | Meaning |
 |---|---|
 | `hash` | `true`: read the files and compare their contents |
-| `hash_changed` | `true`: read only files whose entries differ with the same size, and moved files. **A file whose contents alone changed is then not found.** Not with `hash` (feature `diff-hash-changed`) |
+| `hash_changed` | `true`: read only files whose entries differ with the same size, and moved files. **A file whose contents alone changed is then not found**, and no move is found by contents. Not with `hash` (feature `diff-hash-changed`) |
 | `hash_max_size` | Do not read files larger than this many bytes. Their `hash` says so (feature `diff-hash-max-size`) |
 | `hash_estimate` | `true`: read nothing, and say what a run with these options would read. See [the columns](../user-guide/cli.md#what-a-hashed-diff-would-read) (feature `diff-hash-estimate`) |
 | `fetch_limit` | The most bytes to ask from remote sources. The job stops before it goes over, with `error_code` `fetch_limit`. Rows found before are kept, and **the comparison is not whole** (feature `diff-fetch-limit`) |
@@ -3067,7 +3082,10 @@ Compares this volume (A) with another (B).
   `fetch_unknown_files`, `fetch_unknown_bytes`, `fetch_pages_kept`, `images_if_changed`, and `inside_images`. **With
   `fetch_pages_kept: false`, a run can download more than `fetch_bytes`** (feature `diff-estimate-kept`). Its rows have `where`,
   `max_size`, `files_a`, `bytes_a`, `files_b`, `bytes_b`, `possible_files`, `possible_bytes`, `fetch_a`, `fetch_b`, `fetch_both`,
-  `fetch_unknown_files`, and `fetch_unknown_bytes`. The `fetch` values are `null` when no source is remote.
+  `fetch_unknown_files`, and `fetch_unknown_bytes`. `max_size` is `null` for no limit. The `fetch` values are `null` when no source is
+  remote.
+- `images_if_changed` counts disk images with the same size and times on both sides. cdexp looks inside them only if their contents
+  differ. **The estimate does not include that reading.**
 
 **Rows:** One row per change. `from` is the old path of a moved file. With `hash`, each row has `hash`:
 
@@ -3079,8 +3097,11 @@ Compares this volume (A) with another (B).
 | `cut short on side A` (`B`, `both sides`) | The archive ends inside the file, so it was not compared |
 | `null` | The row is not a pair of files |
 
-`undetermined` rows are files that are partly on sectors that could not be read: cdexp cannot tell if they are the same. A changed
-image that was compared inside is not read itself, and its `hash` says so.
+`undetermined` rows are files that are partly on sectors that could not be read: cdexp cannot tell if they are the same.
+
+With `hash`, a changed disk image is read as any other file. With `hash_changed` and `into_images`, it is not: `hash` says that its
+largest file system was compared inside, or `not hashed: an image that was not compared inside either, so its contents are not
+checked (--hash reads it)`.
 
 **The summary** also has:
 
@@ -3168,8 +3189,9 @@ The rows of an analysis, a page at a time. Query: `offset` (default 0), `limit` 
 
 Errors: `400 bad_request`, `404 no_job`, `409 not_ready` (the job runs, or failed).
 
-**`log_damage`** in the summary of `logfile`, `check-times`, and `recycle-bin` says what was not read of the NTFS log. `null` means
-that all of it was read (feature `logfile-damage-fields`).
+**`log_damage`** in the summary of `logfile`, `check-times`, and `recycle-bin` says what was not read of the NTFS log (feature
+`logfile-damage-fields`). `null` means that the log was read whole. **If the field is not there, the log was not examined**: for example
+`check-times` without its check of the log, or a `recycle-bin` that did not read it.
 
 | Field | Type | Meaning |
 |---|---|---|

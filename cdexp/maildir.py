@@ -131,7 +131,7 @@ def _unpacked(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
         try:
             out += engine.decompress(piece, limit + 1 - len(out))
         except (zlib.error, OSError, ValueError):
-            return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+            return bytes(out), zstdframe.damaged(len(out))
         ended = engine.eof
         at += len(piece) - (len(engine.unused_data) if ended else 0)
     if len(out) > limit:

@@ -290,6 +290,16 @@ UBI, UBIFS, and Reiser4 are named but not read. A volume that cannot be read say
 Btrfs keeps no checksums for files written with `chattr +C`, such as databases and VM disks, so cdexp cannot check them.
 Checksums are checked only for what is read; [`check-volume --integrity`](#on-btrfs) reads all of it.
 
+#### Compressed EROFS files
+
+**Some versions of `mkfs.erofs` write compressed files wrongly, and cdexp cannot tell.** Nothing in the image marks such a file, the
+tool's own `fsck.erofs` can find no fault, and other readers give wrong bytes too. **Thus, a hash that differs from the hash of the
+original file does not prove that somebody changed the file.**
+
+In a test on small random images, version 1.7.1 wrote 868 of 20,952 files wrongly (4.1 %). Version 1.8.10 wrote 336 of 126,434
+wrongly (0.27 %), all in images made with `ztailpacking`. cdexp gave the correct bytes of each file that `fsck.erofs` did. Real
+images can have more such files, or fewer.
+
 #### Encrypted volumes
 
 BitLocker and LUKS are unlocked with [`unlock`](#unlock), including Azure Disk Encryption. For Azure Disk Encryption on a
@@ -1322,8 +1332,13 @@ the logs in memory; the evidence does not change. It notes when Windows would do
 If the logs do not complete a changed hive, a note says so. If the hive already has all that such log entries have, the note says
 that, and which entries are not in the logs.
 
-Logs that do not continue the hive are reported, not applied. `reg --apply-unordered-logs` applies them anyway. The result
-is then unverified, and can be older than the hive.
+Windows XP to 8 use an older log format. cdexp applies such a log only when the last write of the hive did not finish.
+
+If the first block of the hive is damaged, cdexp reads the hive with the copy of that block in its log, and a note says so.
+
+Logs that do not continue the hive are reported, not applied. `reg --apply-unordered-logs` applies them anyway. It starts at the
+first entry that the logs have, applies only entries with correct hashes, and stops at the first gap. The result is unverified,
+and can be older than the hive.
 
 > **Warning.** Do not force Windows to write its registry before you make an image (`RegFlushKey`). That changes the
 > computer that you examine. If you do it in a live response, record it.
@@ -1567,7 +1582,7 @@ cdexp reg web01 /Windows/System32/config/SYSTEM Select
 | `HIVE` | The path of the registry file |
 | `KEY` | The key, with `\` or `/`. Without it, the root |
 | `--segment NAME` | One part of a key name that has `\` or `/` in it. Use once for each part, in place of `KEY` |
-| `--apply-unordered-logs` | Apply logs that do not continue the hive. The result is unverified |
+| `--apply-unordered-logs` | Apply logs that do not continue the hive. The result is unverified. See [Transaction logs](#transaction-logs) |
 | `--clock-corrected` | NTFS: say for each key time whether Windows wrote it on a wrong clock. It can take some minutes. A registry file that was made on another computer keeps the times of that computer |
 | `--json` | Print the details as JSON |
 | `-v`, `--volume LABEL` | The volume |
@@ -3268,7 +3283,7 @@ store,store_index,user,deleted,folder,orphan,orphan_basis,kind,newsgroups,subjec
 |---|---|
 | `PATH` | Stores, mbox files, message files, or folders. Default: all the mail that cdexp finds on the volume, also deleted. See [Which files are read](#which-mail-files-are-read) |
 | `--bodies` | Also the whole text of each message, up to 1 MiB |
-| `--message IDENTIFIER` | Only these messages, each read whole. Can be repeated. For Maildir, `.eml`, and `.emlx`, you can give the `file_ref` (`@N`) instead of the long identifier |
+| `--message IDENTIFIER` | Only these messages, each read whole. Can be repeated. A number alone matches that number in every store: `STORE#N` limits it to one store. For Maildir, `.eml`, and `.emlx`, you can give the `file_ref` (`@N`) instead of the long identifier |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
 
@@ -3279,12 +3294,17 @@ With no `PATH`, cdexp reads:
 - the Outlook and Outlook Express stores
 - each mbox file that has Thunderbird's `.msf` file beside it, is named `NAME.mbox` or `mbox`, or is in `/var/mail` or
   `/var/spool/mail`
+- each Eudora mailbox (`NAME.mbx`)
 - each Maildir folder
 - each `.eml` and `.emlx` file, at most 200,000. Files in a Maildir are listed once, with the Maildir.
 
 **An mbox with any other name is read only when you give its path.** Single `.msg` files are not read. A note counts the mail of
-other programs that cdexp does not read. Version 0.1.1 and earlier read only Outlook, Outlook Express, and Thunderbird mail unless
-you gave a path.
+other programs that cdexp does not read.
+
+Version 0.1.1 and earlier read only Outlook, Outlook Express, and Thunderbird mail, and did not say what they left out. They read
+another mbox only if you gave its path. They do not support Maildir, `.eml`, or `.emlx`, also not with a path.
+
+**Outlook stores need the libpff reader.** Without it, they are not read, and the first note says so.
 
 If a Maildir file or an `.eml` file is itself an mbox, cdexp gives its first message and a `note`. Give the path of the file to
 read all of them.
@@ -3298,13 +3318,33 @@ start of the text.
 |---|---|
 | `orphan`, `orphan_basis` | A deleted message, and why cdexp says so |
 | `cut_short` | A part of the message is missing, and why. A hash of a cut attachment matches nothing. An empty value does not prove that an mbox message is whole |
-| `attachment_mentioned` | The text speaks of an attachment that is not there |
-| `from_owner` | The sender is the account of the store. An inference; a note says from what |
+| `attachment_sha256` | `-`: not hashed, because the attachment is larger than 256 MiB, was deleted or removed, or could not be read whole |
+| `attachment_mentioned` | True: the text speaks of an attachment that is not there. False: no attachment, and none is mentioned. Empty: the message has attachments, or it is not known if it has |
+| `from_owner` | The sender is the account of the store. An inference; a note says from what. **Empty means not known, not "no"** |
 | `filled_from_index` | Fields that come from the Windows Search index, not from the store |
 
-> **Warning.** Version 0.1.1 and earlier give only the first text part of an mbox, `.dbx`, or `.eml` message, and do not
-> say that there is more. Text after an attachment is not shown. `mime_parts` names every part: if it has more than one text part,
-> read the message in full with another program.
+#### Which text of a message is given
+
+For mbox, `.dbx`, `.eml`, and Maildir messages, cdexp gives:
+
+- every text part, in order
+- the plain text, when a message has the same text in more than one form
+- text before the first part or after the last one, which mail programs do not show. It comes last, under a line that says so, and
+  the `note` gives its length and its beginning.
+
+> **Warning.** Version 0.1.1 and earlier give only the first text part, and do not say that there is more. Text after an attachment
+> is not shown. If you read a mailbox with one of those versions, read it again.
+
+#### Eudora mailboxes
+
+Eudora keeps each folder in an mbox of its own, such as `In.mbx` and `Out.mbx` (feature `mail-eudora`). Version 0.1.1 and earlier
+read these files wrongly.
+
+- Eudora saves attachments in a folder of their own. `attachments` is thus empty, and `mime_parts` gives the types from the headers.
+  The `note` gives the paths that the text names after `Attachment Converted:`. **A sender can write such a line too.**
+- `delivered` is empty. The `note` gives the time in the `From ` line, which is from the computer's own clock, with no time zone.
+- The index (`In.toc`) is not read. It has the status of each message: read, answered, or sent.
+- An `.mbx` file that is not an mbox is not read, and a note counts these. Outlook Express 4 kept its mail in such files.
 
 #### Maildir folders
 
@@ -6052,8 +6092,10 @@ range. It never holds a URL token. Requests made before a disk could be opened a
 - **Cloud placeholder** files cannot be read, because their data is elsewhere.
 - **Optical and Apple images:** CDI, cue sheets with several sessions in one file, and APFS volumes encrypted by Mac hardware
   are not read. Images of Alcohol 120%, Nero, CloneCD, and DiscJuggler themselves were not tested.
-- **Mail:** version 0.1.1 and earlier give only the first text part of an mbox, `.dbx`, or `.eml` message, and do not say
-  that there is more. See [`mail`](#mail).
+- **Mail:** version 0.1.1 and earlier give only the first text part of an mbox or `.dbx` message, and do not say that there is
+  more. See [`mail`](#mail).
+- **EROFS:** some versions of `mkfs.erofs` write compressed files wrongly, and nothing in the image shows it. See
+  [Compressed EROFS files](#compressed-erofs-files).
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or `gcp cleanup --yes`.
 
 ## Walkthrough: an end-to-end investigation
