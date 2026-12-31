@@ -144,6 +144,12 @@ def test_the_api_check_can_fail():
     assert "GET /api/disks/{}/volumes/{}/usb" in api_gaps(doc.replace("{label}/usb", "{label}/usbx"))
 
 
+def test_every_feature_flag_has_a_row_in_the_api_reference():
+    from cdexp.gui.server import FEATURES
+    table = read(API).split("#### Feature flags", 1)[1].split("\n### ", 1)[0]
+    rows = set(re.findall(r"(?m)^\| `([a-z0-9][a-z0-9-]*)` \|", table))
+    assert not set(FEATURES) - rows, f"flags with no row in {API}: {sorted(set(FEATURES) - rows)}"
+
 # -- relative links -----------------------------------------------------------------------------------------------
 
 def tracked() -> list[str]:
