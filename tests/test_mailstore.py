@@ -178,7 +178,7 @@ def test_html_with_a_tag_that_is_not_closed_loses_no_text():
         assert mailstore.html_text(page) == "TEXT"
     for page in "<title>x<body>TEXT", "<style>p{}<body>TEXT", "<script>a()<body>TEXT", "<xml>a<p>TEXT":
         assert "TEXT" in mailstore.html_text(page)
-    assert mailstore.html_text("<title>a</title><style>b</style><script>c</script><xml>d<p>e</p></xml>f") == "f"
+    assert mailstore.html_text("<title>a</title><style>b</style><script>c</script><xml>d<p>e</p>g</xml>f") == "f"
 
 
 DN_SPY = "/o=ExchangeLabs/ou=Exchange Administrative Group (FYDIBOHF23SPDLT)/cn=Recipients/cn=16deb8-spy"
