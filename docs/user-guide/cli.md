@@ -8289,8 +8289,8 @@ custody   /home/analyst/.config/clouddiskexplorer/custody/contosoevidence_case42
 - Random samples of the data have the same hashes in both.
 - cdexp finds the same partitions and file systems in both.
 
-**Samples show only that the sampled parts agree, not the whole disk.** For the whole disk, use `--sha256` or
-`--compare`. If a check fails, cdexp stops, and does not add the hold or the retention policy.
+**Samples show only that the sampled parts agree, not the whole disk.** Only `--compare` shows that the whole copy agrees
+with the source. `--sha256` gives the hash of the copy. If a check fails, cdexp stops, and does not add the hold or the retention policy.
 
 #### The custody record
 
@@ -8306,7 +8306,9 @@ removed, so lock it yourself when you are ready. The destination account is char
 
 ### azure close
 
-Removes the access that `azure open` made, and optionally deletes the snapshot.
+Removes a name that `azure open` made and the access to its snapshot, and optionally deletes the snapshot.
+**For a blob, the access cannot be removed alone:** `azure close` only removes the name, and tells you until when the
+SAS stays valid.
 
 ```
 cdexp azure close [--delete-snapshot] NAME
@@ -8432,7 +8434,8 @@ cdexp aws preserve [--to-region REGION] [--kms-key KEY] [--lock-days N] [--sha25
                    [--custody-dir DIR] [--seal [--timestamp]] [--passphrase-stdin] NAME
 ```
 
-`NAME` is a snapshot that `aws open` opened. A copy to another account is not supported yet.
+`NAME` is a snapshot that `aws open` opened. The command uses the profile and region saved with the name. A copy to
+another account is not supported yet.
 
 #### Examples of aws preserve
 
@@ -8464,7 +8467,8 @@ custody   /home/analyst/.config/clouddiskexplorer/custody/aws_eu-central-1_snap-
 - Random samples of the data have the same hashes in both.
 - cdexp finds the same partitions and file systems in both.
 
-**Samples show only that the sampled parts agree.** For the whole disk, use `--sha256` or `--compare`. If a check fails,
+**Samples show only that the sampled parts agree.** Only `--compare` shows that the whole copy agrees with the source.
+`--sha256` gives the hash of the copy. If a check fails,
 cdexp stops, and does not lock the copy.
 
 The lock is in governance mode: users with the permission can still remove it. cdexp never uses compliance mode, which
@@ -8482,7 +8486,8 @@ You need the permissions of `aws open`, for both snapshots, and also `ec2:CopySn
 
 ### aws close
 
-Removes a name that `aws open` made, and optionally deletes the snapshot.
+Removes a name that `aws open` made, and optionally deletes the snapshot. It uses the profile and region saved with the
+name.
 
 ```
 cdexp aws close [--delete-snapshot] NAME
@@ -8585,6 +8590,9 @@ The reader has no external IP address and no service account, and reads nothing 
 that made it can read from it, and the data in the tunnel is encrypted. Do not restart a reader: close it and open the
 disk again. A reader from an earlier version of cdexp is refused: close it and open it again.
 
+**This does not protect you from a person who can edit the project:** such a person can change the reader or its disk.
+Use a project that only your team can edit.
+
 #### Encryption with your own keys
 
 `gcp open` refuses a disk with a customer-supplied key (CSEK) before it makes anything. With a Cloud KMS key (CMEK) it
@@ -8595,6 +8603,8 @@ warns, and continues. A disk with such a key has not been tested.
 - You need permission to use IAP tunnels, to make virtual machines and disks, and
   `compute.instances.getGuestAttributes`. If your organization turns guest attributes off, `gcp open` stops, and deletes
   what it made.
+- With `--snapshot`, `gcp open` can stop after it made the snapshot, when Google does not list the operation that made
+  it. It reads nothing and leaves the snapshot. Examine the disk and time of the snapshot, then open it by its name.
 - Two computers that open and close readers in one project at the same moment do not see each other. Use one computer at
   a time.
 
@@ -8638,7 +8648,8 @@ custody   /home/analyst/.config/clouddiskexplorer/custody/gcp_contoso-evidence_c
 #### What cdexp checks
 
 Google says that the copy is ready and has the same size. Google's records show that the copy came from the source
-snapshot. **Without `--sha256` or `--compare`, cdexp does not read the contents.** If a check fails, cdexp stops.
+snapshot. **Without `--sha256` or `--compare`, cdexp does not read the contents.** Only `--compare` shows that the copy
+agrees with the source. `--sha256` gives the hash of the copy. If a check fails, cdexp stops.
 
 Google Cloud has no lock for snapshots. Protect the copy with the permissions of the evidence project.
 
