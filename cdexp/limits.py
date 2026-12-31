@@ -67,6 +67,11 @@ KNOWN: list[Limit] = [
           "metadata only (its owner, mode or times were changed, and not its contents) is not read from the lower layer that "
           "has its contents", "reading it: \"its contents are not in it: overlayfs marks it as metadata only\"",
           "tests/test_overlayfs.py::test_a_file_that_is_metadata_only_is_not_read_as_zeros"),
+    Limit("containers-kubernetes", "containers", "Kubernetes' own records (etcd, the kubelet's folder), LXC and images in an archive are not "
+          "read", "a note on every result: \"not read: Kubernetes' own records\"",
+          "tests/test_containers.py::test_what_is_not_read_is_said"),
+    Limit("containers-freed-pages", "containers", "what a database of Docker or containerd held in pages that it freed since is not read",
+          "in the store's note: \"metadata.db has N freed page(s)\"", "tests/test_containers.py::test_what_is_not_read_is_said"),
     Limit("cdi-not-read", "optical images", "DiscJuggler CDI images are not read",
           "refused by its trailer: \"a DiscJuggler CDI image (version N): CDI images are not read\"",
           "tests/test_rawcd.py::test_a_discjuggler_cdi_image_is_refused_by_name"),

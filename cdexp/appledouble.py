@@ -51,6 +51,7 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
         return None
     double = Double()
     room = [len(raw)]           # parts do not overlap: the values are no more than the file together
+    given = [(0, 26 + 12 * min(count, MAX_PARTS))]              # the bytes of each: the table of the parts, then what is given
 
     def held(what: str, at: int, length: int) -> bytes | None:
         if at + length > size:
@@ -63,6 +64,8 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
         if room[0] < 0:
             double.problems.append(f"{what} is not read: the parts overlap, and are more than the file together")
             return None
+        if length:
+            given.append((at, at + length))
         return raw[at:at + length]
 
     if count > MAX_PARTS:
@@ -82,7 +85,7 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
             if info and any(info):
                 double.attributes.append(Attribute(FINDER_INFO, len(info), info))
             if length > 32 + 2:
-                _attributes(raw, at + 34, held, double)
+                _attributes(raw, at + 34, at + length, held, double)
         elif kind == RESOURCE and length:
             if len(raw) < at + length <= size:              # a large one, as any may be
                 double.attributes.append(Attribute(RESOURCE_FORK, length, None))
@@ -90,10 +93,15 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
             fork = held("the resource fork", at, length)
             if fork is None or BLANK_FORK not in fork[:512]:
                 double.attributes.append(Attribute(RESOURCE_FORK, length, fork))
+    given.sort()
+    shared = sum(1 for (_, end), (begin, _) in zip(given, given[1:]) if begin < end)
+    if shared:
+        double.problems.append(f"{shared} of its values lie over another, or over the table of its parts: macOS writes none so")
     return double
 
 
-def _attributes(raw: bytes, at: int, held, double: Double) -> None:
+def _attributes(raw: bytes, at: int, end: int, held, double: Double) -> None:
+    """The attributes listed from `at`, in the part that ends at `end`."""
     if raw[at:at + 4] != b"ATTR" or len(raw) < at + 36:
         return
     count = struct.unpack_from(">H", raw, at + 34)[0]
@@ -101,10 +109,12 @@ def _attributes(raw: bytes, at: int, held, double: Double) -> None:
         double.problems.append(f"{count} attributes: the first {MAX_ATTRIBUTES} read")
     at += 36
     for _ in range(min(count, MAX_ATTRIBUTES)):
-        if at + 11 > len(raw):
-            double.problems.append("the list of its attributes is cut short")
+        named = raw[at + 10] if at + 11 <= len(raw) else 0
+        if at + 11 + named > min(end, len(raw)):
+            double.problems.append("the list of its attributes is cut short" if at + 11 + named > end else
+                                   f"the list of its attributes goes past the first {len(raw)} bytes, which are all that is read")
             return
-        offset, length, _, named = struct.unpack_from(">IIHB", raw, at)
+        offset, length = struct.unpack_from(">II", raw, at)
         name = raw[at + 11:at + 11 + named].split(b"\0")[0].decode("utf-8", "backslashreplace")
         double.attributes.append(Attribute(name, length, held(f"the attribute {name}", offset, length)))
         at = at + 11 + named + 3 & ~3
@@ -169,7 +179,9 @@ def is_double(path: str) -> bool:
 def belongs_to(path: str) -> str:
     """The path of the file that the AppleDouble file at `path` is about."""
     folder, name = path.rsplit("/", 1)
-    return folder.removeprefix("/__MACOSX") + "/" + name[2:]
+    if folder == "/__MACOSX" or folder.startswith("/__MACOSX/"):        # (and not /__MACOSX_old)
+        folder = folder.removeprefix("/__MACOSX")
+    return f"{folder}/{name[2:]}"
 
 
 def paths_for(path: str) -> list[str]:

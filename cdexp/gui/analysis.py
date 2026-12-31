@@ -89,6 +89,7 @@ KINDS = {
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
     "packages": (None, {"format": "csv", "output": None}),
     "webapps": (None, {"format": "csv", "output": None}),
+    "containers": (None, {"root": None, "format": "csv", "output": None}),
     "crypto-inventory": (None, {"format": "csv", "output": None}),
     "zfs-history": (("zfs",), {"format": "csv", "output": None}),
     "clock-changes": (None, {"check_times": None, "format": "csv", "output": None}),
@@ -917,6 +918,13 @@ class Analyses:
             if not isinstance(body.get("fast", False), bool):
                 raise ApiError(400, "fast must be true or false", "bad_request")
             opts["fast"] = body.get("fast") is True
+        elif kind == "containers":
+            from ..containers import ENGINES
+
+            opts["root"] = strings("root")
+            for place in opts["root"] or ():
+                if place.partition(":")[0] not in ENGINES or not place.partition(":")[2].startswith("/"):
+                    raise ApiError(400, "root: each is ENGINE:PATH, ENGINE one of " + ", ".join(ENGINES), "bad_request")
         elif kind in ("xfs-deleted", "xfs-log"):
             if not isinstance(body.get("no_hash", False), bool):
                 raise ApiError(400, "no_hash must be true or false", "bad_request")
@@ -1136,7 +1144,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "containers": "Containers", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
             + f" {inner_title(name, state.disk_state.source)} / {label}"    # an inner disk by its file, not its hash
 
         if kind in ("diff", "mail-diff"):
@@ -1272,6 +1280,8 @@ class Analyses:
                 return ops.run_sqlite(session, opts, log)
             if kind == "packages":
                 return ops.run_packages(session, opts, log)
+            if kind == "containers":
+                return ops.run_containers(session, opts, log)
             if kind == "webapps":
                 return ops.run_webapps(session, opts, log)
             if kind == "crypto-inventory":

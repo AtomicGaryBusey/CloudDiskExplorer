@@ -302,7 +302,9 @@ def transition_name(value) -> str | None:
 def open_database(data: bytes, wal: bytes | None, notes: list[str]):
     """The database (dissect.database SQLite3) over the bytes, with the log applied when it can be; None when the
     bytes are not a SQLite database. What was done with the log goes in `notes`."""
-    from dissect.database.sqlite3 import SQLite3, WAL
+    from dissect.database.sqlite3 import WAL
+
+    from .sqlitefix import opened
 
     if len(data) < 100 or data[:16] != SQLITE_MAGIC:
         notes.append("not a SQLite database (no SQLite header)" if data else "empty file")
@@ -321,24 +323,26 @@ def open_database(data: bytes, wal: bytes | None, notes: list[str]):
             notes.append(f"write-ahead log ({len(wal)} bytes) not applied: {type(exc).__name__}: {exc}"[:300])
             log = None
     try:
-        return SQLite3(io.BytesIO(data), wal=log)
+        return opened(io.BytesIO(data), log)
     except Exception as exc:
         notes.append(f"not readable as SQLite: {type(exc).__name__}: {exc}"[:300])
         return None
 
 
-def _rows(db, name: str, notes: list[str]) -> list[dict]:
-    """A table's rows as dicts (empty when it is missing or unreadable, with a note for the latter)."""
-    out = []
+def _rows(db, name: str, notes: list[str], only: tuple, most: int | None = None) -> list[dict]:
+    """A table's rows as dicts of `only` those columns (empty when it is missing or unreadable, with a note for the latter)."""
+    from . import sqlitefix
+
+    out, most = [], most or MAX_TABLE_ROWS
     try:
-        table = db.table(name)
+        table = sqlitefix.table(db, name)
         if table is None:
             return out
-        for row in table.rows():
-            if len(out) >= MAX_TABLE_ROWS:
-                notes.append(f"table {name}: only the first {MAX_TABLE_ROWS} rows read")
+        for row in table.rows(only):
+            if len(out) >= most:
+                notes.append(f"table {name}: only the first {most} rows read")
                 break
-            out.append(dict(list(iter(row))))     # (dict(row) would take Row.keys, which is a column lookup)
+            out.append(row)
     except RecursionError:
         notes.append(f"table {name}: its b-tree loops; {len(out)} row(s) read")
     except Exception as exc:
@@ -346,12 +350,13 @@ def _rows(db, name: str, notes: list[str]) -> list[dict]:
     return out
 
 
-def family(db) -> str | None:
+def family(db, notes: list[str]) -> str | None:
     """chromium, firefox or safari, by the tables the database has (None for none of them)."""
-    try:
-        names = {t.name for t in db.tables()}
-    except Exception:
-        return None
+    from .sqlitefix import table_names
+
+    names, failed = table_names(db)
+    if failed is not None:
+        notes.append(f"its list of tables was not read whole: {type(failed).__name__}: {failed}"[:300])
     if {"urls", "visits"} <= names:
         return "chromium"
     if "moz_places" in names:
@@ -376,7 +381,7 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
         db, kind = open_webcache(data, notes), "webcache"
     else:
         db = open_database(data, wal, notes)
-        kind = family(db) if db is not None else None
+        kind = family(db, notes) if db is not None else None
         if db is not None and kind is None:
             notes.append("no browser history tables (urls and visits, moz_places, history_items) could be read")
     if db is None or kind is None:
@@ -694,8 +699,8 @@ def _clean(event: Event) -> None:
 
 
 def _chromium(db, notes, kinds):
-    urls = {r.get("id"): r for r in _rows(db, "urls", notes)}
-    visits = _rows(db, "visits", notes) if kinds & {"visit", "search"} else []
+    urls = {r.get("id"): r for r in _rows(db, "urls", notes, ("id", "url", "title", "visit_count", "typed_count", "last_visit_time"))}
+    visits = _rows(db, "visits", notes, ("id", "url", "visit_time", "transition", "from_visit")) if kinds & {"visit", "search"} else []
     if "visit" in kinds:
         for v in visits:
             u = urls.get(v.get("url"), {})
@@ -727,7 +732,7 @@ def _chromium(db, notes, kinds):
         own_cache: dict = {}
         given: set = set()      # the terms whose own rows' visits were given already, by an earlier stale row
 
-        terms = _rows(db, "keyword_search_terms", notes)
+        terms = _rows(db, "keyword_search_terms", notes, ("url_id", "term", "normalized_term"))
         keyed = {(t.get("url_id"), str(t.get(k) or "").casefold().strip()) for t in terms
                  for k in ("term", "normalized_term")}
         for term in terms:
@@ -795,9 +800,11 @@ def _chromium(db, notes, kinds):
                             search_from="the browser's keyword_search_terms table: the terms as typed")
     if "download" in kinds:
         chains = {}
-        for link in _rows(db, "downloads_url_chains", notes):
+        for link in _rows(db, "downloads_url_chains", notes, ("id", "chain_index", "url")):
             chains.setdefault(link.get("id"), []).append(link)
-        for d in _rows(db, "downloads", notes):
+        for d in _rows(db, "downloads", notes, (
+                "id", "url", "tab_url", "start_time", "end_time", "state", "target_path", "full_path", "current_path", "received_bytes", "total_bytes",
+                "referrer", "mime_type")):
             chain = sorted(chains.get(d.get("id"), []), key=lambda c: c.get("chain_index") or 0)
             old = "url" in d          # before downloads_url_chains: the URL, and Unix times, in the row
             url = d.get("url") if old else (chain[-1].get("url") if chain else d.get("tab_url"))
@@ -811,9 +818,9 @@ def _chromium(db, notes, kinds):
 
 
 def _firefox(db, notes, kinds):
-    places = {r.get("id"): r for r in _rows(db, "moz_places", notes)}
+    places = {r.get("id"): r for r in _rows(db, "moz_places", notes, ("id", "url", "title", "visit_count", "typed"))}
     if "visit" in kinds:
-        for v in _rows(db, "moz_historyvisits", notes):
+        for v in _rows(db, "moz_historyvisits", notes, ("id", "place_id", "visit_type", "visit_date", "from_visit")):
             p = places.get(v.get("place_id"), {})
             visit_type = _int(v.get("visit_type"))
             yield Event("visit", prtime_ns(v.get("visit_date")), url=p.get("url"), title=p.get("title"),
@@ -821,9 +828,9 @@ def _firefox(db, notes, kinds):
                         transition=FIREFOX_VISITS.get(visit_type, None if visit_type is None else f"TYPE_{visit_type}"),
                         visit_id=v.get("id"), from_visit=v.get("from_visit") or None)
     if "download" in kinds:
-        names = {r.get("id"): r.get("name") for r in _rows(db, "moz_anno_attributes", notes)}
+        names = {r.get("id"): r.get("name") for r in _rows(db, "moz_anno_attributes", notes, ("id", "name"))}
         found = {}
-        for a in _rows(db, "moz_annos", notes):
+        for a in _rows(db, "moz_annos", notes, ("place_id", "anno_attribute_id", "content", "dateAdded")):
             name = names.get(a.get("anno_attribute_id"))
             if name in ("downloads/destinationFileURI", "downloads/metaData"):
                 found.setdefault(a.get("place_id"), {})[name] = a
@@ -849,8 +856,8 @@ def _firefox(db, notes, kinds):
 def _safari(db, notes, kinds):
     if "visit" not in kinds:
         return
-    items = {r.get("id"): r for r in _rows(db, "history_items", notes)}
-    for v in _rows(db, "history_visits", notes):
+    items = {r.get("id"): r for r in _rows(db, "history_items", notes, ("id", "url", "visit_count"))}
+    for v in _rows(db, "history_visits", notes, ("id", "history_item", "visit_time", "title", "redirect_source", "redirect_destination")):
         item = items.get(v.get("history_item"), {})
         yield Event("visit", mac_ns(v.get("visit_time")), url=item.get("url"), title=v.get("title"),
                     visit_count=item.get("visit_count"), visit_id=v.get("id"),

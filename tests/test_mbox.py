@@ -3,6 +3,8 @@ usb-0716's VM (2012 NGDC, Digital Corpora): Coral's Thunderbird Inbox, Sent and 
 
 import types
 
+import pytest
+
 from cdexp import cli, files, mbox, ops
 from cdexp.index import Index
 
@@ -154,7 +156,8 @@ def test_mailboxes_with_no_index_of_thunderbird_are_read(tmp_path, monkeypatch):
     assert {r["store"] for r in result.rows} == {"/var/mail/ann"}
 
 
-def test_a_maildir_is_named_with_its_number_of_files(tmp_path):
+@pytest.mark.parametrize("deleted", [0, 1])
+def test_a_maildir_is_named_with_its_number_of_files(tmp_path, deleted):
     """Dovecot's and KMail's mail was not read, and nothing said that it was there."""
     ix = Index(tmp_path / "i")
     ix._reset()
@@ -166,14 +169,16 @@ def test_a_maildir_is_named_with_its_number_of_files(tmp_path):
             rows.append((f"{box}/{sub}", box, sub, "dir", 0, 10 + len(rows), 0))
         rows += [(f"{box}/{n}", f"{box}/{n.split('/')[0]}", n.split("/")[1], "file", 9, 100 + len(rows), 0)
                  for n in names if not n.endswith("/")]
+    if deleted:
+        rows.append(("/home/ann/Maildir/cur/4.a", "/home/ann/Maildir/cur", "4.a", "file", 9, 900, 1))
     ix._insert(rows)
     ix._finish({})
     session = types.SimpleNamespace(index=ix, case_insensitive=False, disk=None, volume=None)
     result = ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None)
     assert list(result.rows) == []
-    assert result.summary["clients_not_read"] == {"Maildir (a file for each message, in cur and new)": 3}
+    assert result.summary["clients_not_read"] == {"Maildir (a file for each message, in cur and new)": 3 + deleted}
     (note,) = [n for n in result.notes if n.startswith("not read: ")]
-    assert note == ("not read: Maildir (a file for each message, in cur and new), 3 file(s), in /home/ann/Maildir: "
+    assert note == ("not read: Maildir (a file for each message, in cur and new), " + ("4 file(s) (1 deleted)" if deleted else "3 file(s)") + ", in /home/ann/Maildir: "
                     "mail does not parse them")
 
 

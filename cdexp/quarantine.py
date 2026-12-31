@@ -86,7 +86,9 @@ def events(db, notes: list) -> dict[str, dict]:
     from .browsers import _rows
 
     found = {}
-    for r in _rows(db, "LSQuarantineEvent", notes):
+    for r in _rows(db, "LSQuarantineEvent", notes, (
+            "LSQuarantineEventIdentifier", "LSQuarantineTimeStamp", "LSQuarantineTypeNumber", "LSQuarantineAgentBundleIdentifier", "LSQuarantineAgentName",
+            "LSQuarantineDataURLString", "LSQuarantineOriginURLString", "LSQuarantineOriginTitle", "LSQuarantineSenderName", "LSQuarantineSenderAddress")):
         uuid = r.get("LSQuarantineEventIdentifier")
         if not isinstance(uuid, str):
             continue

@@ -251,12 +251,14 @@ def textual(head: bytes) -> bool:
     characters, and in UTF-8 no NUL. A byte order mark alone proves nothing: what follows must decode (the
     engineering review's D-902)."""
     sample = head[:4096]
-    if sample.startswith((b"\xff\xfe", b"\xfe\xff")):
-        coding = "utf-32" if sample.startswith(b"\xff\xfe\x00\x00") else "utf-16"
+    if sample.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+        coding = "utf-32" if sample.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")) else "utf-16"
         try:
             # not final: a character cut at the end of the sample is not an error
             text = codecs.getincrementaldecoder(coding)().decode(sample).removesuffix("\x00")   # Windows' own end
         except UnicodeDecodeError:
+            return False
+        if not text:
             return False
     elif not sample or b"\x00" in sample:
         return False

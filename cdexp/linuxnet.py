@@ -46,7 +46,9 @@ HOOKS = ("pre-up", "up", "post-up", "pre-down", "down", "post-down")
 # no key, and is the line an examiner most needs to see.
 SECRET_WORD = re.compile(r"(?i)(?:key|psk|pmk|pass|secret|token|cred|auth|wpa|wep|cak|login|cookie|aead"
                          r"|(?<![A-Za-z0-9])enc(?![A-Za-z0-9])"
-                         r"|-u[ =]?\S+[:,%]\S|--user(?:name)?[ =]\S|(?<![A-Za-z0-9])-p\S|://[^/\s:@]*:[^/\s@]+@)")
+                         # -uUSER:PASSWORD. From a word's first -u alone, which has all that a later one has: from each, a long
+                         # word of them took the square of its length (the commit security review of 903274f0)
+                         r"|(?<!\S)(?>\S*?-u)\S+[:,%]\S|-u \S+[:,%]\S|--user(?:name)?[ =]\S|(?<![A-Za-z0-9])-p\S|://[^/\s:@]*:[^/\s@]+@)")
 NOT_SECRET = re.compile(r"(?i)authorized_keys2?")
 
 

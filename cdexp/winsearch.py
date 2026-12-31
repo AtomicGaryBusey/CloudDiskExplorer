@@ -273,18 +273,18 @@ def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
     rows, one item per WorkId, each column named by SystemIndex_1_PropertyStore_Metadata. Read with dissect's own
     SQLite reader from the image's bytes, streamed: a real index runs to gigabytes (14 GB on a Windows 11 desktop
     seen 2026-12-13). wal: the -wal file beside it, whose committed changes are applied."""
-    from dissect.database.sqlite3 import SQLite3
+    from .sqlitefix import opened, table
 
-    db = SQLite3(fh, wal=wal) if wal is not None else SQLite3(fh)
+    db = opened(fh, wal)
     try:
-        meta = db.table("SystemIndex_1_PropertyStore_Metadata")
-        store = db.table("SystemIndex_1_PropertyStore")
+        meta = table(db, "SystemIndex_1_PropertyStore_Metadata")
+        store = table(db, "SystemIndex_1_PropertyStore")
     except Exception as exc:
         raise ValueError(f"no SystemIndex_1_PropertyStore table: not Windows Search's Windows.db ({str(exc)[:100]})")
     if meta is None or store is None:
         raise ValueError("no SystemIndex_1_PropertyStore table: not Windows Search's Windows.db")
     names = {}
-    for n, row in enumerate(meta.rows()):
+    for n, row in enumerate(meta.rows(("Id", "Name", "UniqueKey"))):
         if n >= 100_000:
             break
         name = row.get("Name") or (row.get("UniqueKey") or "").split("-", 1)[-1]
@@ -309,7 +309,7 @@ def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
         out["doc_id"], out["text"] = work_id, None
         return out
 
-    for record in store.rows():
+    for record in store.rows(("WorkId", "ColumnId", "Value")):
         work_id = record.get("WorkId")
         if work_id != current:
             if row_out is not None:

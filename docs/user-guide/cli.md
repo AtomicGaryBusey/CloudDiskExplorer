@@ -2669,6 +2669,59 @@ On a Linux, macOS, or Windows system:
 A system of today has many `quantum-vulnerable` items. **The list is an inventory, not a judgement of the system.** To
 examine captured network traffic, use [`pcap`](#pcap). See also [Post-quantum forensics](post-quantum-forensics.md).
 
+### containers
+
+Lists the containers of a Linux volume, with their images, pods, and volumes, as Docker, Podman, and containerd recorded them.
+
+```
+cdexp containers [-v LABEL] [--root ENGINE:PATH ...] [--format csv|json] [-o FILE] DISK
+```
+
+#### Examples of containers
+
+```sh
+cdexp containers web01
+cdexp containers web01 --root docker:/
+```
+
+#### Options of containers
+
+| Option | Meaning |
+|---|---|
+| `--root ENGINE:PATH` | Also read a data folder in another place, such as `docker:/` or `podman:/storage`. Can be repeated |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What containers shows
+
+One row for each thing. The `record` column says which kind: a data folder (`store`), a container, a pod, an image, a volume, a
+registry login, or a leftover. A container row gives its name, image, state, times, command, mounts, ports, and permissions.
+`upper_path` is the folder with what the container wrote: read it with `ls` and `cat`. `source` is the file that the row was read
+from.
+
+cdexp looks in the usual folders, in each home folder, and where the settings of the engines point. A data folder on a volume
+of its own needs `--root`.
+
+#### What a row does not prove
+
+- **A row says what the engine's files say.** Whoever controls the machine can write them.
+- `running` means that no stop was written. The machine can have lost power.
+- containerd does not record if a container ran, so its rows have no state.
+- The creation time of an image is what its builder wrote.
+
+#### Secrets
+
+An environment variable is shown by its name, **never its value**. Other words of a command are only counted. A label that
+looks like a secret has no value, but the list of such words is not complete. **The `source` file holds all of them**, so protect it.
+
+#### Leftovers, and what is not read
+
+A `leftover` is a layer or folder that nothing names, for example after a removal or a cut-off download. When a list that could
+name it was not read whole, nothing is called a leftover, and the store's row starts with `NOT READ WHOLE`. Removed containers
+in freed database pages are counted, not read.
+
+**Not read:** Kubernetes' own records, LXC, and images saved in an archive.
+
 ### webapps
 
 Lists the web applications that a Linux server serves, with their versions.
