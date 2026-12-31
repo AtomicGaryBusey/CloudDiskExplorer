@@ -71,7 +71,11 @@ def _date(value) -> tuple[str | None, int | None]:
 
 def _text(part) -> str:
     try:
-        payload = part.get_payload(decode=True) or b""
+        stored = part.get_payload() if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64" else None
+        if isinstance(stored, str) and re.search(r"\S[ \t]+\S", stored):         # words, that a header only calls base64: decoded they are noise
+            payload = stored.encode("utf-8", "surrogateescape")
+        else:
+            payload = part.get_payload(decode=True) or b""
     except Exception:
         return ""
     try:
@@ -99,7 +103,16 @@ OUTSIDE = "[text outside the message's parts, which mail programs do not show]"
 
 
 def _attached(part) -> bool:
-    return bool(part.get_filename()) or (part.get("Content-Disposition") or "").lower().startswith("attachment")
+    """Whether a part is given as a file: one that names it or says so, and one that is no text, with a name or without."""
+    return bool(_name(part)) or str(part.get("Content-Disposition") or "").strip().lower().startswith("attachment") or \
+        not part.is_multipart() and part.get_content_maintype() not in ("text", "multipart")
+
+
+def _name(part) -> str | None:
+    try:
+        return part.get_filename()
+    except Exception:           # noqa: BLE001 - a character set that is none, in the name's own form (RFC 2231)
+        return "(a name that cannot be read)"
 
 
 def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
@@ -122,7 +135,7 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
             said = [texts for texts in found if any(text.strip() for _, text in texts)]
             return next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
         if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
-            outside.append(node.get_payload())
+            outside.append(_text(node))
             return []
         if node.get_content_maintype() != "text" or kind == "text/x-moz-deleted" or _attached(node):
             return []
@@ -130,7 +143,7 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str]]:
 
     texts = walk(msg)
     told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
-    return texts, [text for text in told if not USUAL_OUTSIDE.fullmatch(" ".join(text[:200].split()))]
+    return texts, [text for text in told if len(text) > 200 or not USUAL_OUTSIDE.fullmatch(" ".join(text.split()))]
 
 
 def mime_parts(msg, cut_short: bool) -> str:
@@ -194,7 +207,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         forwarded = part.get_content_type() == "message/rfc822"
         if part.is_multipart() and not forwarded:
             continue
-        name = part.get_filename()
+        name = _name(part)
         if forwarded and not name:
             inner = part.get_payload(0) if isinstance(part.get_payload(), list) and part.get_payload() else None
             subject = " ".join(str((inner or {}).get("Subject") or "").split())[:200] if inner is not None else ""
@@ -222,7 +235,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             # anywhere, decode to the same bytes and are not damage (the parser's own defect list has both: the
             # second adversarial review of 2026-11-12: such attachments lost their hash)
             damaged = False
-            if (part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
+            if str(part.get("Content-Transfer-Encoding") or "").strip().lower() == "base64":
                 text = part.get_payload(decode=False)
                 damaged = isinstance(text, str) and BASE64_TEXT.fullmatch("".join(text.split())) is None
             if payload is not None and not external and part.get_content_type() != "text/x-moz-deleted":

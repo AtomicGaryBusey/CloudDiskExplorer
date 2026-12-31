@@ -138,6 +138,8 @@ def test_only_what_eudora_marks_as_html_is_read_as_html():
     """One line of a sender's made all of the text HTML, and what stands in <> in it was gone."""
     row = one(b"", b"write to <bob@x.org> now\r\n<x-html>\r\n<b>hi</b>\r\n</x-html>\r\n")
     assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
+    row = one(b"", b"<x-html>\r\n<b>hi</b>\r\n</x-html>\r\nwrite to <bob@x.org>\r\n")
+    assert "<bob@x.org>" in row["body"] and row["body_format"] == "plain"
     row = one(b"", b"<x-html>\r\n<b>hi</b> there\r\n</x-html>\r\nAttachment Converted: \"C:\\a.zip\"\r\n")
     assert row["body_format"] == "html" and "hi there" in row["body"] and "<b>" not in row["body"] and "C:\\a.zip" in row["body"]
 
@@ -188,3 +190,15 @@ def test_lines_of_many_spaces_take_no_time():
     line = b"From " + b" " * 40 + b"\n"
     began = time.monotonic()
     assert len(mbox.bounds(LINE + b"\r\n" + line * 200_000)) == 1 and time.monotonic() - began < 2          # 9 MB; 2.4 s for as much before
+
+
+@pytest.mark.parametrize("how, body", [(b"base64", b"QUJD" * 19 + b"\r\n"), (b"quoted-printable", b"a=41 b=\r\n c\r\n")])
+def test_an_encoded_file_with_no_name_is_listed(how, body):
+    row = one(b"Content-Type: application/octet-stream\r\nContent-Transfer-Encoding: " + how + b"\r\n", body)
+    assert [(a["name"], bool(a["sha256"])) for a in row["attachments"]] == [(None, True)]
+
+
+def test_a_name_that_cannot_be_read_costs_no_attachment():
+    row = one(b"Content-Type: multipart/mixed; boundary=b\r\nContent-Disposition: inline; filename*=undefined''x\r\n",
+              b"--b\r\nContent-Type: application/zip; name=a.zip\r\n\r\nPK\r\n--b--\r\n")
+    assert [a["name"] for a in row["attachments"]] == ["a.zip"]

@@ -58,6 +58,13 @@ def _of_bytes(charset: str) -> bool:
         return False
 
 
+def _asked(ask):
+    try:
+        return ask()
+    except Exception:           # noqa: BLE001 - one parameter that cannot be read costs no other
+        return None
+
+
 def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
     """(a message with headers that tell of what is there, what to say of it, the type that its headers gave). One whose parts are
     in the mailbox as they were sent, or whose file is, is given as it is, with no type."""
@@ -68,10 +75,7 @@ def as_kept(raw: bytes) -> tuple[bytes, list[str], str | None]:
     # by the parser that reads the message after this: another reading of the same headers could hide parts from it
     said = email.message_from_bytes(raw[top:split.start()] + b"\n", policy=email.policy.compat32)
     kind, how = said.get_content_type(), str(said.get("Content-Transfer-Encoding") or "").strip().lower()
-    try:
-        boundary, charset, name = said.get_boundary(), said.get_content_charset(), said.get_filename()
-    except Exception:           # noqa: BLE001 - a parameter that cannot be read
-        boundary = charset = name = None
+    boundary, charset, name = _asked(said.get_boundary), _asked(said.get_content_charset), _asked(said.get_filename)
     encoded = _still_encoded(how, body)
     if encoded and said.get_content_maintype() not in ("text", "multipart", "message"):
         return raw, [], None

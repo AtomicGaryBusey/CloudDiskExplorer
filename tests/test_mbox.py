@@ -444,3 +444,25 @@ def test_text_outside_the_parts_is_shown_and_said():
 def test_a_message_that_is_a_forwarded_message_lists_it():
     (row,), _ = mbox.read(b"From - x\nContent-Type: message/rfc822\n\nSubject: in\n\nSECRET\n", "f", True)
     assert [a["name"] for a in row["attachments"]] == ["in.eml"] and row["attachments"][0]["sha256"]
+
+
+@pytest.mark.parametrize("headers, body, want", [
+    (b"Content-Type: multipart/mixed; boundary=b", b"This is a multi-part message in MIME format." + b"\n" * 300 + b"SECRET\n" + _part(b"text/plain", b"x") + b"--b--\n", "SECRET"),
+    (b"Content-Type: multipart/mixed; charset=idna", b"SECRET \xe9\n", "SECRET"),
+    (b"Content-Type: text/plain\nContent-Disposition: \xe9", b"SECRET\n", "SECRET"),
+    (b"Content-Type: text/plain\nContent-Disposition: attachment; filename*=undefined''x", b"SECRET\n", None),
+    (b"Content-Type: text/plain; charset*=undefined''x", b"SECRET\n", "SECRET"),
+    (b"Content-Type: text/plain\nContent-Transfer-Encoding: \xe9", b"SECRET\n", "SECRET"),
+    (b"Content-Type: application/zip; name*=undefined''x\nContent-Transfer-Encoding: \xe9", b"SECRET\n", None),
+    (b"Content-Type: text/plain\nContent-Transfer-Encoding: base64", b"SECRET meet at nine\n", "SECRET meet at nine"),
+])
+def test_no_header_made_to_be_strange_costs_a_message(headers, body, want):
+    rows, notes = mbox.read(b"From - x\nSubject: a\n" + headers + b"\n\n" + body, "f", True)
+    assert [r["subject"] for r in rows] == ["a"] and not notes
+    assert want in rows[0]["body"] if want else [a["name"] for a in rows[0]["attachments"]] == ["(a name that cannot be read)"]
+
+
+def test_a_part_that_is_no_text_is_listed_without_a_name():
+    data = b"From - x\nContent-Type: multipart/mixed; boundary=b\n\n" + _part(b"text/plain", b"first") + _part(b"application/zip", b"PK") + b"--b--\n"
+    (row,), _ = mbox.read(data, "f", True)
+    assert [(a["name"], a["size"]) for a in row["attachments"]] == [(None, 2)]
