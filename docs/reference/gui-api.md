@@ -1304,11 +1304,10 @@ Errors: common volume errors (`423 locked` for a locked volume).
 
 ### GET /api/disks/{disk}/volumes/{label}/timezone
 
-The time zone the system on this volume was set to, as [`cdexp timezone`](../user-guide/cli.md#timezone) reads it.
-Needs the volume's index.
+The time zone that the system on this volume was set to, as [`cdexp timezone`](../user-guide/cli.md#timezone) reads it.
 
-Response `200`: `{"volume": "2", "fs_type": "ntfs", "found": [FINDING, ...]}`; `found` is empty when no setting
-was found. A Windows finding:
+Response `200`: `{"volume": "2", "fs_type": "ntfs", "found": [FINDING, ...]}`. `found` is empty when no setting was found. A
+finding from Windows:
 
 ```json
 {"source": "Windows registry", "artifact": "/Windows/System32/config/SYSTEM", "logs": [".../SYSTEM.LOG1"],
@@ -1320,42 +1319,40 @@ was found. A Windows finding:
  "replay": {"dirty": true, "format": "new", "applied": 0, "notes": ["..."]}, "notes": []}
 ```
 
-Offsets are minutes east of UTC; `written` is ns since 1970 (a string above 2^53). A Windows finding also has
-`location`: `system` (Windows' own `/Windows` or `/WINNT`), `older installation` (`/Windows.old/...`) or `elsewhere`
-(a collection, an archive, or a copy in any folder, which anyone could have put there). Windows' own locations always
-come first, and at most 16 hives are read; a hive that cannot be read is a finding with `error` instead of the zone,
-and the others are still read. A Windows finding's `earlier` lists the zone values whose data cell still ends in
-an earlier, longer value (Windows rewrites a value in place when the new one fits): `value` (`TimeZoneKeyName`,
-`StandardName` or `DaylightName`), `remains` (the text left), `covered` (how many characters of it the current value
-wrote over), `candidates` (the zones of this installation, from its SOFTWARE hive's `Time Zones`, whose name has that
-length and ending: `name`, `standard_offset`, `daylight_offset`) and `zones_read` (whether that list was read). A
-Unix finding has `source`
-`"Unix zoneinfo"`, `artifact`, `name`, `link`, `rule` (the POSIX TZ rule) and `timezone_file`; an exFAT finding has
-`source` `"exFAT timestamps"`, `offsets` (`{"-240": 47, "240": 383}`: minutes east of UTC to the number of
-timestamps) and `without_offset`.
+Offsets are minutes east of UTC. `written` is in nanoseconds since 1970, as text above 2^53.
 
-An iOS finding has `source` `"iOS"`, `artifact`, `name`, `link`, `written` (ns), `settings` (the plist's path),
-`settings_city` and `zone_chosen` (its `timezoneset`). An Android finding has `source` `"Android property"`,
-`artifact`, `name`, `written`, `settings` (settings.db or settings_global.xml), `auto_time_zone` and `auto_time`
-(booleans, when found) and `settings_wal` (`{"path", "frames", "applied", "pages"}` when settings.db's write-ahead
-log was applied). A Unix, iOS or Android finding whose zone the tz database knows also has `standard_offset`,
-`daylight_offset` (or null), `offset_then` (the offset when it was written, or null when that date is not real)
-and `rules_year`. `notes` says when a write time comes from a clock that was not set (a date before 2008).
+| `source` | Other fields |
+|---|---|
+| `Windows registry` | As above, with `location` and `earlier` |
+| `Unix zoneinfo` | `artifact`, `name`, `link`, `rule` (the POSIX rule), `timezone_file` |
+| `iOS` | `artifact`, `name`, `link`, `written`, `settings`, `settings_city`, `zone_chosen` |
+| `Android property` | `artifact`, `name`, `written`, `settings`, `auto_time_zone`, `auto_time`, `settings_wal` |
+| `exFAT timestamps` | `offsets` (each UTC offset in minutes, with the number of times that use it), `without_offset` |
+
+- **`location`** is `system`, `older installation` (`/Windows.old`), or `elsewhere`. Anyone can put a copy of a hive elsewhere.
+  Windows' own places come first. At most 16 hives are read.
+- **`earlier`** lists zone names that Windows wrote over in place: `value`, `remains` (the text that is left), `covered` (the
+  number of characters written over), `candidates` (zones whose name fits), and `zones_read`.
+- Unix, iOS, and Android findings also have `standard_offset`, `daylight_offset`, `offset_then` (the offset when it was
+  written), and `rules_year`, when the zone is known.
+- `notes` says when a write time comes from a clock that was not set.
+- A hive that cannot be read is a finding with `error`. The others are still read.
 
 Errors: common volume errors, `409 not_indexed`, `422 unreadable` (a damaged hive).
 
 ### GET /api/disks/{disk}/volumes/{label}/accounts
 
-The local accounts and groups in each Windows installation's SAM hive on this volume, as
-[`cdexp accounts`](../user-guide/cli.md#accounts) reads them. Needs the volume's index. Password hashes are never
-read.
+The local accounts and groups, as [`cdexp accounts`](../user-guide/cli.md#accounts) reads them. **Password hashes are never
+sent.**
 
-On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact` (the local directory, `/private/var/db/dslocal/nodes/Default`), `users`, `groups`, `deleted_records` and `notes`. A user: `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`, `generated_uid`, `service` (one of macOS's own: uid under 500 but not root, or a name starting with `_`), `hidden`, `disabled`, `secure_token`, `password_hashes` (the kinds of hash only: the hashes are never read out), `hint`, `groups` (as `id` gives them, nested groups included), `groups_direct`, `created`, `password_set`, `failed_logins`, `last_failed_login` (ns since 1970), `file` and `file_written`. A group: `name`, `gid`, `users` and `member_uids` (the entries naming an account here: all are kept), `other_users` (names that are no local account, such as a directory server's: the first 1,000) with `other_users_count` and `other_member_uids_count`, `nested` (the GeneratedUIDs of groups here it nests) with `nested_unknown_count`, `generated_uid` and `file`.
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. Windows times are nanoseconds since 1970 in UTC, or `null` for
+none or never.
 
-Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. With `?clock_corrected=1` (this route, `network`, `system` and `usb`;
-NTFS, else `400`) each finding has `clock_times`: each of its times once, as `{"fields", "time", "verdict", "corrected",
-"estimated", "note"}` (the verdicts of `clock-changes`' `check_times`), and `clock_notes`. The first call reads the event
-logs and can take a minute; kept until the volume is indexed again. A finding:
+With `?clock_corrected=1`, each finding also has `clock_times` (`fields`, `time`, `verdict`, `corrected`, `estimated`, `note`)
+and `clock_notes`. This works on `accounts`, `network`, `system`, and `usb`, on NTFS only (else `400`). The first call reads the
+event logs and can take a minute.
+
+#### Windows accounts
 
 ```json
 {"artifact": "/WINDOWS/system32/config/SAM", "location": "system", "logs": [".../SAM.LOG"],
@@ -1372,13 +1369,13 @@ logs and can take a minute; kept until the volume is indexed again. A finding:
  "notes": []}
 ```
 
-Times are ns since 1970, UTC, `null` for none or never. A user can also have `full_name`, `comment`,
-`user_comment`, `home_directory`, `home_drive`, `logon_script`, `profile_path`, `workstations`,
-`microsoft_account`, `given_name`, `surname` and `password_hint`. `location` and the error handling are as for
-`timezone`: a hive that cannot be read is a finding with `error`.
+A user can also have `full_name`, `comment`, `user_comment`, `home_directory`, `home_drive`, `logon_script`, `profile_path`,
+`workstations`, `microsoft_account`, `given_name`, `surname`, and `password_hint`. `location` and `error` are as for
+[`timezone`](#get-apidisksdiskvolumeslabeltimezone).
 
-A volume with a Linux root (`/etc/passwd` or `/etc/shadow`) adds one finding with `"system": "linux"` (feature
-`linux-accounts`). **The password hash and its salt are never sent**, only the algorithm and markers:
+#### Linux accounts in the API
+
+A volume with `/etc/passwd` or `/etc/shadow` adds a finding with `"system": "linux"` (feature `linux-accounts`):
 
 ```json
 {"system": "linux", "artifact": "/etc/passwd", "location": null, "shadow": "/etc/shadow",
@@ -1397,74 +1394,105 @@ A volume with a Linux root (`/etc/passwd` or `/etc/shadow`) adds one finding wit
  "groups": [{"name": "sudo", "gid": 27, "members": ["alice"]}], "notes": []}
 ```
 
-`password` is `null` when passwd points to shadow and there is none; `source` is `passwd` when passwd holds the
-field itself. `algorithm` is `null` when no password is set (`set: false`), `"unrecognized"` for a form it does not
-know. Dates are `YYYY-MM-DD` (UTC). `membership_incomplete` marks a rule whose User_Alias was cut at a cap (10,000 names, or a million matching steps in all; a note names it): accounts in the part cut off are not shown it. A Linux root whose files cannot be parsed is a finding with `error`. See
-[`accounts`](../user-guide/cli.md#linux-accounts) for what each field means.
+- `password` is `null` when `passwd` points to a `shadow` file that is not there. `algorithm` is `null` when no password is set,
+  and `"unrecognized"` for a form that cdexp does not know.
+- **`membership_incomplete`** marks a rule whose list of users was too long to read whole. Accounts in the rest do not show it.
+- Log lines about an account are in `log_lines` (feature `linux-account-logs`): `file`, `line`, `time`, `time_local`,
+  `year_from`, `program`, `action`, `basis`, and what the line names. `log_lines_left_out` counts those after 50. The finding has
+  `account_logs`: `files`, `first`, `last`, `log_only`, `without_creation_line`, `notes`. **A link to a line is not proof.**
 
-A Linux finding also links the lines of `auth.log` and `secure` (feature `linux-account-logs`): each user, each
-`backup.removed` account and each `backup.group_changes` entry has `log_lines` (`file`, `line`, `time`, `time_local`,
-`year_from`, `program`, `action`, `basis`, and `uid`, `gid`, `home`, `shell`, `by`, `groups` where the line names them;
-`log_lines_left_out` past 50), a user may have `log_note`, and the finding has `account_logs` (`files`, `first`,
-`last`, `log_only`, `without_creation_line`, `notes`). No line is quoted. A link, not proof.
+For what each field means, see [Linux accounts](../user-guide/cli.md#linux-accounts).
+
+#### macOS accounts
+
+A finding has `"system": "macos"`, `artifact`, `users`, `groups`, `deleted_records`, and `notes` (feature `macos-system`).
+
+| Part | Fields |
+|---|---|
+| A user | `name`, `aliases`, `uid`, `gid`, `primary_group`, `real_name`, `home`, `shell`, `generated_uid`, `service` (one of macOS's own accounts), `hidden`, `disabled`, `secure_token`, `password_hashes` (the kinds only), `hint`, `groups` (nested groups too), `groups_direct`, `created`, `password_set`, `failed_logins`, `last_failed_login`, `file`, `file_written` |
+| A group | `name`, `gid`, `users`, `member_uids`, `other_users` (names that are no local account, the first 1,000), `other_users_count`, `other_member_uids_count`, `nested`, `nested_unknown_count`, `generated_uid`, `file` |
 
 Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/network
 
-The computer name, network adapters and remembered networks of each Windows installation on this volume, as
-[`cdexp network`](../user-guide/cli.md#network) reads them, from each SYSTEM hive and the SOFTWARE hive beside it.
+The computer name, network adapters, and known networks, as [`cdexp network`](../user-guide/cli.md#network) reads them.
 
-On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact`, `computer_name`, `local_host_name`, `host_name`, `services` (in the order macOS tries them: `id`, `name`, `device`, `type`, `hardware`, `hidden`, `ipv4`, `ipv4_addresses`, `ipv4_masks`, `ipv4_router`, `ipv6`, `ipv6_addresses`, `dns`, `search`), `interfaces` (`device`, `mac`, `name`, `type`, `builtin`, `hidden`), `leases` (`interface`, `address`, `start`, `length` in seconds, `end`, `router`, `router_mac`, `file`), `wifi`, `wifi_files` (the Wi-Fi lists read), `wifi_settings` (the older list's settings: `remember_joined`, `admin_for_computer_to_computer`, `admin_for_network_change`, `admin_for_power`, `power`, `auto_hotspot`, `private_mac_mode`, `device_uuid`, `version`, `counter`, `private_mac_rotation_key_time`, and `PrivateMACAddressDeviceKey` and `PrivateMACAddressRotationKey` as `present` and `size` only), `wifi_counts` (null, or from `com.apple.wifi.message-tracer.plist`: `file`, `counts` (`name`, `length` (the name's bytes, null when the key is not a form macOS writes), `partial` (true when macOS kept only the name's start and end: `name` is then `START ... END`), `hex` (the bytes, when not UTF-8 or partial: `START...END`), `associations`, `internal_associations`, `roams`, `failed_joins`), `last_submitted`, `pending` and `keys`) and `notes`. A `wifi` network: `name`, `ssid_hex` (the SSID's bytes, when they are not UTF-8), `key`, `file`, `security`, `added`, `updated`, `joined_by_user`, `joined_by_system`, `last_connected`, `last_auto_join`, `last_manual_join`, `last_discovered`, `last_disconnect`, `captive_login` (ns since 1970), `last_disconnect_reason` (macOS's number), `add_reason`, `hidden`, `possibly_hidden`, `personal_hotspot`, `captive`, `disabled`, `temporarily_disabled`, `auto_join_disabled`, `public`, `moving`, `managed_by_mdm`, `private_mac` (the private MAC address this Mac used on the network) with `private_mac_updated`, `passpoint` (null, or for a Passpoint profile, which has no SSID and so no `name`: `display_name`, `domain`, `realms` (the first 100) and `realms_count`), `system_mode`, `joined_by_system_week`, `two_ghz_seen`, `broken_backhaul` with `broken_backhaul_updated`, `network_id` (`CachedNetworkID` in hex), `profile_uuid`, `private_mac_evaluated`, `roaming_profile`, `user_preferred_names` (`name`, `time`) with `user_preferred_names_count`, `seamless_ssids` with `seamless_ssids_count`, `collocated` (the other networks at the same place) with `collocated_count`, `more` (each other key Apple's CoreWiFi names that the record has: `key`, `type` (`flag`, `number`, `time` in ns since 1970, `text`, `bytes` in hex, `list` or `dictionary`), `value` (a list's first 20 items that are not lists or dictionaries; a dictionary's key names only) and, for a list or dictionary, `count`), `preferred` (its place in the older list's `PreferredOrder`, from 1), `access_points` (`bssid`, `channel`, `channel_flags`, `dhcp_server` (an IPv4 address), `dhcpv6_server` (hex), `ipv4_signature`, `ipv6_signature`, `awdl_time`, `last_associated`, `latitude`, `longitude`, `location_accuracy` in metres, `location_time`; the first 100) with `access_points_count`, `other_bssids` with `other_bssids_count`, `channels` (`channel`, `time`) with `channels_count`, `keys_not_read`, `same_record_as` (the first key whose record this key shares, in a binary plist: its lists are given there, its counts here), and `from_update_history` (true for a network of an earlier version of the older list, kept in its `UpdateHistory`) with `archived` (when that version was archived, ns since 1970) and `archived_version` (its list's `Version`).
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`
 
-Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
-`replay`, `software` (the SOFTWARE hive's path, or `null`), `control_set`, `computer_name`, `host_name`, `domain`,
+#### Windows networks
+
+A finding has `artifact`, `location`, `logs`, `replay`, `software` (the path of the SOFTWARE hive, or `null`), `control_set`,
+`computer_name`, `host_name`, `domain`, `notes`, `adapters`, and `profiles`. If the SOFTWARE hive cannot be read, there is
+`software_error`, and the rest is still given.
+
+| Part | Fields |
+|---|---|
+| `adapters` | `guid`, `key`, `written`, `connection_name`, `description`, `dhcp`, `addresses`, `subnet_masks`, `gateways`, `dns_servers`, `domain`, `dhcp_server`, `lease_obtained`, `lease_expires`, `has_address`, `notes`, `earlier_networks`. Adapters with an address come first |
+| `profiles` | `guid`, `key`, `written`, `name`, `description`, `type`, `category` (`public`, `private`, `domain`), `created_local`, `last_connected_local`, `signatures` (`gateway_mac`, `dns_suffix`, `first_network`, `managed`), `source`, `value`, `bssid`, `mode`, `active` |
+
+**`created_local` and `last_connected_local` are local time**, such as `"2023-01-06 09:37:28"`. Windows writes them so.
+
+On Windows XP, wireless networks have `"source": "WZC"`. Then `guid` is the adapter's, `name` the network name, `bssid` the
+address of the access point, `mode` the network mode, and `active` says if these settings were the last in use. The dates,
+`category`, and `signatures` are empty. In other rows (`"source": "NetworkList"`), `value`, `bssid`, `mode`, and `active` are `null`.
+
+#### Linux networks
+
+A finding with `"system": "linux"` (feature `network-linux`) has `artifact`, `host_name`, `host_name_from`, `lease_addresses`,
+`resolvers`, `search`, `notes`, and:
+
+| Part | Fields |
+|---|---|
+| `interfaces` | `name`, `family`, `method`, `address`, `netmask`, `gateway`, `dns`, `mac`, `at_boot`, `source`, `line`, `options`, `ssid`, `connection_type`. An option that can hold a key or password shows `(not shown: ...)` |
+| `interface_names` | `name`, `mac` |
+| `leases` | `interface`, `address`, `netmask`, `routers`, `dns`, `server`, `domain`, `host_name`, `lease_seconds`, `start`, `renew`, `rebind`, `expire`, `source`; oldest first, in UTC |
+| `hosts` | `address`, `names`, `line` |
+
+#### macOS networks
+
+A finding with `"system": "macos"` (feature `macos-system`) has `artifact`, `computer_name`, `local_host_name`, `host_name`,
 `notes`, and:
 
-- `adapters`: `{"guid", "key", "written", "connection_name", "description", "dhcp", "addresses", "subnet_masks",
-  "gateways", "dns_servers", "domain", "dhcp_server", "lease_obtained", "lease_expires", "has_address", "notes",
-  "earlier_networks": [...]}`, adapters with an address first. Lease times are ns since 1970, UTC.
-- `profiles`: `{"guid", "key", "written", "name", "description", "type" ("wired", "wireless", ...), "category"
-  ("public", "private", "domain"), "created_local", "last_connected_local", "signatures": [{"gateway_mac",
-  "dns_suffix", "first_network", "managed"}], "source": "NetworkList", "value", "bssid", "mode", "active"}`.
-  **`created_local` and `last_connected_local` are local time** (`"2023-01-06 09:37:28"`), as Windows writes them.
-  Windows XP's wireless networks have `"source": "WZC"`: `guid` is the adapter's, `value` is `Static#NNNN` (or
-  `ActiveSettings` when the settings last in use are not in the preferred list), `name` the SSID, `bssid` the access
-  point's MAC, `mode` (`"infrastructure"`, `"ad hoc"`, `"automatic"`), `active` whether these were the settings last
-  in use, `written` the interface key's last write; the dates, `category` and `signatures` are empty. The `value`,
-  `bssid`, `mode` and `active` fields are `null` on NetworkList rows.
+| Part | Fields |
+|---|---|
+| `services` | In the order that macOS tries them: `id`, `name`, `device`, `type`, `hardware`, `hidden`, `ipv4`, `ipv4_addresses`, `ipv4_masks`, `ipv4_router`, `ipv6`, `ipv6_addresses`, `dns`, `search` |
+| `interfaces` | `device`, `mac`, `name`, `type`, `builtin`, `hidden` |
+| `leases` | `interface`, `address`, `start`, `length` (seconds), `end`, `router`, `router_mac`, `file` |
+| `wifi_files` | The lists of Wi-Fi networks that were read |
+| `wifi_settings` | Settings of the older list: `remember_joined`, `admin_for_computer_to_computer`, `admin_for_network_change`, `admin_for_power`, `power`, `auto_hotspot`, `private_mac_mode`, `device_uuid`, `version`, `counter`, `private_mac_rotation_key_time`. Two keys (`PrivateMACAddressDeviceKey`, `PrivateMACAddressRotationKey`) are given as `present` and `size` only |
+| `wifi_counts` | `null`, or `file`, `counts`, `last_submitted`, `pending`, `keys`. Each count: `name`, `length`, `partial`, `hex`, `associations`, `internal_associations`, `roams`, `failed_joins`. With `partial`, macOS kept only the start and end of the name |
+| `wifi` | The known networks (below) |
 
-A SOFTWARE hive that cannot be read gives `software_error`; the SYSTEM hive's findings are still shown.
+Each network in `wifi`. Times are nanoseconds since 1970.
 
-A Linux root on the volume gives a finding with `"system": "linux"` (feature `network-linux`): `artifact`,
-`host_name`, `host_name_from`, `interfaces` (`name`, `family`, `method`, `address`, `netmask`, `gateway`, `dns`,
-`mac`, `at_boot`, `source`, `line`, `options`; a NetworkManager connection also `ssid` and `connection_type`; in
-`options` only settings known to hold no key or password have their value, the rest `(not shown: ...)`), `interface_names` (`name`, `mac`, from udev), `leases` (dhclient's: `interface`, `address`, `netmask`, `routers`,
-`dns`, `server`, `domain`, `host_name`, `lease_seconds`, `start`, `renew`, `rebind`, `expire` as ISO 8601 UTC,
-`source`; oldest first), `lease_addresses`, `resolvers`, `search`, `hosts` (`address`, `names`, `line`) and `notes`.
-Without the feature, a Linux volume gives an empty `found`.
+| Group | Fields |
+|---|---|
+| Name | `name`, `ssid_hex` (when the name is not UTF-8), `key`, `file`, `network_id`, `profile_uuid`, `security`, `preferred` (its place in the older list) |
+| Times | `added`, `updated`, `joined_by_user`, `joined_by_system`, `last_connected`, `last_auto_join`, `last_manual_join`, `last_discovered`, `last_disconnect`, `captive_login`, `private_mac_updated`, `private_mac_evaluated`, `broken_backhaul_updated` |
+| Reasons and state | `last_disconnect_reason` (a macOS number), `add_reason`, `hidden`, `possibly_hidden`, `personal_hotspot`, `captive`, `disabled`, `temporarily_disabled`, `auto_join_disabled`, `public`, `moving`, `managed_by_mdm`, `system_mode`, `joined_by_system_week`, `two_ghz_seen`, `broken_backhaul`, `roaming_profile` |
+| This Mac | `private_mac`: the private address that this Mac used on the network |
+| `passpoint` | `null`, or `display_name`, `domain`, `realms` (the first 100), `realms_count`. Such a network has no `name` |
+| `access_points` | The first 100: `bssid`, `channel`, `channel_flags`, `dhcp_server`, `dhcpv6_server`, `ipv4_signature`, `ipv6_signature`, `awdl_time`, `last_associated`, `latitude`, `longitude`, `location_accuracy` (metres), `location_time`; with `access_points_count` |
+| Lists, each with a `_count` | `other_bssids`, `channels` (`channel`, `time`), `user_preferred_names` (`name`, `time`), `seamless_ssids`, `collocated` (networks at the same place) |
+| Other keys | `more`: `key`, `type`, `value`, `count`; `keys_not_read` |
+| Older copies | `from_update_history`: from an earlier version of the list, with `archived` and `archived_version`. `same_record_as`: this key shares the record of another, which has the lists |
 
-A FileZilla profile gives a finding with `"system": "file-transfer"`: `client`, `artifact`, `user`, `servers`, `tabs`,
-`notes` and `queue`, the transfers still waiting in queue.sqlite3 (`path`, `said`, `count`, `whole`, `ever`, `ever_read`, `transfers`,
-`notes`), or `null` where it was not read (`notes` says why); see [`cdexp network`](../user-guide/cli.md#network).
+#### FileZilla
+
+A FileZilla profile adds a finding with `"system": "file-transfer"`: `client`, `artifact`, `user`, `servers`, `tabs`, `notes`,
+and `queue` (transfers that still wait: `path`, `said`, `count`, `whole`, `ever`, `ever_read`, `transfers`, `notes`). `queue` is
+`null` when it was not read, and `notes` says why.
 
 Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/system
 
-The product, version, registered owner, install date, last shutdown and installed programs of each Windows
-installation on this volume, as [`cdexp system`](../user-guide/cli.md#system) reads them, from each SOFTWARE hive and
-the SYSTEM hive beside it.
+The product, version, install date, last shutdown, and installed programs, as [`cdexp system`](../user-guide/cli.md#system)
+reads them.
 
-On a macOS volume (feature `macos-system`) a finding has `system: "macos"`, `artifact`, `product`, `version`, `build`, `computer_name`, `local_host_name`, `host_name`, `model`, `setup_done` (ns since 1970), `os_installs` (`name`, `version`, `time`, `process`), `last_user` and `notes`.
-
-Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`,
-`replay`, `system` (the SYSTEM hive's path, or `null`), `notes`, on an inner image's disk `guest_clock` (feature `guest-clock`: `guest_shutdown` and
-`host_modified`, ns since 1970; `offset_seconds`, the guest's less the host's; `host_file`, `host_fs` and a `note`: an
-anchor, a host's later write of the file makes the guest look behind), with `?against=LABEL` (feature
-`system-against`: another volume of this disk, such as a shadow copy `1@vss1`, its index built) `programs_against`,
-as `cdexp system --against` gives it (`volume`, `added`, `removed`, `changed`, matched by Uninstall key; or `error`
-where that volume has no SOFTWARE hive at the path; the same volume is a `400`), and:
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows finding has `artifact`, `location`, `logs`, `replay`,
+`system` (the path of the SYSTEM hive, or `null`), `notes`, and:
 
 ```json
 {"key": "Microsoft\\Windows NT\\CurrentVersion", "product_name": "Microsoft Windows XP", "current_version": "5.1",
@@ -1480,85 +1508,83 @@ where that volume has no SOFTWARE hive at the path; the same volume is a `400`),
                "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"}]}
 ```
 
-The values in the first block come from `key` in the SOFTWARE hive, `shutdown_time` from `shutdown_key` in the
-SYSTEM hive; a value that is missing, or not of the type Windows writes, is `null` (a note says so for the times).
-`install_date` is `InstallDate` and `install_time` is `InstallTime` (Windows 10 and later), both ns since 1970, UTC.
-A program's `install_date` is the string its installer wrote, as written (usually `YYYYMMDD`); `written` is the key's
-last-write time; `uninstall_command` and `display_icon` are its `UninstallString` and `DisplayIcon` as written (feature
-`system-uninstall-command`); `wow64` is true for programs under `WOW6432Node`. Subkeys with no `DisplayName` (updates,
-components) are not listed: `programs_unnamed` counts them, and `notes` says so per key; at most 10,000 programs are listed, with a note when there were more.
+- A value that is missing, or not of the type that Windows writes, is `null`.
+- `install_date` and `install_time` (Windows 10 and later) are nanoseconds since 1970, in UTC.
+- A program's `install_date` is text, as its installer wrote it. `written` is the last write of its key. `wow64` marks a 32-bit
+  program on 64-bit Windows.
+- Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
+- If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
 
-A SYSTEM hive that cannot be read gives `system_error`; the SOFTWARE hive's findings are still shown. Without one,
-`control_set`, `shutdown_key` and `shutdown_time` are `null`.
+**`?against=LABEL`** compares the programs with another indexed volume of the disk, such as `1@vss1` (feature `system-against`).
+`programs_against` has `volume`, `added`, `removed`, and `changed`, or `error`. The same volume gives `400`.
+
+**`guest_clock`**, on a disk inside another source (feature `guest-clock`), compares the last shutdown with the time of the disk
+file on the host: `guest_shutdown`, `host_modified`, `offset_seconds` (guest minus host), `host_file`, `host_fs`, `note`. **It is
+not a measurement**: if the host wrote the file later, the guest seems to be behind.
+
+**On macOS** (feature `macos-system`): `"system": "macos"`, `artifact`, `product`, `version`, `build`, `computer_name`,
+`local_host_name`, `host_name`, `model`, `setup_done`, `os_installs` (`name`, `version`, `time`, `process`), `last_user`, `notes`.
 
 Errors: common volume errors, `409 not_indexed`.
 
 ### GET /api/disks/{disk}/volumes/{label}/usb
 
-The USB storage devices of each Windows installation on this volume, as [`cdexp usb`](../user-guide/cli.md#usb) reads
-them (feature `usb`). Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`; a finding has `artifact`,
-`location`, `logs`, `replay`, `software`, `setupapi` (the log's path or `null`), `control_set`, `notes`, and:
+The USB storage devices that Windows recorded, as [`cdexp usb`](../user-guide/cli.md#usb) reads them (feature `usb`). On macOS
+`found` is empty, because macOS keeps no such list: look in the unified logs.
 
-On a macOS volume with no Windows `found` is empty: macOS keeps no registry of the USB devices it saw (`cdexp usb` says to look in the unified logs).
+Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A finding has `artifact`, `location`, `logs`, `replay`,
+`software`, `setupapi` (the path of the log, or `null`), `control_set`, `notes`, and these lists:
 
-- `devices`: `{"key", "class", "type", "vendor", "product", "revision", "serial", "serial_from_device",
-  "friendly_name", "parent_id_prefix", "vid", "pid", "usb_candidates", "key_written", "installed", "first_installed", "last_arrival",
-  "last_removal", "setupapi_first_install_local"}` (times ns since 1970 UTC, or `null`; the setupapi time is local,
-  `"2015-03-24 09:58:32.859"`). Where the log read is Windows XP's `setupapi.log`
-  ([what is and is not read](../user-guide/cli.md#usb); checked on one real XP log, which has no USB storage device), each device also has
-  `setupapi_log` (`"setupapi.log"`), `setupapi_unfinished_local` and `setupapi_unfinished` (`"error line"`,
-  `"no success line"` or `null`), its times have no fraction, and `setupapi_first_install_local` is the first
-  install the log both still holds and says finished.
-- `mounted`: `{"name", "drive_letter", "volume_guid", "kind": "mbr" | "gpt" | "device" | "unknown", "disk_signature",
-  "partition_offset", "partition_guid", "device", "serial", "usbstor", "device_key", "device_candidates", "device_serial", "tied_by", "candidates",
-  "this_disk_volume"}` (fields as the kind gives them): `tied_by` says how the value's USB device (`device_serial`) is
-  known, or that the value is the examined disk's own (`this_disk_volume`, its volume); `candidates` when it is not.
-- `volume_names`: `{"key", "label", "volume_serial", "device_serial", "usbstor", "device_key", "device_candidates", "written", "paired_by", "candidates",
-  "volume_guid", "drive_letter", "disk_signature", "partition_offset", "mounted_by", "unpaired", "label_shared_with",
-  "this_disk_volume"}`
-  (`label_shared_with`: the other serial numbers this label has, or `null`): `paired_by` says how
-  `device_serial` was found (`EMDMgmt's key names the device`, `label: ...`, `time, not proven: ...` or `signature, not proven: ...`), or is
-  `null`; `candidates` the devices it may be when more than one fits; the mount fields come from a MountPoints2 key
-  written within 5 s (feature `usb-pairing`).
-- `portable_devices`: `{"key", "friendly_name", "kind": "volume" | "device (MTP)" | "unknown", "device_serial",
-  "vid", "pid", "written", "usbstor", "device_key", "device_candidates"}`, and for an MTP device `usb_key`, `device_description`, `installed`,
-  `first_installed`, `last_arrival`, `last_removal` (feature `usb-pairing`).
-- `mount_points`: `{"user", "key", "volume_guid", "volume_guid_is", "share", "drive_letter", "written", "device_serial",
-  "device_key", "device_candidates", "tied_by"}` (`volume_guid_is`: what a GUID made of an MBR signature and an offset, or of a GPT partition's GUID, names).
+| List | Fields |
+|---|---|
+| `devices` | `key`, `class`, `type`, `vendor`, `product`, `revision`, `serial`, `serial_from_device`, `friendly_name`, `parent_id_prefix`, `vid`, `pid`, `usb_candidates`, `key_written`, `installed`, `first_installed`, `last_arrival`, `last_removal`, `setupapi_first_install_local` |
+| `mounted` | `name`, `drive_letter`, `volume_guid`, `kind` (`mbr`, `gpt`, `device`, `unknown`), `disk_signature`, `partition_offset`, `partition_guid`, `device`, `serial`, `usbstor`, `device_key`, `device_candidates`, `device_serial`, `tied_by`, `candidates`, `this_disk_volume` |
+| `volume_names` | `key`, `label`, `volume_serial`, `device_serial`, `usbstor`, `device_key`, `device_candidates`, `written`, `paired_by`, `candidates`, `volume_guid`, `drive_letter`, `disk_signature`, `partition_offset`, `mounted_by`, `unpaired`, `label_shared_with`, `this_disk_volume` |
+| `portable_devices` | `key`, `friendly_name`, `kind` (`volume`, `device (MTP)`, `unknown`), `device_serial`, `vid`, `pid`, `written`, `usbstor`, `device_key`, `device_candidates`; for an MTP device also `usb_key`, `device_description`, `installed`, `first_installed`, `last_arrival`, `last_removal` |
+| `mount_points` | `user`, `key`, `volume_guid`, `volume_guid_is`, `share`, `drive_letter`, `written`, `device_serial`, `device_key`, `device_candidates`, `tied_by` |
 
-In all of these `device_key` is the listed device's key, or `null` where several devices have the record's serial number
-and nothing tells them apart: `device_candidates` then has each one's key. `usb_candidates` has the `"VID:PID"` a device may
-have where its `vid` and `pid` are `null` for the same reason. These and `candidates` list 8 at most:
-`device_candidates_more`, `usb_candidates_more` and `candidates_more` count the rest.
+Times are nanoseconds since 1970 in UTC, or `null`. **Fields that end in `_local` are local time**, such as
+`"2015-03-24 09:58:32.859"`.
+
+**How sure is the device?**
+
+- `tied_by` and `paired_by` say how a record was matched to a device. **A value with `not proven` is a guess** by time or
+  signature.
+- `device_key` is `null` when several devices have the same serial number and nothing tells them apart. `device_candidates` then
+  lists them. `usb_candidates` does the same for `vid` and `pid`.
+- `candidates` lists the possible devices when more than one fits.
+- These lists have at most 8 items. `device_candidates_more`, `usb_candidates_more`, and `candidates_more` count the rest.
+- `this_disk_volume`: the record is about the examined disk itself.
+
+With the log of Windows XP, a device also has `setupapi_log`, `setupapi_unfinished_local`, and `setupapi_unfinished`
+(`"error line"`, `"no success line"`, or `null`). The first install is then the first one that the log still holds and says was
+finished.
 
 ### GET /api/disks/{disk}/volumes/{label}/registry
 
-A key of a hive file on this volume, as [`cdexp reg`](../user-guide/cli.md#reg) reads it (transaction logs replayed).
-The last four hives read are kept in memory.
+One key of a registry file on this volume, as [`cdexp reg`](../user-guide/cli.md#reg) reads it, with its transaction logs applied.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `hive` | required | The hive file's path; on NTFS, FAT, exFAT and ReFS compared ignoring case |
-| `key` | root | Key path, with `\\` or `/` |
-| `out_of_sequence` | false | `1` or `true`: also apply transaction log entries that do not follow the hive's sequence number, flagged (`replay.out_of_sequence`, and a note): unverified, as they can be older than the hive (`reg --apply-unordered-logs`) |
-| `segments` | none | In place of `key`: a JSON list of the key names from the root, each taken as it is, for a name that holds `/` or `\\` (Java preferences write an upper-case letter as `/` and the letter: `["Software","JavaSoft","Prefs","/I/P/Scan"]`); the response then has `segments` too (feature `registry-segments`) |
-| `clock_corrected` | false | `1` or `true`: `written_corrected` (ns), `clock_note` and `written_estimated` (never a corrected time) on the key and each subkey, `clock_corrected` (counts) and `clock_notes`, against the clock changes this Windows logged (NTFS, else `400`). The first call reads the event logs as `clock-changes` does, and can take a minute; kept until the volume is indexed again |
+| `hive` | required | The path of the registry file. Case is ignored on NTFS, FAT, exFAT, and ReFS |
+| `key` | root | The key path, with `\\` or `/` |
+| `segments` | none | Use it in place of `key` when a name holds `/` or `\\`: a JSON list of names from the root, such as `["Software","JavaSoft","Prefs","/I/P/Scan"]` (feature `registry-segments`) |
+| `out_of_sequence` | false | Also apply log entries that do not follow the file's sequence number. **They can be older than the file**; a note marks them |
+| `clock_corrected` | false | Also give `written_corrected`, `written_estimated`, and `clock_note` for each key, from the clock changes that Windows logged. NTFS only (else `400`). The first call can take a minute |
 
-Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}],
-"notes", "replay": {...}}`. Subkeys and values whose names differ only in case (a crafted hive: Windows writes none)
-carry `"case_duplicate": true`, and each name in `key` is matched as `reg` matches it: exactly first, else ignoring
-case, with `notes` naming the others when several match (feature `registry-case-duplicates`). `type` is `REG_SZ`, `REG_DWORD` and so on; `data` is a string, a number, a list of strings
-(`REG_MULTI_SZ`) or hex (binary types); a value that cannot be read as its type has `error` instead. Where `data` does
-not hold all the value's bytes say (bytes after a string's NUL, half a surrogate pair), where a string's bytes are
-8-bit text (`data` is then that text, and `note` what a Windows program reads) or may be (`data` is what Windows reads,
-and `note` gives the text), where a key's default value may be group numbers and not text (the SAM's), where a
-`REG_MULTI_SZ` ends in more NULs than its strings need, or where there is an `error`,
-`data_hex` has the bytes; `note` gives the reason, or how much of the data a damaged hive has lost. The key's default
-value has the name `(Default)` and `"default": true`; a value really named so has no `default`. At most 10,000 subkeys
-and 10,000 values are returned, and `notes` says when there are more, and what of a damaged key could not be read.
+Response `200`: `{"hive", "path", "written", "subkeys": [{"name", "written"}], "values": [{"name", "type", "data"}], "notes",
+"replay": {...}}`
 
-Errors: common volume errors, `409 not_indexed`, `400 bad_request` (no `hive`, or not a file), `404 not_found`,
-`404 no_key`, `422 unreadable`.
+- `type` is `REG_SZ`, `REG_DWORD`, and so on. `data` is text, a number, a list of texts, or hex.
+- **`data_hex` has the bytes when `data` does not show all of them**, for example when text follows the end of a string. `note`
+  gives the reason, or how much was lost in a damaged file.
+- A value that cannot be read as its type has `error`.
+- The default value has the name `(Default)` and `"default": true`. A value that really has that name has no `default`.
+- `case_duplicate: true` marks names that differ only in case. Windows never writes such names. `key` matches the exact name
+  first (feature `registry-case-duplicates`).
+- At most 10,000 subkeys and 10,000 values are given. `notes` says when there are more, and what could not be read.
+
+Errors: common volume errors, `409 not_indexed`, `400 bad_request`, `404 not_found`, `404 no_key`, `422 unreadable`.
 
 ### GET /api/disks/{disk}/volumes/{label}/find
 
