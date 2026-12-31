@@ -107,7 +107,7 @@ The "Modern Minimal" set of 2026.03.1 is large:
 ## In the graphical interface
 
 First record the set with `cdexp hashsets add` or `cdexp hashsets import`. Then, on a volume, select **Any volume** >
-**Hash sets…**. The folder view marks each file that is in a known-bad set, and asks you before you download it.
+**Hash sets…**. After this analysis, the folder view marks each file that is in a known-bad set, and asks you before you download it.
 
 ## What a result tells you
 

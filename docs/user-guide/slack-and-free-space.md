@@ -73,8 +73,11 @@ Carving finds files from their contents, without the records of the file system.
 [PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) for this, which you must install separately.
 
 ```
-cdexp carve --free-only --out carved web01
+cdexp carve -v 1 --free-only --out carved web01
 ```
+
+`--free-only` carves only the free space of one volume, thus it always needs `-v`, also on a disk with one volume. Without
+`--free-only`, cdexp carves the whole disk, or the volume that you give with `-v`.
 
 **cdexp carves only pictures:** JPEG, PNG, GIF, BMP, and TIFF. Each carved file has a row with its hashes in the
 manifest. PhotoRec can join the parts of a broken file incorrectly, thus examine each result. Read
@@ -95,5 +98,5 @@ Picture carving has no menu item. Use the command line.
 
 - A solid-state drive or a virtual disk can give zeros for deleted data.
 - Other files can use the space of a deleted file. Thus, data in free space or slack can be from more than one file.
-- For deleted files that are still in the records of the file system, use `find --deleted` and `cp --deleted` first.
+- For deleted files that are still in the records of the file system, use `find --deleted-only` and `cp --deleted` first.
   Read [NTFS and ReFS](ntfs-and-refs.md).
