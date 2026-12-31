@@ -387,33 +387,28 @@ A background task: an index build, an export, or an analysis.
 | `DELETE` | [`/api/jobs`](#delete-apijobs) | 200 | Clear finished jobs |
 | `POST` | [`/api/jobs/{id}/cancel`](#post-apijobsidcancel) | 200 | Request cancellation |
 
-All endpoints need the token, except the routes that take a ticket (a volume's file, a job's result, raw bytes). `HEAD` works wherever `GET` does.
+Every route needs the token, except a download with a ticket. `HEAD` works where `GET` does.
 
-Errors common to every volume endpoint (`/api/disks/{disk}/volumes/{label}/...`):
+**Common volume errors.** Every route for a volume (`/api/disks/{disk}/volumes/{label}/...`) can give these:
 
 | Status | Code | When |
 |---|---|---|
-| 404 | `no_disk` | `{disk}` is not a saved name, or its saved value cannot be resolved |
-| 502 | `open_failed` | The disk cannot be opened (network error, expired SAS, unreadable or invalid URL file) |
-| 503 | `source_unreachable` | The disk's source did not answer (a timeout, the connection lost) or answered a server error or throttling after every retry, also while probing for the next segment of a set; `retry: true`. The image is not shown to be broken: try again (feature `source-unreachable`) |
-| 502 | `read_failed` | The disk opened, but its layout (partitions and volumes) could not be read |
-| 503 | `source_waiting` | Another read of the disk is waiting out an outage of its source (a job's, a raw download's), and this request would have to queue behind it: the volume's parser is held by that read, or the disk's volumes are not known yet. `retry: true`, `source_waiting` says what that read waits for, and `retry_after` is the whole seconds (1 or more) until that read tries the source again (feature `source-waiting-retry-after`; left out when the wait gave no end). That read may fail again and wait longer, up to 120 s a wait, or be given up: `retry_after` is when the answer can next change, not when the source is back. Answered within about a second, never by waiting (feature `volume-source-waiting`; a server without it queues). `ls`, `entry`, `find`, `zone`, `metadata`, `bytes`, `raw`, `download`, `download-ticket`, the registry and Windows views answer so (feature `source-waiting-all-routes`). The volume is in use and a read of the disk is waiting: the read that holds it is usually the one that waits, but need not be. With the feature, `retry_after` is the soonest of the waits now on, and 5 when that wait is over and its read is trying the source again. A download or `raw` read is refused only before its first byte: once under way it queues, and is not cut |
-| 404 | `no_volume` | `{label}` is not one of the disk's volume labels, nor a valid `at:OFFSET[:SIZE]` (a file system at a byte offset the partition table does not list, as on the command line; its index is built like any volume's, and a place with no file system fails the index job with the reason), nor a volume of the APFS container or ZFS pool there (`at:OFFSET[:SIZE]:apfsN`, `at:OFFSET[:SIZE]:zfsID`; the error says what is there) |
-| 423 | `locked` | The volume is encrypted and no key is saved for it. Every volume endpoint except [`unlock`](#post-apidisksdiskvolumeslabelunlock) returns this. |
+| 404 | `no_disk` | `{disk}` is not a saved name, or its source cannot be found |
+| 404 | `no_volume` | `{label}` is not a volume of the disk, nor a valid `at:OFFSET[:SIZE]` |
+| 423 | `locked` | The volume is encrypted and has no saved key. Only [`unlock`](#post-apidisksdiskvolumeslabelunlock) works |
+| 502 | `open_failed` | The disk cannot be opened, for example because the network failed or the URL is too old |
+| 502 | `read_failed` | The disk opened, but its layout could not be read |
+| 503 | `source_unreachable` | The disk's source did not answer after every retry. **This does not mean that the image is damaged**: try again (feature `source-unreachable`) |
+| 503 | `source_waiting` | Another read waits for the source to return, and this request would have to wait behind it. Try again after `retry_after` seconds. The source may not be back by then (feature `volume-source-waiting`) |
 
-Endpoints that read the index also return `409 not_indexed` when the volume has no complete index.
+The two `503` errors have `retry: true`. A download that has started is not cut for this reason: it waits.
 
-A volume with a saved key passes this check even if the key no longer unlocks it. Endpoints that
-only read the index (`ls`, `entry`, `find`, `download-ticket`) then still work on an existing
-index, and reading the volume itself fails with `423 locked`
-(`the saved key no longer unlocks volume LABEL; unlock it again`): as the response of `download`,
-or in the job of an index build or export.
+Routes that read the index also give `409 not_indexed` when the volume has no complete index. If a saved key no longer opens a
+volume, you can still browse its index, and reading the volume gives `423 locked`: unlock it again.
 
 ### GET /api/info
 
-Server information.
-
-Response `200`:
+What this server is and what it can do.
 
 ```json
 {"version": "0.1.0.dev0", "find_limit": 5000, "ls_limit": 10000, "home": "/home/me",
@@ -421,25 +416,19 @@ Response `200`:
            "independence": "Cloud Disk Explorer is an independent open-source project. ...",
            "also_independent": "It is likewise independent of Fox-IT, ...",
            "trademarks": "Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of ..."},
- "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system",
-              "utc-offsets", "transient-disks", "unlock-unsaved", "raw-read", "volume-at", "volume-metadata",
-              "fat-deleted", "fat-orphans", "diff-filters",
-              "udf-history", "times-local", "file-types", "owner", "recycle-bin", "owner-cluster",
-              "find-times", "evtx",
-              "journal-under", "usb", "journal-filters", "download-range", "browser-history", "lnk", "jumplists", "ps-history", "shellbags", "exif", "zipscan", "logins", "linux-accounts", "ext-owner", "ext-deleted", "ext-journal", "prefetch", "execution"]}
+ "features": ["find-filters", "timezone", "registry", "open-inner", "accounts", "network", "system"]}
 ```
 
 | Field | Meaning |
 |---|---|
-| `version` | Cloud Disk Explorer version |
-| `commit` | The git commit the server's code runs from (40 hex digits), read when the server started; `null` for an installed package with no repository beside it. It does not say whether the working tree has changes on top (feature `info-commit`) |
-| `build` | The exact build (feature `info-build`): `version` with the commit and `.dirty` when tracked files had changes (`0.1.0.dev0+g9c8f1be0`), `commit`, `dirty` (`true`, `false`, or `null` when not known), and `libraries`, the installed versions of the parsers cdexp reads data with. See [Version](../user-guide/cli.md#version) |
-| `find_limit` | Maximum number of results `find` returns |
+| `version` | The version of Cloud Disk Explorer |
+| `commit` | The source commit that the server runs from, or `null` for an installed package. It does not say if files were changed after that (feature `info-commit`) |
+| `build` | The exact build: `version`, `commit`, `dirty` (`true` when files were changed, `null` when not known), and `libraries` (feature `info-build`). See [Version](../user-guide/cli.md#version) |
 | `features` | The [feature flags](#feature-flags) of this server |
-| `optional_readers` | The packages a plain install leaves out (pyproject's extras), so a client can warn before it runs an analysis whose evidence one of them reads: each with `module`, `package`, `extra` (`pip install -e ".[EXTRA]"` in the checkout), `reads`, `installed`, and, when not installed, `without` (what cdexp does without it). `pypff` missing means `mail` lists no message of an Outlook `.pst` or `.ost` |
-| `ls_limit` | Maximum number of entries one `ls` page returns |
-| `home` | The user's home directory (the frontend uses it for the default export folder) |
-| `about` | The About box's text: `name`, `version` (the exact build, as `build.version` gives it: its commit, and `.dirty` with changes on top; until 2026-11-25 the bare package version), `license`, and the `independence`, `also_independent` and `trademarks` statements, the same text `cdexp about` prints |
+| `find_limit`, `ls_limit` | The most entries that `find` gives by default, and that one page of `ls` gives |
+| `optional_readers` | Packages that a plain install leaves out: `module`, `package`, `extra`, `reads`, `installed`, and `without` (what cdexp does without it). **Check them before an analysis**: without `pypff`, for example, `mail` lists no message of an Outlook file |
+| `home` | The home folder of the user who runs the server |
+| `about` | The text that `cdexp about` prints |
 
 #### Feature flags
 
@@ -1599,79 +1588,58 @@ Errors: common volume errors, `409 not_indexed`, `400 bad_request`, `404 not_fou
 
 ### GET /api/disks/{disk}/volumes/{label}/find
 
-Search the whole volume by name.
+Searches the whole volume by name.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `pattern` | required | Name pattern. `*` matches any run of characters, `?` one character, everything else is literal. Matched against the name, and against alternate data streams' names (`NAME:STREAM` matches set `stream` in the entry), ignoring the case of ASCII letters. Surrounding whitespace is trimmed. |
-| `deleted` | `1` | `0` to leave out deleted entries, `only` for deleted entries only |
-| `under` | none | Only entries inside this folder (not the folder itself). Compared ignoring case on NTFS, FAT, exFAT and ReFS |
-| `kind` | none | Only entries of these kinds, comma-separated: `file`, `dir`, `symlink`, `junction`, `other` |
-| `exclude` | none | Leave out entries whose whole path matches this pattern (`*` and `?`, ignoring ASCII case): `/.Spotlight-V100*` leaves out that folder and everything in it. Repeatable, as `find --exclude` (feature `find-excludes`; up to 64; a server without it uses the last one) |
-| `with` | none | Only entries that have all of these, comma-separated: the `--with` values of [`cdexp find`](../user-guide/cli.md#find). Lists entries, not streams. `400` for one that cdexp does not look for on this file system. `ea`, `user-ea` and `acl` on ext and XFS, and on Btrfs, F2FS and EROFS (feature `find-xattrs-btrfs-f2fs-erofs`), read inodes (feature `find-xattrs`): each result has `xattr_names` (the first 32) and `xattr_count`, `X-Cdexp-Note` says what was looked at, and `X-Cdexp-Truncated` is 1 where not all was |
-| `created_after`, `created_before`, `modified_after`, `modified_before` | none | Only entries created (modified) at or after, or before, this ISO 8601 time (UTC unless it gives an offset), applied before the limit; an entry without that time is left out; `400 bad_request` for a time that does not parse. FAT wall-clock times are compared as if UTC. Feature `find-times` |
-| `utc_offset` | none | exFAT: only entries with a time recorded at this UTC offset (`+04:00`, `-0430`, `UTC-5`, `UTC`), or `none` for a time recorded without one; `400 bad_request` for anything else. Lists entries, not streams. A pattern is not needed with it |
-| `mode` | none | The Unix file systems: only entries with every one of these mode bits, `setuid`, `setgid`, `sticky`, `world-writable` or octal (`4000`), as `find --mode`; with no `pattern`, every entry. `400 bad_request` on a file system that keeps no mode or for anything else. Lists entries, not streams (feature `find-mode`) |
-| `limit` | `5000` | How many entries one answer gives, 1 to 20000 (feature `find-pages`) |
-| `offset` | `0` | How many of the matches to pass by: the next page starts at the offset asked for plus the number of entries given (feature `find-pages`). Each page reads the matches before it again, so a large `limit` costs less than many pages. `limit` and `offset` are a `400 bad_request` with `type` or `type_mismatch`, and with a `with` that reads inodes |
-| `index_build` | none | The answer's `X-Cdexp-Index-Build` of the page before (as `volumes[].index_build`): `409 index_changed` where the index was built again since, as its entries, and so the pages, can be others (feature `find-pages`) |
+| `pattern` | required | `*` matches any text and `?` one character. It is compared with each name, and separately with each stream name. The case of ASCII letters is ignored. **To find text inside a name, write `*TEXT*`** |
+| `deleted` | `1` | `0` leaves out deleted entries; `only` gives only deleted entries |
+| `under` | none | Only entries inside this folder |
+| `kind` | none | One or more of `file`, `dir`, `symlink`, `junction`, `other`, with commas |
+| `exclude` | none | Leave out paths that match. Can be repeated, up to 64 times (feature `find-excludes`) |
+| `with` | none | Only entries that have all of these: the `--with` values of [`cdexp find`](../user-guide/cli.md#find) |
+| `created_after`, `created_before`, `modified_after`, `modified_before` | none | ISO 8601 times, UTC unless they give an offset. **An entry without that time is left out.** FAT times are compared as if they were UTC (feature `find-times`) |
+| `changed_after`, `changed_before` | none | The same for the metadata change time (feature `find-changed`) |
+| `utc_offset` | none | exFAT: only entries with a time at this UTC offset (`+04:00`), or `none`. No pattern is needed |
+| `mode` | none | Unix file systems: `setuid`, `setgid`, `sticky`, `world-writable`, or octal. No pattern is needed (feature `find-mode`) |
+| `type` | none | Only files whose contents are of these types, as [`find --type`](../user-guide/cli.md#find-by-type). No pattern is needed (feature `find-type`) |
+| `limit` | `5000` | Entries in one answer, 1 to 20000 (feature `find-pages`) |
+| `offset` | `0` | Entries to skip. For the next page, add the number of entries that you got. A large `limit` costs less than many pages |
+| `index_build` | none | The `X-Cdexp-Index-Build` of the page before. `409 index_changed` if the index was built again, because the pages can then differ |
 
-The pattern is matched against each name, and separately against each stream's name: `*:*` matches
-only names that contain a colon, not `NAME:STREAM`.
+`limit` and `offset` cannot be used with `type`, with `type_mismatch`, or with a `with` value that reads inodes (`ea`, `user-ea`,
+`acl`).
 
-Response `200`: an array of up to `limit` [Entry](#entry) objects, sorted by path; one build of an index gives them in the same order each time. Every filter is applied
-before that limit, so the limit counts only entries that pass them all. The response header
-`X-Cdexp-Truncated` is `1` if more entries matched, else `0`. `X-Cdexp-Unread` is `1` when a folder the index build could not read could hold matches, else `0` (feature `unread-flag`): `under` is such a folder or below one, or (feature `find-unread-anywhere`) such a folder lies below `under`, or anywhere on the volume with no `under`. With it set, no match is not an absence, and `X-Cdexp-Note` says which folders. With `under` at or below a directory the index build could not list (or an entry whose inode it could not read), an `X-Cdexp-Note` (percent-encoded) says that what it holds is missing from the index, as `ls` does.
+These parameters add fields. Each one reads more of the disk:
 
-The frontend wraps plain text as `*TEXT*` before calling this endpoint; the API does not.
+| Parameter | Adds |
+|---|---|
+| `types=1` | `file_type` and `type_mismatch` |
+| `type_mismatch=1` | The same, and keeps only files whose contents do not fit their extension (reads at most 200,000 files) |
+| `owner=1` | `owner`, on ext |
+| `allocated=1` | `allocated`: the bytes that the file takes on the volume. `null` when not known, for example for contents kept in the file's own record. **For a deleted file, another file can hold those blocks now** (feature `find-allocated`) |
+| `shared=1` | `shared_bytes`, `shared_with` (up to 5 paths), `shared_with_more`, `shared_cut` (the count is not complete): what other live entries share, such as clones and hard links. Run the `owner` analysis first, or you get `409 extents_not_built` (feature `find-shared`) |
 
-`allocated=1` adds `allocated` to each file found: the bytes its contents take on the volume (for a deleted file,
-took: another file may hold those blocks now, and the figure is what its entry still points at), the sum of its data
-runs that are on the disk (a sparse file's holes take none; a compressed file's runs are the compressed ones), which
-is what reading it whole reads from the disk. It can be more than `size` (the last cluster's end) or far less. `0`
-for an empty file; null for a directory, and where it is not known: contents kept in the file's own record (NTFS
-resident data, ext inline data, an APFS file compressed into its own attribute), a reader that gives no runs, or contents
-that cannot be opened. Each file's runs are
-read for it. Checked on 2026-11-20 against each file's bytes on NTFS, ext, XFS, FAT (its cluster chain: null for
-every FAT file before then), exFAT, ISO 9660, UDF, HFS+, APFS, ReFS, F2FS, EROFS, ReiserFS, and since then Btrfs
-(each extent mapped through the chunk tree; a compressed extent is its whole extent on disk; an inline file has
-none), UFS (its fragments, cut to its size) and VMFS (each block resolved and mapped through the LVM; null for a file
-kept in its descriptor, one on another LVM device, or one of more than 65,536 blocks, such as a large flat VMDK).
-SquashFS, CramFS and JFFS2 files are compressed or scattered in nodes: null. On
-F2FS, EROFS and ReiserFS a run is the bytes recorded rounded up to 2 KiB, not the file system's block: a last
-block a file fills only in part, or a tail kept in the inode (EROFS), counts short by up to a block. `ls` takes it too (feature `find-allocated`).
+`ls` takes `types`, `owner`, `allocated`, and `shared` too.
 
-`shared=1` adds to each file found what of its extents other live entries hold too (feature `find-shared`; `ls`
-takes it too): `shared_bytes`, those bytes of the volume, each once; `shared_with`, up to 5 of the other entries'
-paths in order; `shared_with_more`, how many more there are; `shared_cut`, true when more than 100,000 overlapping extents were to be
-looked at for the file and the rest were not, so the other three can be short (feature `find-shared-cut`). A clone (APFS, a reflink) shows so, and so do a file's
-other hard links (each name is an entry) and cross-linked files; so reading two such files reads those bytes of the
-disk once. `0`, an empty list and false for a file that shares none or has no extents; all four null for a directory, a
-stream, and an entry not in the index. Deleted entries' extents are not counted. It is read from the volume's extent
-table, which the `owner` analysis builds (any offset): `409 extents_not_built` until it has run on the volume as
-indexed now. On an encrypted APFS volume, and wherever `allocated` is null, a file has no extents there.
+Response `200`: [entries](#entry), sorted by path. With `ea`, `user-ea`, or `acl`, each has `xattr_names` (the first 32) and
+`xattr_count`.
 
-`owner=1` adds `owner` to each ext entry found, as `entry` gives it (uid, gid and their names, mode, permissions,
-links, dtime), its inode read for each (feature `ext-deleted-entries`); null on other file systems.
+| Header | Meaning |
+|---|---|
+| `X-Cdexp-Truncated` | `1`: more entries matched, or not all files were read |
+| `X-Cdexp-Unread` | `1`: a folder that could not be read when the index was built can hold matches. **No match is then not an absence** |
+| `X-Cdexp-Note` | Which folders those are, or how many files were read and matched (percent-encoded) |
+| `X-Cdexp-Index-Build` | The build of the index, for `index_build` |
 
-`types=1` adds `file_type` and `type_mismatch` to each file found; `type_mismatch=1` keeps only files whose contents do
-not fit their extension (it reads the first bytes of every file the other filters leave, up to 200,000 of them).
+`type` reads at most 100,000 files and leaves out alternate data streams.
 
-`type=` (feature `find-type`) keeps only files whose contents are of the types named (commas between several), as
-[`find --type`](../user-guide/cli.md#find-by-type) does: a word (`image`, `zip-based`, `document`, `jpeg`, ...) or a type
-as cdexp names it; `pattern` may then be left out. It reads the start of each file the other filters leave, at most
-100,000, and `X-Cdexp-Note` says how many were read, matched, could not be read, were empty or were not reached;
-`X-Cdexp-Truncated` is `1` when some were not reached or the list is full. Each row has `file_type` and
-`type_mismatch`. Alternate data streams are left out. `400 bad_request` for an unknown type.
-
-Errors: common volume errors, `409 not_indexed`, `409 index_changed`, `400 bad_pattern` (empty), `400 bad_request` (an unknown `with`
-filter or `kind`, or a `deleted` value other than `0`, `1` or `only`).
+Errors: common volume errors, `409 not_indexed`, `409 index_changed`, `409 extents_not_built`, `400 bad_pattern`,
+`400 bad_request`.
 
 ### POST /api/disks/{disk}/volumes/{label}/download-ticket
 
-Issue a single-use download ticket.
-
-Request body:
+Makes a ticket for one download.
 
 ```json
 {"path": "/Users/alice/Downloads/invoice.pdf", "ref": 115912, "stream": "Zone.Identifier"}
@@ -1679,186 +1647,170 @@ Request body:
 
 | Field | Required | Meaning |
 |---|---|---|
-| `path` | yes | Path, or `@N` (when `ref` is absent) |
-| `ref` | no | Integer or integer string; selects one of several entries sharing `path` |
-| `stream` | no | NTFS alternate data stream name; `""` or absent for the file's contents. With `variant` `ea`: the extended attribute's name, on NTFS in any case, elsewhere as `xattrs` gives it (`user.note`; feature `linux-xattr-download`) |
-| `confirm_known_bad` | no | `true`: download a file a finished hash-set job matched to a known-bad set (feature `known-bad-confirm`) |
-| `deleted` | no | `true`: the row picked is a deleted one. A deleted row with no `ref` (an ext or XFS name `ls` lists from a folder's directory blocks) has no index entry, and its path may be a live file's (`live_namesake`): with `deleted` and no `ref`, only a deleted entry at `path` is given, and none is a `404 not_found` that says it is a slack name (feature `slack-live-namesake`). |
+| `path` | yes | A path, or `@N` |
+| `ref` | no | Chooses among entries that share the path |
+| `stream` | no | An NTFS stream. With `variant` `ea`: the name of the extended attribute (feature `linux-xattr-download`) |
+| `variant` | no | See [download](#get-apidisksdiskvolumeslabeldownload) |
+| `deleted` | no | `true`: the entry is a deleted one. **Send it for a deleted row with no `ref`**, or you can get a live file with the same path (feature `slack-live-namesake`) |
+| `confirm_known_bad` | no | `true`: download a file that a `hashset` job matched to a known-bad set (feature `known-bad-confirm`) |
 
-Response `201`: `{"ticket": "TICKET", "expires_in": 60}`
-
-The ticket is random (24 bytes, URL-safe base64), valid for 60 seconds, usable once, and bound to
-this disk, volume, entry (path and number) and stream.
+Response `201`: `{"ticket": "TICKET", "expires_in": 60}`. A ticket is good for 60 seconds, one use, and this one file.
 
 | Status | Code | When |
 |---|---|---|
-| 404 | `not_found` | No such entry |
-| 400 | `is_directory` | The entry is a directory (use export) |
-| 404 | `no_stream` | The entry has no stream by that name |
-| 400 | `bad_ref` | `ref` is not an integer |
+| 404 | `not_found`, `no_stream` | No such entry or stream |
+| 400 | `is_directory` | A folder: use export |
+| 400 | `bad_ref` | `ref` is not a whole number |
 | 409 | `not_indexed` | The volume has no index |
-| 409 | `known_bad` | A finished `hashset` job matched the file to a known-bad set, the setting `confirm_known_bad` is on (the default), and the body has no `"confirm_known_bad": true`; `sets` names the sets. A header-authenticated `GET .../download` (no ticket) is refused the same way unless its query has `confirm_known_bad=1` |
+| 409 | `known_bad` | The file matched a known-bad set, and you did not confirm. `sets` names the sets. A download with the token needs `confirm_known_bad=1` |
 
-Plus the common volume errors.
-
-`ls` and `find` rows of such files carry `known_bad`, the sets that matched (feature `known-bad-confirm`). The matches
-are kept while the server runs, by path (a deleted file and a live one at the same path are both asked about).
+Also the common volume errors. In `ls` and `find`, such files have `known_bad`, with the sets. The server forgets the matches when
+it stops.
 
 ### GET /api/settings
 
-The GUI's settings, kept in `CONFIG/gui/settings.json` (a missing or damaged file gives the defaults):
+The settings of the graphical interface.
 
-| Setting | Fresh configuration | Meaning |
+| Setting | Default | Meaning |
 |---|---|---|
-| `confirm_known_bad` | `true` | Ask before downloading a file a hash-set job matched to a known-bad set (feature `known-bad-confirm`) |
-| `reuse_unversioned_reads` | `false` | For a web source with no strong ETag: give bytes already read in this session again without asking the source. Off, every read asks the source. It applies to a disk when it is opened, and the cdexp commands read it too (feature `reuse-unversioned-setting`; the user guide, "Files, keys and caches") |
+| `confirm_known_bad` | `true` | Ask before you download a file that matched a known-bad set (feature `known-bad-confirm`) |
+| `reuse_unversioned_reads` | `false` | For a web source with no strong version marker: use bytes that were read before, without asking the source again. It applies when a disk is opened, and to the command line too (feature `reuse-unversioned-setting`). See [Files, keys and caches](../user-guide/cli.md#files-keys-and-caches) |
 
 ### POST /api/settings
 
-Body: the settings to change, such as `{"confirm_known_bad": false}`. Returns them all. An unknown setting or a value of the
-wrong type is `400 bad_request`. With a case open, a change is recorded.
+Changes settings: `{"confirm_known_bad": false}`. The response has all of them. A wrong setting or value gives `400 bad_request`.
+With a case open, the change is recorded.
 
 ### GET /api/disks/{disk}/volumes/{label}/view
 
-A file's first bytes, for the GUI's file viewer (feature `file-viewer`): `path` (and `ref`, `stream`, `deleted`,
-`confirm_known_bad`) as for a download, with the session token, no ticket. It reads from the start up to the
-setting `viewer_max_bytes` (8 MiB by default, 1 to 100 MiB), and adds `X-Cdexp-Size` (the file's size),
-`X-Cdexp-View-Cap` and `X-Cdexp-View-Cut` (`1` when the file is longer than the cap). A file over 100 MiB is
-refused with 413 `too_large_to_view`: download it instead. `offset`, `length`, `tail` and `variant` are refused.
-An open case records it as `GET view`, with the SHA-256 and size of what was sent.
+The first bytes of a file, for a viewer (feature `file-viewer`). It takes `path`, `ref`, `stream`, `deleted`, and
+`confirm_known_bad`, and needs the token, not a ticket.
+
+It reads up to the setting `viewer_max_bytes` (default 8 MiB, at most 100 MiB). `X-Cdexp-Size` gives the size of the file,
+`X-Cdexp-View-Cap` the limit, and `X-Cdexp-View-Cut` is `1` when the file is longer. A file over 100 MiB gives
+`413 too_large_to_view`: download it. An open case records the SHA-256 and size of what was sent.
 
 ### GET /api/disks/{disk}/volumes/{label}/download
 
-Stream a file's contents, or an NTFS alternate data stream.
+Downloads a file or an NTFS stream.
 
-Two ways to call it:
-
-| Form | Authentication | Parameters |
-|---|---|---|
-| Ticket | none (the ticket) | `ticket`. Any `path`, `ref` or `stream` parameters are ignored. |
-| Header | `X-Cdexp-Token` | `path`, optional `ref`, optional `stream`, optional `variant`, optional `deleted=1`, as for `download-ticket` |
-
-Either form also takes `offset` and `length`, or `tail` (bytes; decimal, or hex with `0x`): only that range of the
-contents, read from where it starts rather than from the beginning (feature `download-range`; not with a `variant`;
-`400 bad_request` for a negative or malformed number, or `tail` with `offset` or `length`).
-
-A range ends where the whole download ends: at the end of the file's data as it is read, not at its recorded size
-(feature `download-range-to-eof`). So the ranges of a file, joined,
-are byte for byte the whole download, also for a file that gives more bytes than its recorded size; a file whose data
-ends before its recorded size is a failed read in both forms. An `offset` at or past the end gives `200` with no
-bytes, however large. `tail` counts back from the recorded size.
-
-Response `200`:
-
-| Header | Value |
+| Form | Parameters |
 |---|---|
-| `Content-Type` | `application/octet-stream` |
-| `Content-Disposition` | `attachment; filename="ASCII-NAME"; filename*=UTF-8''PERCENT-ENCODED-NAME`. The name is the entry name, plus `_STREAM` for a stream and `.VARIANT` for a variant (`NAME.slack`, `NAME.raw`, ...). In the plain `filename`, characters other than letters, digits, `.`, `_`, space and `-` are replaced with `_`. |
-| `Cache-Control` | `no-store` |
-| `X-Cdexp-Kind` | The entry's `kind` (`file`, `symlink`, ...; feature `download-kind-header`) |
-| `X-Cdexp-Link` | Only for an entry with a link target (a symbolic link, whose download is the target's text and not a file's contents): the target, percent-encoded (UTF-8), at most 4,000 characters of it (the same feature) |
-| `X-Cdexp-Link-Cut` | With `X-Cdexp-Link`: `1` when the target is longer than the 4,000 characters given, else `0` (feature `download-link-cut`) |
-| `X-Cdexp-Cut-Short` | Only for a member of an archive that is cut short inside it: how much of the file is there, percent-encoded (the entry's `cut_short`). `view` gives what is there and ends normally; a download is broken off there |
-| `X-Cdexp-Never-Read` | Only when some of the bytes sent lie on sectors the image's acquisition could not read: how many, and where, percent-encoded (the entry's `never_read`; of a range, what is in the range), or, for a file of more than 16 MiB whose place on the disk is not known, that it is not known before it is all read (the open case's line then has it). The download is not broken off: a hash of it is not the file's. An open case's line for it has the same in `not_whole`. Not given for `slack`, `record-slack` and `ea` |
-| `X-Cdexp-Damage-Passed` | Only for a file whose place on the volume was read past damage that no other header tells: on NTFS a damaged MFT record, on XFS version 5 an inode or list of extents that fails its checksum, on JFFS2 a damaged or lost node of a file that is not deleted, on Btrfs tree blocks damaged in every copy, or sectors of its contents that fail their checksum (of a file over 16 MiB, those in what was read before the headers were sent: read the entry again after the download, whose `entry_note` then has all that was found). In words, percent-encoded (as the entry's `entry_note`). Its bytes are sent, and they and a hash of them can be wrong (feature `damage-passed`) |
-| `X-Cdexp-Data-Errors` | Only for a file on sectors that a floppy image (ImageDisk, Teledisk) holds as read with a data error: how many of the whole file's bytes, and where, percent-encoded. Its bytes are sent and may be right (feature `floppy-data-errors`) |
-| `X-Cdexp-Recovery` | Only for a deleted file whose contents are read from clusters: two numbers, `CLUSTERS IN_USE_NOW` (`2 1`: read from 2 clusters, 1 of them in use again, so its bytes there are a later file's), or `unknown` when that cannot be worked out (a deduplicated or cloud file; an extended attribute; a UDF disc with no space bitmap or not closed, or a file on it with a moved packet; a QNX volume whose bitmap cannot be read or does not cover the file's blocks). On UDF, QNX4 and QNX6 the numbers are of blocks. A deleted FAT or exFAT file is read only while all its clusters are free, so its second number is 0; it is `unknown` where another deleted entry names some of the same clusters (`shared_with`). On NTFS it is `unknown` too where the clusters are all free but another deleted file names some of them (`clusters_shared_with`). No header: a live file, or a deleted one that is empty or kept in its MFT record. `0` in use means free now, not proven the file's own. `view` gives it too, and the GUI's viewer shows it (feature `deleted-clusters-in-use`) |
-| `X-Cdexp-Only-Zeros` | Only for a deleted file read whole from its clusters, where it reads as zeros: `whole`, or `first N` when only its first N bytes were looked at before the headers were sent (the rest may hold data). Its blocks were discarded (TRIM), never written, zero-filled when used again, or the file held zeros; the disk does not say which (`X-Cdexp-Recovery` says whether its clusters are in use again). `download` only; the contents are sent as they are read (feature `only-zeros`) |
-| `X-Cdexp-Second-Fat` | Only for a file on a FAT volume whose first FAT is damaged where the file's cluster chain is: two numbers, `FROM_SECOND LINKS` (`1 3`: 1 of the chain's 3 links was read from the second FAT). Which clusters are the file's then rests on that copy. An export's manifest says the same in `notes`, and `cat` on its error output |
+| With a ticket | `ticket`. Other parameters that name a file are ignored |
+| With the token | `path`, and optionally `ref`, `stream`, `variant`, `deleted=1`, as for a [ticket](#post-apidisksdiskvolumeslabeldownload-ticket) |
 
-There is **no `Content-Length`**: this is deliberate, so a file whose recorded size is wrong is neither
-padded nor cut short. An HTTP/1.1 client gets a chunked body, complete only with its final empty chunk; an
-HTTP/1.0 client gets the bytes until the connection closes. A client should read to the end of the stream.
+**To download a part**, add `offset` and `length`, or `tail`, in bytes (decimal, or hex with `0x`). This does not work with a
+`variant` (feature `download-range`). The parts of a file, joined, are the same as the whole download. An `offset` after the end
+gives no bytes.
+
+**Read to the end of the stream.** There is no `Content-Length`, because the recorded size of a file can be wrong. An HTTP/1.1
+download is complete only when its last, empty chunk comes. If a read fails, the server cuts the connection, so you never get a
+file that only looks complete.
+
+#### Other contents of a file
+
+`variant` asks for something else than the normal contents, as the options of [`cat`](../user-guide/cli.md#cat) do:
+
+| `variant` | What you get |
+|---|---|
+| `slack` | The bytes after the end of the file, in its last cluster |
+| `record-slack` | The unused bytes of its file record |
+| `raw` | The clusters as they are on the disk. The part that the file never wrote often holds data of a deleted file |
+| `dir-data` | The hidden `$DATA` of a folder |
+| `before-recall` | A deduplicated file as it was before it was last written to |
+| `ea` | One extended attribute, named in `stream`. An entry's `ea_values` show only the first 4 KiB (feature `download-ea`) |
+
+#### Headers that qualify the contents
+
+**Read these before you use the contents or their hash as evidence.** Text in them is percent-encoded.
+
+| Header | When | Meaning |
+|---|---|---|
+| `X-Cdexp-Kind`, `X-Cdexp-Link`, `X-Cdexp-Link-Cut` | A link | For a symbolic link, the download is the text of the target, not a file's contents. The target is given up to 4,000 characters |
+| `X-Cdexp-Cut-Short` | A cut archive | How much of the file is there. The download stops there |
+| `X-Cdexp-Never-Read` | Sectors that could not be read at acquisition | How many bytes, and where. **A hash of the download is not the file's.** For a file over 16 MiB it can say that this is not known yet. Not given for `slack`, `record-slack`, and `ea` |
+| `X-Cdexp-Damage-Passed` | Damage on the volume | The file was found or read past damage. **Its bytes and hash can be wrong.** For a large file on Btrfs, read the entry again after the download (feature `damage-passed`) |
+| `X-Cdexp-Data-Errors` | A floppy image | Bytes that were read with an error. They can be right (feature `floppy-data-errors`) |
+| `X-Cdexp-Recovery` | A deleted file | Two numbers: the clusters read, and how many are in use again, so that those bytes are a later file's. Or `unknown`. **0 in use means free now, not proven to be this file's** (feature `deleted-clusters-in-use`) |
+| `X-Cdexp-Only-Zeros` | A deleted file | It reads as zeros: `whole`, or `first N` bytes that were looked at. The disk does not say why (feature `only-zeros`) |
+| `X-Cdexp-Second-Fat` | A damaged FAT | Two numbers: the links of the file's chain that came from the second FAT, and all its links |
+
+The file name is in `Content-Disposition`, with `_STREAM` or `.VARIANT` added.
 
 | Status | Code | When |
 |---|---|---|
-| 401 | `bad_ticket` | Ticket unknown, expired, already used, or issued for another disk or volume. A ticket presented with `GET` for the wrong disk or volume is consumed. |
-| 404, 400, 409 | as for `download-ticket` | The entry cannot be downloaded |
-| 423 | `locked` | The volume is encrypted and has no saved key, or the saved key does not unlock it |
-| 502 | `read_failed` | The first chunk could not be read. An error after the headers have been sent resets the connection (and a chunked body never gets its final chunk), so the client sees an incomplete download, never a complete-looking file; nothing is appended to the body. |
-| 422 | `unreadable` | `variant` `ea`, not on NTFS: the attribute is there, and its value could not be read; the message says why |
+| 401 | `bad_ticket` | The ticket is unknown, too old, used, or for another disk or volume. A wrong use spends it |
+| 404, 400, 409 | as for a ticket | The entry cannot be downloaded |
+| 423 | `locked` | No saved key opens the volume |
+| 502 | `read_failed` | The first part could not be read |
+| 422 | `unreadable` | `variant` `ea`: the value of the attribute could not be read |
 
-A `HEAD` request with a ticket checks the ticket (and the entry) but does not consume it, so a
-later `GET` with the same ticket still works.
-
-The download holds the volume's parser lock for its whole duration. Other downloads, exports and
-index builds on the same volume wait. Browsing (which uses only the index) continues.
+`HEAD` checks a ticket and does not spend it. During a download, other downloads, exports, and index builds of the volume wait.
 
 ### GET /api/disks/{disk}/unread
 
-The parts of a range of the disk, or of a volume, that the disk image says its acquisition could not read (EWF's
-error2 section, AFF's missing pages, AFF4's unreadable data, the sectors a floppy image lacks): zeros in the image, not the evidence's bytes. A hash or
-an export of any range can then say whether it holds such bytes. It reads nothing of the evidence: the record is the
-image's own (feature `unread-route`).
+The parts of a range that the disk image says could not be read at acquisition. The image has zeros there, **not the bytes of the
+evidence**. Use it to check a range before you rely on its hash. It reads nothing from the evidence (feature `unread-route`).
 
 | Query | Meaning |
 |---|---|
-| `volume` | A volume label: `offset` and the ranges are then the volume's. Without it, the disk's |
-| `offset` | Where the range starts (default 0); decimal or `0x` hex |
-| `length` | Its length (default: to the end) |
-| `ranges` | Several ranges in one request, in place of `offset` and `length` (feature `unread-many`): up to 256 of `OFFSET:LENGTH` joined by commas (`OFFSET+LENGTH` too, the `+` sent as `%2B` or arriving as a space). The response is then `volume`, `known` (true when every range's is), `unread_bytes` (their sum; a byte in two of the ranges asked counts twice; null when not known), `results` (each range's own response, as below, in the order asked) and, when not known, `note` |
+| `volume` | A volume. Then all offsets are the volume's |
+| `offset`, `length` | The range (default: all) |
+| `ranges` | Up to 256 ranges, as `OFFSET:LENGTH` with commas (feature `unread-many`) |
 
-Response `200`: `volume`, `offset`, `length` (as used), `known` (false when the image keeps no such record, a raw
-image for one, or the volume is not one range of the disk: `note` then says which, and nothing is known either way),
-`unread_bytes` (null when not known), `range_count`, `ranges` (`[{"offset", "length"}]`, in order, joined, the first
-1,000) and `truncated`. `400 bad_request` for a malformed number, `400 past_end` for an offset past the end.
+Response `200`: `volume`, `offset`, `length`, `known`, `unread_bytes`, `range_count`, `ranges` (the first 1,000), `truncated`. With
+`ranges`: `volume`, `known`, `unread_bytes`, and `results`, one for each range.
+
+**`known: false` means that nothing is known**, for example because a raw image keeps no such record. It does not mean that
+everything was read. `note` says why.
+
+Errors: `400 bad_request`, `400 past_end`.
 
 ### GET /api/disks/{disk}/bytes
 
-Raw bytes at a byte offset, as JSON: `cdexp read`. Read-only.
+Raw bytes at an offset, as JSON, like `cdexp read`.
 
 | Parameter | Meaning |
 |---|---|
-| `offset` | Required. Bytes, decimal or hex with `0x` |
-| `length` | Bytes to read, at most 65536 (default 512); decimal or `0x` hex |
-| `volume` | A volume label (from the disk's `volumes`, or `at:OFFSET[:SIZE]`): read from its first byte, decrypted when unlocked. Absent: the disk the image describes |
-| `decode` | `fat`: also `fat_entries`, the bytes decoded as FAT directory entries (`read --fat-entries`: the same objects as its `--json` lines). Anything else: `400` |
-
-Response `200`:
+| `offset` | Required. Decimal, or hex with `0x` |
+| `length` | At most 65536 (default 512) |
+| `volume` | A volume, or `at:OFFSET[:SIZE]`. The bytes are decrypted when the volume is unlocked. Without it, the disk |
+| `decode` | `fat`: also give `fat_entries`, the bytes read as FAT folder entries (feature `fat-entries`) |
 
 ```json
 {"volume": null, "offset": 446, "length": 32, "size": 41943040, "read": 32, "base64": "AAAB...",
  "hex": ["0000000001be  00 00 02 00 0b fe 3f 04  01 00 00 00 ff 3f 01 00  |......?......?..|", "..."]}
 ```
 
-`read` is less than `length` when the read reaches the end (`size` bytes). `hex` holds `hexdump -C` style lines
-(offset of the disk or volume, 16 bytes, printable ASCII, everything else as `.`). The feature `fat-entries` in `GET /api/info` says the server offers `decode`.
+`read` is less than `length` at the end of the disk or volume.
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `bad_request` | `offset` or `length` is not a number, negative, or `length` is over 65536 |
-| 400 | `past_end` | `offset` is at or past the end of the disk or volume (with a `length` to read): the body also gives `size`. `raw` answers the same (feature `raw-past-end`; a server without it answers `bad_request`, the message alike) |
-| 404 | `no_disk` / `no_volume` | No such disk or volume |
-| 423 | `locked` | The volume is encrypted and not unlocked (the disk itself can still be read: ciphertext) |
+| 400 | `bad_request` | A wrong number, or a `length` over 65536 |
+| 400 | `past_end` | `offset` is at or after the end; `size` is given (feature `raw-past-end`) |
+| 404 | `no_disk`, `no_volume` | |
+| 423 | `locked` | The volume is locked. You can still read the disk itself, which is encrypted there |
 | 502 | `read_failed` | The source could not be read |
-| 503 | `source_waiting` | A volume's read (`volume=`) found the volume held by another read that is waiting out an outage of the disk's source: `retry` true, and `source_waiting` says what that read waits for. It answers within about a second and does not queue behind the wait. `raw` answers the same (feature `raw-lock-per-chunk`), before its first byte only: a download under way waits for the volume, and is not cut (feature `source-waiting-all-routes`) |
+| 503 | `source_waiting` | Another read waits for the source to return. Try again later |
 
 ### POST /api/disks/{disk}/raw-ticket
 
-A single-use ticket for [`GET .../raw`](#get-apidisksdiskraw), for a range of any length. Body:
-`{"offset": 1048576, "length": 4194304, "volume": "1"}` (numbers or strings as in `bytes`; `volume` optional).
-The range is checked as in `bytes`, without the length limit. Response `201`: `{"ticket": "TICKET", "expires_in": 60}`.
-The ticket is bound to this disk, volume and range, valid for 60 seconds, and spent by its first use, even on another
-disk.
+Makes a ticket for [`GET .../raw`](#get-apidisksdiskraw): `{"offset": 1048576, "length": 4194304, "volume": "1"}`. There is no
+limit on the length. Response `201`: `{"ticket": "TICKET", "expires_in": 60}`. The first use spends it, even on another disk.
 
 ### GET /api/disks/{disk}/raw
 
-The bytes as `application/octet-stream`, named `DISK-VOLUME-OFFSET-LENGTH.bin` (`disk` when no volume). Either
-`?ticket=TICKET` with no token (the ticket alone decides what is read), or with the token and the `bytes` parameters
-(no length limit). The body ends at the end of the disk or volume; it is streamed as the download route's is, so an
-error after the first byte resets the connection. What a client received before such a reset is a prefix of the
-range (the reset can drop bytes still unsent): ask again from `offset` plus the bytes received. When that offset is the end of the disk or volume, the download is `400 past_end` with `size` (the ticket is still given, as `raw-ticket` does not read): nothing was left to read. A read of a remote
-source that fails is waited out first, as an analysis's is (15, 30, 60 and 120 s), but no wait is begun that would end
-more than 240 s after the read's first attempt, so a client's read timeout of 600 s is not reached (feature
-`raw-outage-wait`).
+Downloads raw bytes, with `ticket`, or with the token and the parameters of [`bytes`](#get-apidisksdiskbytes) and no length limit.
+The download ends at the end of the disk or volume.
+
+If a read fails after the first byte, the connection is cut. **To go on, ask again from `offset` plus the bytes that you have.**
+If that is the end, you get `400 past_end`: nothing was left to read. The server waits up to 240 seconds for a source that does not
+answer, so set a longer timeout in your program, for example 600 seconds (feature `raw-outage-wait`).
 
 ### POST /api/disks/{disk}/volumes/{label}/export
 
-Start exporting files to a local folder, with hashes and `cdexp-manifest.csv` (the same format as
-`cdexp cp`, with `command` set to `gui`). See
+Copies files to a folder on the server's computer, with their hashes and a manifest, like `cdexp cp`. See
 [the manifest](../user-guide/cli.md#the-manifest).
-
-Request body:
 
 ```json
 {
@@ -1871,408 +1823,1108 @@ Request body:
 
 | Field | Required | Default | Meaning |
 |---|---|---|---|
-| `paths` | yes | | Non-empty array. Each item is a path string, `"@N"`, or `{"path": ..., "ref": N, "stream": NAME, "deleted": true}` (`ref` may be `null`; `stream` exports one alternate data stream; `deleted` as for `download-ticket`). |
-| `output` | yes | | Absolute path of the output folder (`~` is expanded). Created if needed. Must not be an existing non-directory. |
-| `recursive` | no | `true` | Export directories recursively (files only). If `false`, a directory item is an error. |
-| `deleted` | no | `false` | Include deleted entries found under a directory. Entries named directly in `paths` are copied even when deleted, as `cdexp cp` does. |
-| `output_identity` | no | | `{"device": ..., "inode": ...}`: the output folder as the caller checked it, from `os.lstat` (`st_dev` and `st_ino`; on Windows those are the volume serial and file ID), as whole numbers or decimal strings. See below. Feature `export-output-identity` |
+| `paths` | yes | | A list. Each item is a path, `"@N"`, or `{"path", "ref", "stream", "deleted"}`. `stream` exports one alternate data stream. For `deleted`, see [download-ticket](#post-apidisksdiskvolumeslabeldownload-ticket) |
+| `output` | yes | | The full path of the output folder, made if missing |
+| `recursive` | no | `true` | Export folders with their contents. If `false`, a folder is an error |
+| `deleted` | no | `false` | Also deleted entries inside folders. An entry that you name is copied even when it is deleted |
+| `streams` | no | `true` | Also alternate data streams, as `NAME[STREAM]` |
+| `output_identity` | no | | `{"device", "inode"}`: the folder that you checked. See below (feature `export-output-identity`) |
 
-Items are resolved when the request is made. Response `202`: `{"job": JOB}` (an `export` job).
+Response `202`: `{"job": JOB}`.
 
-**With `output_identity`** the export is tied to one folder, not to a path. A caller that has checked a folder (its
-owner, its access list) and then names it by path has checked one moment: the path can name another folder by the
-time anything is written. So:
+The job never overwrites a file. **It goes on when a file fails**: look in the job's `errors`, `not_whole`, `cut_short`,
+`known_bad`, and `left_out` (see [Job](#job)). The message has the counts: `Exported X of Y file(s) to FOLDER`.
 
-- the folder must exist already: no part of `output` is created;
-- it is opened once, before the job starts, without following a link, and must be the object named;
-- every folder and file of the export, the manifest included, is made relative to that open folder, one name at a
-  time, never through a link, and never over an existing file;
-- anything else is refused at once with `409 output_changed`, and nothing has been written.
+#### Write only to a folder that you checked
 
-A link met later, beneath the folder, stops that file (its manifest row says `NOT EXPORTED`) or, for the manifest
-itself, the job. Without the field the export is by path, as it always was.
+A path can name another folder a moment after you check it. With `output_identity`, the export is tied to one folder: give its
+device number and file number (`st_dev` and `st_ino`), as whole numbers or text.
 
-What the export records then says where the files are, not where they were asked to go:
-
-- a manifest row's `output` is the file's place **in the held folder** (`Windows/System32/hello.txt`, with `/`), not
-  an absolute path, and its `notes` end `output is relative to the output folder held open, device D inode I`;
-- which name a file gets where one of its name is already there is decided by what the held folder holds;
-- the job's message says `into the output folder held open (device D, inode I), which was given as PATH`, and adds
-  `THAT PATH NO LONGER NAMES THIS FOLDER` when, at the end, the path names another object or nothing. The job's
-  `output_identity` and `output_path_names_it` (true or false) say the same for a program.
+- The folder must exist. It is opened once, before the job starts, and never through a link.
+- Each file is made inside that open folder, never through a link and never over a file.
+- If it is not the folder that you named, you get `409 output_changed`, and nothing is written.
+- In the manifest, `output` is then the place **inside the folder**, not a full path.
+- The job has `output_identity` and `output_path_names_it`. **`false` means that the path names another folder now, or nothing**;
+  the message says so too.
 
 | Status | Code | When |
 |---|---|---|
-| 409 | `output_changed` | `output_identity` was given and the output folder is not there, is a link, is not a folder, is not the object named, or could not be opened and identified |
-| 400 | `bad_output_identity` | `output_identity` is not `{"device", "inode"}` of whole numbers |
-| 501 | `output_identity_unsupported` | this platform or build cannot write relative to an open folder |
-| 400 | `bad_paths` | `paths` is missing, empty, or has an item of the wrong type |
-| 400 | `bad_output` | `output` is missing, relative, or an existing file |
+| 409 | `output_changed` | The folder is not there, is a link, or is not the one that you named |
+| 400 | `bad_output_identity` | `output_identity` is not two whole numbers |
+| 501 | `output_identity_unsupported` | This computer cannot write in that way |
+| 400 | `bad_paths`, `bad_output` | A wrong `paths` or `output` |
 | 404 | `not_found` | An item does not exist |
-| 400 | `is_directory` | A directory item with `recursive: false` |
-| 400 | `bad_ref` | A `ref` is not an integer |
+| 400 | `is_directory` | A folder with `recursive: false` |
+| 400 | `bad_ref` | A `ref` is not a whole number |
 | 409 | `not_indexed` | The volume has no index |
 
-Plus the common volume errors.
-
-The job then:
-
-1. prefetches the contents of all files in parallel batches (a failure here is recorded in `errors`
-   and the export continues),
-2. copies the files one by one, holding the volume's parser lock per file, never overwriting
-   (output names come from the same `safe_destination` helper as `cdexp cp`),
-3. appends one manifest row per file copied, flushing after each row.
-
-It checks for cancellation before each file. Per-file failures are collected in `errors` and the
-export continues. On completion `message` is
-`Exported X of Y file(s) to FOLDER`, with `; N not the whole file(s) copied from (first: ...)` appended if any copy is
-not (up to 100 of them in `not_whole`; those whose archive is cut short inside them in `cut_short` too), `; N of them matched a known-bad hash set (first: ...)` (up to 100 in `known_bad`), and `; N failed (first: ...)` if any failed.
-
-Alternate data streams are exported with their files as `NAME[STREAM]` (unless `streams` is `false`), or alone with an
-item's `stream`.
+Also the common volume errors.
 
 ### GET /api/jobs
 
-All jobs since the server started (or since the last clear), in creation order.
-
-Response `200`: an array of [Job](#job).
+All [jobs](#job) since the server started or the list was cleared, oldest first.
 
 ### DELETE /api/jobs
 
-Remove every job that is not running.
-
-Response `200`: the remaining jobs, as for `GET /api/jobs`.
+Removes the jobs that do not run. The response has the jobs that are left.
 
 ### POST /api/jobs/{id}/cancel
 
-Request cancellation of a job. The request has no body.
+Asks a job to stop. There is no body. The response is the [job](#job), with `cancel_requested: true` until it ends.
 
-Response `200`: the [Job](#job), which has `cancel_requested: true` from then on until it has ended (feature
-`job-cancel-requested`). Each kind of job below also stops at its next request to the disk's source, and while one that
-failed is tried again or waits for an outage to end; a read that had failed by then is in the job's `source_failures`
-and `read_failures`. For an export, `status` becomes `cancelled` before the next file is copied (the copy of the file it
-was in is removed), and `message` starts with `Cancelled. `. An index build stops at its next progress message (a
-compressed file being decompressed to learn its size reports one every GiB); its unfinished index is never
-used: an index made before stays as it was, and with none the next open builds it again.
-An analysis stops at its next progress message or its next thousand rows. The rows it had found are kept
-(feature `analysis-partial`): `GET /api/jobs/{id}/result` and its download serve them, the job's
-`partial_rows` counts them, the summary has `cancelled: true`, and the first note says they are not the whole
-result and gives the job's last progress message (how far it got). The notes a run gives at its end may be missing.
-
-#### A pattern that takes too long
-
-A caller's regular expression (`grep`'s `regex`, and the `grep` of `text-logs`, `systemd-journal`, `search-index` and
-`unified-log`) is matched in a process of its own (feature `pattern-timeout`). When it takes more than 10 seconds on one text (a
-log line, a message, an indexed document), or more than 60 seconds on one piece of a file (about 4 MiB) or on 256 matches in
-it, the search is stopped: the job's `status` is `error`, its `error_code` is `pattern_timeout`, and `message` says so. **The search
-did not end: do not report that something is absent.** The rows found before are kept as those of a cancelled analysis are
-(`partial_rows`, `GET /api/jobs/{id}/result`), and the summary has `pattern_timeout: true`. A cancel is heard inside a match too.
+- **Export:** stops before the next file. The file that was being copied is removed.
+- **Index build:** the unfinished index is never used. An older index stays.
+- **Analysis:** the rows found so far are kept, and `partial_rows` counts them. The summary has `cancelled: true`, and the first
+  note says how far the job got. **They are not the whole result** (feature `analysis-partial`).
 
 Errors: `404 no_job`.
 
+#### A pattern that takes too long
+
+A regular expression that you give (to `grep`, `text-logs`, `systemd-journal`, `search-index`, or `unified-log`) is stopped after 10
+seconds on one text, or 60 seconds on one piece of a file (about 4 MiB) or on 256 matches in it (feature `pattern-timeout`). The
+job then has `status` `error` and `error_code` `pattern_timeout`, and the summary has `pattern_timeout: true`. Rows found before
+that are kept.
+
+**The search did not end. Do not report that something is absent.**
+
 ## Parity with the command line
 
-Most commands of the CLI have a GUI equivalent; `—` marks those that have none. The analyses run the same code as the CLI, with
-the same options, and save their results in the same formats, byte for byte.
+Where to find each command in the graphical interface and in the API. The analyses use the same code and options as the command
+line, and save the same files. `—` means that there is none.
 
-| CLI | GUI | API |
+| Command | Graphical interface | API |
 |---|---|---|
 | `add`, `sources`, `remove` | Add disk…, the Explorer tree, Remove | `POST /api/disks`, `GET /api/disks`, `DELETE /api/disks/{disk}` |
 | `info`, `pageranges` | Disk overview, Page ranges… | `GET /api/disks/{disk}`, analysis `pageranges` |
-| `index` | Build index / Rebuild index | `POST .../index` |
+| `index` | Build index, Rebuild index | `POST .../index` |
 | `ls`, `tree`, `stat` | Folder view, tree, Properties | `ls`, `entry` |
-| `find [--with FILTER] [--exclude PATTERN]...` | Search, with the filter list | `find?pattern=&with=&exclude=` (`exclude` repeatable) |
-| `cat [--raw\|--slack\|--record-slack\|--before-recall\|--ea NAME]`, `cat 'DIR::$DATA'` | Download, and Download file slack / record slack / raw past valid data length / the hidden $DATA / before recall | `download-ticket` with `variant` (`ea`: the name in `stream`) |
-| `read` | — | `GET /api/disks/{disk}/bytes`, `raw-ticket` and `raw` |
+| `find` | Search | `find` |
+| `cat` | Download, and the other Download commands | `download-ticket`, with `variant` |
+| `read` | — | `GET /api/disks/{disk}/bytes`, `raw-ticket`, `raw` |
 | `volinfo` | Properties of a volume | `GET .../metadata` |
 | `zone`, `timezone` | Time zone (volume menu) | `GET .../zone`, `POST /api/disks/{disk}/zone`, `GET .../timezone` |
 | `accounts`, `network`, `system`, `usb` | Accounts…, Network…, System…, USB devices… | `GET .../accounts`, `network`, `system`, `usb` |
 | `reg` | Registry… | `GET .../registry` |
-| `hashsets list` | Hash sets… (the analysis's list) | `GET /api/hashsets` (names and kinds, never paths) |
-| `hashsets add`, `hashsets remove` | — | none, by design: an API client never names a file on this computer for cdexp to open; the examiner registers sets at the terminal |
-| `cp [-r] [--deleted] [--no-streams]` | Export… | `POST .../export` (`streams`) |
-| `collect [-t] [--deleted] [--no-streams] [--dry-run]` | Collect… | analysis `collect` |
-| `unlock` (all key types, `--header`, `--password-file`) | Unlock…, Archive password… | `POST .../unlock` (`header`, `password`, `passwords`) |
-| `unlock -v image` | Image password (on the locked disk's page) | `POST /api/disks/{disk}/unlock-image` |
-| `diff` | Compare with… | analysis `diff` |
-| `timeline` | Timeline… | analysis `timeline` |
-| `carve` | — (planned: TODO.md) | analysis `carve` |
-| `doctor`, `reproduce` | — | none |
-| `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `fat-orphans`, `udf-history`, `check-archive` | Analyze menu | analyses of the same names (`check-archive`'s `all` defaults to true over the API, so every member is listed; the CLI lists only the others without `--all`) |
-| `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place`; `preserve` takes `subscription` and `custody_dir` (`--subscription`, `--custody-dir`: an absolute folder; feature `preserve-custody-dir`) |
-| `aws preserve --custody-dir`, `gcp preserve --custody-dir` | — | the preserve endpoints' `custody_dir` |
+| `hashsets list` | Hash sets… | `GET /api/hashsets` (names and kinds, not paths) |
+| `hashsets add`, `hashsets remove` | — | —. Register sets on the command line: an API program cannot name a file on this computer for cdexp to open |
+| `cp` | Export… | `POST .../export` |
+| `collect` | Collect… | Analysis `collect` |
+| `unlock` | Unlock…, Archive password… | `POST .../unlock` |
+| `unlock -v image` | Image password (on the page of the locked disk) | `POST /api/disks/{disk}/unlock-image` |
+| `diff` | Compare with… | Analysis `diff` |
+| `timeline` | Timeline… | Analysis `timeline` |
+| `carve` | — | Analysis `carve` |
+| `doctor`, `reproduce` | — | — |
+| `check-volume`, `check-times`, `journal`, `index-slack`, `logfile`, `dedup`, `mlog`, `fat-orphans`, `udf-history`, `check-archive` | Analyze menu | Analyses of the same names. In the API, `check-archive` lists every member unless `all` is false |
+| `azure tenants`, `blobs`, `disks`, `open`, `renew`, `preserve`, `close`, `locate`, `place` | Azure view and the Explorer tree | `/api/azure/...`, `POST /api/disks/{disk}/locate`, `place` |
 | `aws accounts`, `disks`, `open`, `preserve`, `close` | AWS view | `/api/aws/...` |
 | `gcp projects`, `disks`, `open`, `preserve`, `close`, `cleanup` | Google Cloud view | `/api/gcp/...` |
-| `check-disk` | Check disk… | analysis `check-disk` (disk-level) |
-| `check-image` | Check image… (EnCase images) | analysis `check-image` (disk-level) |
-| `about` | About (title bar) | `GET /api/info` (`about`) |
+| `check-disk`, `check-image` | Check disk…, Check image… | Analyses for the whole disk |
+| `about` | About (title bar) | `GET /api/info` |
 | `limits` | — | `GET /api/limits` |
-| `validation` | — | `GET /api/validation` (the list; `--run` is the CLI's only) |
-| `gui`, `--version` | — (the GUI itself; the title bar shows the version) | `GET /api/info` |
-| `case open`, `authority`, `show`, `close`, `verify` | — (the CLI only; while a case is open, the server records its requests that read or export evidence or change state: see [case](../user-guide/cli.md#case)) | — |
+| `validation` | — | `GET /api/validation` |
+| `gui`, `--version` | The title bar shows the version | `GET /api/info` |
+| `case open`, `authority`, `close`, `verify`, `report` | The case button (title bar) | `/api/case/...` |
 
 ### Analyses
 
-`POST /api/disks/{disk}/volumes/{label}/analysis/{kind}` with a JSON body of options (all optional
-unless marked), or `POST /api/disks/{disk}/analysis/KIND` with a body for the disk-level kinds
-(`pageranges`, `check-disk`, `check-image`, and `carve`, which also runs on a volume). Response `202`:
-`{"job": Job}`. The job's `kind` is `analysis` (or `export` for `collect` with an `output`), its
-`analysis` field names the kind, and when it is `done`, `result` gives `{"rows": N, "formats": [...]}`.
+Start an analysis with `POST /api/disks/{disk}/volumes/{label}/analysis/{kind}` and a JSON body of options. All options are
+optional unless marked. For the whole disk, use `POST /api/disks/{disk}/analysis/{kind}` (`pageranges`, `check-disk`,
+`check-image`, and `carve`, which also works on a volume).
 
-| Kind | Body (CLI option) | Rows | Formats |
-|---|---|---|---|
-| `check-volume` | `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders; `ram_slack`: bool (NTFS); `integrity`: bool (ReFS; Btrfs: also check all data that has a checksum) | findings | `txt`, `json` |
-| `check-times` | `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise) | findings | `txt`, `json` |
-| `journal` | `reason`: list, `since`, `until`: ISO 8601, `name`: glob (also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a matching name), `ref`: int, or `"SEGMENT-SEQUENCE"`, `under`: a folder path, `keep_unresolved`: bool, `exclude`: list of path globs, `closes_only`: bool (one row per change, its CLOSE record), `lifecycle_reason`: list of reasons, with `lifecycles` true: only the lifecycles holding one, each whole (feature `journal-lifecycle-reason`), `rules`: `"default"`, `summary`: bool, `clock_corrected`: bool (true: `time_corrected` and `clock_note` for each record written on a wrong clock; NTFS; not with `summary` or `lifecycles`; no `bodyfile` then) | records (none with `summary`), among their columns `file_now` (on NTFS: the record's own file, by MFT segment and sequence, `on the volume` now or `deleted`, its record free or holding another file), `path_now` (that file's path today), `path_before_delete`, `took_name_of`, `name_taken_by` and `recycled` (what the record has to do with a Recycle Bin, and on what basis: moved into it, deleted from it and where it was before, or `perhaps a move into the Recycle Bin, not certain`; null otherwise; feature `journal-recycled`); `summary.moved_to_bin` counts the files and folders renamed into a bin in the whole journal | `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json` |
-| `logfile` | `record`: int (`--record`); NTFS only | log records | `csv`, `json`, `bodyfile` |
-| `dedup` | `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none); NTFS only | chunk store streams | `csv`, `json` |
-| `mlog` | (none; ReFS only) | events | `csv`, `json`, `bodyfile` |
-| `udf-history` | `extract`: absolute folder (`--extract`), `hash`: false (`--no-hash`); UDF only | entries found in earlier versions of the directories and no longer in the current tree: `path`, `kind`, `size`, `file_type`, `type_mismatch`, `earlier_names`, `renamed` and `renamed_json` (when it got another name in its folder; feature `udf-renamed`), `unique_id`, `entry_offset` (the file opens as `path=@at:ENTRY_OFFSET`), `versions`, `contents` (with `; only zeros: ...` after it where all that was hashed is zeros; feature `only-zeros`), `data_runs`, `data_map`, `runs_complete`, `unread_bytes` (feature `udf-history-unread-bytes`: bytes of the runs in sectors the image says its acquisition could not read, which are zeros in the image; null when the image keeps no such record; the summary's `rows_with_unread_bytes` counts the rows that have some), times, `sha256`, `extracted` | `csv`, `json` |
-| `recycle-bin` | `path` (optional, a string or a list: record files anywhere, or folders, as the CLI's `PATH`; `recycle-bin-paths`), `contents_info`: true to type and hash each item's contents, on the volume or else in a shadow copy (`recycle-bin-contents-info`); any file system | one row per item the Recycle Bin's records (INFO2, $I) name: `original_path`, `deleted`, `size`, `format`, `user`, `record`, `drive`, `purged`, `contents`, `contents_kind` (on NTFS, an item not on the volume names the shadow copies holding it: `not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the path in it), `contents_type`, `contents_type_mismatch`, `contents_sha256`, `contents_read_from` (with `contents_info`; else null), `members` and `members_total` (a recycled folder's files on the volume: `path` within it and `size`, at most 100; and their count), `folder_was_empty` (whether a recycled folder was empty when it was deleted: a string starting `no`, `yes` or `cannot be told`, then its basis; null for a file; feature `recycle-bin-was-empty`), `record_file`, `record_file_deleted`, `note` (CLI `recycle-bin`) | `csv`, `json` |
-| `evtx` | `path`: a path or a list of them (`.evtx` files, or folders for every `.evtx` under them; default `/Windows/System32/winevt/Logs`), `ids`: list of event IDs (0 to 65535), `providers`: list of names (any case), `events`: list of `"PROVIDER:ID"` pairs, each matched whole (feature `evtx-event-pairs`; a malformed one is `400`), `after` (inclusive), `before` (exclusive): ISO 8601, `sort`: `"record"` (each file in record order, the default) or `"time"` (all rows by `time_created`); any file system | one row per event log record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`, `data` (compact JSON), `chunk`, `recovered` (why the file header does not account for it, else `null`); the notes name damaged chunks and records, and the summary counts `files`, `records`, `shown`, `recovered` and `problems` (CLI `evtx`). With `clock_corrected`: true for `time_corrected` and `clock_note` beside each record written on a wrong clock (NTFS; feature `clock-corrected-evtx-prefetch`), as browser-history's; `ranges`: true (feature `evtx-ranges`; no `ids`, `providers`, `after`, `before`, `sort`, `free` or `clock_corrected` with it, else `400`), one row per log instead, from its headers with no record decoded: `file`, `format` (`evtx`, `evt`), `oldest_record`, `oldest_written`, `newest_record`, `newest_written` (UTC; null for a log with no record), `chunks` (the 64 KiB chunks the file's size holds), `chunks_with_records`, `header_chunks` (the file header's count), `next_record` (the file header's: stale on a log not closed cleanly, and the note then says so), `dirty`, `read` (`headers`; `whole file` for an `.evt`; `not read`), `note`; oldest and newest are by record number, not time, and the note says when the oldest was written after the newest; the summary has `ranges`: true, `files`, `with_records`, `not_read`, `dirty`, `written_out_of_order` | `csv`, `json` |
-| `browser-history` | `path`: a path or a list of them (history databases, or folders for every `History`, `places.sqlite`, `History.db`, `WebCacheV01.dat` and `History.IE5` `index.dat` under them; default every profile the index has), `kinds`: list of `visit`, `search`, `download`, `host`, `after` (inclusive), `before` (exclusive): ISO 8601, `search_urls`: true for one row per visit of a search's URL; by default the visits of one search are one row (feature `browser-searches`: see `searches` in the results column); `search_once`: true for one search row per terms in each database, the first, with `times_seen` and `last_time` (feature `browser-search-once`; not with `search_urls`); `clock_corrected`: true (NTFS) for `time_corrected` and `clock_note` beside each time Windows wrote on a wrong clock (feature `browser-clock-corrected`); any file system | one row per visit, search or download in Chromium (Chrome, Edge, Brave, ...), Firefox and Safari history, each database's write-ahead log applied in memory, and visit or download in Internet Explorer's `WebCacheV01.dat` (its ESE transaction logs not replayed; a note says when its header says dirty shutdown), visit in IE 4 to 9's `History.IE5` `index.dat` files (freed records marked in `state`; a weekly `MSHist01` file's visits record only local time (in `state`): `time` is it put on UTC with the zone of record, `state` naming the zone, or empty with none; a note counts the cache and cookie `index.dat` files not read), and search rows decoded from search engines' result URLs for all but Chromium (which keeps its own): `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`, `search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, `times_seen`, `last_time`, `search_url_count`, `search_copies` (a search row stands for every visit of the same terms, engine and browser profile, each within 30 minutes of the one before: `times_seen` counts the visits, `search_url_count` their URLs, `search_copies` Internet Explorer's copies of them, `last_time` is the last; null with `search_urls`), `url_accounts` (`PARAMETER=VALUE`, joined by ` | `: the accounts the URL names; feature `browser-url-accounts`; `summary.url_accounts` lists each with `account`, `parameter`, `host`, `rows`, `first` and `last`); a Chromium search whose URL row holds another search takes its times from the URL rows whose own query is its terms, or has none (`state` says which); the notes name unreadable databases and tables and each log applied, and the summary counts `databases`, `events`, `shown`, `wal_applied`, `problems` `search_rows` and `searches` (the search rows read, and the searches given for them; not with `search_urls` or `search_once`), with `search_once` `searches_merged`, with `no_ad_hosts` (true: visits to a short list of advertising and measuring hosts left out, never a search or a download) `ad_hosts_left_out` (rows by domain), and where the volume has a Tor Browser folder `tor_browsers` (each `path`, `user`, `created`, `deleted`, `data_folders`, `started`: true, false or `null` for not known, `written_at_start`, `written_at_start_deleted`, `history`), used or not (CLI `browser-history`) | `csv`, `json` |
-| `mail` | `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`), `bodies`: true for each message's whole text in `body` (default false); `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 64 characters, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`); needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit | one row per message: `store`, `user`, `deleted`, `folder`, `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset), `subject`, `sender`, `from`, `to`, `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them), `date` (from the transport headers, UTC), `recipients` (name, address, to/cc/bcc), `delivered`, `submitted`, `created`, `modified` (UTC), `conversation_topic`, `attachments` (names and sizes), `attachment_count`, `attachment_sha256`, `mime_parts` (the types of the message's parts, mbox and `.dbx`) (each attachment's, in that order; `-` for one not hashed; feature `mail-attachment-hashes`), `body_format` (`plain`, `html` or `rtf`: the first form the message keeps its body in), `body_length` and `body_preview` (up to the first 300 characters, cut at a word and ending `…` where the text goes on) of its text, `identifier`, `note`, `body` (the whole text, up to 1 MiB, with `bodies`), `cut_short` (what of the message is not whole in its store and why, else `null`: a size and hash in such a row are of what is there; `attachments` then says `cut short` or `not whole` after the size; feature `mail-cut-short`); the summary counts `stores`, `messages`, `problems` and, where there are any, `cut_short`; where Outlook messages were compared with Windows Search's index (`Windows.edb`, or Windows 11's `Windows.db`: feature `mail-windows-db`), `search_index` is the path of the index read (`null`: none), and `indexed_only` counts the messages only it holds (absent where none was read) (CLI `mail`) | `csv`, `json` |
-| `lnk` | `path`: a path or a list of them (`.lnk` files, or folders for every `.lnk` under them; default every user's Recent and Office Recent folders, Desktop and network shortcuts (NetHood), XP's too, live and deleted); `all`: `true` for every `.lnk` on the volume instead (not with `path`); `clock_corrected` (true: `time_corrected`, `lnk_modified` corrected, and `clock_note`; NTFS); any file system | one row per shortcut: `lnk`, `user`, `deleted`, `lnk_created`, `lnk_modified`, `lnk_accessed`, `target_path`, `arguments`, `working_dir`, `target_created`, `target_modified`, `target_accessed`, `target_size`, `drive_type`, `volume_serial`, `volume_label`, `network_share`, `machine_id`, `droid_mac`, `description`, `relative_path`, `id_list_path`, `note`; the summary counts `files` and `unreadable`, and gives `covered` (what was read) and, with the default, `elsewhere` (the other `.lnk` files on the volume) and `elsewhere_by_folder` (the 20 folders with the most; a note names them too) (CLI `lnk`) | `csv`, `json` |
-| `jumplists` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS); `path`: a path or a list of them (jump list files, or folders for every one under them; default every user's AutomaticDestinations and CustomDestinations); any file system | one row per jump list entry: `jumplist`, `user`, `app_id`, `application`, `kind`, `stream`, `entry`, `mru_position`, `last_access`, `pinned`, `access_count`, `netbios_name`, `destlist_path`, then the `lnk` analysis's target columns, `times` (how many entries of that file are the same in every column) and `note`; the summary counts `files`, `problems` and `repeated` (CLI `jumplists`) | `csv`, `json` |
-| `ps-history` | `path`: a path or a list of them (PSReadLine history files, or folders for every `*_history.txt` under them; default every user's PSReadLine folder); any file system (Prefetch is looked for on Windows' own) | one row per command: `history`, `user`, `deleted`, `history_modified`, `line`, `command`, `first_word` (`program`, `script`, `cmdlet`, `built-in`, `expression`), `program`, `prefetch_executables`, `prefetch_run_count`, `prefetch_run_times` (a list, newest first), `note`. The history records no times: `prefetch_run_times` are the program's runs, candidates for the line's; the summary counts `files`, `commands`, `programs`, `with_run_times` and `problems` (CLI `ps-history`; feature `ps-history`) | `csv`, `json` |
-| `shellbags` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS); `path`: a path or a list of them (`NTUSER.DAT` or `UsrClass.dat` files, or folders for every one under them; default every user's); any file system | one row per shellbag: `hive`, `user`, `key`, `slot`, `mru_position`, `path`, `item_type`, `key_written`, `folder_written`, `item_modified`, `item_created`, `item_accessed`, `mft_entry`, `mft_sequence`, `note`; the summary counts `hives` and `problems` (CLI `shellbags`) | `csv`, `json` |
-| `exif` | `path` (none: every file the index has named as an image, feature `exif-default-path`): a path or a list of them (image files, or folders for every image under them, by extension or by first bytes, deleted ones too); any file system | one row per file: `file`, `deleted`, `make`, `model`, `software`, `datetime_original`, `datetime_digitized`, `datetime` (with their offset when OffsetTime* gives one, else the writer's local clock (the camera's or the software's) without `Z`), `latitude`, `longitude` (signed decimal degrees), `altitude` (metres), `gps_time` (UTC), `map_datum`, `orientation`, `width`, `height`, `note` (damaged EXIF and what was not given), `copied` and `copied_basis` (when a copy that kept its source's modification time, as one from a phone over MTP does, was created on this NTFS volume, and how that shows); the summary counts `files`, `with_exif`, `with_gps`, `unreadable` and `copies` (CLI `exif`) | `csv`, `json` |
-| `zipscan` | `path`: one file, with `offset` and `length` (bytes into it), or instead of `path`, `disk_offset` (and `length`) for bytes of the disk; numbers, or strings with `0x` for hex; at most 256 MiB scanned (said by the job's first progress line, before the read; `next_offset` gives where to go on); neither `path` nor `disk_offset`, or both, is `400` naming which; any file system | one row per ZIP member found by its signature, or end record: `offset` (the file's, or the disk's: `offset_base` says which, for `data_offset` and `central_offset` too; a scan of the volume's bytes gives `volume_offset`, `volume_data_offset` and `volume_central_offset` beside them, and the summary `offsets_from`, `next_offset_from` and `next_volume_offset`; feature `zipscan-offset-base`), `record` (`local`, `central`, `both`, `eocd`, `zip64-eocd`, `zip64-locator`), `name`, `method`, `flags`, `encrypted`, `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (as written, local, no zone), `mtime`, `atime`, `ctime` (extra fields, UTC), `data_offset`, `central_offset`, `external_attributes`, `comment`, `mismatch` (where the local header and central entry disagree), `implausible` (on an end record whose fields no archive can have, such as random bytes holding its signature: why), `note`; the summary counts `bytes`, `members`, `paired`, `mismatched`, `end_records` and `end_records_implausible`, and gives `next_offset` when the 256 MiB cap cut the range (CLI `zipscan`; feature `zipscan-implausible`) | `csv`, `json` |
-| `logins` | `path`: a path or a list of them (login record files, or folders for those in them; default `/var/log/wtmp*`, `/var/log/btmp*`, `/var/run/utmp`, `/run/utmp`, `/var/log/lastlog`, `/var/lib/lastlog/lastlog2.db`); any file system | one row per Linux login record (utmp, wtmp, btmp, lastlog, lastlog2): `file`, `record`, `type`, `event` (in words: `failed login` for every btmp record, else by type), `time` (UTC), `user`, `uid`, `line`, `host`, `address`, `id`, `pid`, `session`, `exit`, `service`, `note`; the notes name records cut short and files not read, and the summary counts `files`, `records` and `problems` (CLI `logins`) | `csv`, `json` |
-| `tasks` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS) | one row per scheduled task: `path`, `hidden`, `xml_changed`, `enabled`, `hidden_setting`, `author`, `registration_date`, `stored`, `last_run`, `last_result`, `user`, `run_level`, `triggers`, `actions`, `tree_written`, `xml_file`, `guid`, `software_hive`, `note` (`hidden` is null where the registry's task tree could not be read whole and this task's entry was not found in it); the summary counts `tasks`, `hidden`, `removed` and `xml_changed` (CLI `tasks`; feature `tasks`) | `csv`, `json` |
-| `tcc` | none | one row per macOS privacy grant: `database`, `scope`, `user`, `table`, `service`, `what`, `client`, `client_type`, `access`, `reason`, `last_modified`, `last_reminded`, `expired_at`, `indirect_object`, `requirement`, `policy`, `auth_version`, `flags`; the summary counts `databases`, `grants`, `allowed`, `denied` and `expired` (CLI `tcc`; feature `tcc`) | `csv`, `json` |
-| `biome` | `streams` (list of stream names, any case; none: every stream) | one row per Biome record: `stream`, `owner`, `time`, `end`, `app`, `event`, `detail`, `state`, `written`, `crc_ok`, `record`, `segment`, `tombstone`, `fields`; the summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (CLI `biome`; feature `biome`) | `csv`, `json` |
-| `quarantine` | `all` (true: every marked file, not only downloads) | one row per download, marked file or event without a file: `kind`, `user`, `path`, `quarantined`, `agent`, `flags`, `event`, `where_froms`, `downloaded`, `event_time`, `event_agent`, `data_url`, `origin_url`, `origin_title`, `sender`, `type`, `created`, `size`, `note`; the summary counts `marked`, `downloads`, `events` and `events_without_file` (CLI `quarantine`; feature `quarantine`) | `csv`, `json` |
-| `grep` | `text`, `hex`, `regex` (lists; 64 patterns at most; a regex with nested repetition, an alternation inside a repeat or a back-reference is refused, `400`: one could run without end; one that is not refused is stopped at a [time limit](#a-pattern-that-takes-too-long)), `ignore_case`, `name` (a glob), `under`, `exclude` (a list of whole-path globs), `deleted` (`include`, `exclude` or `only`), `max_size`, `max_bytes`, `max_file_hits`, `max_hits` | one row per match: `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`, `ref`, `note`; the summary counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (CLI `grep`; feature `grep`) | `csv`, `json` |
-| `yara` | `rules` (the rules' text: required; `include` is refused, as an API client never names a file on this computer; at most what one request holds, 1 MiB), `name`, `under`, `exclude`, `deleted` (as `grep`), `max_size` (at most 4 GiB: each file is read whole into memory), `max_bytes`, `timeout` (seconds per file, at most 3600; default 60) | one row per rule that matched a file: `path`, `rule`, `namespace`, `tags`, `meta` (JSON), `count`, `matches` (`PATTERN@OFFSET+LENGTH` and up to 32 bytes of each, the first 20), `matches_json`, `size`, `deleted`, `sha256`, `ref`, `note`; the summary counts `selected`, `scanned`, `files_matched`, `matches`, `rule_sources`, `bytes_scanned`, `too_big`, `over_max_bytes`, `unreadable`, `timed_out` and `errors_unexpected` (as `grep`'s) (CLI `yara`, which takes rule files and folders; feature `yara`) | `csv`, `json` |
-| `spotlight` | `deleted_only` (true: only items whose file is gone), `grep` (paths holding this, any case), `attributes` (true: every value as JSON) | one row per item of each Spotlight store: `scope`, `path`, `name`, `on_volume`, `id`, `parent_id`, `kind`, `content_type`, `app`, `url`, `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`, `downloaded`, `where_froms`, `size`, `owner_uid`, `updated`, `store`, `copy`, `note`, `attributes`; `on_volume` is `live`, `missing` or `renamed`; the summary counts `stores`, `items` and `on_volume_live`/`missing`/`renamed` (CLI `spotlight`; feature `spotlight`) | `csv`, `json` |
-| `ds-store` | `under` (only .DS_Store files under this folder), `records` (true: one row per record) | one row per item recorded in each .DS_Store: `folder`, `name`, `in_folder`, `state` (`live` or `earlier copy`), `modified`, `physical_size`, `logical_size`, `icon_location`, `comment`, `put_back_name`, `put_back_folder`, `other`, `source`, `source_modified`, `note`; with `records`: `folder`, `name`, `in_folder`, `state`, `code`, `meaning`, `type`, `value`, `offset`, `source`, `source_modified`; the summary counts `files`, `records`, `earlier_copies`, `items` and `items_not_in_folder` (CLI `ds-store`; feature `ds-store`) | `csv`, `json` |
-| `recent` | none | one row per item of each user's shared file lists and the Finder's recent folders and Go to Folder history: `user`, `list`, `position` (0 is the most recent), `name`, `target`, `url`, `target_created`, `volume_name`, `volume_uuid`, `file_id`, `hidden`, `pinned`, `list_modified`, `source`, `note`; the summary counts `lists` and `items` (CLI `recent`; feature `recent`) | `csv`, `json` |
-| `installs` | `files` (a list of package identifiers or patterns, `["*"]` for all), `check` (true: with `files`, read each file of the same size and compare its checksum; 400 without `files`) | one row per install history entry and package receipt, by time: `time`, `kind` (`install` or `receipt`), `name`, `version`, `process`, `content_type`, `packages`, `package_file`, `prefix`, `token`, `paths` (how many its `.bom` lists), `path`, `note`; the summary counts `installs`, `receipts` and `packages_without_receipt`. With `files`, one row per path the packages' bills of materials list: `package`, `path`, `kind`, `mode` (octal), `uid`, `gid`, `size`, `mtime`, `checksum`, `link`, `on_volume` (`same`, `differs`, `missing`, `outside the package's root`), `differences`, `bom`; the summary counts `packages`, `same`, `differs`, `missing`, `outside_root` and `checksums_compared` (CLI `installs`; features `installs`, `installs-files`) | `csv`, `json` |
-| `persistence` | `all` (true: Apple's jobs in /System/Library too) | one row per launchd job (and Background Task Management record of it), background item with no plist, override of a job not listed, and login or logout hook: `kind`, `scope`, `user`, `label`, `program`, `run_at_load`, `keep_alive`, `schedule`, `disabled`, `btm_user`, `btm_state`, `btm_type`, `btm_flags`, `developer`, `team_id`, `btm_name`, `executable`, `last_used`, `requirement`, `path`, `created`, `modified`, `changed` (the inode's change time), `note`; the summary counts `jobs`, `background_items`, `developer_records`, `apple_jobs_not_listed` and the rows of each kind ; on a Linux root, the same columns for its cron jobs, anacron jobs, cron scripts, at jobs, systemd units, init scripts, upstart jobs, rc.local commands, ld.so.preload libraries and SSH authorized keys (`kind` names which; `all`: the packages' systemd units too; summary `system: "linux"`, and `kinds`: each kind as the rows spell it (`"cron job"`) with its count, to filter rows by, beside the same counts under names (`cron_job`); feature `persistence-linux`) (CLI `persistence`; feature `persistence`) | `csv`, `json` |
-| `fsevents` | `path` (the folder; default `/.fseventsd`), `grep` (paths holding this, any case), `flags` (a list: records with any of `created`, `removed`, `renamed`, `modified`, `inode-metadata`, `mode-or-owner`, `xattr-modified`, `xattr-removed`, `finder-info`, `cloned`, `mount-or-unmount`) | one row per record, in event ID order: `event_id`, `path`, `flags`, `kind`, `node`, `rename_pair`, `previous_page_written`, `page_written`, `page_file`, `flags_hex`, `version`; the summary counts `page_files`, `records`, `shown`, `renames_paired` and `pages_1SLD`/`pages_2SLD`/`pages_3SLD` (records by page version), and with no row `no_rows`: `not found`, `not read`, `empty` or `left out` (CLI `fsevents`; feature `fsevents`) | `csv`, `json` |
-| `unified-log` | `path` (a diagnostics or .logarchive folder), `after`, `before` (ISO 8601), `fast` (true: skip parts the catalogs date outside the window; those dates can be edited), `grep` (refused, `400`, as grep's `regex` is, when it could run without end) (a regular expression), `process`, `subsystem`, `kinds` (`log`, `activity`, `signpost`, `statedump`, `simpledump`, `loss`), `levels` (`Default`, `Info`, `Debug`, `Error`, `Fault`) | one row per event: `time`, `kind`, `level`, `process`, `pid`, `euid`, `subsystem`, `category`, `message`, `sender`, `thread`, `activity`, `parent`, `signpost_name`, `signpost_type`, `signpost_scope`, `signpost_id`, `format`, `boot`, `file`; the summary counts `files`, `events`, `shown` and each kind, and with `after` or `before` `without_time` (events otherwise as asked for whose time is not known: not among the rows) (CLI `unified-log`; feature `unified-log`) | `csv`, `json` |
-| `srum` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for `time` and `connected_since`; NTFS; feature `srum-clock-corrected`), `path`: a path or a list of them (SRUDB.dat files, or folders for every one under them; default `/Windows/System32/sru/SRUDB.dat`), `tables`: a list (`network`, `app`, `connectivity`; default all) | one row per SRUM row: `database`, `table`, `time`, `app`, `app_kind`, `user`, `bytes_sent`, `bytes_received`, `interface`, `profile_id`, `connected_seconds`, `connected_since`, `foreground_cycles`, `background_cycles`, `foreground_bytes_read`, `foreground_bytes_written`, `background_bytes_read`, `background_bytes_written`; the summary counts `databases` and the rows of each table (CLI `srum`; feature `srum`) | `csv`, `json` |
-| `search-index` | `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`), `stores`: a list (`file`, `mapi15`, `iehistory`, `StickyNotes`, `csc`), `grep`: a regular expression on path, URL, subject and text, `text`: true for the whole indexed text; any file system | one row per indexed item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`, `accessed`, `indexed`, `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`, `attachments`, `ie_title`, `ie_visit_count`, `deleted`, `text_length`, `text_preview`, `text`, `on_volume` (`live`, `deleted`, `missing`, or null); the summary counts `databases`, `items`, `shown` and `on_volume` (CLI `search-index`; feature `search-index`) | `csv`, `json` |
-| `doc-meta` | `path`: a path or a list of them (documents, or folders for every one under them; default every Office document the index has, live and deleted); `by_content` (true: under the folders named, also files whose names are not a document's but whose first bytes are an OLE file's or an OOXML package's; needs `path`); `recovered` (true: also the documents fat-orphans, udf-history or ext-deleted recovers on this volume (FAT, UDF or ext), read from their data runs; feature `doc-meta-recovered`); PDFs too (feature `doc-meta-pdf`); any file system ; `preview`: characters of each document's text in `text_preview` (1 to 65536; default 300; feature `doc-meta-preview`) | one row per document: `file`, `deleted`, `format` (`OLE`, `OOXML`, `PDF`), `title`, `subject`, `author`, `last_saved_by`, `created`, `last_saved`, `last_printed` (UTC), `editing_time`, `revision`, `application`, `producer`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`, `category`, `text_preview` (an OOXML document's text, feature `doc-meta-text`; a Word 97-2003 `.doc`'s, feature `doc-meta-doc-text`, with `note` saying why one has none), `note`, `recovery` (how far a deleted document's bytes can be taken for its own: `stat`'s words, or with `recovered` those of the analysis that recovered it, else `null`; feature `doc-meta-recovery`); the summary counts `documents`, `read` and, with `by_content`, `by_content`, with `recovered`, `recovered` and `recovered_read`; `recovered_not_documents` and `recovered_unread` count the recovered files looked at and left out, each named in a note (CLI `doc-meta`) | `csv`, `json` |
-| `systemd-journal` | `path`: a path or a list of them (journal files, or folders for every one under them; default `/var/log/journal` and `/run/log/journal`), `unit`: a name or a list of them (`*` and `?` as wildcards), `grep`: a regular expression on the message (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601, `limit`: stop after this many entries, `fields`: true for every field as JSON; any file system | one row per entry: `file`, `offset`, `sequence`, `time`, `monotonic`, `boot_id`, `source_time`, `host`, `unit`, `user_unit`, `about_unit`, `transport`, `identifier`, `command`, `pid`, `uid`, `priority`, `level`, `message`, `listed`, `fields`, `note`; summary: `files`, `entries`, `shown`, `unlisted`, `entries_with_problems`, `problems`, `journal_files` |
-| `text-logs` | `path`: a path or a list of them (log files, or folders for the logs in them; default the usual ones in `/var/log` and its `apache2`, `httpd` and `nginx` folders), `grep`: a regular expression (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601; any file system ; `collapse`: true for one row per run of one message (`collapsed`, `last_time`; feature `text-logs-collapse`; a "message repeated N times" line joins the row it repeats, N added to `repeated`: feature `text-logs-collapse-repeated`); `address`: one IP address or host name, for every line and login record naming it in time order, with `summary.address` (feature `text-logs-address`; not with `collapse` or `group`) | one row per line: `file`, `line`, `time` (UTC), `time_local`, `time_from`, `time_before` (a continuation's upper bound: the next timed line's time), `year_from` (what a syslog line's year rests on: a boot wtmp records, the file's last-write time, or with no zone known the last-write time in UTC, where `time` is null and `time_local` given), `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or null), `host`, `program`, `pid`, `address`, `user`, `request`, `status`, `size`, `referrer`, `agent`, `message`, `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's); the summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems` (CLI `text-logs`) | `csv`, `json` |
-| `prefetch` | `clock_corrected` (true: `time_corrected`, the last run corrected, and `clock_note`, each run time written on a wrong clock; NTFS; not with `list`; feature `clock-corrected-evtx-prefetch`), `list` (true: one row per prefetch file from its name and times in the index, with no file read: `executable`, `prefetch_hash`, `file`, `size`, `file_created`, `file_modified`; not with `files`; feature `prefetch-list`); `run_counts` (true, with `list`: each file also read for `run_count`, `last_run` and `note`; feature `prefetch-list-run-counts`); `path`: a path or a list of them (`.pf` files, or folders for every `.pf` under them; default `/Windows/Prefetch`), `files`: true to list each file's loaded files (default false), `name`: a glob or a list of them, only executables whose name matches, picked by the files' names before any is read (feature `prefetch-names`); `files_matching`: a glob or a list of them, only prefetch files that loaded a file whose path matches (any case; the paths begin with a device, so begin with `*`), those files in a `files_matching` column (feature `prefetch-files-matching`); any file system | one row per prefetch file: `executable`, `executable_path` (its full path among the files it loaded; null, with a note, when not there), `executable_volume` (the device it starts with: `\VOLUME{...}` or `\DEVICE\HARDDISKVOLUMEn`), `executable_volume_serial` (that device's serial, from the file's `volumes`, to match a volume), `executable_relative` (the path within that volume), `prefetch_hash`, `version` (17, 23, 26, 30, 31), `run_count`, `last_run`, `run_times` (list, up to 8, most recent first), `volumes` (list of `serial`, `created`, `device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same executable name did, which tells apart a host such as rundll32.exe's runs; null with no other; feature `prefetch-only-here`), `files` (list, at most 1024, with `files: true`; else null), `files_total`, `file`, `compressed`, `note`; in CSV the lists are compact JSON; the notes name files not read, and the summary counts `files` and `unreadable` (CLI `prefetch`) | `csv`, `json` |
-| `execution` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS); `sources`: list of `userassist`, `shimcache`, `amcache` (default all); any file system | one row per entry: `source`, `path`, `time` and `time_is` (`last run`, `file last modified` or `key written`), `run_count`, `focus_count`, `focus_time_ms` (UserAssist), `position` (Shimcache order, 0 the most recent), `sha1`, `size`, `link_date` (Amcache; `size` also Shimcache on XP), `user` (the profile folder), `artifact` (the hive), `key`, `note`; the summary counts rows per source and `problems` (CLI `execution`) | `csv`, `json` |
-| `launched` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS); Windows | one row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists, joined by file name: `program`, `ran` (`yes` or `no run recorded`), `last_run`, `last_run_from`, `prefetch_runs`, `prefetch_files`, `prefetch_first`, `userassist_runs`, `bam_last`, `users`, `shimcache`, `amcache`, `jump_list`, `uninstall_entry`, `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere), `sources`, `paths`, `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`) |
-| `owner` | `offsets`: 1 to 1000 byte offsets (numbers, or strings: decimal, or hex with `0x`), `disk_offset`: true for the disk's offsets, `cluster`: true for FAT or exFAT cluster numbers instead; any file system | one row per file whose data covers each offset, or one row with `note` when none does: `offset`, `disk_offset`, `cluster` (the number given, with `cluster`; else `null`), `path`, `stream`, `deleted`, `claimed`, `offset_in_file`, `extent`, `mft_record`, `mft_record_is`, `note` (CLI `owner`) | `csv`, `json` |
-| `fat-orphans` | `hash`: false to skip reading the files for `sha256`; FAT only | one row per orphaned directory (`name` empty), then one per entry it lists: `directory`, `parent`, `name`, `path` (the folder's path as far as orphans that list each other tell it), `kind`, `size`, `file_type`, `type_mismatch`, `sha256`, `first_cluster`, `data_offset`, `data_runs`, `contents` (with `; only zeros: ...` after it where all that was hashed is zeros, or how many clusters are; feature `only-zeros`), `name_from`, times (local, no `Z`), `entry_offset` (the entry as `path=@ENTRY_OFFSET` in `entry`, `ls` and `download`: `fat-carved-ref`); the job's progress follows the free clusters checked; the summary's `free_clusters`, `free_clusters_read`, `directories_found` and `directories_reachable` say how much was searched, and `impossible_fat_entries` (overwritten entries, searched too), `fsinfo_free_clusters` (FAT32; `null` when unknown) and `fat_copies_differ` (FAT16/32) say how far the FAT can be trusted | `csv`, `json` |
-| `burns` | none; NTFS only | one row per disc burn session that left staging files: `session`, `started`, `ended`, `staging_files`, `folder`, `burn_numbers`, `queued_files` (files deleted from a Burn folder during the burn or within 120 s: likely what it wrote, an inference), `queued_detail` (JSON: each one's `name`, `deleted`, `file`, `folder`), `drive_events`, `note` (CLI `burns`; feature `burns`) | `csv`, `json` |
-| `clock-changes` | Each row's `basis` (`logged`, `record order`, `before first boot`, `written late`) and the summary's `stretches` are as in the [CLI guide](../user-guide/cli.md#clock-changes) (feature `clock-changes-basis`). `check_times`: up to 200 ISO 8601 times (strings) to judge by the rules `clock_corrected` follows, in the summary's `checked_times`: `time`, `utc`, `verdict` (`corrected`, `after_correction`, `ambiguous`, `inferred`, `slow`, `measured`, `estimated`, `not_known`, `no_wrong_clock_shown`, `not_checked`), `corrected` (or `null`), `estimated` (the time by an offset estimated or measured for its session, or `null`: never a corrected time), `note` (feature `clock-changes-check-times`) | one row per system clock change Windows logged: `logged`, `old_time`, `new_time`, `jump_seconds`, `large`, `wrong_since` and `logged_again` (a clock set back), `already_past_old`, `slow_since`, `stamped_early` and `past_old_by` (a clock set forward over times the log had already written: slow since a boot, feature `clock-changes-slow`; `past_old_by`, a set-back in another log that explains them, feature `clock-changes-past-old-by`), `events_in_window`, `source`, `reason`, `process`, `user`, `log`, `record` (CLI `clock-changes`; feature `clock-changes`) | `csv`, `json` For an inner image, the summary's `guest_clock` (feature `clock-changes-guest-clock`): `offset_seconds`, `guest_shutdown`, `host_modified`, `host_file`, and the times it stands for, `from` and `until`, or `not_offered`, why there are none |
-| `explorer` | `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS); `path` (hives; default every user's NTUSER.DAT) | one row per entry of Explorer's lists (RecentDocs, RunMRU, typed paths, ...) and Office's File MRU and Place MRU: `hive`, `user`, `list`, `key`, `position`, `value`, `text`, `target`, `key_written`, `opened` (Office's: when the item was last opened, UTC), `note`; for `RecentDocs`, `used_estimate`, `used_not_before`, `used_not_after` (UTC, worked out, never recorded) and `used_basis` (from what) (CLI `explorer`; feature `explorer`; Office's lists and `opened`, feature `explorer-office-mru`) | `csv`, `json` |
-| `f2fs-deleted` | `earlier` (true: earlier versions of live files too), `no_hash`; F2FS only | one row per deleted file whose inode copies are left in the node log: `path`, `name`, `kind`, `size`, `state`, `node_id`, `parent_inode`, `copies`, `inode_block`, `modified`, `changed`, `accessed`, `created`, `data` (begins `only zeros` where all that was hashed is zeros), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (null where the blocks are another's now or since, or part of the file is not known) (CLI `f2fs-deleted`) | `csv`, `json` |
-| `nonzero-map` | `live` (true: each row's `live_bytes`, how much of the run lies in the extents of live files (and of folders' own blocks on NTFS, UDF, ext, XFS, FAT and exFAT; a file's blocks count whole, its slack included; APFS and HFS+ folders have no blocks of their own; on a file system whose reader gives no file's place, `live_bytes` stays null and the summary has `live: false` and `live_not_available`), with the summary's `live_bytes`, `not_live_bytes` and `files_not_located`; needs the volume indexed, `409 not_indexed` otherwise; feature `nonzero-live`; `live_bytes` is null without it; with feature `nonzero-not-live-ranges` each row also has `not_live`, the run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;`, the first 256 of them, and `not_live_ranges`, how many there are; the summary's `not_live_ranges_not_listed` counts those left out); `start`, `min_run` (default 1 MiB), `granularity` (default 4096), `max_runs` (default 1000): numbers, or strings with `0x` for hex (a `granularity` that is not a power of two from 512 to 1 MiB, a `min_run` below it, or a `start` not a multiple of it is `400` at once; a `start` past the volume's end fails the job); any volume, with or without a file system, and **not indexed** is fine (it reads no index; the whole volume is read) | one row per non-zero run of at least `min_run` bytes, joined across shorter zero gaps: `offset`, `length`, `end` (the volume's), `disk_offset`; the summary gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`, `small_runs` and `small_bytes` (shorter runs, not listed), `nonzero_blocks`, `truncated` and `next_offset` (the `start` to go on from), and `bytes_read` (feature `nonzero-bytes-read`: what the scan read from the volume; more than `scanned_to` less `scanned_from` when the run limit ended it, since `scanned_to` is then `next_offset` and the piece that held the run was read whole), and `bytes_not_stored` (feature `nonzero-not-stored`: what was not read because the image never stored it, a VHD, VHDX, qcow2 or VMDK block never written or a hole of a sparse local file; it reads as zeros) (CLI `nonzero-map`; feature `nonzero-map`) | `csv`, `json` |
-| `mft-search` | none; any volume, with or without a file system, and no index needed | one row per NTFS MFT record found anywhere on the volume (CLI [`mft-search`](../user-guide/cli.md#mft-search)): `offset`, `disk_offset`, `record_size`, `piece`, `place`, `record`, `sequence`, `state` (`in use`, `not in use`), `kind` (`file`, `dir`, `extension`), `base_record`, `name`, `path`, `path_whole` (true: it reaches the root and begins with `/`; false: it begins with the record that is missing), `path_note`, `other_paths`, `short_name`, `size`, `data` (`in the record`, `in runs`), `clusters`, `runs` (BYTE+LENGTH of the volume, joined by `;`), `streams`, `created` to `accessed`, `fn_created` to `fn_accessed`, `lsn`, `copies`, `by_lsn`, `note`; the volume's own `$MFT` is left out where it opens. The summary has `records`, `in_use`, `not_in_use`, `folders`, `extension_records`, `live_records`, `pieces`, `largest_pieces` (each `piece`, `offset`, `end`, `first_record`, `last_record`, `records`, `in_use`, `record_size`, `place`, `in_runs_of`), `paths_whole`, `paths_not_whole`, `paths_through_pieces`, `formats`, `cluster_size`, `searched_to`, `stopped` (null, or why it ended early), `bytes_read`, `bytes_not_stored`, `unread_bytes`, `unread_places`, `in_unread`, `not_intact`, `not_intact_places`. It reads the whole volume |
-| `free-search` | `text`, `hex` (lists; 64 patterns at most), `ignore_case`, `max_bytes`; ext, and with feature `free-search-ntfs-fat-exfat` NTFS, FAT and exFAT | one row per hit in the free space: `offset`, `disk_offset`, `block`, `pattern`, `encoding`, `context` (CLI `free-search`; feature `free-search`) | `csv`, `json` |
-| `forte-agent` | none | Forté Agent's news, one row per `account`, subscribed `group`, Agent `folder` and kept `article`: `folder`, `kind`, `group`, `subscribed`, `store`, `articles`, `name`, `address`, `server`, `subject`, `date`, `message_id`, `newsgroups`, `newsreader`, `body`, `from_this_account`, `note` (feature `forte-agent`; a saved password said as saved, never given) |
-| `google-drive` | `path` (sync logs or databases; default every user's) | one row per sync log event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`, `mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`, `where`, `line`, `note` (CLI `google-drive`; feature `google-drive`) | `csv`, `json` |
-| `hashset` | `sets` (required: names of registered sets, never paths), `path` (files or folders; default the volume), `show` (`matches`, `known-bad`, `not-known-good` or `all`), `deleted`, `max_size` | one row per file looked up: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`, `conflict`, `md5-only` or empty: a set's rows matched whole, feature `hashset-rows`), `sets`, `note`, `clusters`, `clusters_in_use` (of a deleted file, as the download's `X-Cdexp-Recovery`, null where unknown; feature `deleted-clusters-in-use`); a deleted file whose clusters read as only zeros is matched with no set, its `note` says so, and the summary's `only_zeros` counts them (feature `only-zeros`); the summary counts the files with no hash, for which no match is no answer, by the reason: `not_read`, `cut_short` (their archive ends inside them), `never_read` (partly on sectors that the image's acquisition could not read) and `over_max_size`; with `hashed` they make up `files` (feature `hashset-not-hashed`) (CLI `hashset`; feature `hashset`) | `csv`, `json` |
-| `packages` | none | one row per package install, upgrade or removal in dpkg and apt's logs: `source`, `time`, `time_local`, `action`, `package`, `arch`, `version`, `old_version`, `status`, `commandline`, `requested_by`, `note` (CLI `packages`; feature `packages`) | `csv`, `json` |
-| `zfs-history` | none; a ZFS dataset's volume (`PART:zfsID`) | one row per record of the pool's history, as `zpool history -il` shows it: `time` (UTC), `txg`, `kind` (`command` or `internal`), `command`, `event`, `detail`, `dataset`, `dataset_id`, `hostname`, `uid`, `zone` (what no column holds is in `detail` as JSON; a call a program made to ZFS has the event `ioctl NAME` and its arguments as JSON in `detail`); the summary counts `records`, `commands`, `internal` and lists `hosts`; records the history ring overwrote are counted in the notes (feature `zfs-history`; CLI `zfs-history`) | `csv`, `json` |
-| `crypto-inventory` | none | one row per certificate, private key (its type only), SSH key and SSH algorithm setting: `source`, `kind`, `algorithm`, `size`, `class` (`broken now`, `quantum-vulnerable`, `post-quantum hybrid`, `post-quantum`, `symmetric`, `unknown`), `detail`, `note` (CLI `crypto-inventory`; feature `crypto-inventory`) | `csv`, `json` |
-| `containers` | `root` (a list of `ENGINE:PATH`, `ENGINE` one of `docker`, `podman`, `containerd`) | one row per container store, container, pod, image, volume, registry login and leftover of Docker, Podman and containerd: `engine`, `store`, `record`, `id`, `name`, `image`, `image_id`, `state`, `created`, `started`, `finished`, `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces`, `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path`, `named_by`, `source`, `note` (CLI `containers`; feature `containers`) | `csv`, `json` |
-| `webapps` | none | one row per web application under the roots and aliases Apache and nginx name and the usual web roots, with its version from its own file: `application`, `version`, `folder`, `root`, `named_by`, `marker`, `marker_modified`, `note`; a folder under a root holding no known application is a row with `application` empty (CLI `webapps`) | `csv`, `json` |
-| `pcap` | `path` (captures; default every .pcap and .pcapng) | one row per conversation, DNS name, HTTP host or exchange, TLS server name: `file`, `kind`, `first`, `last`, `protocol`, `source`, `source_port`, `destination`, `destination_port`, `packets`, `bytes`, `name`, `detail`, `source_mac`, `destination_mac`, `user_agents`, `http`, `request`, `status` (CLI `pcap`; feature `pcap`) | `csv`, `json` |
-| `reiserfs-deleted` | `no_hash`; ReiserFS only | one row per deleted file found in the journal's and leaves' leftovers: `path`, `name`, `kind`, `size`, `object`, `parent_object`, `name_note` (what is uncertain of the name or the folder, whose key may have been given again), `transaction`, `journal_block`, `leaf_block`, `modified`, `changed`, `accessed`, `data` (as `f2fs-deleted`'s), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (as `f2fs-deleted`'s), `found_in` (CLI `reiserfs-deleted`) | `csv`, `json` |
-| `sqlite` | `path` (required: databases), `table` (a list), `state` (a list of `live`, `older copy`, `deleted`) | one row per record: `file`, `table`, `rowid`, `state`, `where`, `values`, `note`; with no row the summary's `no_rows` is `not read`, `left out`, `not found` or `empty` (CLI `sqlite`; feature `sqlite`) | `csv`, `json` |
-| `sticky-notes` | `path` (default every user's StickyNotes.snt and plum.sqlite) | one row per note: `path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note` (CLI `sticky-notes`; feature `sticky-notes`) | `csv`, `json` |
-| `xfs-deleted` | `no_hash` (true: do not read free blocks for `file_type` and `blocks_sha256`); XFS only | one row per deleted inode that still holds extents, and per freed directory name whose inode was used again: `inode`, `names`, `deleted`, `modified`, `accessed`, `created`, `blocks`, `size_up_to`, `extents`, `blocks_state` (as `xfs-log`'s, or beginning `not known to be the file's blocks`), `file_type`, `blocks_sha256` (both only where that begins `free now`), `note` (says `only zeros` where all that was hashed is; feature `only-zeros`), `generation` (the file's, as `xfs-log` gives it); a name ending `(a freed entry: perhaps an earlier file with this number)` may be another file's; the summary counts `deleted_inodes`, `free` (`free now`), `used again` (free now, with a later use in the log), `named by another too` (free now, and named by a file that was deleted later), `not compared` (free now, and not compared with those that other deleted files name), `partly free`, `reused`, `named` and `names_only` (CLI `xfs-deleted`; feature `xfs-deleted`) | `csv`, `json` |
-| `xfs-log` | `no_hash` (true: do not read the free blocks of files no longer there), `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records); XFS only | one row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too: `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `names` (joined by ` \| `; one ending `(a freed entry: perhaps an earlier file with this number)` or `(a freed entry of a TYPE: ...)` may be another file's; paths are the folders' at the time, and one with `(directory inode N...)` in it has a folder the log does not place), `inode_now`, `blocks_state` (`free now (they may still have been overwritten while free, and the file may have been changed after this copy)` (with `; modified again after this copy: TIME in the freed inode` after it where the log shows that), either `free now` with `; by their own headers, N of M blocks are WHAT of inode I: used again since, or the file's own data made to look so` after it (the hash is given all the same), `free now, but used again later in the log (as metadata: ...)`, `used again later in the log (inode N, generation G)`, or the free space B+tree's `partly free` or `reused`; `; only zeros: ...` after it where all that was hashed is zeros, feature `only-zeros`), `sha256` (only with the first and the third: of what the blocks hold now, which may not be the file's), `extents_from`, `attributes`, `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex), `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read); the summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (CLI `xfs-log`; feature `xfs-log`) | `csv`, `json` |
-| `ext-deleted` | `hash`: false to skip reading the recoverable files for `sha256`; `name`: a glob or a list of them (any case), only inodes one of whose names matches (feature `ext-deleted-names`); `after`, `before`: filter by time; `exclude`: a glob or a list of them, folders to leave out; `uid`: only the inodes of these owners, one number or a list of at most 1,000 (0 to 4294967295; anything else gets `400`); `earlier_files`: false to leave out earlier files of an inode; ext2, ext3 and ext4 only | one row per deleted inode (a mode, and a deletion time or no links), and one per earlier file of its number the journal has a copy of; each row one file, named by `file_key` (`INODE-GENERATION`, `-N` where that alone would not tell files apart, `file_key_note` saying why), with `file_copies` the journal's copies of that file and `journal_copies` those of the number; the summary's `rows`, `files` and `inode_numbers` (feature `ext-deleted-file-key`): `inode`, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, `deleted`, `modified`, `changed`, `accessed`, `created` (RFC 3339, UTC, nanoseconds), `inode_in_use`, `extents_zeroed`, `inline_data`, then what the journal holds: `names` (in journal order; the likely one at deletion marked), `likely_name`, `earlier_name`, `earlier_name_seen`, `earlier_name_basis` (the inode's earlier file's name where every name heard is older than this file: `live-before-reuse` or `latest-deleted-entry-before-reuse`), `parent_dir`, `journal_copies`, `earlier_size`, `earlier_extents`, `earlier_from`, `recovery` (begins `recoverable` when the earlier extents' blocks are all free now; `overwritten` when the journal shows another file had them since; `free now, but used again later in the journal (as metadata: ...)` when it shows only that; `an older state of the file` when its last list of blocks is lost; `only zeros` when all of its data reads as zeros), `data_runs` (volume byte `OFFSET+LENGTH`), `file_type`, `type_mismatch`, `sha256`; the summary's `deleted`, `with_journal_copy` and `transactions`. ext4 zeroes a deleted file's extents, the journal keeps only its last transactions, and free blocks may have been reused. `modified` is the file's own time from before the deletion, or null where that is not known, and `modified_from` says where it is from when not the inode | `csv`, `json` |
-| `ext-journal` | none; ext3 and ext4 only | one row per block a journal transaction logged: `sequence`, `committed`, `state` (`intact` or not; `in the log` when it would be replayed on the next mount), `journal_block`, `block`, `block_type` (superblock, group descriptors, bitmaps, inode table, directory, extent tree block, xattr block, other, or `revoked`), `group`, `inodes`, `changes` (inode fields and extents that differ between the copy and the volume now; `changes_json` gives each copy's `generation` too), `entries` (directory entries, with the deleted ones in rec_len slack); the summary's `transactions`, `intact` and counts by type | `csv`, `json` |
-| `index-slack` | `path`, `all`: bool; ReFS: `old_pages`: bool, `extract`: absolute folder | entries | `csv`, `json`, `bodyfile` |
-| `timeline` | `deleted`: bool (default true; `--no-deleted`) | bodyfile lines | `bodyfile` |
-| `collect` | `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`) | files (dry run) | `txt` |
-| `diff` | `other_disk` (required), `other_volume` (required): this volume is A, the other B; `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`, `undetermined` (with `hash`: a file partly on sectors the acquisition could not read, so whether it is the same cannot be told); `root_a`, `root_b`; `under`; `exclude`: list; `deleted`, `hash`: bool; `hash_changed`: bool (feature `diff-hash-changed`; not with `hash`, 400): read only the files whose entries differ already, with the same size, and moved ones, inside images too with `into_images`; a changed image that is compared inside is itself not read (its `hash` says so, and says whether its largest file system was compared inside or not even that). A file whose contents alone changed is not found, and no move is matched by contents; `hash_max_size`: with `hash` or `hash_changed`, files larger than this many bytes are not read (a whole number, at least 1; feature `diff-hash-max-size`), and their `hash` says `not hashed: larger than N bytes (--hash-max-size)`; `expect_builds`: `{"a": ID, "b": ID}` (feature `expect-builds`), the `index_build` of this volume and of the other one, as named in the request whatever `older_first` does: the job looks whether these are the indexes there now before it reads anything of the volumes, and ends with `error_code` `index_changed` when one is not; until it ends, neither can be replaced (a build waits for it). With it and `hash`, no file is read further than one byte past its size in the index, a file without a size being one of 0 (feature `diff-held-sizes`): one that goes on has no digest (the same inside images, by the sizes in the index made of each; this limits a file's contents, not what is fetched for them: a small file costs a whole page, and a member of an archive can need any number of stored bytes, its own or those before it, whatever its size says. So a client that must not read more than was allowed has to ask where a side's volume is an archive, `fs_type` `archive`, and to go by `hash_estimate`'s `fetch` where pages count), and its `hash` says `more than its size in the index on side A` (or `B`, or `on both sides`). Anything else than two such texts is refused (400); `hash_estimate`: bool (feature `diff-hash-estimate`): read no file's contents and compare nothing, and give instead, for each maximum size, what a run with `hash` and these same options would read ([its columns](../user-guide/cli.md#what-a-hashed-diff-would-read): `where`, `max_size` (null: no limit), `files_a`, `bytes_a`, `files_b`, `bytes_b`, `possible_files`, `possible_bytes`, `fetch_a`, `fetch_b`, `fetch_both`, `fetch_unknown_files`, `fetch_unknown_bytes`; the `fetch` ones null where no source is remote); its summary has `estimate` true and those counts for `hash_max_size` (or no limit): `max_size`, `files`, `bytes`, `possible_files`, `possible_bytes`, `fetch_bytes`, `fetch_unknown_files`, `fetch_unknown_bytes`, `fetch_pages_kept` (feature `diff-estimate-kept`: true where the cache keeps what is fetched from every remote source, so that a page is fetched once; false where it does not, and a run can then fetch more than `fetch_bytes`: a source with no strong version marker, one larger than any cloud's disk, a cache whose disk refused a page; null where no source is remote), with `images_if_changed` (images of one size and times on both sides, looked inside only if their contents differ) and `inside_images`; `fetch_limit`: a whole number of bytes, 0 or more (feature `diff-fetch-limit`; null or absent: no limit): the job asks the remote sources for no more than this. Every request for bytes of a disk that the job makes is counted before it is made, by the length it asks for, each try of it: contents, metadata, read-ahead, pages the cache could not keep. The one that would go over is not made: the job's `status` is `error`, its `error_code` is `fetch_limit`, and rows found before are kept as those of a cancelled analysis are (`partial_rows`; the summary has `fetch_limit: true`). **The comparison is then not whole.** Not counted: the lists of a disk's used ranges, and a page that another job is fetching at that moment, which this one waits for; `label_a`, `label_b` (the summary's `a` and `b`); `noise`: `include` (the default), `exclude` or `only`; `folder_depth`: 1 to 64 (default 3); `into_images`: bool (compare inside changed disk images, rows `IMAGE#PATH`, the summary's `inside_images`); `older_first`: bool (swap the sides when the other volume is the earlier), or `"likely"` (also when only `likely_older`, an inference, says so; the summary's `swapped_on` names it) | changes (`from`: a move's old path; the summary's `index_builds` (feature `index-build`, an estimate's too): the `index_build` of the two indexes that were read, `a` and `b` as in the summary, so swapped when `older_first` swapped the sides; the summary's `sides_order`: `older` (`A`, `B` or null), `basis` and `swapped`; `records_reused`: record numbers another file or folder took up, not taken for moves; the summary's `by_folder` lists the folders with the most changes, at most 100, each `folder` (cut to `folder_depth` levels below the root compared), `total`, a count per kind of change, and `noise`; with `hash`, `hash`: `same`, `differs`, `not hashed: sizes differ`, `unreadable on side A`/`B`/`both sides`, `cut short on side A`/`B`/`both sides` (a file whose archive ends inside it: its contents are not compared), or null for rows that are not a pair of files; the summary's `hash` counts them) | `txt`, `json` |
-| `pageranges` | — | ranges | `txt` |
-| `check-disk` (disk-level, like `pageranges`) | `extract`: absolute folder, `extract_all`: bool | regions | `txt`, `json` |
-| `carve` (the disk, or a volume) | `out`: absolute folder (required; the carved files and `cdexp-manifest.csv` go in it), `types`: PhotoRec file type names, comma-separated, `free_only`: bool (a volume's free space only: ext, NTFS, FAT and exFAT), `output_identity` (feature `carve-output-identity`): as export's, the folder must exist and be that object, checked before any work and again after PhotoRec ends (`409 output_changed`), the carved files created and the manifest appended and hashed through it; the rows' `output` is then the names below it, and the job's `output_identity` and `output_path_names_it` say what an export's do. PhotoRec works in a private staging folder in cdexp's cache, never in `out`; each carved file is hashed there and copied into `out`, checked against that hash. Free space must be known and enough for the input copy and 1 GiB, and PhotoRec is stopped under 1 GiB free; a cancel stops it. PhotoRec is `CDEXP_PHOTOREC` or the one on the PATH, never named in the request | carved files, each with its runs on the disk | `csv`, `json` |
-| `check-image` (disk-level; EnCase, AFF and AFF4 images, and DMGs: feature `check-image-dmg`, whose summary has `partition checksums`, `master checksum`, `data fork checksum` and `verified`, and which takes no `sample`) | `sample` (percent, above 0 to 100: as `--sample`), `seed` (a whole number, as `--seed`), `resume` (boolean); `seed` and `resume` need `sample`, else `400 bad_request` | findings (damaged chunks, unread sectors, a hash that differs, repaired tables), each damaged range with `files` (per volume it falls in, the files whose data is there; "not indexed" for a volume without an index); the summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified`. With `sample`: not a verification; the summary has `result` (begins `A SAMPLE, NOT A VERIFICATION`), `chunks checked`, `chunks in the image`, `chunks with a checksum of their own`, `seed`, `damage found`, `verified` (always false), and no computed hash. A cancelled sample continues with `resume` | `txt`, `json` |
-| `check-archive` | `path`: an archive file inside the volume, on any volume (without it, archive volumes only) | members | `txt`, `json`, `csv` |
+Response `202`: `{"job": Job}`. When the [job](#job) is done, get the rows with [`GET /api/jobs/{id}/result`](#get-apijobsidresult).
 
-A result with no row: `summary.no_rows` is `not read`, `left out`, `not found` or `empty`, and the first note starts
-`0 rows:` with the reasons (the kinds that do so, and what each word means: "0 rows, and why" in the command-line
-reference's output conventions). A result with rows has no `no_rows`. A run that was ended early (`source_failures.stopped`) before it
-found a row has `not read`, never another word, and its first note is the one that begins with `INCOMPLETE:`.
+**When there are no rows**, `summary.no_rows` says why: `not read`, `left out`, `not found`, or `empty`. The first note starts
+`0 rows:`. See [No rows, and why](../user-guide/cli.md#no-rows-and-why). A job that ended early before it found a row has `not read`,
+and its first note starts `INCOMPLETE:`.
 
-Invalid options, or a kind run on a volume it does not apply to (for example `mlog` on NTFS): `400 bad_request` with the CLI's own message. A failure while running (for example
-a volume without a change journal) ends the job with `status` `error` and the CLI's message.
-A disk-level kind (`check-disk`, `check-image`) asked of a volume: `404 no_route`. `check-image` on a disk that
-is none of the images it checks ends the job with `status` `error` (`check-image checks EnCase (E01), AFF and AFF4 images,
-and DMGs; this source is not one`). An image that does not verify is still a `done` job: its summary says `"verified": false` (the
-CLI exits with status 1 instead).
+- Wrong options, or a volume that the analysis does not support, give `400 bad_request` with a message.
+- A failure during the job gives `status` `error` and the same message as the command line.
+- **An image that does not verify is still a `done` job**: its summary has `"verified": false`.
+
+#### check-volume
+
+**Options:**
+
+- `extract_bad`, `extract_slack`, `extract_unowned`: absolute folders
+- `ram_slack`: bool (NTFS)
+- `integrity`: bool (ReFS; Btrfs: also check all data that has a checksum)
+
+**Rows:** findings
+
+**Formats:** `txt`, `json`
+
+#### check-times
+
+**Options:** `path` (`PATH`), `only`: list (`--only`), `history`: bool, `also`: list of `NAME[:VOLUME]`, saved disks only (`400 bad_request` otherwise)
+
+**Rows:** findings
+
+**Formats:** `txt`, `json`
+
+#### journal
+
+**Options:** `reason`: list, `since`, `until`: ISO 8601, `name`: glob (also keeps a RENAME_NEW_NAME row whose `renamed_from` ends in a matching name), `ref`: int, or `"SEGMENT-SEQUENCE"`, `under`: a folder path, `keep_unresolved`: bool, `exclude`: list of path globs, `closes_only`: bool (one row per change, its CLOSE record), `lifecycle_reason`: list of reasons, with `lifecycles` true: only the lifecycles holding one, each whole (feature `journal-lifecycle-reason`), `rules`: `"default"`, `summary`: bool, `clock_corrected`: bool (true: `time_corrected` and `clock_note` for each record written on a wrong clock; NTFS; not with `summary` or `lifecycles`; no `bodyfile` then)
+
+**Rows:** records (none with `summary`), among their columns `file_now` (on NTFS: the record's own file, by MFT segment and sequence, `on the volume` now or `deleted`, its record free or holding another file), `path_now` (that file's path today), `path_before_delete`, `took_name_of`, `name_taken_by` and `recycled` (what the record has to do with a Recycle Bin, and on what basis: moved into it, deleted from it and where it was before, or `perhaps a move into the Recycle Bin, not certain`; null otherwise; feature `journal-recycled`)
+
+- `summary.moved_to_bin` counts the files and folders renamed into a bin in the whole journal
+
+**Formats:** `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json`
+
+#### logfile
+
+**Options:**
+
+- `record`: int (`--record`)
+- NTFS only
+
+**Rows:** log records
+
+**Formats:** `csv`, `json`, `bodyfile`
+
+#### dedup
+
+**Options:**
+
+- `extract`: absolute folder (`--extract`), `max_size`: bytes (`--max-size`, default 16 GiB, 0 for none)
+- NTFS only
+
+**Rows:** chunk store streams
+
+**Formats:** `csv`, `json`
+
+#### mlog
+
+**Options:** (none; ReFS only)
+
+**Rows:** events
+
+**Formats:** `csv`, `json`, `bodyfile`
+
+#### udf-history
+
+**Options:**
+
+- `extract`: absolute folder (`--extract`), `hash`: false (`--no-hash`)
+- UDF only
+
+**Rows:** entries found in earlier versions of the directories and no longer in the current tree: `path`, `kind`, `size`, `file_type`, `type_mismatch`, `earlier_names`, `renamed` and `renamed_json` (when it got another name in its folder; feature `udf-renamed`), `unique_id`, `entry_offset` (the file opens as `path=@at:ENTRY_OFFSET`), `versions`, `contents` (with `; only zeros: ...` after it where all that was hashed is zeros; feature `only-zeros`), `data_runs`, `data_map`, `runs_complete`, `unread_bytes` (feature `udf-history-unread-bytes`: bytes of the runs in sectors the image says its acquisition could not read, which are zeros in the image; null when the image keeps no such record; the summary's `rows_with_unread_bytes` counts the rows that have some), times, `sha256`, `extracted`
+
+**Formats:** `csv`, `json`
+
+#### recycle-bin
+
+**Options:**
+
+- `path` (optional, a string or a list: record files anywhere, or folders, as the CLI's `PATH`; `recycle-bin-paths`), `contents_info`: true to type and hash each item's contents, on the volume or else in a shadow copy (`recycle-bin-contents-info`)
+- Works on any file system
+
+**Rows:** One row per item the Recycle Bin's records (INFO2, $I) name: `original_path`, `deleted`, `size`, `format`, `user`, `record`, `drive`, `purged`, `contents`, `contents_kind` (on NTFS, an item not on the volume names the shadow copies holding it: `not on the volume; in shadow copy 1@vss1:/$Recycle.Bin/S-1-5-21-.../$R55Z163 (a folder) (read it with -v LABEL@vssN)`, the copy's label and the path in it), `contents_type`, `contents_type_mismatch`, `contents_sha256`, `contents_read_from` (with `contents_info`; else null), `members` and `members_total` (a recycled folder's files on the volume: `path` within it and `size`, at most 100; and their count), `folder_was_empty` (whether a recycled folder was empty when it was deleted: a string starting `no`, `yes` or `cannot be told`, then its basis; null for a file; feature `recycle-bin-was-empty`), `record_file`, `record_file_deleted`, `note` (CLI `recycle-bin`)
+
+**Formats:** `csv`, `json`
+
+#### evtx
+
+**Options:**
+
+- `path`: a path or a list of them (`.evtx` files, or folders for every `.evtx` under them; default `/Windows/System32/winevt/Logs`), `ids`: list of event IDs (0 to 65535), `providers`: list of names (any case), `events`: list of `"PROVIDER:ID"` pairs, each matched whole (feature `evtx-event-pairs`; a malformed one is `400`), `after` (inclusive), `before` (exclusive): ISO 8601, `sort`: `"record"` (each file in record order, the default) or `"time"` (all rows by `time_created`)
+- Works on any file system
+
+**Rows:** One row per event log record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`, `data` (compact JSON), `chunk`, `recovered` (why the file header does not account for it, else `null`)
+
+- The notes name damaged chunks and records, and the summary counts `files`, `records`, `shown`, `recovered` and `problems` (CLI `evtx`). With `clock_corrected`: true for `time_corrected` and `clock_note` beside each record written on a wrong clock (NTFS; feature `clock-corrected-evtx-prefetch`), as browser-history's
+- `ranges`: true (feature `evtx-ranges`; no `ids`, `providers`, `after`, `before`, `sort`, `free` or `clock_corrected` with it, else `400`), one row per log instead, from its headers with no record decoded: `file`, `format` (`evtx`, `evt`), `oldest_record`, `oldest_written`, `newest_record`, `newest_written` (UTC; null for a log with no record), `chunks` (the 64 KiB chunks the file's size holds), `chunks_with_records`, `header_chunks` (the file header's count), `next_record` (the file header's: stale on a log not closed cleanly, and the note then says so), `dirty`, `read` (`headers`; `whole file` for an `.evt`; `not read`), `note`
+- oldest and newest are by record number, not time, and the note says when the oldest was written after the newest
+- The summary has `ranges`: true, `files`, `with_records`, `not_read`, `dirty`, `written_out_of_order`
+
+**Formats:** `csv`, `json`
+
+#### browser-history
+
+**Options:**
+
+- `path`: a path or a list of them (history databases, or folders for every `History`, `places.sqlite`, `History.db`, `WebCacheV01.dat` and `History.IE5` `index.dat` under them; default every profile the index has), `kinds`: list of `visit`, `search`, `download`, `host`, `after` (inclusive), `before` (exclusive): ISO 8601, `search_urls`: true for one row per visit of a search's URL
+- by default the visits of one search are one row (feature `browser-searches`: see `searches` in the results column)
+- `search_once`: true for one search row per terms in each database, the first, with `times_seen` and `last_time` (feature `browser-search-once`; not with `search_urls`)
+- `clock_corrected`: true (NTFS) for `time_corrected` and `clock_note` beside each time Windows wrote on a wrong clock (feature `browser-clock-corrected`)
+- Works on any file system
+
+**Rows:** One row per visit, search or download in Chromium (Chrome, Edge, Brave, ...), Firefox and Safari history, each database's write-ahead log applied in memory, and visit or download in Internet Explorer's `WebCacheV01.dat` (its ESE transaction logs not replayed; a note says when its header says dirty shutdown), visit in IE 4 to 9's `History.IE5` `index.dat` files (freed records marked in `state`; a weekly `MSHist01` file's visits record only local time (in `state`): `time` is it put on UTC with the zone of record, `state` naming the zone, or empty with none; a note counts the cache and cookie `index.dat` files not read), and search rows decoded from search engines' result URLs for all but Chromium (which keeps its own): `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`, `search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`, `total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, `times_seen`, `last_time`, `search_url_count`, `search_copies` (a search row stands for every visit of the same terms, engine and browser profile, each within 30 minutes of the one before: `times_seen` counts the visits, `search_url_count` their URLs, `search_copies` Internet Explorer's copies of them, `last_time` is the last; null with `search_urls`), `url_accounts` (`PARAMETER=VALUE`, joined by ` | `: the accounts the URL names; feature `browser-url-accounts`; `summary.url_accounts` lists each with `account`, `parameter`, `host`, `rows`, `first` and `last`)
+
+- A Chromium search whose URL row holds another search takes its times from the URL rows whose own query is its terms, or has none (`state` says which)
+- The notes name unreadable databases and tables and each log applied, and the summary counts `databases`, `events`, `shown`, `wal_applied`, `problems` `search_rows` and `searches` (the search rows read, and the searches given for them; not with `search_urls` or `search_once`), with `search_once` `searches_merged`, with `no_ad_hosts` (true: visits to a short list of advertising and measuring hosts left out, never a search or a download) `ad_hosts_left_out` (rows by domain), and where the volume has a Tor Browser folder `tor_browsers` (each `path`, `user`, `created`, `deleted`, `data_folders`, `started`: true, false or `null` for not known, `written_at_start`, `written_at_start_deleted`, `history`), used or not (CLI `browser-history`)
+
+**Formats:** `csv`, `json`
+
+#### mail
+
+**Options:**
+
+- `path`: a path or a list of them (`.pst`/`.ost` files, mbox files, or folders for every one under them; default every `.pst`/`.ost` the index has, live and deleted, every mbox beside a Thunderbird `.msf`, and every file that begins as an mbox and is named `NAME.mbox` or `mbox` or is in `/var/mail` or `/var/spool/mail`), `bodies`: true for each message's whole text in `body` (default false)
+- `message`: an identifier or a list of them (a row's `identifier`, at most 1,000 of up to 64 characters, or `STORE#IDENTIFIER` with the store's path, up to 4,096 characters: feature `mail-message-store-path`; a server without it refused one over 64 characters), for only those rows, each with its whole body (feature `mail-message`)
+- needs `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit
+
+**Rows:** One row per message: `store`, `user`, `deleted`, `folder`, `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset), `subject`, `sender`, `from`, `to`, `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them), `date` (from the transport headers, UTC), `recipients` (name, address, to/cc/bcc), `delivered`, `submitted`, `created`, `modified` (UTC), `conversation_topic`, `attachments` (names and sizes), `attachment_count`, `attachment_sha256`, `mime_parts` (the types of the message's parts, mbox and `.dbx`) (each attachment's, in that order; `-` for one not hashed; feature `mail-attachment-hashes`), `body_format` (`plain`, `html` or `rtf`: the first form the message keeps its body in), `body_length` and `body_preview` (up to the first 300 characters, cut at a word and ending `…` where the text goes on) of its text, `identifier`, `note`, `body` (the whole text, up to 1 MiB, with `bodies`), `cut_short` (what of the message is not whole in its store and why, else `null`: a size and hash in such a row are of what is there; `attachments` then says `cut short` or `not whole` after the size; feature `mail-cut-short`)
+
+- The summary counts `stores`, `messages`, `problems` and, where there are any, `cut_short`
+- Where Outlook messages were compared with Windows Search's index (`Windows.edb`, or Windows 11's `Windows.db`: feature `mail-windows-db`), `search_index` is the path of the index read (`null`: none), and `indexed_only` counts the messages only it holds (absent where none was read) (CLI `mail`)
+
+**Formats:** `csv`, `json`
+
+#### lnk
+
+**Options:**
+
+- `path`: a path or a list of them (`.lnk` files, or folders for every `.lnk` under them; default every user's Recent and Office Recent folders, Desktop and network shortcuts (NetHood), XP's too, live and deleted)
+- `all`: `true` for every `.lnk` on the volume instead (not with `path`)
+- `clock_corrected` (true: `time_corrected`, `lnk_modified` corrected, and `clock_note`; NTFS)
+- Works on any file system
+
+**Rows:** One row per shortcut: `lnk`, `user`, `deleted`, `lnk_created`, `lnk_modified`, `lnk_accessed`, `target_path`, `arguments`, `working_dir`, `target_created`, `target_modified`, `target_accessed`, `target_size`, `drive_type`, `volume_serial`, `volume_label`, `network_share`, `machine_id`, `droid_mac`, `description`, `relative_path`, `id_list_path`, `note`
+
+- The summary counts `files` and `unreadable`, and gives `covered` (what was read) and, with the default, `elsewhere` (the other `.lnk` files on the volume) and `elsewhere_by_folder` (the 20 folders with the most; a note names them too) (CLI `lnk`)
+
+**Formats:** `csv`, `json`
+
+#### jumplists
+
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `path`: a path or a list of them (jump list files, or folders for every one under them; default every user's AutomaticDestinations and CustomDestinations)
+- Works on any file system
+
+**Rows:** One row per jump list entry: `jumplist`, `user`, `app_id`, `application`, `kind`, `stream`, `entry`, `mru_position`, `last_access`, `pinned`, `access_count`, `netbios_name`, `destlist_path`, then the `lnk` analysis's target columns, `times` (how many entries of that file are the same in every column) and `note`
+
+- The summary counts `files`, `problems` and `repeated` (CLI `jumplists`)
+
+**Formats:** `csv`, `json`
+
+#### ps-history
+
+**Options:**
+
+- `path`: a path or a list of them (PSReadLine history files, or folders for every `*_history.txt` under them; default every user's PSReadLine folder)
+- Works on any file system (Prefetch is looked for on Windows' own)
+
+**Rows:** One row per command: `history`, `user`, `deleted`, `history_modified`, `line`, `command`, `first_word` (`program`, `script`, `cmdlet`, `built-in`, `expression`), `program`, `prefetch_executables`, `prefetch_run_count`, `prefetch_run_times` (a list, newest first), `note`. The history records no times: `prefetch_run_times` are the program's runs, candidates for the line's
+
+- The summary counts `files`, `commands`, `programs`, `with_run_times` and `problems` (CLI `ps-history`; feature `ps-history`)
+
+**Formats:** `csv`, `json`
+
+#### shellbags
+
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `path`: a path or a list of them (`NTUSER.DAT` or `UsrClass.dat` files, or folders for every one under them; default every user's)
+- Works on any file system
+
+**Rows:** One row per shellbag: `hive`, `user`, `key`, `slot`, `mru_position`, `path`, `item_type`, `key_written`, `folder_written`, `item_modified`, `item_created`, `item_accessed`, `mft_entry`, `mft_sequence`, `note`
+
+- The summary counts `hives` and `problems` (CLI `shellbags`)
+
+**Formats:** `csv`, `json`
+
+#### exif
+
+**Options:**
+
+- `path` (none: every file the index has named as an image, feature `exif-default-path`): a path or a list of them (image files, or folders for every image under them, by extension or by first bytes, deleted ones too)
+- Works on any file system
+
+**Rows:** One row per file: `file`, `deleted`, `make`, `model`, `software`, `datetime_original`, `datetime_digitized`, `datetime` (with their offset when OffsetTime* gives one, else the writer's local clock (the camera's or the software's) without `Z`), `latitude`, `longitude` (signed decimal degrees), `altitude` (metres), `gps_time` (UTC), `map_datum`, `orientation`, `width`, `height`, `note` (damaged EXIF and what was not given), `copied` and `copied_basis` (when a copy that kept its source's modification time, as one from a phone over MTP does, was created on this NTFS volume, and how that shows)
+
+- The summary counts `files`, `with_exif`, `with_gps`, `unreadable` and `copies` (CLI `exif`)
+
+**Formats:** `csv`, `json`
+
+#### zipscan
+
+**Options:**
+
+- `path`: one file, with `offset` and `length` (bytes into it), or instead of `path`, `disk_offset` (and `length`) for bytes of the disk
+- numbers, or strings with `0x` for hex
+- at most 256 MiB scanned (said by the job's first progress line, before the read; `next_offset` gives where to go on)
+- neither `path` nor `disk_offset`, or both, is `400` naming which
+- Works on any file system
+
+**Rows:** One row per ZIP member found by its signature, or end record: `offset` (the file's, or the disk's: `offset_base` says which, for `data_offset` and `central_offset` too; a scan of the volume's bytes gives `volume_offset`, `volume_data_offset` and `volume_central_offset` beside them, and the summary `offsets_from`, `next_offset_from` and `next_volume_offset`; feature `zipscan-offset-base`), `record` (`local`, `central`, `both`, `eocd`, `zip64-eocd`, `zip64-locator`), `name`, `method`, `flags`, `encrypted`, `crc`, `compressed_size`, `uncompressed_size`, `dos_time` (as written, local, no zone), `mtime`, `atime`, `ctime` (extra fields, UTC), `data_offset`, `central_offset`, `external_attributes`, `comment`, `mismatch` (where the local header and central entry disagree), `implausible` (on an end record whose fields no archive can have, such as random bytes holding its signature: why), `note`
+
+- The summary counts `bytes`, `members`, `paired`, `mismatched`, `end_records` and `end_records_implausible`, and gives `next_offset` when the 256 MiB cap cut the range (CLI `zipscan`; feature `zipscan-implausible`)
+
+**Formats:** `csv`, `json`
+
+#### logins
+
+**Options:**
+
+- `path`: a path or a list of them (login record files, or folders for those in them; default `/var/log/wtmp*`, `/var/log/btmp*`, `/var/run/utmp`, `/run/utmp`, `/var/log/lastlog`, `/var/lib/lastlog/lastlog2.db`)
+- Works on any file system
+
+**Rows:** One row per Linux login record (utmp, wtmp, btmp, lastlog, lastlog2): `file`, `record`, `type`, `event` (in words: `failed login` for every btmp record, else by type), `time` (UTC), `user`, `uid`, `line`, `host`, `address`, `id`, `pid`, `session`, `exit`, `service`, `note`
+
+- The notes name records cut short and files not read, and the summary counts `files`, `records` and `problems` (CLI `logins`)
+
+**Formats:** `csv`, `json`
+
+#### tasks
+
+**Options:** `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+
+**Rows:** One row per scheduled task: `path`, `hidden`, `xml_changed`, `enabled`, `hidden_setting`, `author`, `registration_date`, `stored`, `last_run`, `last_result`, `user`, `run_level`, `triggers`, `actions`, `tree_written`, `xml_file`, `guid`, `software_hive`, `note` (`hidden` is null where the registry's task tree could not be read whole and this task's entry was not found in it)
+
+- The summary counts `tasks`, `hidden`, `removed` and `xml_changed` (CLI `tasks`; feature `tasks`)
+
+**Formats:** `csv`, `json`
+
+#### tcc
+
+**Options:** none
+
+**Rows:** One row per macOS privacy grant: `database`, `scope`, `user`, `table`, `service`, `what`, `client`, `client_type`, `access`, `reason`, `last_modified`, `last_reminded`, `expired_at`, `indirect_object`, `requirement`, `policy`, `auth_version`, `flags`
+
+- The summary counts `databases`, `grants`, `allowed`, `denied` and `expired` (CLI `tcc`; feature `tcc`)
+
+**Formats:** `csv`, `json`
+
+#### biome
+
+**Options:** `streams` (list of stream names, any case; none: every stream)
+
+**Rows:** One row per Biome record: `stream`, `owner`, `time`, `end`, `app`, `event`, `detail`, `state`, `written`, `crc_ok`, `record`, `segment`, `tombstone`, `fields`
+
+- The summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (CLI `biome`; feature `biome`)
+
+**Formats:** `csv`, `json`
+
+#### quarantine
+
+**Options:** `all` (true: every marked file, not only downloads)
+
+**Rows:** One row per download, marked file or event without a file: `kind`, `user`, `path`, `quarantined`, `agent`, `flags`, `event`, `where_froms`, `downloaded`, `event_time`, `event_agent`, `data_url`, `origin_url`, `origin_title`, `sender`, `type`, `created`, `size`, `note`
+
+- The summary counts `marked`, `downloads`, `events` and `events_without_file` (CLI `quarantine`; feature `quarantine`)
+
+**Formats:** `csv`, `json`
+
+#### grep
+
+**Options:** `text`, `hex`, `regex` (lists; 64 patterns at most; a regex with nested repetition, an alternation inside a repeat or a back-reference is refused, `400`: one could run without end; one that is not refused is stopped at a [time limit](#a-pattern-that-takes-too-long)), `ignore_case`, `name` (a glob), `under`, `exclude` (a list of whole-path globs), `deleted` (`include`, `exclude` or `only`), `max_size`, `max_bytes`, `max_file_hits`, `max_hits`
+
+**Rows:** One row per match: `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`, `ref`, `note`
+
+- The summary counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (CLI `grep`; feature `grep`)
+
+**Formats:** `csv`, `json`
+
+#### yara
+
+**Options:** `rules` (the rules' text: required; `include` is refused, as an API client never names a file on this computer; at most what one request holds, 1 MiB), `name`, `under`, `exclude`, `deleted` (as `grep`), `max_size` (at most 4 GiB: each file is read whole into memory), `max_bytes`, `timeout` (seconds per file, at most 3600; default 60)
+
+**Rows:** One row per rule that matched a file: `path`, `rule`, `namespace`, `tags`, `meta` (JSON), `count`, `matches` (`PATTERN@OFFSET+LENGTH` and up to 32 bytes of each, the first 20), `matches_json`, `size`, `deleted`, `sha256`, `ref`, `note`
+
+- The summary counts `selected`, `scanned`, `files_matched`, `matches`, `rule_sources`, `bytes_scanned`, `too_big`, `over_max_bytes`, `unreadable`, `timed_out` and `errors_unexpected` (as `grep`'s) (CLI `yara`, which takes rule files and folders; feature `yara`)
+
+**Formats:** `csv`, `json`
+
+#### spotlight
+
+**Options:** `deleted_only` (true: only items whose file is gone), `grep` (paths holding this, any case), `attributes` (true: every value as JSON)
+
+**Rows:** One row per item of each Spotlight store: `scope`, `path`, `name`, `on_volume`, `id`, `parent_id`, `kind`, `content_type`, `app`, `url`, `created`, `modified`, `added`, `last_used`, `use_count`, `used_dates`, `downloaded`, `where_froms`, `size`, `owner_uid`, `updated`, `store`, `copy`, `note`, `attributes`
+
+- `on_volume` is `live`, `missing` or `renamed`
+- The summary counts `stores`, `items` and `on_volume_live`/`missing`/`renamed` (CLI `spotlight`; feature `spotlight`)
+
+**Formats:** `csv`, `json`
+
+#### ds-store
+
+**Options:** `under` (only .DS_Store files under this folder), `records` (true: one row per record)
+
+**Rows:** One row per item recorded in each .DS_Store: `folder`, `name`, `in_folder`, `state` (`live` or `earlier copy`), `modified`, `physical_size`, `logical_size`, `icon_location`, `comment`, `put_back_name`, `put_back_folder`, `other`, `source`, `source_modified`, `note`
+
+- With `records`: `folder`, `name`, `in_folder`, `state`, `code`, `meaning`, `type`, `value`, `offset`, `source`, `source_modified`
+- The summary counts `files`, `records`, `earlier_copies`, `items` and `items_not_in_folder` (CLI `ds-store`; feature `ds-store`)
+
+**Formats:** `csv`, `json`
+
+#### recent
+
+**Options:** none
+
+**Rows:** One row per item of each user's shared file lists and the Finder's recent folders and Go to Folder history: `user`, `list`, `position` (0 is the most recent), `name`, `target`, `url`, `target_created`, `volume_name`, `volume_uuid`, `file_id`, `hidden`, `pinned`, `list_modified`, `source`, `note`
+
+- The summary counts `lists` and `items` (CLI `recent`; feature `recent`)
+
+**Formats:** `csv`, `json`
+
+#### installs
+
+**Options:** `files` (a list of package identifiers or patterns, `["*"]` for all), `check` (true: with `files`, read each file of the same size and compare its checksum; 400 without `files`)
+
+**Rows:** One row per install history entry and package receipt, by time: `time`, `kind` (`install` or `receipt`), `name`, `version`, `process`, `content_type`, `packages`, `package_file`, `prefix`, `token`, `paths` (how many its `.bom` lists), `path`, `note`
+
+- The summary counts `installs`, `receipts` and `packages_without_receipt`. With `files`, one row per path the packages' bills of materials list: `package`, `path`, `kind`, `mode` (octal), `uid`, `gid`, `size`, `mtime`, `checksum`, `link`, `on_volume` (`same`, `differs`, `missing`, `outside the package's root`), `differences`, `bom`
+- The summary counts `packages`, `same`, `differs`, `missing`, `outside_root` and `checksums_compared` (CLI `installs`; features `installs`, `installs-files`)
+
+**Formats:** `csv`, `json`
+
+#### persistence
+
+**Options:** `all` (true: Apple's jobs in /System/Library too)
+
+**Rows:** One row per launchd job (and Background Task Management record of it), background item with no plist, override of a job not listed, and login or logout hook: `kind`, `scope`, `user`, `label`, `program`, `run_at_load`, `keep_alive`, `schedule`, `disabled`, `btm_user`, `btm_state`, `btm_type`, `btm_flags`, `developer`, `team_id`, `btm_name`, `executable`, `last_used`, `requirement`, `path`, `created`, `modified`, `changed` (the inode's change time), `note`
+
+- The summary counts `jobs`, `background_items`, `developer_records`, `apple_jobs_not_listed` and the rows of each kind
+- on a Linux root, the same columns for its cron jobs, anacron jobs, cron scripts, at jobs, systemd units, init scripts, upstart jobs, rc.local commands, ld.so.preload libraries and SSH authorized keys (`kind` names which; `all`: the packages' systemd units too; summary `system: "linux"`, and `kinds`: each kind as the rows spell it (`"cron job"`) with its count, to filter rows by, beside the same counts under names (`cron_job`); feature `persistence-linux`) (CLI `persistence`; feature `persistence`)
+
+**Formats:** `csv`, `json`
+
+#### fsevents
+
+**Options:** `path` (the folder; default `/.fseventsd`), `grep` (paths holding this, any case), `flags` (a list: records with any of `created`, `removed`, `renamed`, `modified`, `inode-metadata`, `mode-or-owner`, `xattr-modified`, `xattr-removed`, `finder-info`, `cloned`, `mount-or-unmount`)
+
+**Rows:** One row per record, in event ID order: `event_id`, `path`, `flags`, `kind`, `node`, `rename_pair`, `previous_page_written`, `page_written`, `page_file`, `flags_hex`, `version`
+
+- The summary counts `page_files`, `records`, `shown`, `renames_paired` and `pages_1SLD`/`pages_2SLD`/`pages_3SLD` (records by page version), and with no row `no_rows`: `not found`, `not read`, `empty` or `left out` (CLI `fsevents`; feature `fsevents`)
+
+**Formats:** `csv`, `json`
+
+#### unified-log
+
+**Options:** `path` (a diagnostics or .logarchive folder), `after`, `before` (ISO 8601), `fast` (true: skip parts the catalogs date outside the window; those dates can be edited), `grep` (refused, `400`, as grep's `regex` is, when it could run without end) (a regular expression), `process`, `subsystem`, `kinds` (`log`, `activity`, `signpost`, `statedump`, `simpledump`, `loss`), `levels` (`Default`, `Info`, `Debug`, `Error`, `Fault`)
+
+**Rows:** One row per event: `time`, `kind`, `level`, `process`, `pid`, `euid`, `subsystem`, `category`, `message`, `sender`, `thread`, `activity`, `parent`, `signpost_name`, `signpost_type`, `signpost_scope`, `signpost_id`, `format`, `boot`, `file`
+
+- The summary counts `files`, `events`, `shown` and each kind, and with `after` or `before` `without_time` (events otherwise as asked for whose time is not known: not among the rows) (CLI `unified-log`; feature `unified-log`)
+
+**Formats:** `csv`, `json`
+
+#### srum
+
+**Options:** `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for `time` and `connected_since`; NTFS; feature `srum-clock-corrected`), `path`: a path or a list of them (SRUDB.dat files, or folders for every one under them; default `/Windows/System32/sru/SRUDB.dat`), `tables`: a list (`network`, `app`, `connectivity`; default all)
+
+**Rows:** One row per SRUM row: `database`, `table`, `time`, `app`, `app_kind`, `user`, `bytes_sent`, `bytes_received`, `interface`, `profile_id`, `connected_seconds`, `connected_since`, `foreground_cycles`, `background_cycles`, `foreground_bytes_read`, `foreground_bytes_written`, `background_bytes_read`, `background_bytes_written`
+
+- The summary counts `databases` and the rows of each table (CLI `srum`; feature `srum`)
+
+**Formats:** `csv`, `json`
+
+#### search-index
+
+**Options:**
+
+- `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`), `stores`: a list (`file`, `mapi15`, `iehistory`, `StickyNotes`, `csc`), `grep`: a regular expression on path, URL, subject and text, `text`: true for the whole indexed text
+- Works on any file system
+
+**Rows:** One row per indexed item: `database`, `doc_id`, `store`, `path`, `url`, `item_type`, `size`, `created`, `modified`, `accessed`, `indexed`, `owner`, `subject`, `from`, `to`, `cc`, `sent`, `received`, `attachments`, `ie_title`, `ie_visit_count`, `deleted`, `text_length`, `text_preview`, `text`, `on_volume` (`live`, `deleted`, `missing`, or null)
+
+- The summary counts `databases`, `items`, `shown` and `on_volume` (CLI `search-index`; feature `search-index`)
+
+**Formats:** `csv`, `json`
+
+#### doc-meta
+
+**Options:**
+
+- `path`: a path or a list of them (documents, or folders for every one under them; default every Office document the index has, live and deleted)
+- `by_content` (true: under the folders named, also files whose names are not a document's but whose first bytes are an OLE file's or an OOXML package's; needs `path`)
+- `recovered` (true: also the documents fat-orphans, udf-history or ext-deleted recovers on this volume (FAT, UDF or ext), read from their data runs; feature `doc-meta-recovered`)
+- PDFs too (feature `doc-meta-pdf`)
+- Works on any file system
+- `preview`: characters of each document's text in `text_preview` (1 to 65536; default 300; feature `doc-meta-preview`)
+
+**Rows:** One row per document: `file`, `deleted`, `format` (`OLE`, `OOXML`, `PDF`), `title`, `subject`, `author`, `last_saved_by`, `created`, `last_saved`, `last_printed` (UTC), `editing_time`, `revision`, `application`, `producer`, `company`, `manager`, `template`, `pages`, `words`, `characters`, `slides`, `comments`, `keywords`, `category`, `text_preview` (an OOXML document's text, feature `doc-meta-text`; a Word 97-2003 `.doc`'s, feature `doc-meta-doc-text`, with `note` saying why one has none), `note`, `recovery` (how far a deleted document's bytes can be taken for its own: `stat`'s words, or with `recovered` those of the analysis that recovered it, else `null`; feature `doc-meta-recovery`)
+
+- The summary counts `documents`, `read` and, with `by_content`, `by_content`, with `recovered`, `recovered` and `recovered_read`
+- `recovered_not_documents` and `recovered_unread` count the recovered files looked at and left out, each named in a note (CLI `doc-meta`)
+
+**Formats:** `csv`, `json`
+
+#### systemd-journal
+
+**Options:**
+
+- `path`: a path or a list of them (journal files, or folders for every one under them; default `/var/log/journal` and `/run/log/journal`), `unit`: a name or a list of them (`*` and `?` as wildcards), `grep`: a regular expression on the message (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601, `limit`: stop after this many entries, `fields`: true for every field as JSON
+- Works on any file system
+
+**Rows:** One row per entry: `file`, `offset`, `sequence`, `time`, `monotonic`, `boot_id`, `source_time`, `host`, `unit`, `user_unit`, `about_unit`, `transport`, `identifier`, `command`, `pid`, `uid`, `priority`, `level`, `message`, `listed`, `fields`, `note`
+
+- summary: `files`, `entries`, `shown`, `unlisted`, `entries_with_problems`, `problems`, `journal_files`
+
+**Formats:** see `formats` in the job's `result`
+
+#### text-logs
+
+**Options:**
+
+- `path`: a path or a list of them (log files, or folders for the logs in them; default the usual ones in `/var/log` and its `apache2`, `httpd` and `nginx` folders), `grep`: a regular expression (any case, at most 500 characters), `after` (inclusive), `before` (exclusive): ISO 8601
+- Works on any file system
+- `collapse`: true for one row per run of one message (`collapsed`, `last_time`; feature `text-logs-collapse`; a "message repeated N times" line joins the row it repeats, N added to `repeated`: feature `text-logs-collapse-repeated`)
+- `address`: one IP address or host name, for every line and login record naming it in time order, with `summary.address` (feature `text-logs-address`; not with `collapse` or `group`)
+
+**Rows:** One row per line: `file`, `line`, `time` (UTC), `time_local`, `time_from`, `time_before` (a continuation's upper bound: the next timed line's time), `year_from` (what a syslog line's year rests on: a boot wtmp records, the file's last-write time, or with no zone known the last-write time in UTC, where `time` is null and `time_local` given), `kind` (`syslog`, `iso`, `apache-access`, `apache-error`, or null), `host`, `program`, `pid`, `address`, `user`, `request`, `status`, `size`, `referrer`, `agent`, `message`, `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's)
+
+- The summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems` (CLI `text-logs`)
+
+**Formats:** `csv`, `json`
+
+#### prefetch
+
+**Options:**
+
+- `clock_corrected` (true: `time_corrected`, the last run corrected, and `clock_note`, each run time written on a wrong clock; NTFS; not with `list`; feature `clock-corrected-evtx-prefetch`), `list` (true: one row per prefetch file from its name and times in the index, with no file read: `executable`, `prefetch_hash`, `file`, `size`, `file_created`, `file_modified`; not with `files`; feature `prefetch-list`)
+- `run_counts` (true, with `list`: each file also read for `run_count`, `last_run` and `note`; feature `prefetch-list-run-counts`)
+- `path`: a path or a list of them (`.pf` files, or folders for every `.pf` under them; default `/Windows/Prefetch`), `files`: true to list each file's loaded files (default false), `name`: a glob or a list of them, only executables whose name matches, picked by the files' names before any is read (feature `prefetch-names`)
+- `files_matching`: a glob or a list of them, only prefetch files that loaded a file whose path matches (any case; the paths begin with a device, so begin with `*`), those files in a `files_matching` column (feature `prefetch-files-matching`)
+- Works on any file system
+
+**Rows:** One row per prefetch file: `executable`, `executable_path` (its full path among the files it loaded; null, with a note, when not there), `executable_volume` (the device it starts with: `\VOLUME{...}` or `\DEVICE\HARDDISKVOLUMEn`), `executable_volume_serial` (that device's serial, from the file's `volumes`, to match a volume), `executable_relative` (the path within that volume), `prefetch_hash`, `version` (17, 23, 26, 30, 31), `run_count`, `last_run`, `run_times` (list, up to 8, most recent first), `volumes` (list of `serial`, `created`, `device_path`), `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same executable name did, which tells apart a host such as rundll32.exe's runs; null with no other; feature `prefetch-only-here`), `files` (list, at most 1024, with `files: true`; else null), `files_total`, `file`, `compressed`, `note`
+
+- In CSV the lists are compact JSON
+- The notes name files not read, and the summary counts `files` and `unreadable` (CLI `prefetch`)
+
+**Formats:** `csv`, `json`
+
+#### execution
+
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `sources`: list of `userassist`, `shimcache`, `amcache` (default all)
+- Works on any file system
+
+**Rows:** One row per entry: `source`, `path`, `time` and `time_is` (`last run`, `file last modified` or `key written`), `run_count`, `focus_count`, `focus_time_ms` (UserAssist), `position` (Shimcache order, 0 the most recent), `sha1`, `size`, `link_date` (Amcache; `size` also Shimcache on XP), `user` (the profile folder), `artifact` (the hive), `key`, `note`
+
+- The summary counts rows per source and `problems` (CLI `execution`)
+
+**Formats:** `csv`, `json`
+
+#### launched
+
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- Windows
+
+**Rows:** One row per program Windows recorded as run, across Prefetch, UserAssist, BAM, the Shimcache, Amcache and jump lists, joined by file name: `program`, `ran` (`yes` or `no run recorded`), `last_run`, `last_run_from`, `prefetch_runs`, `prefetch_files`, `prefetch_first`, `userassist_runs`, `bam_last`, `users`, `shimcache`, `amcache`, `jump_list`, `uninstall_entry`, `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere), `sources`, `paths`, `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
+
+**Formats:** `csv`, `json`
+
+#### owner
+
+**Options:**
+
+- `offsets`: 1 to 1000 byte offsets (numbers, or strings: decimal, or hex with `0x`), `disk_offset`: true for the disk's offsets, `cluster`: true for FAT or exFAT cluster numbers instead
+- Works on any file system
+
+**Rows:** One row per file whose data covers each offset, or one row with `note` when none does: `offset`, `disk_offset`, `cluster` (the number given, with `cluster`; else `null`), `path`, `stream`, `deleted`, `claimed`, `offset_in_file`, `extent`, `mft_record`, `mft_record_is`, `note` (CLI `owner`)
+
+**Formats:** `csv`, `json`
+
+#### fat-orphans
+
+**Options:**
+
+- `hash`: false to skip reading the files for `sha256`
+- FAT only
+
+**Rows:** One row per orphaned directory (`name` empty), then one per entry it lists: `directory`, `parent`, `name`, `path` (the folder's path as far as orphans that list each other tell it), `kind`, `size`, `file_type`, `type_mismatch`, `sha256`, `first_cluster`, `data_offset`, `data_runs`, `contents` (with `; only zeros: ...` after it where all that was hashed is zeros, or how many clusters are; feature `only-zeros`), `name_from`, times (local, no `Z`), `entry_offset` (the entry as `path=@ENTRY_OFFSET` in `entry`, `ls` and `download`: `fat-carved-ref`)
+
+- The job's progress follows the free clusters checked
+- The summary's `free_clusters`, `free_clusters_read`, `directories_found` and `directories_reachable` say how much was searched, and `impossible_fat_entries` (overwritten entries, searched too), `fsinfo_free_clusters` (FAT32; `null` when unknown) and `fat_copies_differ` (FAT16/32) say how far the FAT can be trusted
+
+**Formats:** `csv`, `json`
+
+#### burns
+
+**Options:**
+
+- none
+- NTFS only
+
+**Rows:** One row per disc burn session that left staging files: `session`, `started`, `ended`, `staging_files`, `folder`, `burn_numbers`, `queued_files` (files deleted from a Burn folder during the burn or within 120 s: likely what it wrote, an inference), `queued_detail` (JSON: each one's `name`, `deleted`, `file`, `folder`), `drive_events`, `note` (CLI `burns`; feature `burns`)
+
+**Formats:** `csv`, `json`
+
+#### clock-changes
+
+**Options:** Each row's `basis` (`logged`, `record order`, `before first boot`, `written late`) and the summary's `stretches` are as in the [CLI guide](../user-guide/cli.md#clock-changes) (feature `clock-changes-basis`). `check_times`: up to 200 ISO 8601 times (strings) to judge by the rules `clock_corrected` follows, in the summary's `checked_times`: `time`, `utc`, `verdict` (`corrected`, `after_correction`, `ambiguous`, `inferred`, `slow`, `measured`, `estimated`, `not_known`, `no_wrong_clock_shown`, `not_checked`), `corrected` (or `null`), `estimated` (the time by an offset estimated or measured for its session, or `null`: never a corrected time), `note` (feature `clock-changes-check-times`)
+
+**Rows:** One row per system clock change Windows logged: `logged`, `old_time`, `new_time`, `jump_seconds`, `large`, `wrong_since` and `logged_again` (a clock set back), `already_past_old`, `slow_since`, `stamped_early` and `past_old_by` (a clock set forward over times the log had already written: slow since a boot, feature `clock-changes-slow`; `past_old_by`, a set-back in another log that explains them, feature `clock-changes-past-old-by`), `events_in_window`, `source`, `reason`, `process`, `user`, `log`, `record` (CLI `clock-changes`; feature `clock-changes`)
+
+**Formats:** `csv`, `json` For an inner image, the summary's `guest_clock` (feature `clock-changes-guest-clock`): `offset_seconds`, `guest_shutdown`, `host_modified`, `host_file`, and the times it stands for, `from` and `until`, or `not_offered`, why there are none
+
+#### explorer
+
+**Options:**
+
+- `clock_corrected` (true: adds `time_corrected`, `clock_note` and `time_estimated` for the times this Windows wrote; NTFS)
+- `path` (hives; default every user's NTUSER.DAT)
+
+**Rows:** One row per entry of Explorer's lists (RecentDocs, RunMRU, typed paths, ...) and Office's File MRU and Place MRU: `hive`, `user`, `list`, `key`, `position`, `value`, `text`, `target`, `key_written`, `opened` (Office's: when the item was last opened, UTC), `note`
+
+- for `RecentDocs`, `used_estimate`, `used_not_before`, `used_not_after` (UTC, worked out, never recorded) and `used_basis` (from what) (CLI `explorer`; feature `explorer`; Office's lists and `opened`, feature `explorer-office-mru`)
+
+**Formats:** `csv`, `json`
+
+#### f2fs-deleted
+
+**Options:**
+
+- `earlier` (true: earlier versions of live files too), `no_hash`
+- F2FS only
+
+**Rows:** One row per deleted file whose inode copies are left in the node log: `path`, `name`, `kind`, `size`, `state`, `node_id`, `parent_inode`, `copies`, `inode_block`, `modified`, `changed`, `accessed`, `created`, `data` (begins `only zeros` where all that was hashed is zeros), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (null where the blocks are another's now or since, or part of the file is not known) (CLI `f2fs-deleted`)
+
+**Formats:** `csv`, `json`
+
+#### nonzero-map
+
+**Options:**
+
+- `live` (true: each row's `live_bytes`, how much of the run lies in the extents of live files (and of folders' own blocks on NTFS, UDF, ext, XFS, FAT and exFAT; a file's blocks count whole, its slack included; APFS and HFS+ folders have no blocks of their own; on a file system whose reader gives no file's place, `live_bytes` stays null and the summary has `live: false` and `live_not_available`), with the summary's `live_bytes`, `not_live_bytes` and `files_not_located`; needs the volume indexed, `409 not_indexed` otherwise; feature `nonzero-live`; `live_bytes` is null without it; with feature `nonzero-not-live-ranges` each row also has `not_live`, the run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;`, the first 256 of them, and `not_live_ranges`, how many there are; the summary's `not_live_ranges_not_listed` counts those left out)
+- `start`, `min_run` (default 1 MiB), `granularity` (default 4096), `max_runs` (default 1000): numbers, or strings with `0x` for hex (a `granularity` that is not a power of two from 512 to 1 MiB, a `min_run` below it, or a `start` not a multiple of it is `400` at once; a `start` past the volume's end fails the job)
+- any volume, with or without a file system, and **not indexed** is fine (it reads no index; the whole volume is read)
+
+**Rows:** One row per non-zero run of at least `min_run` bytes, joined across shorter zero gaps: `offset`, `length`, `end` (the volume's), `disk_offset`
+
+- The summary gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`, `small_runs` and `small_bytes` (shorter runs, not listed), `nonzero_blocks`, `truncated` and `next_offset` (the `start` to go on from), and `bytes_read` (feature `nonzero-bytes-read`: what the scan read from the volume; more than `scanned_to` less `scanned_from` when the run limit ended it, since `scanned_to` is then `next_offset` and the piece that held the run was read whole), and `bytes_not_stored` (feature `nonzero-not-stored`: what was not read because the image never stored it, a VHD, VHDX, qcow2 or VMDK block never written or a hole of a sparse local file; it reads as zeros) (CLI `nonzero-map`; feature `nonzero-map`)
+
+**Formats:** `csv`, `json`
+
+#### mft-search
+
+**Options:**
+
+- none
+- any volume, with or without a file system, and no index needed
+
+**Rows:** One row per NTFS MFT record found anywhere on the volume (CLI [`mft-search`](../user-guide/cli.md#mft-search)): `offset`, `disk_offset`, `record_size`, `piece`, `place`, `record`, `sequence`, `state` (`in use`, `not in use`), `kind` (`file`, `dir`, `extension`), `base_record`, `name`, `path`, `path_whole` (true: it reaches the root and begins with `/`; false: it begins with the record that is missing), `path_note`, `other_paths`, `short_name`, `size`, `data` (`in the record`, `in runs`), `clusters`, `runs` (BYTE+LENGTH of the volume, joined by `;`), `streams`, `created` to `accessed`, `fn_created` to `fn_accessed`, `lsn`, `copies`, `by_lsn`, `note`
+
+- The volume's own `$MFT` is left out where it opens. The summary has `records`, `in_use`, `not_in_use`, `folders`, `extension_records`, `live_records`, `pieces`, `largest_pieces` (each `piece`, `offset`, `end`, `first_record`, `last_record`, `records`, `in_use`, `record_size`, `place`, `in_runs_of`), `paths_whole`, `paths_not_whole`, `paths_through_pieces`, `formats`, `cluster_size`, `searched_to`, `stopped` (null, or why it ended early), `bytes_read`, `bytes_not_stored`, `unread_bytes`, `unread_places`, `in_unread`, `not_intact`, `not_intact_places`. It reads the whole volume
+
+**Formats:** see `formats` in the job's `result`
+
+#### free-search
+
+**Options:**
+
+- `text`, `hex` (lists; 64 patterns at most), `ignore_case`, `max_bytes`
+- ext, and with feature `free-search-ntfs-fat-exfat` NTFS, FAT and exFAT
+
+**Rows:** One row per hit in the free space: `offset`, `disk_offset`, `block`, `pattern`, `encoding`, `context` (CLI `free-search`; feature `free-search`)
+
+**Formats:** `csv`, `json`
+
+#### forte-agent
+
+**Options:** none
+
+**Rows:** Forté Agent's news, one row per `account`, subscribed `group`, Agent `folder` and kept `article`: `folder`, `kind`, `group`, `subscribed`, `store`, `articles`, `name`, `address`, `server`, `subject`, `date`, `message_id`, `newsgroups`, `newsreader`, `body`, `from_this_account`, `note` (feature `forte-agent`; a saved password said as saved, never given)
+
+**Formats:** see `formats` in the job's `result`
+
+#### google-drive
+
+**Options:** `path` (sync logs or databases; default every user's)
+
+**Rows:** One row per sync log event or database row: `user`, `folder`, `source`, `time`, `event`, `name`, `path`, `doc_id`, `ino`, `mft_entry`, `mft_sequence`, `file_now`, `size`, `modified`, `created`, `checksum`, `shared`, `value`, `state`, `where`, `line`, `note` (CLI `google-drive`; feature `google-drive`)
+
+**Formats:** `csv`, `json`
+
+#### hashset
+
+**Options:** `sets` (required: names of registered sets, never paths), `path` (files or folders; default the volume), `show` (`matches`, `known-bad`, `not-known-good` or `all`), `deleted`, `max_size`
+
+**Rows:** One row per file looked up: `path`, `deleted`, `size`, `md5`, `sha1`, `sha256`, `sha384`, `verdict` (`known-bad`, `known-good`, `conflict`, `md5-only` or empty: a set's rows matched whole, feature `hashset-rows`), `sets`, `note`, `clusters`, `clusters_in_use` (of a deleted file, as the download's `X-Cdexp-Recovery`, null where unknown; feature `deleted-clusters-in-use`)
+
+- A deleted file whose clusters read as only zeros is matched with no set, its `note` says so, and the summary's `only_zeros` counts them (feature `only-zeros`)
+- The summary counts the files with no hash, for which no match is no answer, by the reason: `not_read`, `cut_short` (their archive ends inside them), `never_read` (partly on sectors that the image's acquisition could not read) and `over_max_size`
+- With `hashed` they make up `files` (feature `hashset-not-hashed`) (CLI `hashset`; feature `hashset`)
+
+**Formats:** `csv`, `json`
+
+#### packages
+
+**Options:** none
+
+**Rows:** One row per package install, upgrade or removal in dpkg and apt's logs: `source`, `time`, `time_local`, `action`, `package`, `arch`, `version`, `old_version`, `status`, `commandline`, `requested_by`, `note` (CLI `packages`; feature `packages`)
+
+**Formats:** `csv`, `json`
+
+#### zfs-history
+
+**Options:**
+
+- none
+- A ZFS dataset's volume (`PART:zfsID`)
+
+**Rows:** One row per record of the pool's history, as `zpool history -il` shows it: `time` (UTC), `txg`, `kind` (`command` or `internal`), `command`, `event`, `detail`, `dataset`, `dataset_id`, `hostname`, `uid`, `zone` (what no column holds is in `detail` as JSON; a call a program made to ZFS has the event `ioctl NAME` and its arguments as JSON in `detail`)
+
+- The summary counts `records`, `commands`, `internal` and lists `hosts`
+- records the history ring overwrote are counted in the notes (feature `zfs-history`; CLI `zfs-history`)
+
+**Formats:** `csv`, `json`
+
+#### crypto-inventory
+
+**Options:** none
+
+**Rows:** One row per certificate, private key (its type only), SSH key and SSH algorithm setting: `source`, `kind`, `algorithm`, `size`, `class` (`broken now`, `quantum-vulnerable`, `post-quantum hybrid`, `post-quantum`, `symmetric`, `unknown`), `detail`, `note` (CLI `crypto-inventory`; feature `crypto-inventory`)
+
+**Formats:** `csv`, `json`
+
+#### containers
+
+**Options:** `root` (a list of `ENGINE:PATH`, `ENGINE` one of `docker`, `podman`, `containerd`)
+
+**Rows:** One row per container store, container, pod, image, volume, registry login and leftover of Docker, Podman and containerd: `engine`, `store`, `record`, `id`, `name`, `image`, `image_id`, `state`, `created`, `started`, `finished`, `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces`, `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path`, `named_by`, `source`, `note` (CLI `containers`; feature `containers`)
+
+**Formats:** `csv`, `json`
+
+#### webapps
+
+**Options:** none
+
+**Rows:** One row per web application under the roots and aliases Apache and nginx name and the usual web roots, with its version from its own file: `application`, `version`, `folder`, `root`, `named_by`, `marker`, `marker_modified`, `note`
+
+- A folder under a root holding no known application is a row with `application` empty (CLI `webapps`)
+
+**Formats:** `csv`, `json`
+
+#### pcap
+
+**Options:** `path` (captures; default every .pcap and .pcapng)
+
+**Rows:** One row per conversation, DNS name, HTTP host or exchange, TLS server name: `file`, `kind`, `first`, `last`, `protocol`, `source`, `source_port`, `destination`, `destination_port`, `packets`, `bytes`, `name`, `detail`, `source_mac`, `destination_mac`, `user_agents`, `http`, `request`, `status` (CLI `pcap`; feature `pcap`)
+
+**Formats:** `csv`, `json`
+
+#### reiserfs-deleted
+
+**Options:**
+
+- `no_hash`
+- ReiserFS only
+
+**Rows:** One row per deleted file found in the journal's and leaves' leftovers: `path`, `name`, `kind`, `size`, `object`, `parent_object`, `name_note` (what is uncertain of the name or the folder, whose key may have been given again), `transaction`, `journal_block`, `leaf_block`, `modified`, `changed`, `accessed`, `data` (as `f2fs-deleted`'s), `data_runs`, `data_map`, `runs_complete`, `live_overlap`, `reused_by`, `file_type`, `type_mismatch`, `sha256` (as `f2fs-deleted`'s), `found_in` (CLI `reiserfs-deleted`)
+
+**Formats:** `csv`, `json`
+
+#### sqlite
+
+**Options:** `path` (required: databases), `table` (a list), `state` (a list of `live`, `older copy`, `deleted`)
+
+**Rows:** One row per record: `file`, `table`, `rowid`, `state`, `where`, `values`, `note`
+
+- With no row the summary's `no_rows` is `not read`, `left out`, `not found` or `empty` (CLI `sqlite`; feature `sqlite`)
+
+**Formats:** `csv`, `json`
+
+#### sticky-notes
+
+**Options:** `path` (default every user's StickyNotes.snt and plum.sqlite)
+
+**Rows:** One row per note: `path`, `user`, `file_deleted`, `source`, `note_id`, `id_time`, `created`, `modified`, `text`, `rtf`, `note` (CLI `sticky-notes`; feature `sticky-notes`)
+
+**Formats:** `csv`, `json`
+
+#### xfs-deleted
+
+**Options:**
+
+- `no_hash` (true: do not read free blocks for `file_type` and `blocks_sha256`)
+- XFS only
+
+**Rows:** One row per deleted inode that still holds extents, and per freed directory name whose inode was used again: `inode`, `names`, `deleted`, `modified`, `accessed`, `created`, `blocks`, `size_up_to`, `extents`, `blocks_state` (as `xfs-log`'s, or beginning `not known to be the file's blocks`), `file_type`, `blocks_sha256` (both only where that begins `free now`), `note` (says `only zeros` where all that was hashed is; feature `only-zeros`), `generation` (the file's, as `xfs-log` gives it)
+
+- A name ending `(a freed entry: perhaps an earlier file with this number)` may be another file's
+- The summary counts `deleted_inodes`, `free` (`free now`), `used again` (free now, with a later use in the log), `named by another too` (free now, and named by a file that was deleted later), `not compared` (free now, and not compared with those that other deleted files name), `partly free`, `reused`, `named` and `names_only` (CLI `xfs-deleted`; feature `xfs-deleted`)
+
+**Formats:** `csv`, `json`
+
+#### xfs-log
+
+**Options:**
+
+- `no_hash` (true: do not read the free blocks of files no longer there), `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records)
+- XFS only
+
+**Rows:** One row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too: `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `names` (joined by ` | `; one ending `(a freed entry: perhaps an earlier file with this number)` or `(a freed entry of a TYPE: ...)` may be another file's; paths are the folders' at the time, and one with `(directory inode N...)` in it has a folder the log does not place), `inode_now`, `blocks_state` (`free now (they may still have been overwritten while free, and the file may have been changed after this copy)` (with `; modified again after this copy: TIME in the freed inode` after it where the log shows that), either `free now` with `; by their own headers, N of M blocks are WHAT of inode I: used again since, or the file's own data made to look so` after it (the hash is given all the same), `free now, but used again later in the log (as metadata: ...)`, `used again later in the log (inode N, generation G)`, or the free space B+tree's `partly free` or `reused`; `; only zeros: ...` after it where all that was hashed is zeros, feature `only-zeros`), `sha256` (only with the first and the third: of what the blocks hold now, which may not be the file's), `extents_from`, `attributes`, `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex), `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read)
+
+- The summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (CLI `xfs-log`; feature `xfs-log`)
+
+**Formats:** `csv`, `json`
+
+#### ext-deleted
+
+**Options:**
+
+- `hash`: false to skip reading the recoverable files for `sha256`
+- `name`: a glob or a list of them (any case), only inodes one of whose names matches (feature `ext-deleted-names`)
+- `after`, `before`: filter by time
+- `exclude`: a glob or a list of them, folders to leave out
+- `uid`: only the inodes of these owners, one number or a list of at most 1,000 (0 to 4294967295; anything else gets `400`)
+- `earlier_files`: false to leave out earlier files of an inode
+- ext2, ext3 and ext4 only
+
+**Rows:** One row per deleted inode (a mode, and a deletion time or no links), and one per earlier file of its number the journal has a copy of
+
+- Each row one file, named by `file_key` (`INODE-GENERATION`, `-N` where that alone would not tell files apart, `file_key_note` saying why), with `file_copies` the journal's copies of that file and `journal_copies` those of the number
+- The summary's `rows`, `files` and `inode_numbers` (feature `ext-deleted-file-key`): `inode`, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, `deleted`, `modified`, `changed`, `accessed`, `created` (RFC 3339, UTC, nanoseconds), `inode_in_use`, `extents_zeroed`, `inline_data`, then what the journal holds: `names` (in journal order; the likely one at deletion marked), `likely_name`, `earlier_name`, `earlier_name_seen`, `earlier_name_basis` (the inode's earlier file's name where every name heard is older than this file: `live-before-reuse` or `latest-deleted-entry-before-reuse`), `parent_dir`, `journal_copies`, `earlier_size`, `earlier_extents`, `earlier_from`, `recovery` (begins `recoverable` when the earlier extents' blocks are all free now; `overwritten` when the journal shows another file had them since; `free now, but used again later in the journal (as metadata: ...)` when it shows only that; `an older state of the file` when its last list of blocks is lost; `only zeros` when all of its data reads as zeros), `data_runs` (volume byte `OFFSET+LENGTH`), `file_type`, `type_mismatch`, `sha256`
+- The summary's `deleted`, `with_journal_copy` and `transactions`. ext4 zeroes a deleted file's extents, the journal keeps only its last transactions, and free blocks may have been reused. `modified` is the file's own time from before the deletion, or null where that is not known, and `modified_from` says where it is from when not the inode
+
+**Formats:** `csv`, `json`
+
+#### ext-journal
+
+**Options:**
+
+- none
+- ext3 and ext4 only
+
+**Rows:** One row per block a journal transaction logged: `sequence`, `committed`, `state` (`intact` or not; `in the log` when it would be replayed on the next mount), `journal_block`, `block`, `block_type` (superblock, group descriptors, bitmaps, inode table, directory, extent tree block, xattr block, other, or `revoked`), `group`, `inodes`, `changes` (inode fields and extents that differ between the copy and the volume now; `changes_json` gives each copy's `generation` too), `entries` (directory entries, with the deleted ones in rec_len slack)
+
+- The summary's `transactions`, `intact` and counts by type
+
+**Formats:** `csv`, `json`
+
+#### index-slack
+
+**Options:**
+
+- `path`, `all`: bool
+- ReFS: `old_pages`: bool, `extract`: absolute folder
+
+**Rows:** entries
+
+**Formats:** `csv`, `json`, `bodyfile`
+
+#### timeline
+
+**Options:** `deleted`: bool (default true; `--no-deleted`)
+
+**Rows:** bodyfile lines
+
+**Formats:** `bodyfile`
+
+#### collect
+
+**Options:** `targets`: list (`-t`), `deleted`, `streams` (default true), `dry_run`, `output`: absolute folder (required unless `dry_run`)
+
+**Rows:** files (dry run)
+
+**Formats:** `txt`
+
+#### diff
+
+**Options:**
+
+- `other_disk` (required), `other_volume` (required): this volume is A, the other B
+- `only`: list of `added`, `removed`, `modified`, `moved`, `deleted`, `undetermined` (with `hash`: a file partly on sectors the acquisition could not read, so whether it is the same cannot be told)
+- `root_a`, `root_b`
+- `under`
+- `exclude`: list
+- `deleted`, `hash`: bool
+- `hash_changed`: bool (feature `diff-hash-changed`; not with `hash`, 400): read only the files whose entries differ already, with the same size, and moved ones, inside images too with `into_images`
+- A changed image that is compared inside is itself not read (its `hash` says so, and says whether its largest file system was compared inside or not even that). A file whose contents alone changed is not found, and no move is matched by contents
+- `hash_max_size`: with `hash` or `hash_changed`, files larger than this many bytes are not read (a whole number, at least 1; feature `diff-hash-max-size`), and their `hash` says `not hashed: larger than N bytes (--hash-max-size)`
+- `expect_builds`: `{"a": ID, "b": ID}` (feature `expect-builds`), the `index_build` of this volume and of the other one, as named in the request whatever `older_first` does: the job looks whether these are the indexes there now before it reads anything of the volumes, and ends with `error_code` `index_changed` when one is not
+- until it ends, neither can be replaced (a build waits for it). With it and `hash`, no file is read further than one byte past its size in the index, a file without a size being one of 0 (feature `diff-held-sizes`): one that goes on has no digest (the same inside images, by the sizes in the index made of each; this limits a file's contents, not what is fetched for them: a small file costs a whole page, and a member of an archive can need any number of stored bytes, its own or those before it, whatever its size says. So a client that must not read more than was allowed has to ask where a side's volume is an archive, `fs_type` `archive`, and to go by `hash_estimate`'s `fetch` where pages count), and its `hash` says `more than its size in the index on side A` (or `B`, or `on both sides`). Anything else than two such texts is refused (400)
+- `hash_estimate`: bool (feature `diff-hash-estimate`): read no file's contents and compare nothing, and give instead, for each maximum size, what a run with `hash` and these same options would read ([its columns](../user-guide/cli.md#what-a-hashed-diff-would-read): `where`, `max_size` (null: no limit), `files_a`, `bytes_a`, `files_b`, `bytes_b`, `possible_files`, `possible_bytes`, `fetch_a`, `fetch_b`, `fetch_both`, `fetch_unknown_files`, `fetch_unknown_bytes`; the `fetch` ones null where no source is remote)
+- Its summary has `estimate` true and those counts for `hash_max_size` (or no limit): `max_size`, `files`, `bytes`, `possible_files`, `possible_bytes`, `fetch_bytes`, `fetch_unknown_files`, `fetch_unknown_bytes`, `fetch_pages_kept` (feature `diff-estimate-kept`: true where the cache keeps what is fetched from every remote source, so that a page is fetched once; false where it does not, and a run can then fetch more than `fetch_bytes`: a source with no strong version marker, one larger than any cloud's disk, a cache whose disk refused a page; null where no source is remote), with `images_if_changed` (images of one size and times on both sides, looked inside only if their contents differ) and `inside_images`
+- `fetch_limit`: a whole number of bytes, 0 or more (feature `diff-fetch-limit`; null or absent: no limit): the job asks the remote sources for no more than this. Every request for bytes of a disk that the job makes is counted before it is made, by the length it asks for, each try of it: contents, metadata, read-ahead, pages the cache could not keep. The one that would go over is not made: the job's `status` is `error`, its `error_code` is `fetch_limit`, and rows found before are kept as those of a cancelled analysis are (`partial_rows`; the summary has `fetch_limit: true`). **The comparison is then not whole.** Not counted: the lists of a disk's used ranges, and a page that another job is fetching at that moment, which this one waits for
+- `label_a`, `label_b` (the summary's `a` and `b`)
+- `noise`: `include` (the default), `exclude` or `only`
+- `folder_depth`: 1 to 64 (default 3)
+- `into_images`: bool (compare inside changed disk images, rows `IMAGE#PATH`, the summary's `inside_images`)
+- `older_first`: bool (swap the sides when the other volume is the earlier), or `"likely"` (also when only `likely_older`, an inference, says so; the summary's `swapped_on` names it)
+
+**Rows:** changes (`from`: a move's old path; the summary's `index_builds` (feature `index-build`, an estimate's too): the `index_build` of the two indexes that were read, `a` and `b` as in the summary, so swapped when `older_first` swapped the sides; the summary's `sides_order`: `older` (`A`, `B` or null), `basis` and `swapped`; `records_reused`: record numbers another file or folder took up, not taken for moves; the summary's `by_folder` lists the folders with the most changes, at most 100, each `folder` (cut to `folder_depth` levels below the root compared), `total`, a count per kind of change, and `noise`; with `hash`, `hash`: `same`, `differs`, `not hashed: sizes differ`, `unreadable on side A`/`B`/`both sides`, `cut short on side A`/`B`/`both sides` (a file whose archive ends inside it: its contents are not compared), or null for rows that are not a pair of files; the summary's `hash` counts them)
+
+**Formats:** `txt`, `json`
+
+#### pageranges
+
+**Options:** none
+
+**Rows:** ranges
+
+**Formats:** `txt`
+
+#### check-disk
+
+Runs on: the whole disk, like `pageranges`
+
+**Options:** `extract`: absolute folder, `extract_all`: bool
+
+**Rows:** regions
+
+**Formats:** `txt`, `json`
+
+#### carve
+
+Runs on: the disk, or a volume
+
+**Options:**
+
+- `out`: absolute folder (required; the carved files and `cdexp-manifest.csv` go in it), `types`: PhotoRec file type names, comma-separated, `free_only`: bool (a volume's free space only: ext, NTFS, FAT and exFAT), `output_identity` (feature `carve-output-identity`): as export's, the folder must exist and be that object, checked before any work and again after PhotoRec ends (`409 output_changed`), the carved files created and the manifest appended and hashed through it
+- The rows' `output` is then the names below it, and the job's `output_identity` and `output_path_names_it` say what an export's do. PhotoRec works in a private staging folder in cdexp's cache, never in `out`
+- Each carved file is hashed there and copied into `out`, checked against that hash. Free space must be known and enough for the input copy and 1 GiB, and PhotoRec is stopped under 1 GiB free
+- A cancel stops it. PhotoRec is `CDEXP_PHOTOREC` or the one on the PATH, never named in the request
+
+**Rows:** carved files, each with its runs on the disk
+
+**Formats:** `csv`, `json`
+
+#### check-image
+
+Runs on: the whole disk; EnCase, AFF and AFF4 images, and DMGs: feature `check-image-dmg`, whose summary has `partition checksums`, `master checksum`, `data fork checksum` and `verified`, and which takes no `sample`
+
+**Options:**
+
+- `sample` (percent, above 0 to 100: as `--sample`), `seed` (a whole number, as `--seed`), `resume` (boolean)
+- `seed` and `resume` need `sample`, else `400 bad_request`
+
+**Rows:** findings (damaged chunks, unread sectors, a hash that differs, repaired tables), each damaged range with `files` (per volume it falls in, the files whose data is there; "not indexed" for a volume without an index)
+
+- The summary has the computed `md5` and `sha1`, `md5 check` and `sha1 check` (`matches`, `DIFFERS (stored ...)` or `not stored in the image`) and `verified`. With `sample`: not a verification
+- The summary has `result` (begins `A SAMPLE, NOT A VERIFICATION`), `chunks checked`, `chunks in the image`, `chunks with a checksum of their own`, `seed`, `damage found`, `verified` (always false), and no computed hash. A cancelled sample continues with `resume`
+
+**Formats:** `txt`, `json`
+
+#### check-archive
+
+**Options:** `path`: an archive file inside the volume, on any volume (without it, archive volumes only)
+
+**Rows:** members
+
+**Formats:** `txt`, `json`, `csv`
 
 ### GET /api/jobs/{id}/result
 
-Query: `offset` (default 0), `limit` (default 500, at most 5000); `400 bad_request` if either is not an integer. Response `200`:
+The rows of an analysis, a page at a time. Query: `offset` (default 0), `limit` (default 500, at most 5000).
 
 ```json
 {"analysis": "journal", "total": 234209, "offset": 0,
- "columns": [{"key": "usn", "label": "USN"}, ...],
- "rows": [{"usn": 2976640, "time": "...", ...}],
- "summary": {"coverage": {...}, "notes": ["..."], "text": "..."},
+ "columns": [{"key": "usn", "label": "USN"}],
+ "rows": [{"usn": 2976640, "time": "..."}],
+ "summary": {"coverage": {}, "notes": ["..."], "text": "..."},
  "formats": ["csv", "json", "bodyfile"]}
 ```
 
-`summary` holds what the CLI prints besides the rows: coverage per check, copy windows, counts, and
-for `journal --summary` the summary itself. Errors: `404 no_job`, `409 not_ready` (still running,
-or failed).
+`summary` has what the command line prints beside the rows. **Read its `notes`**: they say what was not read.
 
-`log_damage` (feature `logfile-damage-fields`), in the summary of `logfile`, of `check-times` where its `logfile` check ran and of
-`recycle-bin` where it read the `$LogFile`: null where the log was read whole, else what was not read of it. A note says the same in words.
+Errors: `400 bad_request`, `404 no_job`, `409 not_ready` (the job runs, or failed).
+
+**`log_damage`** in the summary of `logfile`, `check-times`, and `recycle-bin` says what was not read of the NTFS log. `null` means
+that all of it was read (feature `logfile-damage-fields`).
 
 | Field | Type | Meaning |
 |---|---|---|
-| `unread_bytes` | number or null | Bytes of the log that cannot be read |
-| `broken_pages` | number or null | Damaged log pages: their records are missing |
-| `loose_pages` | number or null | Log pages with no record in them that belong to nothing found |
-| `skipped_bytes` | number or null | Bytes with older records that were not read, as the log is larger than cdexp reads |
-| `newest_missing` | boolean | Records later than the newest one found can be missing |
-| `not_read` | boolean | Nothing of the log was read: the numbers are then null |
+| `unread_bytes` | number or null | Bytes that cannot be read |
+| `broken_pages` | number or null | Damaged pages: their records are missing |
+| `loose_pages` | number or null | Pages with no record that belong to nothing found |
+| `skipped_bytes` | number or null | Older records that were not read, because the log is larger than cdexp reads |
+| `newest_missing` | boolean | The newest records can be missing |
+| `not_read` | boolean | Nothing of the log was read, and the numbers are `null` |
 
-With `history` or `also`, the numbers are those of all the copies together, and the two booleans are of the volume as it is now.
+With `history` or `also`, the numbers are for all copies together, and the two booleans are for the volume as it is now.
 
 ### POST /api/jobs/{id}/result-ticket
 
-Body `{"format": "csv"}`. Response `201` `{"ticket": "...", "expires_in": 60}`, valid for 60 s, once. Then
-`GET /api/jobs/{id}/result/download?ticket=...` returns the file as an attachment
-(`{analysis}-{disk}-{volume}.{ext}`), identical to the CLI's output with the same options. It is sent
-like a file download: no `Content-Length`, and an error after the first bytes resets the connection.
+Makes a ticket to save a result: `{"format": "csv"}`. Response `201`: `{"ticket": "...", "expires_in": 60}`. Then
+`GET /api/jobs/{id}/result/download?ticket=...` gives the same file as the command line. It has no `Content-Length`, and an error
+cuts the connection.
+
 Errors: `400 bad_format`, `401 bad_ticket`.
-With a case open, the download's line in the examination record has `sent`: the `sha256` and `size` of the bytes
-sent, and `complete` (false when the download was cut short, and when `view` gave what there is of a file that is cut
-short itself), and `damage_passed` where a Btrfs file was read past damage, in words, found in the whole of what was sent. So does
-every other download (`download`, `raw`;
-feature `download-hashes`), and `cdexp case report` lists them. `sent` is the server's own; the line's `query` is
-what the client asked, values it chose included.
+
+With a case open, the record has `sent` for each download: the `sha256` and `size` of the bytes sent, and `complete`. `complete` is
+false when the download was cut short. `damage_passed` says that a file was read past damage (feature `download-hashes`).
 
 ### GET /api/jobs/{id}/result/provenance
 
-`?format=csv` (feature `result-provenance`). What `NAME.provenance.json` holds for a result saved in that format,
-as the CLI writes beside an `--output` file: `output` (the download's file name), `analysis`, `format`,
-`read_from` (each volume the analysis read: `disk`, `volume`, `fs_type`), `job` (`id`, `started`, `finished`,
-`status`, `rows`, `partial`), `written_at`, `size` and `sha256` (of the result rendered again from what is stored:
-the same bytes a download of it gives), and `build` (as `GET /api/info`'s). The GUI saves it beside each result it
-saves. Errors: `400 bad_request` (a format the result does not have), `409 not_ready`.
+What a saved result came from, with `?format=csv` (feature `result-provenance`): `output`, `analysis`, `format`, `read_from` (each
+volume that was read), `job`, `written_at`, `size`, `sha256`, and `build`. It is the same as the `NAME.provenance.json` file that
+the command line writes. `sha256` is that of the bytes that a download gives.
+
+Errors: `400 bad_request`, `409 not_ready`.
 
 ### GET /api/collect-targets
 
-Response `200`: `[{"name": "windows", "description": "...", "patterns": [...], "default_for": ["ntfs"]}]`.
+The targets of `collect`: `[{"name": "windows", "description": "...", "patterns": [...], "default_for": ["ntfs"]}]`
 
 ### Azure
 
-These run `az`, as the CLI does, with the signed-in account.
+These use the account that is signed in to the `az` command.
 
-- `GET /api/azure/subscriptions`: `[{"id", "name", "isDefault"}]`.
-- `GET /api/azure/resources?subscription=ID`: `[{"kind": "disk"|"snapshot", "id", "name", "resourceGroup",
-  "location", "osType", "sizeGb", "state", "vm", "source", "warning"}]`.
-- `GET /api/azure/opened`: `{"NAME": {"snapshot", "created_by_cdexp", "expires"}}`.
-- `POST /api/azure/open` `{"target", "name", "snapshot": bool, "duration": "4h", "subscription"}`: a job
-  (kind `azure`). `snapshot` must be `true` when the target is a disk (that writes to the subscription:
-  an incremental snapshot).
-- `POST /api/azure/opened/{name}/renew` `{"duration"}`: `{"expires"}`.
-- `POST /api/azure/opened/{name}/preserve` `{"to": "ACCOUNT/CONTAINER[/BLOB]", "create_container", "sha256",
-  "compare", "resume": bool, "legal_hold": TAG, "retention_days": 1-146000}` (`azure preserve`): `202 {"job"}`,
-  kind `azure`; the finished job carries `custody`, the path of the chain-of-custody record. `404 not_found`
-  (no such saved disk), `400 bad_request` (a destination, tag or period that is not valid).
-- `POST /api/azure/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. Deleting a
-  snapshot Cloud Disk Explorer did not create is refused (`409 not_ours`); `404 not_found` if the name was not
-  opened with `azure open`.
+| Request | Body or query | Response |
+|---|---|---|
+| `GET /api/azure/subscriptions` | | `[{"id", "name", "isDefault"}]` |
+| `GET /api/azure/resources` | `subscription` | `[{"kind", "id", "name", "resourceGroup", "location", "osType", "sizeGb", "state", "vm", "source", "warning"}]`; `kind` is `disk` or `snapshot` |
+| `GET /api/azure/opened` | | `{"NAME": {"snapshot", "created_by_cdexp", "expires"}}` |
+| `POST /api/azure/open` | `{"target", "name", "snapshot", "duration": "4h", "subscription"}` | `202`, a job. For a disk, `snapshot` must be `true`. **This makes a snapshot in the subscription.** `target` can also be a blob, `ACCOUNT/CONTAINER/BLOB`, with read access for at most 7 days |
+| `POST /api/azure/opened/{name}/renew` | `{"duration"}` | `{"expires"}` |
+| `POST /api/azure/opened/{name}/preserve` | `{"to": "ACCOUNT/CONTAINER[/BLOB]", "create_container", "sha256", "compare", "resume", "legal_hold", "retention_days", "subscription", "custody_dir"}` | `202`, a job. When it is finished, `custody` is the path of the custody record |
+| `POST /api/azure/opened/{name}/close` | `{"delete_snapshot"}` | `{"closed": name}`. A snapshot that cdexp did not make is not deleted (`409 not_ours`) |
 
-Errors: `502 azure` with the `az` message, `400 bad_request`.
+`retention_days` is 1 to 146000. `custody_dir` is a full path (feature `preserve-custody-dir`).
+
+Errors: `502 azure` with the message of `az`, `400 bad_request`, `404 not_found`.
 
 ### AWS
 
-These use boto3 with the AWS CLI's credential chain, as the CLI does. `profile` and `region` are
-optional everywhere (empty: `$AWS_PROFILE` or the default chain, and the profile's region); when given,
-each must be 1-64 characters of letters, digits, `_`, `.`, `@`, `+` or `-` (`400 bad_request`).
+These use the sign-in of the AWS command line. `profile` and `region` are optional.
 
-- `GET /api/aws/profiles`: `{"profiles": [...], "default": "$AWS_PROFILE or null"}` (the profiles in this
-  machine's AWS configuration; an empty list when boto3 is not installed).
-- `GET /api/aws/identity?profile=&region=`: `{"account", "arn", "profile", "region"}`.
-- `GET /api/aws/resources?profile=&region=`: `{"region", "resources": [{"kind": "volume"|"snapshot", "id",
-  "name" (Name tag), "sizeGb", "state", "encrypted", "kms_key", "warning", "instance", "instance_name", ...}]}`; volumes add
-  `zone`, snapshots `volume`, `started`, `description`, `created_by_cdexp`, `shared`, `owner`. `kms_key` is the ARN AWS
-  gives, or null. `warning` is null unless `encrypted`: a sentence that says EBS decrypts at rest if the sign-in may use
-  the key (not known from the listing), that a shared snapshot's key has to be shared too, and that BitLocker or LUKS
-  inside the guest is separate and not listed.
-- `GET /api/aws/opened`: `{"NAME": {"snapshot", "region", "profile", "created_by_cdexp"}}`.
-- `POST /api/aws/open` `{"target", "name", "snapshot": bool, "region", "profile"}`: `202 {"job": Job}`
-  (kind `aws`). `target` is a snapshot or volume ID or Name tag; `snapshot` must be `true` for a volume
-  (that writes to the account: a snapshot tagged `CreatedBy=CloudDiskExplorer`), else the job fails with
-  the CLI's message. `400 bad_request` without a target, `400 bad_name`, `409 name_taken` when the name
-  is already saved.
-- `POST /api/aws/opened/{name}/preserve` `{"to_region": REGION, "kms_key": KEY, "lock_days": 1-36500, "sha256",
-  "compare", "resume": bool}`, all optional (`aws preserve`): `202 {"job"}`, kind `aws`; the finished job
-  carries `custody`, the path of the chain-of-custody record. `to_region` must look like `eu-central-1`,
-  `kms_key` a KMS key ID, ARN or alias, `lock_days` an integer (`400 bad_request` otherwise); `404 not_found`
-  for a name not opened with `aws open`. A check that fails, an existing copy without `resume`, or `resume`
-  without `compare` (only reading both sides shows an earlier run's copy is the source's) fails the job with
-  the CLI's message.
-- `POST /api/aws/opened/{name}/close` `{"delete_snapshot": bool}`: `{"closed": name}`. `404 not_found`
-  for a name not opened with `aws open`; deleting a snapshot Cloud Disk Explorer did not create is
-  refused (`409 not_ours`).
+| Request | Body or query | Response |
+|---|---|---|
+| `GET /api/aws/profiles` | | `{"profiles": [...], "default"}`. Empty when boto3 is not installed |
+| `GET /api/aws/identity` | `profile`, `region` | `{"account", "arn", "profile", "region"}` |
+| `GET /api/aws/resources` | `profile`, `region` | `{"region", "resources": [...]}`. Each has `kind` (`volume` or `snapshot`), `id`, `name`, `sizeGb`, `state`, `encrypted`, `kms_key`, `warning`, `instance`, `instance_name`. Volumes also have `zone`; snapshots have `volume`, `started`, `description`, `created_by_cdexp`, `shared`, `owner` |
+| `GET /api/aws/opened` | | `{"NAME": {"snapshot", "region", "profile", "created_by_cdexp"}}` |
+| `POST /api/aws/open` | `{"target", "name", "snapshot", "region", "profile"}` | `202`, a job. `target` is an ID or a Name tag. For a volume, `snapshot` must be `true`. **This makes a snapshot in the account** |
+| `POST /api/aws/opened/{name}/preserve` | `{"to_region", "kms_key", "lock_days", "sha256", "compare", "resume", "custody_dir"}` | `202`, a job, with `custody` when it is finished. `resume` needs `compare` |
+| `POST /api/aws/opened/{name}/close` | `{"delete_snapshot"}` | `{"closed": name}`. A snapshot that cdexp did not make is not deleted (`409 not_ours`) |
 
-Errors: `502 aws` with the AWS message, `400 bad_request`. `POST /api/disks` also accepts
-`ebs://SNAPSHOT?region=R&profile=P` as `url`.
+- `warning` tells you what an encrypted disk needs: the sign-in must be allowed to use the key, and a shared snapshot's key must be
+  shared too. BitLocker or LUKS inside the disk is separate and is not listed.
+- `lock_days` is 1 to 36500.
+
+Errors: `502 aws` with the message of AWS, `400 bad_request`, `400 bad_name`, `404 not_found`, `409 name_taken`.
 
 ### Google Cloud
 
-These run `gcloud`, as the CLI does. `project` defaults to gcloud's; `project` and `zone`, when given,
-must look like `contoso-ir-prod` and `europe-west1-b` (a lower-case letter, then 1-62 lower-case letters,
-digits or `-`; `400 bad_request`).
+These use the `gcloud` command. `project` is optional when gcloud has a default. cdexp reads a disk through a small virtual machine,
+the **reader**.
 
-- `GET /api/gcp/projects`: `{"projects": [{"id", "name", "number"}], "default"}`.
-- `GET /api/gcp/resources?project=ID`: `{"project", "resources": [{"kind": "disk"|"snapshot", "name", "zone",
-  "sizeGb", "state", "instance", "source", "encrypted", "customer_key", "kms_key",
-  "source_customer_key", "warning", "created_by_cdexp"}]}`; snapshots also have `id`,
-  `sourceZone` and `created`. `encrypted` is `true` for a customer's own key, and `customer_key` its kind:
-  `"managed"` (CMEK, with the Cloud KMS key's name in `kms_key`), `"supplied"` (CSEK), `"unknown"`, or null;
-  `source_customer_key` is the same for a snapshot's source disk. `warning` is a sentence on what reading it takes, or
-  null. Reader disks are left out. `400 bad_request` when no project is given and
-  gcloud has no default.
-- `GET /api/gcp/opened`: `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started"}}`.
-- `POST /api/gcp/open` `{"target", "name", "snapshot": bool, "project", "zone", "hours", "spot": bool,
-  "new_reader": bool}`: `202 {"job": Job}` (kind `gcp`) that creates the reader (or attaches the disk to a
-  running one) and waits until it serves. `target` is a snapshot or disk name (a lower-case letter, then
-  up to 62 lower-case letters, digits or `-`; else `400 bad_request`); `snapshot` must be `true` for a
-  disk; `hours` a number (`400 bad_request` otherwise; 0.17-168, checked by the job, default 8);
-  `400 bad_name`, `409 name_taken` as for AWS. `opened` entries add `expires` (Unix time when Google
-  deletes the reader VM), `device` (`evidence`, `evidence-2`, ...) and `spot`, and `closing` (`true`) once a close
-  has begun to delete the reader: still there, that close is running, failed or was stopped (close it again).
-- `GET /api/gcp/leftovers?project=ID`: `[{"name", "zone", "sizeGb", "created", "made_here", "why"}]`, reader disks that
-  no VM uses: left when Google deleted their reader at its time limit. `made_here`: Google's number of it is the one
-  kept when this computer made it; else `why` says what is not shown (labels alone prove nothing).
-- `POST /api/gcp/cleanup` `{"project"}`: deletes those with `made_here`, forgets the names that read them, and deletes the
-  IAP firewall rule when no reader is left (`gcp cleanup --yes`); `200 {"deleted": [disk names]}`.
-  `409 gcp_busy` when another open, close or cleanup in the project, in this GUI or another cdexp process, is
-  still running after 20 seconds: nothing was deleted; ask again.
-- `POST /api/gcp/opened/{name}/preserve` `{"to_project": PROJECT, "snapshot_name": NAME, "storage_location":
-  LOCATION, "sha256", "compare", "resume": bool}` (`gcp preserve`): `202 {"job"}`, kind `gcp`; the finished
-  job carries `custody`, the path of the chain-of-custody record. `to_project` is required and must be a
-  project ID; `snapshot_name` must be a lower-case letter, then up to 62 lower-case letters, digits or `-`;
-  `storage_location` a region or multi-region such as `us` (`400 bad_request` otherwise); `404 not_found`
-  for a name not opened with `gcp open`. A check that fails, an existing snapshot of that name without
-  `resume`, or `resume` without `compare` (its provenance is gone) fails the job with the CLI's message.
-- `POST /api/gcp/opened/{name}/close` `{"delete_snapshot": bool}`: `202 {"job": Job}` (kind `gcp`): deletes
-  the reader VM and its disk, or only detaches and deletes this disk when the reader serves other names.
-  `404 not_found` for a name not opened with `gcp open`; deleting a snapshot Cloud Disk Explorer did not
-  create is refused (`409 not_ours`).
+| Request | Body or query | Response |
+|---|---|---|
+| `GET /api/gcp/projects` | | `{"projects": [{"id", "name", "number"}], "default"}` |
+| `GET /api/gcp/resources` | `project` | `{"project", "resources": [...]}`. Each has `kind` (`disk` or `snapshot`), `name`, `zone`, `sizeGb`, `state`, `instance`, `source`, `encrypted`, `customer_key`, `kms_key`, `source_customer_key`, `warning`, `created_by_cdexp`. Snapshots also have `id`, `sourceZone`, `created` |
+| `GET /api/gcp/opened` | | `{"NAME": {"project", "zone", "snapshot", "vm", "disk", "created_by_cdexp", "started", "expires", "device", "spot", "closing"}}` |
+| `POST /api/gcp/open` | `{"target", "name", "snapshot", "project", "zone", "hours", "spot", "new_reader"}` | `202`, a job that starts a reader, or adds the disk to one. For a disk, `snapshot` must be `true`. **This makes a snapshot in the project.** `hours`: 0.17 to 168, default 8 |
+| `POST /api/gcp/opened/{name}/preserve` | `{"to_project", "snapshot_name", "storage_location", "sha256", "compare", "resume", "custody_dir"}` | `202`, a job, with `custody` when it is finished. `to_project` is required. `resume` needs `compare` |
+| `POST /api/gcp/opened/{name}/close` | `{"delete_snapshot"}` | `202`, a job that deletes the reader and its disk, or only this disk when the reader serves others. `409 not_ours` for a snapshot that cdexp did not make |
+| `GET /api/gcp/leftovers` | `project` | `[{"name", "zone", "sizeGb", "created", "made_here", "why"}]`: reader disks that no machine uses |
+| `POST /api/gcp/cleanup` | `{"project"}` | `{"deleted": [...]}`. **It deletes the leftover disks with `made_here`**, and the firewall rule when no reader is left |
 
-Opens, closes and cleanups in one project take turns, across processes: a job that waits says so in its
-`message`, and fails after 30 minutes with no reader changed.
+- `customer_key` is `managed` (a key in Cloud KMS), `supplied`, `unknown`, or `null`. `warning` says what you need to read the disk.
+- `closing: true` means that a close began. If the reader is still there, that close runs, failed, or was stopped: close it again.
+- **Google deletes a reader at its time limit (`expires`) but leaves its disk, which costs money.** Use `leftovers` and `cleanup`.
+- Opens, closes, and cleanups in one project take turns. A job that waits says so, and fails after 30 minutes. A cleanup gives
+  `409 gcp_busy` after 20 seconds, and deletes nothing.
 
-Errors: `502 gcp` with the gcloud message, `400 bad_request`. `POST /api/disks` refuses `gcp://`
-sources: they are made by `gcp open`, which holds the reader's token.
+Errors: `502 gcp` with the message of gcloud, `400 bad_request`, `400 bad_name`, `404 not_found`, `409 name_taken`.
 
 ### The Explorer tree: where each disk lives
 
-`GET /api/disks` gives each disk a `placement`, which the Explorer tree groups by:
+`GET /api/disks` gives each disk a `placement`:
 
 ```json
 {"name": "web01", "description": "...", "placement": {
@@ -2282,146 +2934,102 @@ sources: they are made by `gcp open`, which holds the reader's token.
   "source_disk": "web01-osdisk", "vm": "web01"}}
 ```
 
-| `cloud` | `kind` | Fields | Tree position |
-|---|---|---|---|
-| `azure` | `snapshot`, `disk` | tenant, subscription, `resource_group`, `resource_name`, `resource_id`, `vm` (disk's VM, or the snapshot's source disk's VM when known), `source_disk` | Azure → tenant → subscription → resource group → Virtual machines → VM (or Disks and snapshots) |
-| `azure` | `blob` | tenant, subscription and `resource_group` when known (`null` until located), `storage_account`, `container`, `blob` | … → resource group → Storage accounts → account → container → blob |
-| `gcp` | `snapshot` | `project`, `zone`, `resource_name` (snapshot), `instance` (VM of the source disk), `source_disk` | Google Cloud → project → zone → VM instances → VM (or Disks and snapshots) |
-| `aws` | `snapshot` | `account`, `region`, `resource_id` (snapshot ID), `resource_name` (Name tag), `instance`, `instance_name`, `volume` | AWS → account → region → Instances → instance (or Volumes and snapshots) |
-| `unplaced` | — | `host` | Unplaced SAS URLs (an Azure SAS URL that names no snapshot: a managed disk's or snapshot's, or a blob URL not yet located) |
-| `web` | — | `host` | Web URLs (any other HTTP(S) server, for example a distribution's ISO) |
-| `local` | — | `path` | Local images |
-
-Placements are saved in `~/.config/clouddiskexplorer/placements.json` when a disk is opened through
-Azure, AWS or Google Cloud, and worked out from the source otherwise: from the URL for blob SAS URLs,
-from the snapshot ID and region for an `ebs://` source (`account` `null`), from the project and zone
-for a `gcp://` source. Any of the tenant and subscription names may be
-`null` when `az` is not signed in; the tree then shows the GUIDs.
-
-- `POST /api/disks/{disk}/locate` (no body): find a blob URL's subscription and resource group
-  through `az` (`cdexp locate NAME`). Response `200`: the new `placement`.
-- `POST /api/disks/{disk}/place` `{"resource_id": "/subscriptions/.../snapshots/NAME"}`: say which
-  snapshot or disk an unplaced SAS URL is (`cdexp place NAME RESOURCE_ID`). Response `200`: the
-  `placement`.
-
-Browsing what the signed-in account can see (each is the CLI's `azure ...` listing):
-
-| Request | CLI | Response |
+| `cloud` | `kind` | Fields |
 |---|---|---|
-| `GET /api/azure/tenants` | `azure tenants` | `[{"id", "name", "domain", "subscriptions": [{"id", "name", "isDefault"}]}]` |
-| `GET /api/azure/resources?subscription=ID` | `azure disks --subscription ID` | as before; disks carry `vm`, snapshots `source` (the source disk's name) |
-| `GET /api/azure/storage-accounts?subscription=ID` | `azure blobs --subscription ID` | `[{"name", "resourceGroup", "id", "kind"}]` |
-| `GET /api/azure/containers?subscription=ID&account=NAME` | `azure blobs ACCOUNT` | `["name", ...]` (needs a Storage Blob Data role) |
-| `GET /api/azure/blobs?subscription=ID&account=NAME&container=NAME` | `azure blobs ACCOUNT/CONTAINER` | `[{"name", "size", "type"}]`: page blobs and disk images (`.vhd`, `.vhdx`, `.img`, `.raw`, `.dd`, `.bin`, `.iso`, `.udf`, `.dmg`, `.mdf`, `.mds`, `.cue`), at most 5000 |
+| `azure` | `snapshot`, `disk` | The tenant and subscription, `resource_group`, `resource_name`, `resource_id`, `vm`, `source_disk` |
+| `azure` | `blob` | The tenant, subscription, and `resource_group` (`null` until located), `storage_account`, `container`, `blob` |
+| `gcp` | `snapshot` | `project`, `zone`, `resource_name`, `instance`, `source_disk` |
+| `aws` | `snapshot` | `account`, `region`, `resource_id`, `resource_name`, `instance`, `instance_name`, `volume` |
+| `unplaced` | | `host`: an Azure URL that does not say which snapshot, disk, or place it is |
+| `web` | | `host`: another web server |
+| `local` | | `path` |
 
-A storage account's **secondary** access key, held in memory for the session where the sign-in has
-no blob data role (`--secondary-key`, `--secondary-key-file`):
+Names of tenants and subscriptions can be `null` when `az` is not signed in.
 
-- `POST /api/azure/storage-key` `{"subscription", "account", "fetch": true}` (key2 fetched with the
-  sign-in) or `{"subscription", "account", "key": "..."}` (accepted only once confirmed to be key2).
-  Response `200` `{"account", "key": "secondary (key2), verified", "held": "in memory for this session"}`;
-  the key is never sent back. `422 bad_key`: the primary key or another key; `502 bad_key`: the key could not
-  be confirmed (Azure's message, scrubbed).
-- `GET /api/azure/storage-keys`: the accounts whose key is held (names only).
-- `DELETE /api/azure/storage-key/{account}`: forget it; `{"forgotten": ACCOUNT}`.
+| Request | Meaning |
+|---|---|
+| `POST /api/disks/{disk}/locate` | Finds the subscription and resource group of a blob URL. The response is the `placement` |
+| `POST /api/disks/{disk}/place` | `{"resource_id": "/subscriptions/.../snapshots/NAME"}`: you say which snapshot or disk it is |
 
-While a key is held, `containers`, `blobs`, blob `open` and `renew` for that account use it.
+What the Azure account can see:
 
-`POST /api/azure/open` also takes a blob as `target`: `"ACCOUNT/CONTAINER/BLOB"` (with `subscription`).
-It grants a read-only user-delegation SAS (at most 7 days; needs Storage Blob Delegator, or a data
-role) instead of a snapshot SAS. As for snapshots, the CLI is `cdexp azure open ACCOUNT/CONTAINER/BLOB`.
+| Request | Query | Response |
+|---|---|---|
+| `GET /api/azure/tenants` | | `[{"id", "name", "domain", "subscriptions": [{"id", "name", "isDefault"}]}]` |
+| `GET /api/azure/storage-accounts` | `subscription` | `[{"name", "resourceGroup", "id", "kind"}]` |
+| `GET /api/azure/containers` | `subscription`, `account` | `["name", ...]`. Needs a Storage Blob Data role |
+| `GET /api/azure/blobs` | `subscription`, `account`, `container` | `[{"name", "size", "type"}]`: page blobs and disk images, at most 5000 |
 
-### Other additions
+**Without a blob data role**, you can use the **secondary** access key of the storage account. It is held in memory until the server
+stops, and is never sent back.
 
-- `GET .../find` takes `with`: a comma-separated list of `find --with` filters (`ea`, `mac-dataless`, `mac-hidden`, `metacopy`, `object-id`,
-  `odd-short-name`, `recalled`, `short-name`, `truncated-times`, `txf`, `unusual-ea`); `pattern` defaults to `*`
-  when `with` is given.
-- `POST .../download-ticket` takes `variant`: `slack` (`cat --slack`), `record-slack`
-  (`cat --record-slack`), `raw` (`cat --raw`), `dir-data` (a directory's hidden `$DATA`: `cat 'DIR::$DATA'`) or
-  `before-recall` (a deduplicated file before it was last written to: `cat --before-recall`), or `ea` (one NTFS
-  extended attribute's whole value, named in `stream`, as `cat --ea NAME`; an entry's `ea_values` show only the
-  first 4 KiB; feature `download-ea`).
-- `POST .../export` takes `streams` (default `true`; `false` is `cp --no-streams`).
-- `POST .../unlock` takes `header`: `LABEL:PATH` of a detached LUKS header on another volume
-  (`unlock --header`), with `passphrase`, `keyfile_base64` or `keyvault`.
+| Request | Meaning |
+|---|---|
+| `POST /api/azure/storage-key` | `{"subscription", "account", "fetch": true}` gets the key with your sign-in. Or give `"key"`: it is accepted only when it is confirmed to be the secondary key. `422 bad_key`: it is another key. `502 bad_key`: it could not be confirmed |
+| `GET /api/azure/storage-keys` | The accounts whose key is held |
+| `DELETE /api/azure/storage-key/{account}` | Forgets the key |
 
 ## Static files
 
-`GET` and `HEAD` on any path outside `/api` serve the built frontend from `cdexp/gui/static/`
-without a token (the Host check still applies).
+`GET` and `HEAD` outside `/api` give the graphical interface, with no token. The [host check](#request-processing) still applies. A
+path that is not a file gives `index.html`. If the interface was not built, you get `503`.
 
-| Request | Response |
-|---|---|
-| `/` | `index.html` |
-| A file under `static/` | That file. Paths that resolve outside `static/` are not served. |
-| Anything else | `index.html` (single-page app) |
-| `index.html` missing | `503`, `text/plain`: `cdexp gui: the frontend is not built (see frontend/README.md)` |
-
-Static responses have `Content-Security-Policy:
-default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
-font-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
-(`'unsafe-inline'` for styles is needed by Fluent UI, which injects `<style>` elements.) Files under
-`/assets/` have `Cache-Control: public, max-age=31536000, immutable`; everything else `no-store`.
-Text, `.js`, `.json` and `.svg` responses have `charset=utf-8`.
+These responses have a `Content-Security-Policy` that allows only the server's own files. Files under `/assets/` can be cached;
+the others have `no-store`.
 
 ## Error code index
 
 | Code | Status | Meaning |
 |---|---|---|
-| `bad_host` | 421 | `Host` header is not `127.0.0.1:PORT` or `localhost:PORT` |
-| `method` | 405 | `OPTIONS`, `PUT`, `PATCH`, or a non-`GET`/`HEAD` request for a static path |
-| `bad_token` | 401 | Missing or wrong `X-Cdexp-Token` |
-| `no_route` | 404 | No such API endpoint |
-| `known_bad` | 409 | The file matched a known-bad hash set; confirm to download it (`confirm_known_bad`) |
-| `too_large` | 413 | Body over 1 MiB |
-| `bad_content_type` | 415 | Body is not `application/json` |
-| `bad_json` | 400 | Body is not a JSON object |
-| `bad_request` | 400 | A request this endpoint cannot accept: a bad `Content-Length`, an invalid body or query parameter (unlock, analysis options, cloud parameters, `variant`, `with`, ...) |
-| `busy` | 409 | `rebuild` while an analysis of the volume is running |
+| `analysis_failed` | — | In a job's `message`: the analysis failed, for example with wrong options |
+| `aws`, `azure`, `gcp` | 502 | A call to the cloud failed. The message is the cloud's |
+| `bad_content_type` | 415 | The body is not `application/json` |
+| `bad_format` | 400 | The analysis does not have that format |
 | `bad_header` | 400 | Unlock: no LUKS header at `header` |
-| `bad_name` | 400 | Invalid disk name |
-| `bad_url` | 400 | Invalid disk URL or path |
-| `no_disk` | 404 | Unknown disk |
-| `open_failed` | 502 | The disk could not be opened |
-| `source_unreachable` | 503 | The disk's source did not answer or answered a server error: try again (`retry: true`) |
-| `read_failed` | 502 | Reading the disk layout (any disk or volume endpoint) or the first chunk of a download failed |
-| `never_read` | 409 | A bookmark's `hash` of a file that lies partly on sectors the image's acquisition could not read: asked again, it is the same |
-| `source_waiting` | 503 | Another read of the disk is waiting out an outage of its source, and this request would queue behind it: try again (`retry: true`; `source_waiting` says what it waits for) |
-| `no_volume` | 404 | Unknown volume label |
-| `index_changed` | 409 | `find` with an `index_build` that is not the index's any more: begin at the first page |
-| `not_indexed` | 409 | The volume has no index (`job`: running build ID or `null`) |
-| `not_found` | 404 | No such entry |
-| `bad_ref` | 400 | `ref` is not an integer |
+| `bad_host` | 421 | The `Host` header is wrong |
+| `bad_json` | 400 | The body is not a JSON object |
+| `bad_key` | 422, 502 | The key did not unlock the volume. For a storage key: it is not the secondary key (422), or could not be confirmed (502) |
+| `bad_name` | 400 | Invalid name |
+| `bad_output`, `bad_paths` | 400 | Export: invalid `output` or `paths` |
 | `bad_pattern` | 400 | Empty search pattern |
-| `is_directory` | 400 | A directory where a file is needed |
-| `no_stream` | 404 | No such alternate data stream |
-| `bad_ticket` | 401 | Download ticket invalid, expired, used, or for another volume |
-| `locked` | 423 | Encrypted volume without a saved key (any volume endpoint except `unlock`), or whose saved key no longer unlocks it (`download`) |
-| `image_locked` | 423 | An encrypted Apple disk image with no saved password (`GET /api/disks/{disk}` and every endpoint that opens the disk); `unlock` names the CLI command |
-| `wrong_method` | 400 | The unlock key field does not suit the volume's encryption |
-| `no_snapshot` | 400 | Key Vault unlock without a snapshot, and none recorded by `cdexp azure open` |
-| `not_encrypted` | 409 | Unlock on a volume that is not BitLocker or LUKS; `unlock-image` on a disk that is not an encrypted Apple disk image |
-| `bad_key` | 422, 502 | The key did not unlock the volume, nothing saved (422); a storage account key that is not the secondary (422) or could not be confirmed (502) |
-| `no_vault` | 422 | Key Vault unlock: no ADE settings on the snapshot and no vault found through the VM |
-| `keyvault_failed` | 422, 502 | Key Vault unlock failed: a KEK (422); `az` error or unreadable secret (502) |
-| `rate_limited` | 429 | Too many failed unlock attempts for the volume, or for the disk's image password (`retry_after`: seconds) |
-| `unsupported` | 422 | `unlock-image`: the image's header is refused (a cipher or key wrapping not seen yet, or too much key-derivation work) |
-| `bad_paths` | 400 | Invalid export `paths` |
-| `bad_output` | 400 | Invalid export `output` |
-| `no_job` | 404 | Unknown job ID |
-| `analysis_failed` | — | In an analysis job's `message`: the CLI's own error (bad option values, no change journal, ...) |
-| `not_ready` | 409 | Results asked for a job that is running, failed, or is not an analysis |
-| `bad_format` | 400 | A result format the analysis does not offer |
-| `azure` | 502 | An `az` call failed (its message, scrubbed) |
-| `aws` | 502 | An AWS call failed (its message, scrubbed) |
-| `gcp` | 502 | A `gcloud` call failed (its message, scrubbed) |
-| `gcp_busy` | 409 | `POST /api/gcp/cleanup`: another open, close or cleanup of readers in the project is still running |
-| `name_taken` | 409 | `azure open`, `aws open` or `gcp open` with a name that is already saved |
-| `not_ours` | 409 | Close with `delete_snapshot` for a snapshot Cloud Disk Explorer did not create |
-| `internal` | 500 | Unexpected server error |
+| `bad_ref` | 400 | `ref` is not a whole number |
+| `bad_request` | 400 | A value in the request is not accepted |
+| `bad_ticket` | 401 | The ticket is invalid, too old, used, or for another volume |
+| `bad_token` | 401 | The token is missing or wrong |
+| `bad_url` | 400 | Invalid disk URL or path |
+| `busy` | 409 | An analysis of the volume runs, or too many images are open |
+| `gcp_busy` | 409 | Another open, close, or cleanup runs in the project |
+| `image_locked` | 423 | An encrypted image with no saved password: see [`unlock-image`](#post-apidisksdiskunlock-image) |
+| `index_changed` | 409 | The index was built again: start at the first page |
+| `internal` | 500 | Unexpected error |
+| `is_directory` | 400 | A folder where a file is needed |
+| `keyvault_failed` | 422, 502 | Key Vault: a key-encryption key is not supported (422), or the call failed (502) |
+| `known_bad` | 409 | The file matched a known-bad set: confirm to download it |
+| `locked` | 423 | The volume is encrypted and no saved key opens it |
+| `method` | 405 | The method is not allowed |
+| `name_taken` | 409 | The name is already saved |
+| `never_read` | 409 | A hash of a file that is partly on sectors that could not be read. **Asking again does not help** |
+| `no_disk`, `no_volume` | 404 | Unknown disk or volume |
+| `no_job` | 404 | Unknown job |
+| `no_route` | 404 | No such route |
+| `no_snapshot` | 400 | Key Vault: no snapshot is known |
+| `no_stream` | 404 | No such stream |
+| `no_vault` | 422 | Key Vault: the vault could not be found |
+| `not_encrypted` | 409 | The volume or image is not encrypted |
+| `not_found` | 404 | No such entry |
+| `not_indexed` | 409 | The volume has no index. `job` is the build that runs, or `null` |
+| `not_ours` | 409 | cdexp did not make that snapshot, so it does not delete it |
+| `not_ready` | 409 | The job runs, failed, or is not an analysis |
+| `open_failed` | 502 | The disk could not be opened |
+| `rate_limited` | 429 | Too many wrong keys: wait `retry_after` seconds |
+| `read_failed` | 502 | The disk's layout or the start of a download could not be read |
+| `source_unreachable` | 503 | The disk's source did not answer: **try again** |
+| `source_waiting` | 503 | Another read waits for the source: **try again** |
+| `too_large` | 413 | The body is over 1 MiB |
+| `unsupported` | 422 | `unlock-image`: the image or key uses something that cdexp does not support |
+| `wrong_method` | 400 | That key does not suit the volume |
 
-Job-level errors (`no_filesystem`, and `locked` when a saved key fails during a build or export)
-appear only in the job's `message`, not as HTTP responses.
+`no_filesystem`, and `locked` when a saved key fails during a job, appear only in the job's `message`.
 
 ## Example session
 
