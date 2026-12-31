@@ -1681,8 +1681,8 @@ The text in `[ ]` is the saved name of a disk in a cloud.
 
 ### locate
 
-Find where a saved blob SAS URL lives (its subscription and resource group, by looking up the
-storage account the URL names), or refresh a snapshot's VM and names. Uses your `az login`.
+Finds the Azure subscription and resource group of a saved SAS URL, or updates the virtual machine and names of a
+snapshot. It uses your `az login`.
 
 ```
 cdexp locate NAME
@@ -1690,9 +1690,8 @@ cdexp locate NAME
 
 ### place
 
-Say which Azure snapshot or disk a saved SAS URL is. A managed snapshot's SAS URL points into a
-Microsoft-managed storage account (`md-....blob.storage.azure.net`) and names nothing, so the tree
-cannot place it by itself.
+Records which Azure snapshot or disk a saved SAS URL is. The URL of a managed snapshot does not say this, thus the
+tree of disks cannot show it in its place.
 
 ```
 cdexp place NAME /subscriptions/SUB/resourceGroups/RG/providers/Microsoft.Compute/snapshots/SNAPSHOT
@@ -1700,16 +1699,22 @@ cdexp place NAME /subscriptions/SUB/resourceGroups/RG/providers/Microsoft.Comput
 
 ### remove
 
-Forget a saved name, as **Remove from list** in the GUI does.
+Removes a saved name. **Remove from list** in the graphical interface does the same.
 
 ```
 cdexp remove NAME
 ```
 
-The saved URL (or path) goes. The cache, the index and saved keys stay, and nothing changes in Azure.
-A name made by `azure open`, `aws open` or `gcp open` is refused, since it has state beyond its saved
-source (a SAS file, an access grant, a reader VM and its token): `azure close NAME` (or `aws close`,
-`gcp close`) revokes its access and forgets it.
+#### Examples of remove
+
+```sh
+cdexp remove lab
+```
+
+The saved URL or path is removed. The cache, the list of files, and saved keys stay. Nothing changes in the cloud.
+
+You cannot use `remove` for a name that `azure open`, `aws open`, or `gcp open` made. Use `azure close`, `aws close`,
+or `gcp close`, which also remove the access to the disk.
 
 ### info
 
@@ -1813,167 +1818,79 @@ list to serve never-written regions as zeros without downloading them.
 
 ### volinfo
 
-Show what a volume records about itself, read from its boot sector, superblock or volume descriptors. Nothing is
-written, and no index is needed.
+Shows what a volume records about itself: its label, serial number, dates, and state. It reads no file list, and it
+writes nothing.
 
 ```
 cdexp volinfo [-v LABEL] [--json] DISK
 ```
 
-Serial numbers are shown as Windows shows them: on NTFS, FAT32 and exFAT volumes Windows 11 made, `serial` matches
-`vol` and NTFS's `serial_64` matches `fsutil fsinfo ntfsinfo` (checked 2026-10-24, `tests/fixtures/serials-windows.vhd.gz`).
-
-| File system | What is shown |
-|---|---|
-| FAT12/16/32 | The subtype, decided by the cluster count as Microsoft's specification says (not by the boot sector's type string, which is shown too); the OEM name; the serial number (`XXXX-XXXX`, as `dir` shows it); the boot sector's label and the root directory's label, which is the one Windows shows, each also as its 11 bytes in hex (`boot_sector_label_hex`, `label_hex`: what the text can hide, such as rm#2's `IAMAN $_@`), and when the label entry was written (`label_written_local`, the writer's wall clock: formatting writes it, so it is often the format's time, as rm#2's 2015-03-24 17:02:36); the geometry; the hidden sectors; on FAT32 the FSInfo free count, the backup boot sector, and whether the FATs are mirrored (`fat_mirroring`; `active_fat` when not: cdexp reads the first FAT, and a note says when another is the current one); where the FAT, the root directory (FAT12/16) and the data area start, in bytes (`fat_offset`, `root_directory_offset`, `data_area_offset`: cluster N starts at `data_area_offset + (N - 2) × bytes_per_cluster`) |
-| exFAT | Serial number, label, revision, the volume flags (dirty, media failure), percent in use, the partition offset it records, whether the boot region's checksum checks, and whether cdexp could read an allocation bitmap (`allocation_bitmap`: without one, a deleted contiguous file is read with no free check, and says so); where the FAT and the cluster heap start, in bytes (`fat_offset`, `fat_length_bytes`, `cluster_heap_offset`: cluster N starts at `cluster_heap_offset + (N - 2) × bytes_per_cluster`) |
-| NTFS | Serial number (as `vol` shows it, and the full 64 bits as `fsutil fsinfo ntfsinfo` does); `$Volume`'s label, NTFS version and flags (dirty, modified by chkdsk, ...); the geometry; `$MFT` and `$MFTMirr` clusters; hidden sectors; whether the backup boot sector in the last sector matches |
-| ext2/3/4 | UUID, label, the directory it was last mounted on, when it was created, last mounted, last written and checked, mount count, state, `clean_unmount` (false where the superblock records no clean unmount, so its free counts can lag), the creating OS, the feature flags, lifetime writes, and the errors the kernel recorded; the block size and count, `free_blocks` (and `free_bytes`), `reserved_blocks` and `free_inodes` as the superblock gives them, which Linux writes at unmount (a note when the volume was not unmounted cleanly: they can be behind its block groups'; all that Linux keeps current only in the first superblock is left out, with a note, for a volume opened by a copy of it); `journal_clean` (false when Linux would replay the journal at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`: what the journal holds that the volume does not have yet (see the notes below) |
-| XFS | UUID, label, version, block size; `journal_clean` (false when Linux would replay the log at its next mount, null where that is not known), and then `journal_transactions_to_replay` and `journal_blocks_not_in_place`, `journal_inodes_not_in_place`: what the log holds that the volume does not have yet (see the notes below) |
-| UDF | The logical volume label, the volume and volume set identifiers, the logical volume information (often an owner or organization), the implementation and application that wrote it (with the OS class they record), when, and **the UTC offset recorded with each time**; from the integrity descriptor, the last writer, whether it was closed, the file and directory counts it recorded (`files`, `directories`, with `counts_from` saying so) and UDF revisions; the live tree's own counts beside them (`live_files`, `live_directories`, the root counted), with a note when they differ: on rm#3's disc the descriptor records 0 files with 3 live; its partitions (`partitions`: number, first block, blocks), with a note when one runs past the end of the image: on a write-once disc (one with a VAT) that is blank media, never recorded, as on rm#3's CD-R (a 736 MB partition, a 107 MB image); otherwise the image is short, or the disc was still open |
-| ISO 9660 | System, volume, volume set, publisher, data preparer and application identifiers (also Joliet's), and the creation, modification, expiration and effective dates with their recorded UTC offsets |
-| HFS+ | Label, the Volume UUID macOS shows (derived from the volume ID as macOS does), who last mounted it (Mac OS X, fsck, Linux), attributes, the creation date (which HFS+ keeps in local time, without an offset) and the modification, backup and check dates, counts |
-| APFS | Name, UUID, role, volume group, case sensitivity, encryption, counts, last modification and unmount, and `formatted_by` and `modified_by`: the software (`newfs_apfs`, `apfs_kext` with versions) and the times it formatted and last modified the volume |
-| Btrfs | Label, UUID, generation, `journal_clean` (false when there is a log tree that Linux would replay at its next mount) and then `journal_inodes_not_in_place` (the files and folders in it; see the notes below), total and used bytes, devices, sector and node size, checksum type, the default subvolume, and each subvolume: `subvolume_ID`, its path from the top level (its names escaped as the listing escapes them), and `subvolume_ID_state`: top level, default, read-only (as snapshots are), deleted and not yet cleaned up, or read-write. A back-reference that loops or is damaged leaves that path null, with a note. Notes also say when the superblock's checksum is wrong, and which tree blocks read so far were damaged. When the default is not the top level, a note says where the listing puts the others (`/(subvolume ID)`) |
-
-Times are UTC (`...Z`) unless the volume records a local time without its offset, which is shown as recorded; a
-`..._utc_offset` field gives the offset where one was recorded. UDF and ISO 9660 record the writer's offset, which
-can show the time zone of the machine that made the volume; for those, a `..._local` field gives the writer's own clock
-with that offset (RFC 3339), beside the UTC time: on the Data Leakage CD, `recorded` 2015-03-24T20:53:17Z,
-`recorded_utc_offset` -04:00, `recorded_local` 2015-03-24T16:53:17-04:00.
-
-Below the fields, notes say what disagrees or needs care:
-
-- hidden sectors (or exFAT's partition offset) that are not where the volume is: it was formatted elsewhere, copied,
-  or moved;
-- a backup boot sector or boot region that differs from the main one, and an exFAT boot checksum that does not check:
-  the boot sector was edited after formatting;
-- a FAT root directory label that differs from the boot sector's, deleted label entries, and a type string that
-  disagrees with the cluster count;
-- dirty flags (NTFS, exFAT), a journal or log not replayed (ext, XFS, Btrfs; [below](#a-journal-that-was-not-replayed)), an open UDF integrity descriptor, an HFS+ volume not
-  unmounted cleanly: the volume was in use, or not shut down, when it was imaged;
-- for a volume read at an offset (`-v at:OFFSET`), the partitions the table lists over it
-  (`listed_partitions_over_it`, `bytes_under_listed_partitions`): where they may have written over it, as on rm#2,
-  whose old FAT at:16384 lies partly under the current partition. Which of those bytes they did write is not known
-  from this: `check-disk` and `fat-orphans` show what is left.
-
-Every value is printed escaped (see [Output conventions](#output-conventions)); `--json` gives the raw values.
+#### Examples of volinfo
 
 ```sh
 cdexp volinfo usb01
 cdexp volinfo -v 1 --json web01
-cdexp volinfo -v at:32256 usb01      # a file system the partition table does not list
+cdexp volinfo -v at:32256 usb01
 ```
+
+The third example reads a file system that the partition table does not list.
+
+#### Options of volinfo
+
+| Option | Meaning |
+|---|---|
+| `-v`, `--volume LABEL` | The volume |
+| `--json` | Print the values as JSON, without escapes |
+
+#### What volinfo shows
+
+| File system | For example |
+|---|---|
+| FAT, exFAT | Serial number, label, size of clusters, state of the volume |
+| NTFS | Serial number, label, NTFS version, flags, and if the backup boot sector agrees |
+| ext2, ext3, ext4, XFS, Btrfs | UUID, label, dates, and the state of the journal |
+| HFS+, APFS | Name, UUID, dates, and the software that formatted or changed the volume |
+| UDF, ISO 9660 | Labels, the software that wrote the disc, and the dates with their time zone |
+
+Times are in UTC, unless the volume records a local time without its time zone.
+
+Notes below the values tell you what to examine, for example:
+
+- The volume is not at the position that it records: it was formatted in a different place, copied, or moved.
+- A boot sector differs from its backup: it was possibly changed after formatting.
+- The volume was in use, or not shut down correctly, when it was imaged.
+- A journal was not replayed. See below.
 
 #### A journal that was not replayed
 
-ext3, ext4 and XFS write each change of metadata to a journal first and to its place later. After a crash, a pulled
-plug or an image taken while the volume was in use, Linux replays the journal at the next mount. cdexp reads the
-volume as it lies and never writes to it, so what is only in the journal is not in the listing: a file can be missing,
-still be listed though it was deleted or renamed, or have an older size, times or contents than Linux would show. On
-XFS this can be most of the files: it keeps much more in its log.
+ext3, ext4, and XFS write a change to a journal before they write it to its place. After a crash, or an image of a
+volume in use, the changes are only in the journal. cdexp does not write to the volume, thus its list of files does not
+show them. A file can be missing, or be listed although it was deleted or renamed, or have an older size or contents.
+On XFS, this can apply to most files. Btrfs keeps a similar log after a volume is not shut down correctly.
 
-Btrfs has no journal, but a log tree: `fsync` puts the items of the synced files there, and Linux writes them in place at
-the next mount. It is there only when the volume was not unmounted cleanly, and holds what programs made sure of last,
-since the last commit (every 30 seconds by default). The note gives how many files and folders it has, the first names
-that are not listed here, and those that Linux would remove. `LABEL@replayed` has them in place.
-
-`volinfo` says so in a note, with the number of transactions Linux would replay and of blocks (on XFS inodes too) whose
-newest copy in the journal differs from the volume. The index keeps the same note among its problems, which `info`
-shows. There is no such note when the volume was unmounted cleanly or has no journal; when all that would be replayed
-is in place already, `volinfo` alone says that. With `data=journal`, ext4 logs contents too: the note then says that a
-file whose size and times are right can have older contents.
-
-To see the volume as Linux would show it, open `LABEL@replayed` ([below](#a-volume-with-its-journal-replayed)). Examine
-both: each can list files that the other does not.
-
-[`xfs-log`](#xfs-log) and [`ext-journal`](#ext-journal) list what the journal holds. Files listed here that Linux would
-no longer show after its replay are evidence and stay listed.
-
-Limits: ext4's fast commits are counted here, not compared (the replayed view has them). On XFS, quota changes and
-operations left half done (such as freeing a deleted file's blocks) are not counted. Whether a journal on another device holds changes is said to be not
-known. For these figures ext's journal checksums are not checked, except those of fast commits (the replayed view
-checks them all). A damaged log is said to be damaged, and
-the figures can then be too low.
-
-Checked against Linux 6.8 on random volumes cut off while mounted, by the sectors its replay wrote
-(`tests/linuxvm`).
-
-A journal can lie on sectors that the image's acquisition could not read. They read as zeros, mostly, and a journal ends at
-the first block that is not its own. So where what is found would mean "nothing is missing", the note says that it is not
-known, and gives the disk bytes that were lost. Where changes are found, it says that the figures can be wrong. The note of
-the replayed view, or the reason why there is none, says it too. An index made before 2026-12-28 does not: index again.
+`volinfo` tells you how many changes are waiting. [`info`](#info) shows the same note. **Examine the volume both
+ways:** as it is, and as the system would show it, because each can list files that the other does not.
 
 #### A volume with its journal replayed
 
-Where the journal of an ext3, ext4 or XFS volume, or the log tree of a Btrfs volume, holds changes that are not in place, `info` lists a second volume beside it,
-`LABEL@replayed`:
+`info` then lists a second volume, `LABEL@replayed`:
 
 ```
   [0] 8.0M ext whole disk @0
   [0@replayed] volume 0, the volume as Linux would show it after its replay of the journal, computed by cdexp in memory: 2 transactions (9 to 10), 13 blocks read from the journal, 8 of them different in place
 ```
 
-Every command accepts the label, as `ls -v 0@replayed`. Name a file by its path there: `@N` can be another file in the view than
-in `0`. Nothing is written to the image: cdexp notes in memory which
-blocks have a newer copy in the journal, and reads those copies in their place. Volume `0` stays as it is, is still the
-default, and still lists what Linux would no longer show. [`diff`](#diff) tells the two apart:
+Each command accepts this label, for example `ls -v 0@replayed`. Nothing is written to the image. Use file paths here,
+not numbers: `@N` can name a different file. [`diff`](#diff) shows the difference:
 `cdexp diff DISK DISK -a 0 -b 0@replayed`.
 
-What is read from the view is not what lies at those places on the disk, so each command says so on stderr, and each
-row of an export's manifest in `notes`, with the places of the journal's blocks that a file's inode and contents were
-read from. The view has its own index.
+Read these on the volume without `@replayed`: [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal),
+[`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log), and searches of free space.
 
-- **Fast commits** (an ext4 option, off by default) say what was done since the last whole transaction, and hold no copies of
-  blocks. cdexp does the same things again in memory: inodes, names, and the blocks of files. Where Linux would give a file or folder
-  the time of its mount, the view keeps the time that it had, and the note counts them. There is no view where a fast commit changes
-  a folder whose names are in its inode (option `inline_data`), or gives blocks to a file or folder that has
-  no extents. Of 400 volumes of random work that were cut off, 334 have a view, 154 of these with fast commits: names,
-  sizes, contents, owners, modes and link targets are those that Linux 6.8 gives after its replay. Of 278 logs with fast commits that were damaged on purpose, there was no view of each one that Linux 6.8 refused to mount, and the same names and contents of the others.
-- **The orphan list** (XFS: unlinked inodes). After its replay Linux also frees files that were open though deleted, and
-  finishes files being cut to size. The view does not. Its note counts them.
-- **XFS: what the log had begun and not finished.** Linux finishes it after the replay. The view does so for block map updates, which
-  decide the blocks that a file's contents are in (blocks shared between files, and files that `xfs_fsr` was moving). It cannot where the
-  file's list of extents would need a new block, and attribute updates are not finished: the note then begins with how many
-  were left out, and names the inodes of the files. Extents to free, and updates of the reverse map or of reference counts, change
-  no file: the note counts them. On 76 random volumes with work of this kind, cut off from Linux 6.8, 101 of 106 such updates were finished, and
-  every file but the 5 left out had the contents and extents that Linux gives it. Quota records are left out
-  too, and counted.
-- **XFS version 4** (as RHEL 7 and older made them by default) has no checksums in its blocks. cdexp checks those of the log's
-  records, where Linux wrote them, and the parts of each inode, as Linux does. Compared with Linux 6.8 on 265 random volumes copied
-  while mounted: the 222 views were the same in every name, size, time, mode, owner, link count, attribute and byte of contents, and
-  on the other 43 Linux's replay changed nothing either. A log of version 1, or an inode in the form from before 2007, is not followed.
-- **Btrfs.** The log's items are laid over the trees of each subvolume in memory: names, inodes, extents, attributes and checksums.
-  The files' contents are checked against the checksums that the log has for them. Linux also gives each file and folder whose names
-  the replay changes the time of that replay. The view keeps the times that the disk has. There is no view where the log takes away
-  a subvolume's name (Linux 6.8 does not mount such a volume), where a tree block it needs is damaged in every copy, or where more
-  than 1,048,576 items, or 256 MiB of them, would be held. Compared with Linux 6.8 on 200 random volumes copied while mounted: 195 were the same in
-  every name, size, mode, owner, link count, attribute and byte of contents, and the other five Linux refused too. Not compared: the
-  empty folder that a snapshot has in the place of a subvolume. cdexp gives its name alone, in the view and without it.
-- **No view of a volume opened by a copy of its superblock,** where its journal is not empty.
-- **No view where Linux would not mount.** cdexp checks the checksums of the journal, and on XFS those of the superblock and
-  of blocks written in place after the log's copies, as Linux 6.8 does. At a wrong one Linux
-  mostly refuses the mount, so there is no view and `info` gives the reason; a replay up to the damage would be a state that
-  Linux never shows. An older journal's remains after the log's end, and a last transaction not written whole, are no
-  damage: Linux ends the replay before them, and so does cdexp. A journal without checksums can be damaged with neither
-  noticing.
-- There is no view either when the journal is on another device, names more than 262,144 blocks, or names a block past the
-  volume's end or of the journal itself; or when an XFS volume has features not known to cdexp, or has a log
-  written by a big-endian machine. A view is never given in part.
-- **Checksums in place.** Linux puts the checksum of an XFS block or inode right as it writes it. cdexp writes nothing, so in
-  the view a block from the log has an older checksum than its contents. That is no damage.
-- [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log) and searches of free space read the volume as it lies: run them on
-  `LABEL`.
-
-Making the view reads the active part of the journal, and the places of the blocks it names, each time the volume is
-opened (from the page cache for a remote disk). It was compared with Linux 6.8 after its replay on 300 random volumes
-cut off while mounted: every name, time, size and SHA-256, and the reasons for no view on more than 1,000 journals with
-damage put in (`tests/linuxvm`). XFS was compared the same way on 321 random volumes and 1,064 logs with damage put in. On 22
-of those logs Linux refused the mount and cdexp gave a view, and on 3 it could not read a file or folder that the view lists:
-the damage was in what an item says, with its checksum put right. Since 2026-12-29 cdexp checks the parts of a logged inode as Linux
-does. On 709 such logs, of versions 4 and 5, Linux then refused three that cdexp gives a view of: the replay had succeeded, and
-Linux failed as it freed a deleted file. On two it could not read a folder that the view lists. On 17 others there is no view,
-though Linux mounts the volume: their logs break rules that Linux does not check.
+There is no replayed volume when Linux would not mount it, when the journal is damaged or on a different disk, or when
+cdexp does not know a feature of the file system. `info` then gives the reason. cdexp does not give a part of a view.
+Some work that Linux finishes after a replay, such as the removal of files that were open and deleted, is not done. The
+notes say what was left out.
 
 ### index
 
@@ -2122,20 +2039,14 @@ A folder ends with `/`, and a deleted entry with ` (deleted)`. A file with NTFS 
 
 ### zone
 
-Show, set or clear a volume's zone of record: the zone its local times are shown in, and its FAT times are put on UTC
-with (see [Timestamps](#timestamps)).
+Shows or sets the time zone of a volume. cdexp uses it to show local times, and to change the local times of FAT to
+UTC. Read [Timestamps](#timestamps).
 
 ```
 cdexp zone [-v LABEL] [--all-volumes] [ZONE | --clear] DISK
 ```
 
-Without `ZONE`, prints the zone and where it comes from: `set by the examiner`, `the system on this volume:
-/Windows/System32/config/SYSTEM`, or `the system on volume 2 of this disk: ...`. `ZONE` is a tz database name
-(`America/Chicago`, applied with that zone's rules for each date) or a fixed offset (`UTC-05:00`); it is kept in
-`zones.json` beside the saved disks, for that volume or, without `-v` or with `--all-volumes`, the whole disk. It
-overrides what the volume's system says. The examiner's zone is the only source for removable media (a USB stick, an SD
-card), whose own volume holds no system to read one from: set it from what the case shows (the computer it was used
-with, a camera's settings), and every time it puts on UTC says so.
+#### Examples of zone
 
 ```sh
 $ cdexp zone usb01 America/Chicago
@@ -2144,6 +2055,19 @@ $ cdexp stat usb01 /report.doc
 modified  2015-03-24T21:59:26.0000000Z  local 2015-03-24T16:59:26.0000000-05:00
 zone      America/Chicago (set by the examiner for the whole disk)
 ```
+
+#### Options of zone
+
+| Option | Meaning |
+|---|---|
+| `ZONE` | A time zone name, for example `America/Chicago`, or a fixed offset, for example `UTC-05:00` |
+| `-v`, `--volume LABEL` | One volume. Without it, the zone applies to the whole disk |
+| `--all-volumes` | Set or clear the zone for all volumes |
+| `--clear` | Remove the zone that you set |
+
+Without `ZONE`, cdexp shows the zone and where it comes from: from you, or from the Windows system on a volume. Your
+zone replaces the zone of the system. For a USB stick or a memory card, only you can give the zone: no system is on the
+device. Take it from the case, for example the computer that used it.
 
 ### timezone
 
@@ -6306,49 +6230,17 @@ the command exits 1 if any failed (3 if only because the disk's source did not a
 
 ### check-archive
 
-Read every member of an archive and check it against what the archive recorded about it. Members are read
-in full (and, from a remote source, downloaded).
+Reads each file of an archive and compares it with the checksum that the archive records.
 
 ```
 cdexp check-archive [-v LABEL] [--json | --csv] [--all] [--path PATH] DISK
 ```
 
-The archive is the disk itself (a zip, 7z, ... opened as a source), or, with `--path`, an archive file inside the
-volume (`-v`): a zip in a user's Downloads, read where it lies through the index, without copying it out. The
-report names it (`/Users/x/Downloads/a.zip in volume 2: zip archive, ...`). The first part of a split set (`X.swm`, `X.zip`
-with `X.z01`, `X.part1.rar`, ...) is read with the parts beside it (`..., a set of 2 parts: ...`), and a part that is missing in the middle is said.
+The archive can be the disk itself, or, with `--path`, an archive file, or a folder of archives, in a volume.
 
-`--path` can also name a folder: every file under it that opens as an archive (each file is tried by its first
-bytes, so a renamed archive is found too; files that are not archives are passed over) is checked, up to 10,000 files
-tried and 200 archives, with a note when either is reached. Each row's `archive` names the archive its member is in,
-text output shows `[bad] /docs/bad.zip :: /b.bin`, and the JSON's `archives` gives each archive's own counts, `parts` (the files of a split set), and `folders`: how many of its members are folders,
-which have no row (an archive's description counts every member).
+#### Examples of check-archive
 
-| Format | Checked against | When it cannot be checked |
-|---|---|---|
-| zip, 7z, RAR | the CRC-32 stored for each member, over the member as read (decompressed) | encrypted members with no password given, or in a method cdexp does not decompress under encryption; members on other parts of a split set |
-| cab | the checksum of each data block the member's bytes come from | the cabinet left the checksums zero (MS-CAB allows it); a member whose blocks only some carry a checksum is `unchecked`, with how many were checked |
-| WIM | the SHA-1 that the WIM records of each file's data | a file whose data is in another part of a set |
-| gzip, bzip2, xz, Zstandard | the stream's own checks as it is decompressed (gzip's CRC-32 and size; bzip2's block and stream CRCs; xz's per-block check; Zstandard's frame checksum when the writer added one). A tar inside is checked as one stream, row `(gzip stream)` | an xz stream made with `--check=none`, or a Zstandard frame without a content checksum: `unchecked` (it decompresses, but cannot be verified) |
-| tar | nothing: tar keeps a checksum of each header (checked when listing), none of the data | every member: `unchecked` |
-
-zip also compares each member's local header (the copy before its data) with its central directory entry: a
-name, method, CRC-32 or size that differs is a `warning`. Archive tools read one or the other, so an edited
-archive can show one name in a listing and extract another. A local header whose member the central directory does not
-list (deleted from the directory only, hidden, or of a zip that another was appended to) and bytes after the end of
-the archive (a 7z's too) are `warning` rows for `(archive)`, with the member's name and offset. Problems met while listing (a listing that
-stopped early, Zip64 counts that disagree, a zip whose own list is lost or damaged) are `bad` rows for `(archive)`. A member the archive is cut short inside is
-`bad` too, whatever it holds: no checksum is said to match. A member read through `bsdtar` or
-7-Zip must match its stored CRC-32 too.
-
-The report lists the members that are not `ok` (`--all`: every member, with its recorded time) after a count by
-status. `--json` and `--csv` give one row per member: `status` (ok, bad, warning, unchecked, or not read when the disk's
-source did not answer for it: nothing is known of that member then), `path`, `method`,
-`size`, `modified` and `time_basis` (where the time comes from: a zip's MS-DOS time is the writer's local clock with
-no zone, so it is given without `Z`; its UTC extra fields' times with it), `stored_crc`, `read_crc`, `detail`. The command exits with status 1 when any member is `bad`. Text output
-escapes names and tool messages; CSV guards formula-like cells (see [Output conventions](#output-conventions)).
-
-A copy of the test fixture `basic.zip` whose first member's name was changed in its local header only:
+A copy of a zip file in which the name of the first file was changed in one place:
 
 ```sh
 cdexp check-archive tampered-basic.zip
@@ -6356,6 +6248,32 @@ cdexp check-archive tampered-basic.zip
 # 6 checked: 5 ok, 0 bad, 1 warning, 0 unchecked
 # [warning] /readme.txt: the local header differs from the central directory: name 'README.TXT'
 ```
+
+#### Options of check-archive
+
+| Option | Meaning |
+|---|---|
+| `--path PATH` | An archive file, or a folder, in the volume |
+| `-v`, `--volume LABEL` | With `--path`: the volume |
+| `--all` | List each file, also those that are good |
+| `--json`, `--csv` | One row for each file |
+
+#### What check-archive checks
+
+| Format | What is compared |
+|---|---|
+| zip, 7z, RAR | The CRC-32 of each file |
+| cab | The checksum of each data block |
+| WIM | The SHA-1 of each file |
+| gzip, bzip2, xz, Zstandard | The checks of the compressed stream |
+| tar | Nothing. A tar file has no checksum for its data |
+
+Each file gets one of these results: `ok`, `bad`, `warning`, `unchecked`, or `not read`. `unchecked` means that the
+archive stores nothing to compare with. **A file that is `unchecked` is not verified.** The command ends with exit
+status 1 if a file is `bad`.
+
+For a zip file, cdexp also compares two copies of the data about each file. A difference is a `warning`, because an
+archive tool can show one name and extract a different file. Extra or hidden data in an archive is also a `warning`.
 
 ### check-volume
 
@@ -7858,54 +7776,14 @@ an Azure Disk Encryption Linux data disk.
 
 ### check-image
 
-Check an EnCase (E01) image whole: read every chunk, check its checksum, and compare the MD5 and SHA-1 of
-the media with the ones stored when the image was made. For an AFF image: every page is decompressed, and the MD5,
-SHA-1 and SHA-256 are compared with the stored ones; a page the file does not hold is a finding.
-
-For a DMG, `check-image` checks what `hdiutil verify` checks, on any system, and the data fork too: every chunk is decompressed, and the
-CRC-32 of each partition's data is compared with the one stored with its chunk table, the CRC-32 of those with the one in
-the image's trailer (`master checksum`), and the data fork's where one is stored (`data fork checksum`; `hdiutil create`
-stores none, and `hdiutil verify` does not compare it). A chunk that does not decompress is a finding with its place, and the files whose data is there; so is a
-partition whose data differs from its checksum. `bytes marked ignored` counts what hdiutil left out when it made the image
-(free space): it reads as zeros and is in no checksum. A CRC-32 shows damage. It does not show that nobody changed the
-image, because anybody can compute it again. A DMG has no checksum for a chunk, so there is no `--sample`.
+Checks a complete forensic image: it reads all of its data, and compares the hashes with those that were stored when
+the image was made. It works with EnCase (E01), AFF, and AFF4 images, and with DMG files.
 
 ```
 cdexp check-image [--json] [--sample PERCENT [--seed N] [--resume]] DISK
 ```
 
-Without `--sample`, this reads the whole image (from a URL, every segment file is downloaded). Other
-sources stop with `check-image checks EnCase (E01), AFF and AFF4 images, and DMGs; this source is not one`. The report gives the
-image, its segment files and media, the case details, the number of chunks checked and damaged, the MD5
-and SHA-1 computed from the chunks, and for each whether it `matches`, `DIFFERS (stored ...)` or is `not
-stored in the image`. It gives the media's SHA-256 and SHA-384 too, from the same read: E01 stores neither, so
-they are not checked against anything, but a legacy image (verified by the collision-broken MD5 and SHA-1 stored at
-acquisition) gains modern hashes to keep with the case. An AFF image's report gives its SHA-384 the same way. Then
-the findings, each with its offset and length on the disk, marked `!`:
-
-| Finding | Meaning |
-|---|---|
-| `damaged chunk: ...` | The chunk failed its Adler-32 or zlib check, or could not be read. It is hashed as zeros, so the hashes will not match either |
-| `sectors N-M could not be read when the image was made (stored as zeros)` | The acquisition's error list (`error2`) |
-| `the MD5 (SHA-1) of the media differs from the one stored at acquisition` | The image is not the one that was hashed when it was made |
-| `N chunk table(s) failed their checksum; their table2 copy was used` | The data read through the copies; the tables themselves are damaged |
-
-`--json` gives one object: the report's lines as keys, **some with spaces in them**, and `findings`, each
-`{"offset", "length", "what", "finding", "files"}`. For an E01: `image`, `segments`, `media`, `set GUID`, the case
-details as the image stores them (examiner, case number, notes and the like, by their own names), `chunks checked`,
-`damaged chunks`, `md5` and `md5 check`, `sha1` and `sha1 check`, `sha256`, `sha384`, `modern hashes` (what the two
-mean) and `verified` (true only with no damage, no repaired table, no hash that differs, and a stored MD5 or SHA-1 to
-check). For an AFF: `image`, `pages checked`, `damaged pages`, `pages not in the file`, each hash computed and its
-`... check`, and `verified`. For an AFF4: `image`, `chunks checked`, `damaged chunks`, `bytes not read at
-acquisition`, the hashes computed and each stored one's `... check` (by stream), `stored hashes`, `seconds` and
-`verified`.
-
-Under each damaged chunk or unreadable sector range, `files:` names what was there, per volume it falls in: the files
-whose data overlaps it ([`owner`](#owner) answers the same for one offset), deleted ones marked, and on UDF the files
-only earlier versions of the directories still name ([`udf-history`](#udf-history)). When none is there it says what
-was checked: on UDF, `no indexed file's data, and none of the N files earlier directory versions name`; on FAT, that
-files in orphaned directories ([`fat-orphans`](#fat-orphans)) were not checked. A volume not yet indexed says so
-(`check-image` does not index volumes itself); a range outside every volume is in partition gaps or tables.
+#### Examples of check-image
 
 ```
 $ cdexp check-image case.E01
@@ -7923,45 +7801,43 @@ sha1 check: matches
 verified: True
 ```
 
-`verified` is `True` only when no chunk is damaged, no table needed its copy, no stored hash differs, and
-the image stores at least one hash to compare. Otherwise, after the report, the command stops with
-`check-image: the image did not verify (see above)` and exit status 1. Sectors not read at acquisition are
-reported but do not fail the check: the stored hashes were computed with those zeros. `--json` prints the
-same report as one JSON object, its findings in a `findings` list.
+#### Options of check-image
+
+| Option | Meaning |
+|---|---|
+| `--json` | Print the report as JSON |
+| `--sample PERCENT` | Check only this part of the chunks. **This does not verify the image** |
+| `--seed N` | With `--sample`: read the same chunks as an earlier run |
+| `--resume` | With `--sample`: continue a run that stopped |
+
+#### What the result means
+
+`verified: True` means: no chunk is damaged, no stored hash is different, and the image stores at least one hash. If
+not, the command ends with exit status 1. Sectors that the acquisition could not read are reported, but they do not
+fail the check.
+
+The report also gives SHA-256 and SHA-384 of the data. An E01 stores neither, thus these are not compared with anything.
+Keep them with your case: MD5 and SHA-1 alone are not strong.
+
+A finding starts with `!`:
+
+| Finding | Meaning |
+|---|---|
+| `damaged chunk` | The chunk failed its checksum or could not be read |
+| Sectors could not be read when the image was made | Stored as zeros |
+| The MD5 or SHA-1 differs | The image is not the one that was hashed when it was made |
+| A chunk table failed its checksum | cdexp used the second copy. The tables are damaged |
+
+Below a damaged place, `files:` names the files that are there.
+
+For a DMG, cdexp compares the checksums that the DMG stores for each partition. A checksum finds damage. It does not
+show that nobody changed the image.
 
 #### A sample of the chunks: `--sample`
 
-`--sample 5` checks the checksums of 5% of the chunks and reads no others. **It verifies nothing about the image as
-a whole**: no MD5, SHA-1 or other hash of the media is computed or compared, the report's first line begins `A SAMPLE,
-NOT A VERIFICATION`, says how many of how many chunks were read and how many were not, and `verified` is always
-`False`. A chunk that was not read may be damaged. A chunk's Adler-32 finds accidental damage; it is no proof against
-a deliberate change. `--sample 100` reads every chunk's checksum and still computes no hash.
-
-| Image | What can be sampled |
-|---|---|
-| E01, Ex01 | Every chunk with a checksum: all of an E01's; of an Ex01's, not those stored uncompressed without one, or filled from a pattern in the table |
-| AFF4 | Chunks with a block hash stored (hash-based imaging). The stored hashes of those hashes are not checked in a sample. Without block hashes the sample is refused |
-| AFF | Refused: cdexp checks it only whole |
-
-The chunks are spread over the image: it is cut into as many equal stretches as there are chunks to read, and SHA-256
-of the seed and the stretch's number picks one in each. The seed is random and reported; `--seed N` with the same
-share reads the same chunks again. Unread sectors and repaired tables recorded in the image are listed as in the full
-check. The command ends with exit status 1 (`the sample found damage`) when a chunk read is damaged or a table needed
-its copy; status 0 means only that the chunks read showed none.
-
-**What it saves.** Time and, on a cloud disk, download. Opening the image (segment headers and chunk tables) costs the
-same. A remote source is fetched in pages larger than a small chunk, so a sample downloads more than its share: from a
-400 MiB test image served over HTTP (an E01 of 178 MiB), `--sample 1` fetched 10 MB and `--sample 10` 66 MB.
-
-**Interrupted runs: `--resume`.** While a sample runs, its progress is kept in the cache (`check-image/` there),
-saved every 5 seconds and on Ctrl-C or a cancel. The same command with `--resume` goes on where it stopped: the same
-seed, the damage already found, and only the chunks not yet read (chunks read before are not read again, and the
-report says how many they were). It is refused when the image has changed (its size, stored hashes, chunk tables, or
-a segment file's size and time; a remote source's ETag), when another share or seed is given, and for a remote source
-without a strong ETag, where a change could not be seen. A file rewritten in place with its size and time put back is
-not noticed. Without `--resume` a new sample starts. The progress is removed when the sample is complete.
-
-The whole-image check cannot be resumed: a hash computed half way cannot be saved and continued.
+`--sample 5` checks 5 % of the chunks. **It verifies nothing about the image as a whole**: no hash of all the data is
+computed, and `verified` is always `False`. Use it to find damage quickly, for example on a cloud disk. Then run the
+full check.
 
 ```
 $ cdexp check-image --sample 20 --seed 7 case.E01
@@ -7970,6 +7846,10 @@ result: A SAMPLE, NOT A VERIFICATION: 9 of 45 chunk checksums read, 0 damaged; 3
 whole-image hash: NOT verified (MD5): run without --sample
 verified: False
 ```
+
+A sample works with E01 and Ex01, and with AFF4 images that store a hash for each block. It does not work with AFF or
+DMG. If a sample run stops, run the same command with `--resume`. The image must not have changed. You cannot resume a
+full check.
 
 ### check-times
 
