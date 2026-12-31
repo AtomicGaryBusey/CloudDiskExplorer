@@ -130,3 +130,7 @@ def test_the_texts_of_one_folder_are_bounded(tmp_path, monkeypatch):
     for store in "/a", "/b":                    # the limit of each folder is its own
         held = [r for r in rows if r["store"] == store]
         assert len(held) == 4 and held[0]["body"] and held[-1]["body"] is None and "its body is not given" in held[-1]["note"]
+        name = held[-1]["identifier"]
+        for asked in {"path": [f"{store}/{name}"], "bodies": True}, {"message": [held[-1]["file_ref"]]}, {"message": [f"{held[-1]['store_index']}#{name}"]}:
+            (alone,) = mail(session, **asked)[0]
+            assert alone["body"] and "its body is not given" not in (alone["note"] or "") and not alone["cut_short"], asked

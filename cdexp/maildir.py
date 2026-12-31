@@ -25,7 +25,7 @@ MICROSECONDS = re.compile(r"\.[^.]{0,40}?M([0-9]{1,6})(?=[A-Z.]|$)")
 SIZE = re.compile(r",S=([0-9]{1,15})(?=[,:;!\uf022\uf03a]|$)")
 FLAGS = {"S": "read", "R": "answered", "P": "passed on", "F": "flagged", "D": "a draft", "T": "marked deleted"}
 SEVERAL, READ_WHOLE = "the file holds more than this message", ": it is an mbox, read whole when its path is given"
-NO_BODY = "its body is not given, as so much of other messages was read before it"
+NO_BODY = "its body is not given, as so much of other messages was read before it: it is given when the message is asked for by itself"
 STARTS = re.compile(rb"(?:From [^\r\n]{0,1000}\r?\n)?[!-9;-~]{1,200}[ \t]*:")         # a header line, or mbox's line and then one
 ZSTD = b"(\xb5\x2f\xfd"
 PACKED = ((ZSTD, "compressed with zstd, which needs Python 3.14 or the zstandard package here"), (b"Dovecot-LZ4", "compressed with LZ4"),
@@ -116,22 +116,27 @@ def _first(chunks, limit: int, used: list) -> tuple[bytes, bool]:
 
 
 def _unpacked(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
-    """A gzip or bzip2 file's contents, at most `limit` bytes, and why they are not all of it."""
-    engine = zlib.decompressobj(31) if data.startswith(b"\x1f\x8b") else bz2.BZ2Decompressor()
-    out, broken = bytearray(), False
-    for at in range(0, len(data), 1 << 16):
+    """A gzip or bzip2 file's contents, at most `limit` bytes, and why they are not all of it. It can be several such files
+    joined, which programs read as one."""
+    start = data[:2]
+    out, at, count, ended = bytearray(), 0, 0, True
+    while at < len(data) and len(out) <= limit:
+        if ended:
+            if count and not data.startswith(start, at):
+                return bytes(out), f"{len(data) - at} bytes that are not compressed follow the message, and are not read"
+            if count == zstdframe.MAX_FRAMES:
+                return bytes(out), f"it is more than {count} compressed pieces"
+            engine, count = zlib.decompressobj(31) if start == b"\x1f\x8b" else bz2.BZ2Decompressor(), count + 1
+        piece = data[at:at + zstdframe.STEP]
         try:
-            out += engine.decompress(data[at:at + (1 << 16)], limit + 1 - len(out))
+            out += engine.decompress(piece, limit + 1 - len(out))
         except (zlib.error, OSError, ValueError):
-            broken = True
-            break
-        if len(out) > limit or engine.eof:
-            break
+            return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
+        ended = engine.eof
+        at += len(piece) - (len(engine.unused_data) if ended else 0)
     if len(out) > limit:
         return bytes(out[:limit]), f"only the first {limit} of its bytes are read"
-    if broken:
-        return bytes(out), f"its compressed data is damaged after {len(out)} bytes of the message"
-    return bytes(out), None if engine.eof else (
+    return bytes(out), None if ended and not more else (
         f"only the first {len(data)} bytes of its compressed data are read" if more else "its compressed data ends early")
 
 
@@ -140,13 +145,29 @@ def several(data: bytes) -> bool:
     return data.startswith(b"From ") and next(islice(mbox.FROM_LINE.finditer(data), 1, None), None) is not None
 
 
-def _unzstd(data: bytes, limit: int) -> tuple[bytes, str | None]:
-    """As _unpacked, of zstd. What is before a damaged place is not given: the decoders give no part of a frame."""
+def _unzstd(data: bytes, more: bool, limit: int) -> tuple[bytes, str | None]:
+    """As _unpacked, of zstd."""
     try:
-        out = zstdframe.decompress(data, limit + 1)
+        out, lost = zstdframe.frames(data, limit + 1)
     except zstdframe.ZstdUnavailable:
         return data, None               # said by PACKED
-    return (out[:limit], f"only the first {limit} of its bytes are read") if len(out) > limit else (out, None)
+    if len(out) > limit:
+        return out[:limit], f"only the first {limit} of its bytes are read"
+    return out, f"only the first {len(data)} bytes of its compressed data are read" if more else lost
+
+
+def is_asked(row, store: str, asked: set) -> bool:
+    """Whether a message is one of those that --message names, by its file in the store or its entry (@N)."""
+    name = row["path"][len(store.rstrip("/")) + 1:]
+    return any(n in asked or f"{store}#{n}" in asked for n in (name, name.strip(), f"@{row['ref']}"))
+
+
+def share(row, store: str, asked: set, bodies: bool, left: int) -> tuple[int, bool]:
+    """(how much of a message is read, whether its text is kept): `left` is what others leave of the limit, which one that is
+    asked for by itself does not wait for. Where some are, the texts of the others would be held for nothing."""
+    if is_asked(row, store, asked):
+        return mbox.MAX_MESSAGE, bodies
+    return min(mbox.MAX_MESSAGE, max(left, HEADERS)), bodies and not asked
 
 
 def keywords(session, box: str) -> dict[str, str]:
@@ -169,11 +190,11 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool, us
     whole, lost = max(row["size"] or 0, len(data)), None
     if data.startswith((b"\x1f\x8b", b"BZh")):
         data, lost = _unpacked(data, more, limit)
-        used[0] += len(data)
+        used[0] += len(data) + (zstdframe.STEP if lost else 0)
         whole = len(data)
     elif data.startswith(ZSTD):
-        data, lost = _unzstd(data, limit)
-        used[0] += len(data)
+        data, lost = _unzstd(data, more, limit)
+        used[0] += len(data) + (zstdframe.STEP if lost else 0)
         whole = len(data)
     elif more and limit < mbox.MAX_MESSAGE:
         lost = f"only the first {limit} of its {whole} bytes are read, as its store holds more than {MAX_BYTES} before it"
@@ -215,8 +236,10 @@ def _message(session, row, store: str, folder: str, limit: int, bodies: bool, us
     return found, None
 
 
-def read(session, store: str, folders: dict, only: set | None = None, bodies: bool = False, log=lambda _: None) -> tuple[list, list]:
-    """The messages of a store (stores()), live ones first, and notes. `only`: what was asked for of it (asked())."""
+def read(session, store: str, folders: dict, only: set | None = None, bodies: bool = False, log=lambda _: None,
+         asked: set = frozenset()) -> tuple[list, list]:
+    """The messages of a store (stores()), live ones first, and notes. `only`: what was asked for of it (asked()). `asked`: the
+    messages named by --message."""
     notes, used = [], [0]
     parts = {part: _folder_name(store, box) for box, inside in folders.items() for part in inside}
     rows = []
@@ -231,7 +254,7 @@ def read(session, store: str, folders: dict, only: set | None = None, bodies: bo
     wanted = [row for row in rows if only is None or row["path"] in only or row["parent_path"] in only]
 
     def one(row):
-        return _message(session, row, store, parts[row["parent_path"]], min(mbox.MAX_MESSAGE, max(MAX_BYTES - used[0], HEADERS)), bodies, used,
+        return _message(session, row, store, parts[row["parent_path"]], *share(row, store, asked, bodies, MAX_BYTES - used[0]), used,
                         names[row["parent_path"]])
     items, more = each(wanted, one, store, len(wanted), log)
     return items, notes + more

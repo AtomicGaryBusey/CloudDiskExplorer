@@ -5450,7 +5450,7 @@ deleted, at most 200,000. The files in a Maildir are listed once, with the Maild
   the `note` gives the paths where they are.
 - `modified` is the file's own time, empty on FAT and exFAT. `cut_short` says where fewer bytes are there than an `.emlx` says.
 - At most 64 MiB of a message is read, 2 GiB of one folder's, and 16 GiB in a run. After that, the first 64 KiB of each are still read,
-  and `cut_short` or `note` says so.
+  and `cut_short` or `note` says so. A message that `--message` names is read whole, whatever was read before it.
 - An `.eml` that is an mbox gives its first message, and the `note` says that it holds more. Name the file, and all are read.
 
 Outlook Express 5 and 6 keep each folder as a `.dbx` file (`Identities/{...}/Microsoft/Outlook Express/Inbox.dbx`,

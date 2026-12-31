@@ -298,6 +298,7 @@ def run_mail(session, opts, log) -> Result:
     # as given, and without the spaces around it: a Maildir's file name can end in one
     wanted = {str(i).strip(): str(i) for i in getattr(opts, "message", None) or () if str(i).strip()}
     wanted = {key: short for short, given in wanted.items() for key in (short, given)}
+    by_name = {*wanted, *(key.split("#", 1)[1] for key in wanted if _re.match(r"[0-9]+#", key))}      # N#IDENTIFIER, without its N
     matched: set = set()
     found, missing = _ops._artifact_files(session, opts, _re.compile(r".*\.(pst|ost|dbx)$", _re.IGNORECASE),
                                      lambda name: name.lower().endswith((".pst", ".ost", ".dbx")))
@@ -337,9 +338,9 @@ def run_mail(session, opts, log) -> Result:
     used = [0]                      # bytes of them read in this run
     readers: dict = {}              # store -> what reads it: a folder can be a Maildir and hold .eml files too
     for store, box in boxes.items():
-        readers.setdefault(store, []).append(lambda bodies, store=store, box=box: maildir.read(session, store, *box, bodies, log))
+        readers.setdefault(store, []).append(lambda bodies, store=store, box=box: maildir.read(session, store, *box, bodies, log, by_name))
     for store, numbers in loose.items():
-        readers.setdefault(store, []).append(lambda bodies, store=store, numbers=numbers: mailfiles.read(session, store, numbers, used, bodies, log))
+        readers.setdefault(store, []).append(lambda bodies, store=store, numbers=numbers: mailfiles.read(session, store, numbers, used, bodies, log, by_name))
     # apart from `found`: a deleted folder can have the path of a file, and both are read
     stores = sorted([(key, row) for key, row in found.items()] + [((store, 0), tuple(each)) for store, each in readers.items()], key=lambda s: s[0])
     log(f"reading {len(stores)} mail store(s); libpff runs in a separate process")

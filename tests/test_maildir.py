@@ -284,6 +284,7 @@ def test_a_maildir_that_dovecot_wrote_is_read_as_doveadm_says(tmp_path, monkeypa
         given = set(note.split("(its file name")[0].split("; ")[-1].strip().split(", ")) if "its file name: 2," in note else set()
         assert given - {"not read"} == {words[f] for f in flags if f in words}
         assert "its file name says" not in note                                     # the size there is the message's own
+    assert "keywords: $Forwarded, Invoice" in listed["Flagged, with a keyword"]["note"]
     assert listed["Packed with gzip"]["body_length"] and not listed["Packed with gzip"]["cut_short"]
 
 
@@ -295,12 +296,34 @@ def test_keywords_that_cannot_be_named_are_given_as_letters(tmp_path, monkeypatc
     assert "keywords: Mine, b (its name is not known)" in held["inbox"] and "keywords: a (its name is not known)" in held["sent"]
 
 
+PACKERS = [gzip.compress, bz2.compress] + [zstd_of] * ZSTD_HERE
+
+
+@pytest.mark.parametrize("pack", PACKERS)
+def test_a_packed_file_of_several_pieces_is_read_whole_and_a_bomb_or_damage_harms_nothing(tmp_path, monkeypatch, pack):
+    """Programs read such a file as one: what a second piece held was left out without a word."""
+    import os
+
+    monkeypatch.setattr(mbox, "MAX_MESSAGE", 400_000)
+    noise = os.urandom(150_000).hex().encode()
+    session = session_of(tmp_path, monkeypatch, {
+        f"{BOX}/new/": b"", f"{BOX}/cur/1": pack(text("a bomb") + b"\0" * 20_000_000), f"{BOX}/cur/2": pack(text("cut") + noise)[:-9],
+        f"{BOX}/cur/3": pack(text("two")) + pack(b"the second piece"), f"{BOX}/cur/4": pack(text("then plain")) + b"plain" * 5,
+        f"{BOX}/cur/5": pack(text("many")) + pack(b"") * 300, f"{BOX}/cur/6": pack(text("cut in two")) + pack(noise)[:-9]})
+    monkeypatch.setattr(maildir.zstdframe, "MAX_FRAMES", 100)
+    held = {r["subject"]: r for r in mail(session, bodies=True)[0]}
+    assert set(held) == {"a bomb", "cut", "two", "then plain", "many", "cut in two"}
+    assert held["two"]["body"].endswith("the second piece") and held["two"]["cut_short"] is None
+    for subject, why in (("a bomb", "only the first 400000"), ("cut", "ends early"), ("then plain", ""), ("many", "more than 100 compressed pieces"),
+                         ("cut in two", "ends early")):
+        assert held[subject]["cut_short"] and why in held[subject]["cut_short"], subject
+
+
 @pytest.mark.skipif(not ZSTD_HERE, reason="no zstd decoder")
-def test_a_zstd_file_that_is_a_bomb_or_damaged_harms_nothing(tmp_path, monkeypatch):
-    monkeypatch.setattr(mbox, "MAX_MESSAGE", 100_000)
-    whole = zstd_of(text("a bomb") + b"\0" * 50_000_000)
-    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", f"{BOX}/cur/1": whole, f"{BOX}/cur/2": zstd_of(text("cut") * 99)[:60],
-                                                f"{BOX}/cur/3": zstd_of(text("good"))})
-    rows, result = mail(session)
-    assert {r["subject"]: r["cut_short"] and "only the first 100000" in r["cut_short"] for r in rows} == {"a bomb": True, "good": None}
-    assert any("1 message(s) not read: cur/2" in n for n in result.notes)
+def test_work_on_damaged_zstd_counts_toward_the_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(maildir, "MAX_BYTES", 300_000)
+    monkeypatch.setattr(maildir, "HEADERS", 1000)
+    bad = {f"{BOX}/cur/{n}": b"(\xb5\x2f\xfd\xff\xff\xff\xff" for n in range(10)}
+    session = session_of(tmp_path, monkeypatch, {f"{BOX}/new/": b"", **bad, f"{BOX}/cur/z": text("last") + b"x" * 5000})
+    (row,) = mail(session)[0]
+    assert "only the first 1000 of its" in row["cut_short"]

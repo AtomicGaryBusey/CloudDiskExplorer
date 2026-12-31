@@ -117,8 +117,9 @@ def _message(session, row, store: str, limit: int, bodies: bool, used: list) -> 
     return found, None
 
 
-def read(session, store: str, numbers: list, used: list, bodies: bool = False, log=lambda _: None) -> tuple[list, list]:
-    """The messages of a store (asked()), and notes. `used`: the bytes read so far in the run, of every store."""
+def read(session, store: str, numbers: list, used: list, bodies: bool = False, log=lambda _: None, wanted: set = frozenset()) -> tuple[list, list]:
+    """The messages of a store (asked()), and notes. `used`: the bytes read so far in the run, of every store. `wanted`: the
+    messages named by --message."""
     def rows():
         for number in numbers:
             yield session.index.db.execute("SELECT * FROM entries WHERE rowid = ?", (number,)).fetchone()
@@ -127,5 +128,5 @@ def read(session, store: str, numbers: list, used: list, bodies: bool = False, l
 
     def one(row):
         left = min(MAX_BYTES - used[0], maildir.MAX_BYTES - (used[0] - start))        # of the run, and of this store
-        return _message(session, row, store, min(mbox.MAX_MESSAGE, max(left, maildir.HEADERS)), bodies, used)
+        return _message(session, row, store, *maildir.share(row, store, wanted, bodies, left), used)
     return maildir.each(rows(), one, store, len(numbers), log)
