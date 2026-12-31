@@ -1609,29 +1609,13 @@ cdexp about
 
 ### add
 
-Save a URL, URL file, disk source or image path under a short name.
+Saves a disk under a short name, so you can use the name in other commands.
 
 ```
 cdexp add NAME URL
 ```
 
-`NAME` is 1 to 100 characters, with no `/`, `\` or control characters, and not `.` or `..` (the cloud `open`
-commands use the same rule: `azure open` also uses the name as a file name).
-
-| `URL` value | Stored as |
-|---|---|
-| `https://...` or `http://...` | The URL itself |
-| `-` | The first line read from stdin |
-| `@FILE` | `@` plus the absolute path of `FILE`. The file is read now to check it is readable, and again by each command, so a renewed SAS written to the same file is used automatically. |
-| `ebs://...`, `gcp://...`, `optical:...`, `spaces:...` | The source itself |
-| anything else | The absolute path, treated as a local image |
-
-Names are saved in `$CDEXP_CONFIG/sources.json` with mode 0600. An existing name is replaced, except a
-name made by `azure open`, `aws open` or `gcp open`, which `add` refuses: run that cloud's `close NAME`
-first. Keys saved for a name apply only while it stands for the same evidence: if a name is added again
-for another disk, its old keys are not used (`note: the keys saved for 'NAME' were saved for other
-evidence under that name; they are not used`). On success, stderr shows `saved NAME -> DESCRIPTION`, where the description is the URL without its
-query string, `URL in FILE`, or the image path.
+#### Examples of add
 
 ```sh
 cdexp add web01 "@./web01.sas"
@@ -1639,22 +1623,45 @@ az snapshot grant-access ... --query accessSAS -o tsv | cdexp add web01 -
 cdexp add lab ./images/lab.vhd
 ```
 
-`add` does not check that the URL works. Run `cdexp info NAME` to check it.
+The first example saves a URL that is in a file. The second reads the URL from the output of another program. The third
+saves an image on your computer.
+
+#### What you can give as URL
+
+| Value | What cdexp saves |
+|---|---|
+| `https://...` or `http://...` | The URL |
+| `-` | The first line of standard input |
+| `@FILE` | The path of the file. cdexp reads the file again for each command. When you write a new SAS to the file, cdexp uses it |
+| `ebs://...`, `gcp://...`, `optical:...`, `spaces:...` | The value itself |
+| Other values | The full path of a local image |
+
+#### Things to know
+
+- `NAME` can have 1 to 100 characters. It cannot contain `/`, `\`, or control characters, and cannot be `.` or `..`.
+- A name that is in use is replaced. You cannot replace a name that `azure open`, `aws open`, or `gcp open` made. Close
+  it first.
+- Keys that you saved for a name work only while the name stands for the same disk.
+- `add` does not test that the URL works. Use [`info`](#info).
+- The names are in your configuration folder, and only you can read them.
 
 ### sources
 
-List saved names, one per line: `NAME<TAB>DESCRIPTION`. URLs are shown without their query string.
+Lists your saved names. URLs are shown without their query string.
 
 ```
 cdexp sources [--tree]
 ```
 
-`--tree` groups them as the GUI's Explorer tree does: Azure → tenant → subscription → resource
-group → Virtual machines → VM (or Disks and snapshots, or Storage accounts → account → container →
-blob), AWS → account → region → Instances → instance (or Volumes and snapshots), Google Cloud → project →
-zone → VM instances → instance (or Disks and snapshots), then Local images, Web URLs (any other web server)
-and Unplaced SAS URLs. A disk or blob in a cloud is shown with its saved name at the end, `RESOURCE  [NAME]`;
-the other groups show `NAME  (PATH)` or `NAME  (HOST)`.
+#### Examples of sources
+
+```sh
+cdexp sources
+cdexp sources --tree
+```
+
+Without an option, each line is a name, a tab, and a description. `--tree` shows the disks in groups, as the graphical
+interface does: by cloud, account, region or resource group, and machine. Then come local images and web addresses.
 
 ```
 Azure
@@ -1669,6 +1676,8 @@ Web URLs
 Unplaced SAS URLs
   old-case  (md-nnhxshg5jv5z.z33.blob.storage.azure.net)
 ```
+
+The text in `[ ]` is the saved name of a disk in a cloud.
 
 ### locate
 
@@ -1968,54 +1977,53 @@ though Linux mounts the volume: their logs break rules that Linux does not check
 
 ### index
 
-Build the index for a volume, replacing any existing index, and print its metadata as JSON.
+Reads the list of files of a volume and saves it, in place of an earlier list. Other commands do this automatically
+when it is necessary. Use `index` only to read the list again.
 
 ```
 cdexp index [-v LABEL] DISK
 ```
 
+#### Examples of index
+
+```sh
+cdexp index web01
+```
+
+#### Options of index
+
 | Option | Meaning |
 |---|---|
-| `-v`, `--volume LABEL` | Volume to index (default `auto`) |
+| `-v`, `--volume LABEL` | The volume (default `auto`) |
 
-Progress goes to stderr. The JSON on stdout has string values. Keys depend on the filesystem:
+#### What index shows
 
-| Key | Filesystems | Meaning |
-|---|---|---|
-| `fs_type`, `volume`, `seconds`, `complete`, `schema`, `built_at` | all | Filesystem, volume label, build time, completion flag (`"1"`), schema version, Unix time of the build |
-| `records`, `names`, `deleted_records`, `orphans`, `corrupt_records` | NTFS | MFT records parsed, names indexed, records not in use, entries placed under `/$Orphan`, records that could not be parsed |
-| `unread_records`, `lost_records`, `lost_folders` | NTFS | Of the damaged records: those a part of which cannot be read from the image, those lost whole (their files are not listed), and the lost folders whose files are listed under `/$Orphan/(MFT record N, sequence S)` |
-| `mftmirr`, `opened_through_mftmirr` | NTFS | The comparison of the first MFT records with `$MFTMirr` (as JSON: records compared and those that differ), and the MFT records that were broken and read from `$MFTMirr`'s copies instead (a JSON list, usually `[]`) |
-| `unanswered_dirs`, `unanswered_paths` | as `unreadable_dirs` | Those of the unreadable directories (and entries) the disk's source did not answer for (the rest are damaged on the disk): how many, and the first 1000. `/` among them: the file system's reader does not say what is missing, or deleted entries were not looked for, so anything can be missing. Absent where the two could not be told apart |
-| `never_read_bytes` | all, of an image that records such sectors | How many of the bytes that the list of files was made from lie on sectors the image's acquisition could not read ([more](#cp)); also among the `problems` |
-| `source_version` | all | A digest of the version of the disk's source the index was made of (of every file the disk is made of, as it was when it was opened: a strong version marker, or a local file's size and time), or `not known` when one of them has none |
-| `names`, `unreadable_dirs`, `unreadable_paths`, `directory_loops`, `folders_twice` | ext, XFS, FAT, exFAT, ReFS (`unreadable_dirs` and `unreadable_paths` also HFS+, APFS) | Entries indexed, directories that could not be read (and entries whose inode a remote read missed, so whether they are directories is not known), the first 1000 of them with why (a JSON object), directories inside themselves, not entered again; directories with a second name, whose files are listed under the first |
-| `not_here_dirs` | HFS+ and APFS, archives and other volumes listed by their own reader | How many of the `unreadable_dirs` are folders of iCloud or another cloud service whose files are not all on this disk ([more](#stat)); 0 on all but APFS |
-| `problems` | ext and XFS, and the file systems and archives listed by their own reader; only where there is something to say | What could not be read or is odd, as a JSON list. On ext and XFS: the symbolic links whose target could not be read, the first 1000 of them, and a [journal that was not replayed](#a-journal-that-was-not-replayed). `info` shows them later |
-| `deleted`, `refs_version`, `checksums_bad` | ReFS | Deleted entries found in node slack, the ReFS version, metadata pages that failed their checksum |
+Progress messages go to standard error. At the end, the command prints facts about the list as JSON. These are the most
+useful:
 
-When a read gets no answer (after the reader's own five tries), a block the source gave earlier is asked for again:
+| Key | Meaning |
+|---|---|
+| `complete` | `"1"` when the list is complete |
+| `names` | The number of entries |
+| `unreadable_dirs`, `unreadable_paths` | Folders that cdexp could not read, and why |
+| `never_read_bytes` | Bytes of the list that are on sectors that the acquisition could not read |
+| `problems` | What could not be read, or is unusual |
 
-- That is not given either: the source is gone. The build stops there with the source's error (status `1`) and makes no
-  index. An index made before stays, and the message says so.
-- It is given: only that place is missing. The directory is asked for once more, 5 s after all the others are listed.
-  Readers that list the whole volume in one go (HFS+, APFS, UFS, VMFS, SquashFS, cramfs, QNX) list it once more.
-- What the whole index rests on (an NTFS `$MFT`) is not given: no index is made. So too on Btrfs, F2FS, EROFS,
-  ReiserFS, ZFS, UDF and ISO 9660 and in archives, whose readers do not go on without a part of the listing.
+The other keys depend on the file system.
 
-A directory that is not given the second time either, or is damaged, is recorded: the build ends with a
-warning, every command that opens that index warns again, `ls` of the directory says that what it holds is missing
-from the index, not absent from the volume, a path under it that is not found says the same, and `diff` leaves the
-entries under it out of the comparison. Index again to try again those that the source did not give; a new index does not
-bring back a damaged one, and the messages say which they are. With directories the source did not give, `index` ends with
-status `3` (see [Exit status](#exit-status)).
+#### If a part cannot be read
 
-An index that lacks more of what the source did not give does not take the place of one that lacks less: the earlier one
-stays, and a warning says so. They are compared only when both are of the same version of the source and of cdexp's index
-format. When that is not so, or not known (a source with no strong version marker), the new one takes its place, and the
-warning says why.
+A folder that cannot be read is not shown as empty. cdexp warns you, and each command that uses the list warns you
+again. `ls` of that folder says that its contents are missing.
 
-You only need `index` to force a rebuild. Other commands build the index on demand.
+| What happens | What cdexp does |
+|---|---|
+| The source of the disk does not answer for some folders | It saves the list, and ends with [exit status](#exit-status) 3. Run `index` again later |
+| The source does not answer at all | It stops with exit status 1. An earlier list stays |
+| A part that the whole list depends on is missing | It saves no list |
+| A new list lacks more than the earlier one | It keeps the earlier list, and warns you. This applies only when both lists are of the same version of the disk |
+
+A damaged folder stays damaged when you read the list again.
 
 ### ls
 
@@ -2086,21 +2094,31 @@ ext, [`ext-deleted`](#ext-deleted), to find the deleted data.
 
 ### tree
 
-Print a directory tree.
+Shows the folders and files of a volume as a tree.
 
 ```
 cdexp tree [-v LABEL] [-d DEPTH] [--no-deleted] [-o FILE] DISK [PATH]
 ```
 
+#### Examples of tree
+
+```sh
+cdexp tree web01 -d 2
+cdexp tree web01 /Users -o users.txt
+```
+
+#### Options of tree
+
 | Option | Meaning |
 |---|---|
-| `PATH` | Root of the tree (default `/`) |
-| `-d`, `--depth DEPTH` | Levels to show. `1` shows only the immediate children. Default: unlimited. |
-| `-o`, `--output FILE` | Write the listing to FILE instead of stdout: UTF-8 with LF line ends, the bytes cdexp printed, with `FILE.provenance.json` beside it. On Windows, use it rather than PowerShell's `>` or a pipe into a cmdlet, which corrupt names outside ASCII ([Installation](#installation)) |
-| `--no-deleted` | Hide deleted entries |
+| `PATH` | The folder to start at (default `/`) |
+| `-d`, `--depth DEPTH` | How many levels to show. `1` shows only the direct contents. The default is all levels |
+| `-v`, `--volume LABEL` | The volume (default `auto`) |
+| `--no-deleted` | Do not show deleted entries |
+| `-o`, `--output FILE` | Write to a file. cdexp also writes `FILE.provenance.json`. On Windows, use this and not `>` in PowerShell |
 
-Directories have a trailing `/`. Deleted entries end with ` (deleted)`. Entries with NTFS alternate
-data streams end with `[+N stream(s)]`. Names are quoted as by `ls`.
+A folder ends with `/`, and a deleted entry with ` (deleted)`. A file with NTFS alternate data streams ends with
+`[+N stream(s)]`. Names are quoted as [`ls`](#ls) quotes them.
 
 ### zone
 
@@ -7060,9 +7078,7 @@ Columns not named above: `note`.
 
 ### grep
 
-Search the contents of a volume's files in one job. It runs where cdexp runs: for a cloud disk read from your
-computer, each file searched is read over the network as `cat` would read it; run cdexp in the disk's region (on a
-VM there) and only the matches come back to you.
+Searches the contents of the files of a volume.
 
 ```
 cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [--name GLOB] [--under FOLDER]
@@ -7070,27 +7086,52 @@ cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [-
            [--max-file-hits N] [--max-hits N] [--format csv|json] [-o FILE] DISK
 ```
 
-The files are those the index selects: by `--name` (`*` and `?`, any case), `--under` a folder, leaving out
-`--exclude` whole-path patterns (`*` crosses `/`), and deleted files searched where their contents can still be read
-(`--deleted exclude` leaves them out, `only` searches only them). Each file's contents are read as the file system gives them
-(decompressed, decrypted; not its alternate data streams or extended attributes) and searched for `--text` (as UTF-8 and as UTF-16LE), `--hex` bytes
-or `--regex` (a Python regular expression over the bytes as UTF-8); `-i` ignores the case of ASCII letters.
+cdexp reads each file that it searches. For a cloud disk, this downloads the file. To search a large cloud disk,
+you can run cdexp on a virtual machine in the region of the disk. Then only the results come to you.
 
-One row per match: `path`, `offset` in the file, `pattern`, `encoding`, `context` (the bytes around it as text, the
-match in brackets), `size`, `deleted`, `ref`, and `note`: `more matches in this file not listed` on a file's last
-row when `--max-file-hits` cut its matches short, else empty. A file is read in 4 MiB pieces; a match crossing from one into the next
-is found (a regular expression's up to 4,096 bytes long). Files larger than `--max-size` (256 MiB) are skipped,
-`--max-bytes` stops the search after that much, and at most `--max-file-hits` (100) matches are listed per file and
-`--max-hits` (10,000) in all; the notes say what was not searched and which files could not be read (the first 50 by name).
-Where a file ended with an error that cdexp did not expect, the note gives the error's name, and the summary counts such files
-(`errors_unexpected`): it is damage cdexp does not know, or a fault of its own, so please report it. No match in a
-file not searched says nothing about it. `yara` says the same of the files it could not scan.
+#### Examples of grep
 
-Checked on the cdexp-macOS VM: two words over a user's Preferences gave the same 749 matches, per file, word and
-encoding, as counting the bytes of the copied files; the whole Data volume (27,527 files, 6.2 GB) was searched in
-two minutes on a MacBook Air. On NTFS (a Windows 11 VHDX), every count was the same as counting the files Windows
-read: plain, LZNT1-compressed, WOF XPRESS4K, XPRESS8K, XPRESS16K and LZX, sparse, UTF-16LE (one match at an odd
-offset) and both encodings in one file; a file's alternate data stream was not searched.
+```sh
+cdexp grep web01 --text password -i --under /Users
+cdexp grep web01 --regex "[0-9]{3}-[0-9]{2}-[0-9]{4}" --name "*.txt" -o matches.csv
+```
+
+#### Options of grep
+
+| Option | Meaning |
+|---|---|
+| `--text TEXT` | Text to find, as UTF-8 and as UTF-16LE. You can use it more than once |
+| `--hex HEX` | Bytes to find, in hex |
+| `--regex REGEX` | A Python regular expression, on the bytes read as UTF-8 |
+| `-i`, `--ignore-case` | Do not distinguish between capital and small letters (ASCII only) |
+| `--name GLOB` | Only files with a matching name (`*` and `?`) |
+| `--under FOLDER` | Only files below this folder |
+| `--exclude GLOB` | Skip files whose full path matches. `*` also matches `/`. You can use it more than once |
+| `--deleted include\|exclude\|only` | Deleted files: search them (the default), skip them, or search only them |
+| `--max-size BYTES` | Skip larger files (default 256 MiB) |
+| `--max-bytes BYTES` | Stop after this many bytes in total |
+| `--max-file-hits N` | Matches listed for each file (default 100) |
+| `--max-hits N` | Matches listed in total (default 10,000) |
+| `--format csv\|json` | The format of the results |
+| `-o`, `--output FILE` | Write to a file |
+| `-v`, `--volume LABEL` | The volume (default `auto`) |
+
+You must give at least one of `--text`, `--hex`, or `--regex`.
+
+#### What grep shows
+
+One row for each match: `path`, `offset` in the file, `pattern`, `encoding`, `context` (the text around it, with the
+match in brackets), `size`, `deleted`, `ref`, and `note`.
+
+#### What grep does not search
+
+The notes at the end say which files were not searched, and which could not be read. **No match in a file that was not
+searched tells you nothing about that file.**
+
+- cdexp searches the contents as the file system gives them: decompressed and decrypted. It does not search alternate
+  data streams or extended attributes.
+- A file that ends with an unexpected error is counted in `errors_unexpected`. Please report it.
+- A match of a regular expression can be at most 4,096 bytes long.
 
 ### nonzero-map
 
