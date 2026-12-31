@@ -22,6 +22,9 @@ This table shows the file systems that Cloud Disk Explorer reads. `cdexp info` n
 
 [Known limits](cli.md#limits) tells you what cdexp does not read in each of them.
 
+In the graphical interface, open the **Analyze** menu of an XFS volume and select **XFS deleted files…** or **XFS log…**.
+Read [Analyzing a volume](gui.md#analyzing-a-volume).
+
 ## Notes on some file systems
 
 **XFS.** `xfs-deleted` finds the deleted files whose inodes contain their extents. It gets their names from freed directory

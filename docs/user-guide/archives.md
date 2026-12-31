@@ -15,6 +15,9 @@ cdexp cp update.cab / -r -o out/
 cdexp check-archive triage.zip
 ```
 
+In the graphical interface, click **Add disk** and type the path of the archive. To compare the members with their
+checksums, open the **Analyze** menu and select **Check archive…**. Read [Adding a disk](gui.md#adding-a-disk).
+
 ## What cdexp reads
 
 | Archive | Where the list of files is | Compression that cdexp decodes itself |

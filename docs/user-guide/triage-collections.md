@@ -12,6 +12,9 @@ cdexp collect web01 --dry-run
 cdexp collect web01 -o ./case42
 ```
 
+In the graphical interface, open the **Analyze** menu and select **Collect…**. You can select the sets, see the files
+first, or copy them into a folder. Read [Analyzing a volume](gui.md#analyzing-a-volume).
+
 ## The sets
 
 | Target | Contents |

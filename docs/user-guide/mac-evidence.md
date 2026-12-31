@@ -30,6 +30,9 @@ These commands read the evidence on the volumes of a Mac. To open the disk or a 
 To search the contents of files, use [`grep`](cli.md#grep) (text, bytes or regular expressions) or [`yara`](cli.md#yara) (YARA
 rules).
 
+In the graphical interface, open the **Analyze** menu of the Data volume and select **Collect…**. Read
+[Analyzing a volume](gui.md#analyzing-a-volume).
+
 ## Limits to know
 
 - `recent` reads the bookmark of each item. It does not open the item that the bookmark points to.

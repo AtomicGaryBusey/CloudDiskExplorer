@@ -31,6 +31,10 @@ cdexp ls "inner:web01#1:/Users/bob/Downloads/loot.7z" /
 cdexp finds the file through the index of the outer volume. It reads the file as `cat` does, and opens it as it opens
 other images. For more data, read [A file inside another source](cli.md#a-file-inside-another-source).
 
+In the graphical interface, right-click the file and select **Open inside**. The file opens as a disk of its own, in the
+list below **Other disks**. An archive or image inside that one opens in the same way, up to four levels deep. Read
+[Opening an archive or image inside a volume](gui.md#opening-an-archive-or-image-inside-a-volume).
+
 ## Variants that cdexp cannot read
 
 cdexp cannot read some variants of these formats, for example an encrypted AFF file. It then refuses the file and names

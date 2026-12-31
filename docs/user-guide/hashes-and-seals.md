@@ -43,6 +43,9 @@ It puts each item in one of these classes:
 
 For a network capture, [`pcap`](cli.md#pcap) names the post-quantum key-exchange groups in the TLS messages.
 
+In the graphical interface, open the **Analyze** menu and select **Cryptography inventory…**. Read
+[Analyzing a volume](gui.md#analyzing-a-volume).
+
 ## The signatures of a release
 
 From 0.1.1, ML-DSA-87 and Ed25519 sign each release. [Releases](../releasing.md) tells you how to check them.

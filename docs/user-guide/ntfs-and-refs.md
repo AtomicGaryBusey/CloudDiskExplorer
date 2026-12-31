@@ -22,6 +22,9 @@ cdexp also shows data that Windows Explorer does not show:
 - object IDs and birth IDs, owners, 8.3 names that a person set, and TxF markers
 - file slack (`cat --slack`).
 
+In the graphical interface, the **Properties** pane has the button **Download before recall** for such a file. Read
+[Downloading a file](gui.md#downloading-a-file).
+
 ## Times, and signs of changed times
 
 - cdexp shows all eight NTFS times, to 100 ns. It marks a time that has only full seconds or milliseconds, and shows its
@@ -51,3 +54,6 @@ while it was in use, `logfile` also reads the newest records from the fast pages
 | Metadata log (`mlog`) | Yes | ReFS 1.x does not have this log. Use `journal` |
 
 cdexp gets deleted files from the slack of the nodes and from old copy-on-write pages. It reads ReFS with its own reader. For more data, read the [design notes](../design/refs-plan.md).
+
+In the graphical interface, the metadata log is in the **Analyze** menu: **Metadata log…**. Read
+[Analyzing a volume](gui.md#analyzing-a-volume).

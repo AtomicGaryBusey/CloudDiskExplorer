@@ -29,6 +29,9 @@ Folders, inodes and the MFT can also be on such sectors. Then files can be missi
 folder can look empty. `cdexp info` shows this as a problem of the index. If the index is from before 2026-12-28, `info`
 tells you to make it again with [`cdexp index`](cli.md#index).
 
+In the graphical interface, a volume with such a problem shows **problems noted** below its index state. **Rebuild index**
+makes the index again. Read [Building an index](gui.md#building-an-index).
+
 ## Journals
 
 If a part of a journal is on such sectors, the command tells you `the journal was not read whole`. Then some records can be

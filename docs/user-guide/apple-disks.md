@@ -33,6 +33,8 @@ cdexp lists an encrypted APFS volume with its password hint. It opens after you 
 > On a Mac with Apple silicon or a T2 chip, FileVault connects the keys to the Secure Enclave of the Mac. This is also true
 > for a virtual Mac. You cannot unlock such a volume from its disk, and cdexp tells you this.
 
+In the graphical interface, select **Unlock…** on the locked volume. Read [Encrypted volumes](gui.md#encrypted-volumes).
+
 ## Snapshots and Time Machine
 
 - cdexp lists the APFS snapshots below their volume, with the oldest first. Examples are the local snapshots of Time
@@ -43,6 +45,8 @@ cdexp lists an encrypted APFS volume with its password hint. It opens after you 
 - `cdexp diff` compares two snapshots or two backups. For two backups, it starts in the dated folder of each one.
 - `--root-a` and `--root-b` compare the Data folder of a backup with the volume of the Mac. This does not show what Time
   Machine changes in each copy (its ACL, its extended attributes, and differences in time of 2 microseconds or less).
+
+In the graphical interface, open the **Analyze** menu and select **Compare with…**. Read [Analyzing a volume](gui.md#analyzing-a-volume).
 
 ## More information
 

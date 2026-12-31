@@ -5,6 +5,15 @@ This page shows the commands that you use most. [Command line](cli.md) describes
 First, save the source of a disk with a short name. Then use that name in the other commands. In place of a saved name,
 you can also give the path of an image or an archive on your computer.
 
+You can do most of these tasks in the graphical interface also:
+
+| Task | In the graphical interface |
+|---|---|
+| Add a disk | [**Add disk**](gui.md#adding-a-disk) |
+| Look at files and find them by name | [Browse and search](gui.md#browsing) |
+| Copy files with their hashes | [**Export**](gui.md#exporting-files) |
+| Collect files, make a timeline, compare volumes | [The **Analyze** menu](gui.md#analyzing-a-volume) |
+
 ## Open a disk
 
 ```sh

@@ -38,6 +38,9 @@ cdexp add clone "optical:disc.img+disc.ccd"
 
 To select a track, put `#TRACK` at the end.
 
+In the graphical interface, click **Add disk** and type the path, or the same `optical:` source, in **SAS URL or path**.
+Read [Adding a disk](gui.md#adding-a-disk).
+
 ## Floppies and disks of older computers
 
 | Type | Files |

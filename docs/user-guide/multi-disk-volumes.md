@@ -17,6 +17,9 @@ Each `DISK` is a saved name or a path, and can be a VHD or a VHDX. Save the full
 cdexp add db "spaces:DATA1+DATA2#SpaceName"
 ```
 
+In the graphical interface, click **Add disk** and type the same source, such as `spaces:DATA1+DATA2#SpaceName`, in
+**SAS URL or path**. Read [Adding a disk](gui.md#adding-a-disk).
+
 ## A missing disk
 
 | Type | What cdexp can read |
