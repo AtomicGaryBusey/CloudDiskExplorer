@@ -3302,6 +3302,10 @@ start of the text.
 | `from_owner` | The sender is the account of the store. An inference; a note says from what |
 | `filled_from_index` | Fields that come from the Windows Search index, not from the store |
 
+> **Warning.** Version 0.1.1 and earlier give only the first text part of an mbox, `.dbx`, or `.eml` message, and do not
+> say that there is more. Text after an attachment is not shown. `mime_parts` names every part: if it has more than one text part,
+> read the message in full with another program.
+
 #### Maildir folders
 
 A Maildir keeps each message in a file of its own (feature `mail-maildir`). A mail folder is a folder with `cur` and `new` in it.
@@ -6048,6 +6052,8 @@ range. It never holds a URL token. Requests made before a disk could be opened a
 - **Cloud placeholder** files cannot be read, because their data is elsewhere.
 - **Optical and Apple images:** CDI, cue sheets with several sessions in one file, and APFS volumes encrypted by Mac hardware
   are not read. Images of Alcohol 120%, Nero, CloneCD, and DiscJuggler themselves were not tested.
+- **Mail:** version 0.1.1 and earlier give only the first text part of an mbox, `.dbx`, or `.eml` message, and do not say
+  that there is more. See [`mail`](#mail).
 - **Google Cloud:** a disk left by a reader that reached its time limit is billed until `gcp close` or `gcp cleanup --yes`.
 
 ## Walkthrough: an end-to-end investigation
