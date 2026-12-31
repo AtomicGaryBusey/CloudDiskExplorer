@@ -236,7 +236,11 @@ def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
 
     def pages(items):
         for item in items:
-            yield from [item] if isinstance(item, str) else [item["id"]] if item["type"] == "doc" else pages(item["items"])
+            if isinstance(item, str) or item["type"] == "doc":
+                yield item if isinstance(item, str) else item["id"]
+            else:
+                yield from [item["link"]["id"]] if "link" in item else []
+                yield from pages(item["items"])
     menus = json.loads((site.OUT / "sidebars.json").read_text(encoding="utf-8"))
     assert set(menus) == {"guides", "api", "releases"}
     assert all(p.startswith("reference/gui-api/") for p in pages(menus["api"]))
@@ -245,6 +249,9 @@ def test_each_command_is_in_one_group_and_each_page_in_the_sidebar_once(staged):
     commands = command_line["items"][-1]["items"]
     assert commands[0] == "cli/commands/index"
     assert [c["label"] for c in commands[1:]] == [group for group, _ in site.COMMAND_GROUPS]
+    start = next(i for i in menus["guides"] if isinstance(i, dict) and i["label"] == "Start here")
+    install = next(i for i in start["items"] if isinstance(i, dict) and i["label"] == "Install")
+    assert install["link"]["id"] == "install" and install["items"] == ["install-mac", "install-linux", "install-windows"]
     shown = Counter(p for menu in menus.values() for p in pages(menu))
     assert set(shown.values()) == {1}
     assert set(shown) == {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}

@@ -2,7 +2,7 @@
 import React, { useState } from "react";
 import DocSidebarItems from "@theme/DocSidebarItems";
 
-const links = (items) => items.flatMap((i) => (i.type === "category" ? links(i.items) : i.type === "link" ? [i] : []));
+const links = (items) => items.flatMap((i) => (i.type === "category" ? [...(i.href ? [{ type: "link", label: i.label, href: i.href }] : []), ...links(i.items)] : i.type === "link" ? [i] : []));
 
 export default function SidebarMenu({ sidebar, path, onItemClick, id }) {
   const [wanted, setWanted] = useState("");

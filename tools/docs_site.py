@@ -68,6 +68,8 @@ CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/command
 GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
 API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
 # the sidebar's groups at the top; "A > B" is a group in a group, and comes after the pages of A
+# A page with its own pages below it in the menu: it stays a page to open.
+UNDER = {"install": ["install-mac", "install-linux", "install-windows"]}
 ORDER = ["Start here", "Cloud disks", "Images and file systems", "Examining evidence", "Graphical interface",
          "Command line", "For defenders", "Reference"]
 
@@ -568,6 +570,14 @@ def sidebar_of(staged) -> list:
                 methods = page_methods(page, text)
                 category(group)["items"].append(
                     {"type": "doc", "id": page, "customProps": {"methods": methods}} if methods else page)
+    for category_ in found.values():
+        for parent, below in UNDER.items():
+            items = category_["items"]
+            if parent in items:
+                for page in below:
+                    items.remove(page)
+                items[items.index(parent)] = {"type": "category", "label": "Install", "collapsed": False,
+                                              "link": {"type": "doc", "id": parent}, "items": below}
     return top
 
 
