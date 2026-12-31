@@ -176,11 +176,11 @@ def read_lastlog(data: bytes, told: list[str] | None = None):
 
 def read_lastlog2(data: bytes, told: list[str] | None = None):
     """Each account's last login from a lastlog2 SQLite database's bytes (through dissect.database)."""
-    from dissect.database.sqlite3 import SQLite3
+    from .sqlitefix import opened
 
     told = told if told is not None else []
     try:
-        db = SQLite3(io.BytesIO(data))
+        db = opened(io.BytesIO(data))
         table = db.table("Lastlog2")
     except Exception as exc:   # a damaged database fails anywhere in the parser
         told.append(f"not a readable lastlog2 database: {exc}")

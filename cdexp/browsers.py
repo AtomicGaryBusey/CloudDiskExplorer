@@ -302,7 +302,9 @@ def transition_name(value) -> str | None:
 def open_database(data: bytes, wal: bytes | None, notes: list[str]):
     """The database (dissect.database SQLite3) over the bytes, with the log applied when it can be; None when the
     bytes are not a SQLite database. What was done with the log goes in `notes`."""
-    from dissect.database.sqlite3 import SQLite3, WAL
+    from dissect.database.sqlite3 import WAL
+
+    from .sqlitefix import opened
 
     if len(data) < 100 or data[:16] != SQLITE_MAGIC:
         notes.append("not a SQLite database (no SQLite header)" if data else "empty file")
@@ -321,7 +323,7 @@ def open_database(data: bytes, wal: bytes | None, notes: list[str]):
             notes.append(f"write-ahead log ({len(wal)} bytes) not applied: {type(exc).__name__}: {exc}"[:300])
             log = None
     try:
-        return SQLite3(io.BytesIO(data), wal=log)
+        return opened(io.BytesIO(data), log)
     except Exception as exc:
         notes.append(f"not readable as SQLite: {type(exc).__name__}: {exc}"[:300])
         return None

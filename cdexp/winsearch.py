@@ -273,9 +273,9 @@ def read_sqlite(fh, notes: list, with_text: bool = True, wal=None):
     rows, one item per WorkId, each column named by SystemIndex_1_PropertyStore_Metadata. Read with dissect's own
     SQLite reader from the image's bytes, streamed: a real index runs to gigabytes (14 GB on a Windows 11 desktop
     seen 2026-12-13). wal: the -wal file beside it, whose committed changes are applied."""
-    from dissect.database.sqlite3 import SQLite3
+    from .sqlitefix import opened
 
-    db = SQLite3(fh, wal=wal) if wal is not None else SQLite3(fh)
+    db = opened(fh, wal)
     try:
         meta = db.table("SystemIndex_1_PropertyStore_Metadata")
         store = db.table("SystemIndex_1_PropertyStore")
