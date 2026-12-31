@@ -2050,22 +2050,33 @@ and its first note starts `INCOMPLETE:`.
 
 #### evtx
 
-**Options:**
+Windows event logs. Works on any file system.
 
-- `path`: a path or a list of them (`.evtx` files, or folders for every `.evtx` under them; default `/Windows/System32/winevt/Logs`)
-- `ids`: list of event IDs (0 to 65535)
-- `providers`: list of names (any case)
-- `events`: list of `"PROVIDER:ID"` pairs, each matched whole (feature `evtx-event-pairs`; a malformed one is `400`)
-- `after` (included), `before` (not included): ISO 8601 times
-- `sort`: `"record"` (each file in record order, the default) or `"time"` (all rows by `time_created`)
-- Works on any file system
+| Option | Meaning |
+|---|---|
+| `path` | A log file, a folder with logs, or a list of them. Default: `/Windows/System32/winevt/Logs` |
+| `ids` | A list of event IDs, 0 to 65535 |
+| `providers` | A list of provider names, in any case |
+| `events` | A list of `"PROVIDER:ID"`: only these pairs (feature `evtx-event-pairs`) |
+| `after`, `before` | ISO 8601 times. `after` is included, `before` is not |
+| `sort` | `"record"` (default): each file in the order of its records. `"time"`: all rows by `time_created` |
+| `free` | `true`, on NTFS and ext: also look for pieces of event logs in the free space. It reads all of the free space |
+| `clock_corrected` | `true`, on NTFS: add `time_corrected` and `clock_note` for records written on a wrong clock (feature `clock-corrected-evtx-prefetch`) |
+| `ranges` | `true`: one row for each log, not for each record. See below (feature `evtx-ranges`) |
 
-**Rows:** One row per event log record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`, `data` (compact JSON), `chunk`, `recovered` (why the file header does not account for it, else `null`)
+**Rows:** One row per record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`,
+`data` (JSON), `chunk`, `recovered`. `recovered` says why the header of the file does not count this record, or is `null`.
 
-- The notes name damaged chunks and records, and the summary counts `files`, `records`, `shown`, `recovered` and `problems`. With `clock_corrected`: true for `time_corrected` and `clock_note` beside each record written on a wrong clock (NTFS; feature `clock-corrected-evtx-prefetch`), as browser-history's
-- `ranges`: true (feature `evtx-ranges`; no `ids`, `providers`, `after`, `before`, `sort`, `free` or `clock_corrected` with it, else `400`), one row per log instead, from its headers with no record decoded: `file`, `format` (`evtx`, `evt`), `oldest_record`, `oldest_written`, `newest_record`, `newest_written` (UTC; null for a log with no record), `chunks` (the 64 KiB chunks the file's size holds), `chunks_with_records`, `header_chunks` (the file header's count), `next_record` (the file header's: stale on a log not closed cleanly, and the note then says so), `dirty`, `read` (`headers`; `whole file` for an `.evt`; `not read`), `note`
-- oldest and newest are by record number, not time, and the note says when the oldest was written after the newest
-- The summary has `ranges`: true, `files`, `with_records`, `not_read`, `dirty`, `written_out_of_order`
+The notes name damaged chunks and records. The summary has `files`, `records`, `shown`, `recovered`, and `problems`.
+
+**With `ranges`,** the rows come from the headers of each log: `file`, `format` (`evtx` or `evt`), `oldest_record`, `oldest_written`,
+`newest_record`, `newest_written`, `chunks` (how many 64 KiB chunks the file has room for), `chunks_with_records`, `header_chunks` (the
+count in the file's header), `next_record`, `dirty`, `read` (`headers`, `whole file`, or `not read`), and `note`.
+
+- **Oldest and newest are by record number, not by time.** A note says when the oldest was written after the newest.
+- `next_record` can be out of date when the log was not closed correctly. The note then says so.
+- The summary has `ranges`, `files`, `with_records`, `not_read`, `dirty`, and `written_out_of_order`.
+- You cannot use `ids`, `providers`, `after`, `before`, `sort`, `free`, or `clock_corrected` with it (`400`).
 
 **Formats:** `csv`, `json`
 
@@ -2526,31 +2537,36 @@ Its notes name each database and table that could not be read, and each log that
 
 #### prefetch
 
-**Options:**
+Windows Prefetch files: which programs ran, and when. Works on any file system.
 
-- `clock_corrected` (true: `time_corrected`, the last run corrected, and `clock_note`, each run time written on a wrong clock; NTFS; not with `list`; feature `clock-corrected-evtx-prefetch`)
-- `list` (true: one row per prefetch file from its name and times in the index, with no file read: `executable`, `prefetch_hash`, `file`, `size`, `file_created`, `file_modified`; not with `files`; feature `prefetch-list`)
-- `run_counts` (true, with `list`: each file also read for `run_count`, `last_run` and `note`; feature `prefetch-list-run-counts`)
-- `path`: a path or a list of them (`.pf` files, or folders for every `.pf` under them; default `/Windows/Prefetch`)
-- `files`: true to list each file's loaded files (default false)
-- `name`: a glob or a list of them, only executables whose name matches, picked by the files' names before any is read (feature `prefetch-names`)
-- `files_matching`: a glob or a list of them, only prefetch files that loaded a file whose path matches (any case; the paths begin with a device, so begin with `*`), those files in a `files_matching` column (feature `prefetch-files-matching`)
-- Works on any file system
+| Option | Meaning |
+|---|---|
+| `path` | A `.pf` file, a folder with them, or a list. Default: `/Windows/Prefetch` |
+| `name` | A pattern or a list: only these executables (feature `prefetch-names`) |
+| `files` | `true`: also list the files that each program loaded |
+| `files_matching` | A pattern or a list: only programs that loaded a matching file. Start the pattern with `*`, because these paths start with a device (feature `prefetch-files-matching`) |
+| `list` | `true`: only names and times from the index, and no file is read. Not with `files` (feature `prefetch-list`) |
+| `run_counts` | With `list`: also read `run_count`, `last_run`, and `note` (feature `prefetch-list-run-counts`) |
+| `clock_corrected` | `true`, on NTFS: add `time_corrected` (the last run) and `clock_note`. Not with `list` (feature `clock-corrected-evtx-prefetch`) |
 
-**Rows:** One row per prefetch file, with `executable`, `prefetch_hash`, `run_count`, `last_run`, `files_total`, `file`, `compressed`, `note`, and:
+**Rows:** One row per prefetch file. In CSV, the lists are JSON.
 
-- `executable_path` (its full path among the files it loaded; null, with a note, when not there)
-- `executable_volume` (the device it starts with: `\VOLUME{...}` or `\DEVICE\HARDDISKVOLUMEn`)
-- `executable_volume_serial` (that device's serial, from the file's `volumes`, to match a volume)
-- `executable_relative` (the path within that volume)
-- `version` (17, 23, 26, 30, 31)
-- `run_times` (list, up to 8, most recent first)
-- `volumes` (list of `serial`, `created`, `device_path`)
-- `loaded_only_here` (up to 20 files this run loaded that no other prefetch file of the same executable name did, which tells apart a host such as rundll32.exe's runs; null with no other; feature `prefetch-only-here`)
-- `files` (list, at most 1024, with `files: true`; else null)
+| Column | Meaning |
+|---|---|
+| `executable`, `prefetch_hash` | The name and hash in the file |
+| `run_count`, `last_run` | How often it ran, and the last time |
+| `run_times` | Up to 8 run times, newest first |
+| `executable_path` | Its full path, from the files that it loaded. `null` with a note when the path is not there |
+| `executable_volume`, `executable_volume_serial`, `executable_relative` | The device in that path, the serial number of that volume, and the path inside it |
+| `volumes` | Each volume: `serial`, `created`, `device_path` |
+| `files_total`, `files` | How many files it loaded, and with `files: true` up to 1024 of them |
+| `files_matching` | With that option: the files that matched |
+| `loaded_only_here` | Up to 20 files that no other prefetch file of the same program has. It tells apart the runs of a host program such as `rundll32.exe` (feature `prefetch-only-here`) |
+| `file`, `version`, `compressed`, `note` | The prefetch file, its format version (17, 23, 26, 30, or 31), and if it is compressed |
 
-- In CSV the lists are compact JSON
-- The notes name files not read, and the summary counts `files` and `unreadable`
+With `list`, the columns are `executable`, `prefetch_hash`, `file`, `size`, `file_created`, and `file_modified`.
+
+The notes name the files that were not read. The summary has `files` and `unreadable`.
 
 **Formats:** `csv`, `json`
 
@@ -2662,18 +2678,39 @@ Its notes name each database and table that could not be read, and each log that
 
 #### nonzero-map
 
-**Options:**
+Shows which parts of a volume have data that is not zero. It needs no file system and no index, and **reads the whole volume**.
 
-- `live` (true: each row's `live_bytes`, how much of the run lies in the extents of live files (and of folders' own blocks on NTFS, UDF, ext, XFS, FAT and exFAT; a file's blocks count whole, its slack included; APFS and HFS+ folders have no blocks of their own; on a file system whose reader gives no file's place, `live_bytes` stays null and the summary has `live: false` and `live_not_available`), with the summary's `live_bytes`, `not_live_bytes` and `files_not_located`; needs the volume indexed, `409 not_indexed` otherwise; feature `nonzero-live`; `live_bytes` is null without it; with feature `nonzero-not-live-ranges` each row also has `not_live`, the run's parts in no live file as `OFFSET+LENGTH` of the volume joined by `;`, the first 256 of them, and `not_live_ranges`, how many there are; the summary's `not_live_ranges_not_listed` counts those left out)
-- `start`
-- `min_run` (default 1 MiB)
-- `granularity` (default 4096)
-- `max_runs` (default 1000): numbers, or strings with `0x` for hex (a `granularity` that is not a power of two from 512 to 1 MiB, a `min_run` below it, or a `start` not a multiple of it is `400` at once; a `start` past the volume's end fails the job)
-- any volume, with or without a file system, and **not indexed** is fine (it reads no index; the whole volume is read)
+| Option | Default | Meaning |
+|---|---|---|
+| `start` | 0 | Where to begin, a multiple of `granularity`. After the end of the volume, the job fails |
+| `min_run` | 1 MiB | The shortest run to list. Not less than `granularity` |
+| `granularity` | 4096 | The block size: a power of two from 512 to 1 MiB |
+| `max_runs` | 1000 | The most runs to list |
+| `live` | `false` | `true`: also say how much of each run is in files that exist. It needs the index (`409 not_indexed`) (feature `nonzero-live`) |
 
-**Rows:** One row per non-zero run of at least `min_run` bytes, joined across shorter zero gaps: `offset`, `length`, `end` (the volume's), `disk_offset`
+Numbers can be text with `0x` for hexadecimal.
 
-- The summary gives `volume_size`, `volume_disk_offset`, `scanned_from`, `scanned_to`, `runs`, `run_bytes`, `small_runs` and `small_bytes` (shorter runs, not listed), `nonzero_blocks`, `truncated` and `next_offset` (the `start` to go on from), and `bytes_read` (feature `nonzero-bytes-read`: what the scan read from the volume; more than `scanned_to` less `scanned_from` when the run limit ended it, since `scanned_to` is then `next_offset` and the piece that held the run was read whole), and `bytes_not_stored` (feature `nonzero-not-stored`: what was not read because the image never stored it, a VHD, VHDX, qcow2 or VMDK block never written or a hole of a sparse local file; it reads as zeros) (feature `nonzero-map`)
+**Rows:** One row per run, with shorter gaps of zeros included: `offset`, `length`, `end`, `disk_offset`. With `live`, also:
+
+- `live_bytes`: the bytes of the run that are in live files, and in folders on NTFS, UDF, ext, XFS, FAT, and exFAT. Whole blocks
+  count, thus slack is included. Without `live` it is `null`.
+- `not_live`: the parts in no live file, as `OFFSET+LENGTH` with `;` between them, at most 256. `not_live_ranges` is how many there
+  are (feature `nonzero-not-live-ranges`).
+
+**The summary:**
+
+| Field | Meaning |
+|---|---|
+| `volume_size`, `volume_disk_offset` | The volume |
+| `scanned_from`, `scanned_to` | The part that was scanned |
+| `truncated`, `next_offset` | `true` when `max_runs` ended the scan, and the `start` to continue from |
+| `runs`, `run_bytes`, `nonzero_blocks` | What was found |
+| `small_runs`, `small_bytes` | Runs shorter than `min_run`, which are not listed |
+| `bytes_read` | What was read. It can be more than the scanned part when `max_runs` ended the scan (feature `nonzero-bytes-read`) |
+| `bytes_not_stored` | What was not read because the image never stored it. **It reads as zeros** (feature `nonzero-not-stored`) |
+| `live_bytes`, `not_live_bytes`, `files_not_located` | With `live` |
+| `not_live_ranges_not_listed` | With `live`: the ranges left out of `not_live` |
+| `live: false`, `live_not_available` | cdexp cannot find where the files are on this file system, and `live_bytes` is `null` |
 
 **Formats:** `csv`, `json`
 
@@ -2846,41 +2883,81 @@ Its notes name each database and table that could not be read, and each log that
 
 #### xfs-log
 
-**Options:**
+Older copies of files and folders in the log of an XFS file system.
 
-- `no_hash` (true: do not read the free blocks of files no longer there)
-- `log_volume` (an external log: the label of this disk's volume that holds it, checked by the UUID in its records)
-- XFS only
+| Option | Meaning |
+|---|---|
+| `no_hash` | `true`: do not read the free blocks of files that are gone |
+| `log_volume` | For an external log: the label of the volume on this disk that has it. cdexp checks its UUID |
 
-**Rows:** One row per inode copy, directory block and extent free intent in the log, oldest first, those before the tail too, with `lsn`, `state`, `transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`, `link`, `block`, `directory`, `entries`, `entries_json`, `inode_now`, `extents_from`, `attributes`, and:
+**Rows:** One row per inode copy, folder block, or note of freed space in the log, oldest first. The columns are `lsn`, `state`,
+`transaction`, `item`, `inode`, `kind`, `mode`, `size`, `links`, `generation`, `modified`, `accessed`, `changed`, `created`, `extents`,
+`extents_from`, `link`, `block`, `directory`, `entries`, `entries_json`, `inode_now`, `attributes`, and:
 
-- `names` (joined by ` | `; one ending `(a freed entry: perhaps an earlier file with this number)` or `(a freed entry of a TYPE: ...)` may be another file's; paths are the folders' at the time, and one with `(directory inode N...)` in it has a folder the log does not place)
-- `blocks_state` (`free now (they may still have been overwritten while free, and the file may have been changed after this copy)` (with `; modified again after this copy: TIME in the freed inode` after it where the log shows that), either `free now` with `; by their own headers, N of M blocks are WHAT of inode I: used again since, or the file's own data made to look so` after it (the hash is given all the same), `free now, but used again later in the log (as metadata: ...)`, `used again later in the log (inode N, generation G)`, or the free space B+tree's `partly free` or `reused`; `; only zeros: ...` after it where all that was hashed is zeros, feature `only-zeros`)
-- `sha256` (only with the first and the third: of what the blocks hold now, which may not be the file's)
-- `attributes_json` (each attribute's `name`, `size` and `value`: text, or `0x` and hex)
-- `attributes_from` (feature `xfs-log-forks`: B+tree extent lists and attribute forks read)
+| Column | Meaning |
+|---|---|
+| `names` | The names, with ` \| ` between them and the folder paths of that time. **A name that ends `(a freed entry: ...)` or `(a freed entry of a TYPE: ...)` can be another file's.** `(directory inode N...)` is a folder that the log does not place |
+| `blocks_state` | What became of the file's blocks. See below |
+| `sha256` | The hash of what the blocks have **now**, which may not be the file's data. Only when `blocks_state` begins with `free now` |
+| `attributes_json`, `attributes_from` | Each attribute with `name`, `size`, and `value` (text, or `0x` and hexadecimal), and where they were read (feature `xfs-log-forks`) |
 
-- The summary counts `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, each item type, `inodes_only_in_log` and `clean` (feature `xfs-log`)
+| `blocks_state` begins | Meaning |
+|---|---|
+| `free now (they may still have been overwritten ...)` | Free. The data can still have been written over, and the file can have changed after this copy. Text after it says when the log shows such a change |
+| `free now ...; by their own headers, N of M blocks are ...` | Free, but some blocks look like another inode's: used again since, or the file's own data made to look so. The hash is still given |
+| `free now, but used again later in the log` | Something else had the blocks after this |
+| `used again later in the log (inode N, generation G)` | Another file has had them |
+| `partly free`, `reused` | Some or all of the blocks are in use now |
+
+`; only zeros: ...` at the end means that all the data that was hashed is zeros (feature `only-zeros`).
+
+The summary has `records`, `transactions`, `committed`, `not_committed`, `start_overwritten`, a count for each item type,
+`inodes_only_in_log`, and `clean` (feature `xfs-log`).
 
 **Formats:** `csv`, `json`
 
 #### ext-deleted
 
-**Options:**
+Deleted files on ext2, ext3, and ext4, with what the journal still has of them.
 
-- `hash`: false to skip reading the recoverable files for `sha256`
-- `name`: a glob or a list of them (any case), only inodes one of whose names matches (feature `ext-deleted-names`)
-- `after`, `before`: filter by time
-- `exclude`: a glob or a list of them, folders to leave out
-- `uid`: only the inodes of these owners, one number or a list of at most 1,000 (0 to 4294967295; anything else gets `400`)
-- `earlier_files`: false to leave out earlier files of an inode
-- ext2, ext3 and ext4 only
+| Option | Meaning |
+|---|---|
+| `name` | A pattern or a list, in any case: only files with a matching name (feature `ext-deleted-names`) |
+| `after`, `before` | Only this time range |
+| `exclude` | A pattern or a list: folders to leave out |
+| `uid` | Only files of this owner: a number, or a list of at most 1,000 (0 to 4294967295) |
+| `earlier_files` | `false`: leave out earlier files that had the same inode number |
+| `hash` | `false`: do not read the files that can be recovered. There is then no `sha256` |
 
-**Rows:** One row per deleted inode (a mode, and a deletion time or no links), and one per earlier file of its number the journal has a copy of
+**Rows:** One row per deleted file, and one per earlier file of the same inode number that the journal has.
 
-- Each row one file, named by `file_key` (`INODE-GENERATION`, `-N` where that alone would not tell files apart, `file_key_note` saying why), with `file_copies` the journal's copies of that file and `journal_copies` those of the number
-- The summary's `rows`, `files` and `inode_numbers` (feature `ext-deleted-file-key`): `inode`, `kind`, `permissions`, `uid`, `gid`, `size`, `links`, `deleted`, `modified`, `changed`, `accessed`, `created` (RFC 3339, UTC, nanoseconds), `inode_in_use`, `extents_zeroed`, `inline_data`, then what the journal holds: `names` (in journal order; the likely one at deletion marked), `likely_name`, `earlier_name`, `earlier_name_seen`, `earlier_name_basis` (the inode's earlier file's name where every name heard is older than this file: `live-before-reuse` or `latest-deleted-entry-before-reuse`), `parent_dir`, `journal_copies`, `earlier_size`, `earlier_extents`, `earlier_from`, `recovery` (begins `recoverable` when the earlier extents' blocks are all free now; `overwritten` when the journal shows another file had them since; `free now, but used again later in the journal (as metadata: ...)` when it shows only that; `an older state of the file` when its last list of blocks is lost; `only zeros` when all of its data reads as zeros), `data_runs` (volume byte `OFFSET+LENGTH`), `file_type`, `type_mismatch`, `sha256`
-- The summary's `deleted`, `with_journal_copy` and `transactions`. ext4 zeroes a deleted file's extents, the journal keeps only its last transactions, and free blocks may have been reused. `modified` is the file's own time from before the deletion, or null where that is not known, and `modified_from` says where it is from when not the inode
+| Columns | Meaning |
+|---|---|
+| `file_key`, `file_key_note` | Identifies the file: `INODE-GENERATION`, with `-N` when that is not enough. The note says why |
+| `file_copies`, `journal_copies` | Copies in the journal of this file, and of this inode number |
+| `inode`, `kind`, `permissions`, `uid`, `gid`, `size`, `links` | From the inode |
+| `deleted`, `modified`, `changed`, `accessed`, `created` | UTC. `modified` is the time from before the deletion, or `null` when it is not known. `modified_from` says where it comes from when it is not from the inode |
+| `inode_in_use`, `extents_zeroed`, `inline_data` | The state of the inode now |
+| `names`, `likely_name` | Names in the journal, in order, and the likely one at the deletion |
+| `earlier_name`, `earlier_name_seen`, `earlier_name_basis` | The name of an **earlier** file, when every known name is older than this file. The basis is `live-before-reuse` or `latest-deleted-entry-before-reuse` |
+| `parent_dir` | The folder |
+| `earlier_size`, `earlier_extents`, `earlier_from` | From an older copy in the journal |
+| `recovery` | If the data can be recovered. See below |
+| `data_runs` | Where the data is on the volume, as `OFFSET+LENGTH` |
+| `file_type`, `type_mismatch`, `sha256` | From the recovered data |
+
+| `recovery` begins | Meaning |
+|---|---|
+| `recoverable` | All of the blocks are free now. **They can still have been used again after the deletion** |
+| `overwritten` | The journal shows that another file had them since |
+| `free now, but used again later in the journal` | The journal shows a later use, for example as metadata |
+| `an older state of the file` | The last list of blocks is lost |
+| `only zeros` | All of the data reads as zeros |
+
+ext4 removes the list of blocks of a deleted file, and the journal keeps only its last transactions. Thus many files have no row
+with data.
+
+The summary has `rows`, `files`, `inode_numbers` (feature `ext-deleted-file-key`), `deleted`, `with_journal_copy`, and `transactions`.
 
 **Formats:** `csv`, `json`
 
