@@ -1,6 +1,6 @@
 """Cloud Disk Explorer: browse and extract files from Azure, AWS and Google Cloud VM disk snapshots."""
 
-__version__ = "0.1.2"
+__version__ = "0.1.3.dev0"
 
 import os as _os
 import sys as _sys
