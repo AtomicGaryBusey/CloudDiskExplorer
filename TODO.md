@@ -564,7 +564,8 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-31: `reg --without-logs`, API `without_logs`) Registry: `reg` cannot show a hive without its logs, to compare the two: an option for it.
-- [ ] Registry: where the entry that follows the hive is an old one, left after a log was started again, and newer ones are in the other log, only the old one is applied. Seen in no test yet: try to make it.
+- [x] (done 2026-12-31, on made-up hives: it was so, and the old entries also rolled the hive back) Registry: where the entry that follows the hive is an old one, left after a log was started again, and newer ones are in the other log, only the old one is applied. Seen in no test yet: try to make it.
+- [ ] Registry: compare that case with what Windows 11 shows of the same files (`_turns` in tests/test_registry.py makes them).
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part

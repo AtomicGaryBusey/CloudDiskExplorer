@@ -1343,6 +1343,10 @@ do not continue the hive. In a test on a running Windows 11, its own SOFTWARE an
 - If the logs are newer than the hive, cdexp applies them, as Windows does. It takes them as newer only when they have a key
   that was written after each key of the hive. A note says so, and gives the two times.
 - If not, cdexp does not apply them, and a note says so. They can be older than the hive.
+- The logs can also hold old entries that do continue the hive, then a gap, then newer ones. If the old entries bring nothing newer
+  than the hive, cdexp does not apply them, because they would put older contents back. It applies the newer ones by the same rule.
+  A note gives the numbers. This is told from the times of the keys that the entries change. Anyone who can write to a registry
+  file can set these times. `--apply-unordered-logs` applies the old entries all the same. This was tested on made-up hives only, not compared with Windows.
 
 > **Warning.** Version 0.1.1 and earlier never apply such logs. For a computer that was on, or that lost its power, they can thus
 > show old values. Their note says that the newest changes are missing. Read the hive again with a later version.

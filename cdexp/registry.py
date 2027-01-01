@@ -55,6 +55,9 @@ class Replay:
     notes: list[str] = field(default_factory=list)
     out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
     held: tuple[int, int] | None = None      # first and last of the entries that do not follow, when the hive has all they hold
+    older: tuple[int, int, int, int, int] | None = None       # first and last of the entries left out as older than the hive, the last of
+    #                                          those that follow its number, how many keys' times these would set back, and
+    #                                          how many keys only they have
     warnings: list[str] = field(default_factory=list)    # the notes on what is lost or taken on trust: also in `notes`
 
     def warn(self, text: str) -> None:
@@ -183,6 +186,14 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
                     f"its logs' entries {first} to {last} hold. The logs do not have "
                     + (f"entry {seq2}" if first == seq2 + 1 else f"entries {seq2} to {first - 1}") +
                     ": whether those changes are in the hive is not known")
+    elif report.older:
+        first, last, follow, back, only = report.older
+        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}). None of its logs' entries {first} to {last} "
+                    f"is applied: some are missing, and entries {first} to {follow}, which follow the hive's number, would set the time of {back} "
+                    f"key(s) back and of none forward, so they are taken as older than the hive. "
+                    + (f"They also have {only} key(s) that the hive does not have, deleted since by the same rule. " if only else "") + f"This is told from the keys' times, which "
+                    f"can be set by hand: `reg --apply-unordered-logs`, or the API's out_of_sequence, applies them. Whether changes newer "
+                    f"than the hive are missing is not known")
     elif report.dirty and not report.applied:
         report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}), and no log "
                     f"applied here completes it: its newest changes are missing, and it can be inconsistent")
@@ -191,7 +202,7 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
 
 def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
                 out_of_sequence: bool = False) -> tuple[bytes, Replay]:
-    report.format = "new"
+    report.format, sequence = "new", report.sequence
     entries = {}
     for log in logs:
         for entry in _hvle_entries(log, len(primary), report):
@@ -208,9 +219,29 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
                             f"(nothing is written to the evidence)")
         report.out_of_sequence = True
         expected = ahead[0]
+    first = expected
     hive, report.applied = _apply(primary, entries, expected, limit, report)
     expected += report.applied
     later = sorted(seq for seq in entries if seq > expected)
+    if later and report.applied and report.dirty and not out_of_sequence:
+        # After a log was started again, entries that the hive has long had can be left in the other one: those that its number
+        # leads to, and then a gap. Applied, they would put back what they changed as it was, and the newest would be left out. Told from
+        # the keys that they change, each against itself: another key's time, which anyone can set, does not count.
+        before, after = _key_times(primary), _key_times(hive)
+        # A key that only the entries have is a deleted one put back, or a new one: new if it was written after the key it is in.
+        moved, only = [1], {}
+        if before and after:
+            moved = [after[at][0] - time for at, (time, _) in before.items() if at in after]
+            only = {at: key for at, key in after.items() if at not in before}
+            moved += [time - before[parent][0] for time, parent in only.values() if parent in before and time > before[parent][0]]
+        if max(moved, default=1) <= 0:
+            followed, report.applied, report.sequence = (report.applied, report.sequence), 0, sequence
+            if (newer := _newer(primary, entries, later, limit, report, (first, expected - 1))) is not None:
+                return newer, report
+            if back := sum(change < 0 for change in moved):
+                report.older = (first, later[-1], expected - 1, back, len(only))
+                return primary, report
+            report.applied, report.sequence = followed
     if later and not report.applied and report.dirty and _adds_nothing(primary, entries, later):
         report.held = (later[0], later[-1])
     elif later and not report.applied and report.dirty and (newer := _newer(primary, entries, later, limit, report)) is not None:
@@ -253,7 +284,8 @@ def _apply(primary: bytes, entries: dict, first: int, limit: int, report: Replay
     return hive, expected - first
 
 
-def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: Replay) -> bytearray | None:
+def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: Replay,
+           passed: tuple[int, int] | None = None) -> bytearray | None:
     """The hive with the entries applied that do not follow it, where they are shown to be newer than all of it; else None.
 
     Windows 11 writes a hive's pages into its file on its own and leaves the sequence numbers as they were. The next change
@@ -261,7 +293,9 @@ def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: 
     the newest changes are only in the logs (measured 2026-12-31, and Windows shows them). Files can also be the other way
     round, with a hive newer than its logs, which would roll it back. A change to a key sets that key's time and logs its
     page. So the logs are the newer ones where they bring a key that was written after every key of the hive. That the newest
-    key is as new as before is not enough: it can be on a page that no log has, and is then still there after a roll back."""
+    key is as new as before is not enough: it can be on a page that no log has, and is then still there after a roll back.
+
+    `passed`: the first and last of the entries that do follow the hive and bring nothing newer, which are left out."""
     first = last = order[-1]
     while first - 1 in entries and first - 1 >= order[0]:       # a log that was started again can still have older entries after
         first -= 1                                              # its new ones: only the last run without a gap is used
@@ -273,11 +307,13 @@ def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: 
     if alone is None or logged is None or logged <= alone:
         return None
     report.applied, report.sequence, report.out_of_sequence = applied, trial.sequence, True
-    lost = report_from, first - 1
+    lost = passed[1] + 1 if passed else report_from, first - 1
     report.warn(f"the hive's last write did not finish, and its logs' entries {first} to {last} do not follow the hive's secondary "
-                f"sequence number ({lost[0]}). They are applied, because they are newer than the hive: their newest key was written "
-                f"{_filetime_text(logged)}, and the newest key of the hive alone {_filetime_text(alone)}. Windows applies such entries "
-                f"too. The logs do not have " + (f"entry {lost[0]}" if lost[0] == lost[1] else f"entries {lost[0]} to {lost[1]}") +
+                f"sequence number ({report_from}). They are applied, because they are newer than the hive: their newest key was written "
+                f"{_filetime_text(logged)}, and the newest key of the hive alone {_filetime_text(alone)}. "
+                + (f"Entries {passed[0]} to {passed[1]} follow the number, but bring nothing newer than the hive: they are not applied, as "
+                   f"they can put back older contents. This is told from the keys' times, which can be set by hand: `reg --apply-unordered-logs`, "
+                   f"or the API's out_of_sequence, applies those instead. " if passed else "Windows applies such entries too. ") + "The logs do not have " + (f"entry {lost[0]}" if lost[0] == lost[1] else f"entries {lost[0]} to {lost[1]}") +
                 ": Windows writes them to the hive before it uses a log again, but the files do not show that it did")
     return hive
 
@@ -290,11 +326,17 @@ def _filetime_text(value: int) -> str:
 
 
 def _newest_key(data: bytes | bytearray) -> int | None:
-    """When the newest of the keys that the root leads to was written (a FILETIME). None where not every key is found that the
-    keys count, as with a damaged list: the newest can be a lost one. Each cell is looked at once, and no more list entries than
+    """When the newest of the keys was written (see _key_times)."""
+    times = _key_times(data)
+    return max(time for time, _ in times.values()) if times else None
+
+
+def _key_times(data: bytes | bytearray) -> dict[int, tuple[int, int]] | None:
+    """When each of the keys that the root leads to was written (a FILETIME), and the place of the key it is in, by the place of its cell. None where not every key is
+    found that the keys count, as with a damaged list: the newest can be a lost one. Each cell is looked at once, and no more list entries than
     the hive has room for."""
     size, room = len(data) - BASE_BLOCK, len(data) // 4
-    cells, seen, newest, found, counted = [struct.unpack_from("<I", data, 36)[0]], set(), 0, 0, 1
+    cells, seen, times, counted = [struct.unpack_from("<I", data, 36)[0]], set(), {}, 1
     while cells:
         at = cells.pop()
         if at in seen or at % 8 or at + 8 > size:
@@ -303,7 +345,7 @@ def _newest_key(data: bytes | bytearray) -> int | None:
         start = BASE_BLOCK + at + 4
         kind = bytes(data[start:start + 2])
         if kind == b"nk" and at + 36 <= size:
-            newest, found = max(newest, struct.unpack_from("<Q", data, start + 4)[0]), found + 1
+            times[at] = struct.unpack_from("<Q4xI", data, start + 4)
             if subkeys := struct.unpack_from("<I", data, start + 20)[0]:
                 counted += subkeys
                 cells.append(struct.unpack_from("<I", data, start + 28)[0])
@@ -312,7 +354,7 @@ def _newest_key(data: bytes | bytearray) -> int | None:
             count = min(struct.unpack_from("<H", data, start + 2)[0], (size - at - 8) // step, room)
             room -= count
             cells.extend(entry[0] for entry in struct.iter_unpack("<I4x" if step == 8 else "<I", data[start + 4:start + 4 + step * count]))
-    return newest if found == counted else None
+    return times if len(times) == counted else None
 
 
 def _adds_nothing(primary: bytes, entries: dict, order: list[int]) -> bool:

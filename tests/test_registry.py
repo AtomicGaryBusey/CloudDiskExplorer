@@ -237,6 +237,109 @@ def test_log_entries_that_do_not_follow_are_not_applied_unless_shown_to_be_newer
     assert applied(bytes(clean), numbered(entry3, 9)).applied == 0
 
 
+def _turns(number: int, sequence: int = 0) -> bytes:
+    """A hive of four keys, each on a page of its own, after `number` changes: change N is to key K(N % 4) and its time."""
+    root = hw.Key("ROOT", 1)
+    for k in range(4):
+        last = max((n for n in range(number + 1) if n % 4 == k), default=0)
+        root.key(f"K{k}", 10**17 + last * 10**7).value("N", hw.REG_DWORD, last).value("filler", hw.REG_BINARY, bytes([k + 1]) * 5000)
+    return hw.hive(root, sequence + 1, sequence)
+
+
+def _change(number: int) -> list[tuple[int, bytes]]:
+    """The pages that change `number` changed."""
+    old, new = _turns(number - 1)[4096:], _turns(number)[4096:]
+    return [(at, new[at:at + 512]) for at in range(0, len(new), 512) if old[at:at + 512] != new[at:at + 512]]
+
+
+@pytest.mark.parametrize("flushed, first, second, want, applied", [
+    (14, (10, 12), (15, 16), 16, 2),        # the hive has changes 10 to 14 already: 10 to 12 again would roll it back
+    (12, (10, 12), (15, 16), 16, 2),        # it has 10 to 12, and nothing shows 13 and 14: the newer ones are still applied
+    (9, (10, 12), (15, 16), 12, 3),         # it lacks 10: its own entries, in their order, and no more after the gap
+    (16, (10, 12), (15, 16), 16, None),     # it has all of them
+    (18, (10, 12), (15, 16), 18, None),     # it is newer than all of them
+    (9, (10, 12), (13, 16), 16, 7)])
+def test_an_old_entry_that_follows_the_hive_does_not_keep_the_newer_ones_out(flushed, first, second, want, applied):
+    """Windows 11 writes pages to the hive and leaves its number (10 is the next here), then uses a log again from its start.
+    The entries that the number leads to can then still be in the other log: they are old, and the newest are after a gap."""
+    primary = _turns(flushed, 10)
+    size = len(primary) - 4096
+    logs = [hw.new_log(a, [_change(n) for n in range(a, b + 1)], size) for a, b in (first, second)]
+    for given in logs, logs[::-1]:
+        hive, report = registry.open_hive(primary, given)
+        found = {key.name: {v.name: v.value for v in key.values()}["N"] for key in hive.root().subkeys()}
+        good = {f"K{k}": max((n for n in range(want + 1) if n % 4 == k), default=0) for k in range(4)}
+        if (flushed, want) == (12, 16):
+            good["K2"], good["K1"] = 10, 9          # changes 13 and 14 are nowhere
+        assert found == good, report
+        assert report.applied == (applied or 0)
+        text = " ".join(report.warnings)
+        assert ("--apply-unordered-logs" in text) == (applied in (2, None))
+        asked = registry.open_hive(primary, given, True)[1]                     # and they can be applied all the same
+        assert asked.applied == (7 if applied == 7 else 3) and asked.sequence[1] == (16 if applied == 7 else 12)
+        if want == 16 and applied == 2:
+            assert report.sequence == (16, 16) and report.out_of_sequence
+            assert "entries 15 to 16 do not follow" in text and "number (10)" in text and "because they are newer than the hive" in text
+            assert "Entries 10 to 12 follow the number" in text and "do not have entries 13 to 14:" in text and "Windows applies" not in text
+        elif applied is None:
+            assert report.sequence == (11, 10) and "None of its logs' entries 10 to 16 is applied" in text and "entries 10 to 12, which" in text and "3 key(s) back" in text and len(report.warnings) == 1
+        else:
+            assert report.sequence == (want, want) and not report.out_of_sequence
+
+
+def test_a_key_with_a_time_of_the_future_keeps_no_entry_out():
+    """Anyone can set a key's time. Entries that follow the hive and make a key newer are applied, whatever another key's time is."""
+    primary = bytearray(_turns(9, 10))
+    at = primary.index(struct.pack("<Q", 10**17 + 9 * 10**7))                   # K1's, which change 10, 11 and 12 leave as it is
+    struct.pack_into("<Q", primary, at, 2 * 10**17)
+    size = len(primary) - 4096
+    report = registry.open_hive(bytes(primary), [hw.new_log(10, [_change(n) for n in (10, 11, 12)], size), hw.new_log(15, [_change(15)], size)])[1]
+    assert report.applied == 3 and report.sequence == (12, 12) and not report.warnings
+
+
+def _pages(old: bytes, new: bytes) -> list[tuple[int, bytes]]:
+    """The pages of two hives of one size that differ, as the second has them."""
+    return [(at - 4096, new[at:at + 512]) for at in range(4096, len(new), 512) if old[at:at + 512] != new[at:at + 512]]
+
+
+@pytest.mark.parametrize("parent, applied", [(10**17, 1), (3 * 10**17, 0)])
+def test_a_key_that_only_an_entry_has_is_new_or_was_deleted_since(parent, applied):
+    """New if it was written after the key it is in was: the entry is applied then, whatever times it sets back. Else it is a key
+    that was deleted since, and the note says that it is not shown."""
+    def made(with_key: bool, other: int) -> bytes:
+        root = hw.Key("ROOT", parent)
+        root.key("A", other)
+        if with_key:
+            root.key("MADE", 2 * 10**17)
+        return hw.hive(root, 11, 10)
+    primary, newer = made(False, 10**17 + 5), made(True, 10**17)
+    primary = primary.ljust(len(newer), b"\0")
+    size = len(newer) - 4096
+    hive, report = registry.replay(primary, [hw.new_log(10, [_pages(primary, newer)], size), hw.new_log(15, [[(0, primary[4096:4608])]], size)])
+    assert report.applied == applied, report
+    if not applied:
+        assert bytes(hive) == primary and "1 key(s) that the hive does not have" in " ".join(report.warnings)
+        assert "the time of 1 key(s) back" in " ".join(report.warnings)
+
+
+def test_two_hives_with_no_key_in_common_are_not_compared(monkeypatch):
+    """There is nothing to tell old from new by: the entries are used in their order."""
+    primary = _turns(12, 10)
+    size = len(primary) - 4096
+    answers = iter([{32: (5, 0)}, {64: (5, 0)}])
+    monkeypatch.setattr(registry, "_key_times", lambda data: next(answers))
+    assert registry.replay(primary, [hw.new_log(10, [_change(10)], size), hw.new_log(15, [_change(15)], size)])[1].applied == 1
+
+
+def test_entries_that_the_hive_has_are_used_where_the_later_ones_are_no_newer():
+    """Its own entries bring the hive's newest key again, and the ones after the gap an older one: nothing is rolled back."""
+    primary = _turns(12, 10)
+    size = len(primary) - 4096
+    report = registry.open_hive(primary, [hw.new_log(10, [_change(n) for n in (10, 11, 12)], size), hw.new_log(15, [_change(8)], size)])[1]
+    assert report.applied == 3 and report.sequence == (12, 12) and not report.warnings and not report.out_of_sequence
+    assert "entry 13 is missing" in " ".join(report.notes)
+
+
 def test_the_times_of_keys_are_read_of_any_bytes():
     import random
 
