@@ -207,12 +207,12 @@ Commit `8e81765123acb91b5f7b2064bd84496daa3180ec`. Every whole run was at this c
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,095 passed, 174 skipped, 0 failed | 15 reports, all met | 1,018 of 1,018 | four Pythons: 192 each; both installs | 157 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,117 passed, 0 failed | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 194 each; both installs | 66 min |
 | Windows 11 ARM64 (the Surface laptop; ended after the build was named) | 2 | `tools/ci.py run` | 11,100 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 193 each; both installs | 147 min |
-| Linux x64, Azure VM | 2 | `tools/ci.py run` | asked for when the build was named | | | | |
+| Linux x64, Azure VM (ended after the build was named) | 2 | `tools/ci.py run` | 11,114 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 194 each; both installs | 105 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `6bff932e` (`mcp-stable-20270101b`), whose suite passed against it on macOS (13,199 passed), Windows x64 (13,161 passed) and Linux ARM64 (13,190 passed).
+The MCP server's build for it is `6bff932e` (`mcp-stable-20270101b`), whose suite passed against it on macOS (13,199 passed), Windows x64 (13,161 passed), Linux ARM64 and Windows ARM64 (13,190 passed on each), and Linux x64 (13,189 passed).
 
 ### stable-20270101: a45bdc3a (named 2027-01-01, tag object `134934a8`)
 
