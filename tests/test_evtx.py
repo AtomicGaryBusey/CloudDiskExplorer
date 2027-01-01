@@ -1557,6 +1557,29 @@ def test_a_record_the_chunk_header_does_not_count_yet_is_marked():
     assert all("the chunk's header may be behind" in r.recovered for r in records[7:])
 
 
+def test_a_record_with_the_next_number_further_on_is_an_earlier_uses():
+    """The engineering review of 2027-01-01: the number alone made an earlier use's record the log's own, also with what is left
+    of another between them, and one that could not be decoded a loss of the log's."""
+    def long(log, number):
+        return log.add([("EventData", [], [("Data", [("Name", "N")], ["v" * 200])])], [], template=f"t{number}")
+
+    log, _ = _numbered(1)
+    end, old = len(log.chunks[0]), made.Log()
+    long(old, 1)
+    second = len(old.chunks[0])
+    long(old, 2)
+    assert second > end and old.next == 3
+    under = bytearray(old.chunks[0])
+    struct.pack_into("<Q", under, second + 16, made.WRITTEN - 864_000_000_000)          # a day before the log's own
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [(r.record, r.left) for r in records] == [(1, False), (2, True)]
+    assert evtx.EARLIER_USE in records[1].recovered and "follows on" not in records[1].recovered
+    under[second + 24 + 4] = 0x1F                       # and where it cannot be decoded, no record of the log is lost
+    records, problems = _read(log.bytes(under={0: bytes(under)}))
+    assert [r.record for r in records] == [1] and not evtx.read_in_part(problems)
+    assert any("1 could not be decoded (what they need was written over)" in p for p in problems)
+
+
 def test_a_live_record_the_chunk_header_does_not_count_is_lost_with_a_word():
     """One that could not be decoded was counted with what an earlier use left, "written over", as no loss."""
     log, starts = _numbered(9)

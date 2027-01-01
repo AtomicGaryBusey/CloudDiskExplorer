@@ -742,6 +742,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     left = left or Left()
     reader, gaps, failed, why, read = binxml.Reader(chunk), [], [], None, set()
     newest, told, behind = None, 0, 0       # `behind`: of those failed, the ones the chunk's header does not count
+    ended = CHUNK_HEADER                    # where the last record ended: one that goes on from it begins there
     for offset, size, header_number in _records(chunk, end, gaps):
         written, = struct.unpack_from("<Q", chunk, offset + 16)
         if offset >= end:
@@ -749,8 +750,8 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                 left.copies += 1
                 continue
             unread, guessed = reader.unread, reader.guessed
-            follows = newest is not None and header_number == newest + 1 and header_number not in left.starts
-            newest = header_number if follows else None
+            follows = newest is not None and offset == ended and header_number == newest + 1 and header_number not in left.starts
+            newest, ended = header_number if follows else None, offset + size
             try:
                 rec = _record(reader.record(offset, size, checked=True), number, reader)
             except Exception as exc:
@@ -777,7 +778,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             if gap[1] > checked:            # as a record that cannot be decoded: its template may be the damaged part
                 _distrust(reader, *gap)
         told = len(gaps)
-        newest = header_number
+        newest, ended = header_number, offset + size
         left.own(header_number, written)
         try:
             rec = _record(reader.record(offset, size), number, reader)
