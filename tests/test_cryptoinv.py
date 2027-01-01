@@ -181,7 +181,7 @@ def test_two_folders_whose_names_differ_in_case_alone_are_both_given(tmp_path, m
         ("/Users/ann/.ssh/authorized_keys:1", "user ann"), ("/users/ann/.ssh/authorized_keys:1", "user kim")]
 
 
-@pytest.mark.parametrize("folders", [["/home/ann"], ["/Users/ann"], ["/Users/ANN", "/Users/ann"]])
+@pytest.mark.parametrize("folders", [["/home/ann"], ["/srv/ann"], ["/Users/ann"], ["/Users/ANN", "/Users/ann"]])
 def test_keys_are_told_of_the_account_whose_folder_they_are_in(tmp_path, monkeypatch, folders):
     """The commit security review of ee70b728: a line of /etc/passwd with the folder in other letters, before the account's own, or an
     empty folder whose name differs in case alone, took the account's keys for its own."""
