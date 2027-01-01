@@ -131,6 +131,7 @@ OPENED_TYPES = {**{name: ('"%1" %*',) for name in ("exefile", "comfile", "piffil
                 "scrfile": ('"%1" /s',), "mscfile": ('mmc.exe "%1" %*',), "ms-settings": ()}
 COM_SERVERS = ("InprocServer32", "InprocHandler32", "LocalServer32", "LocalServer", "InprocServer", "TreatAs", "ScriptletURL")
 COM_BASES = ("CLSID", "Wow6432Node\\CLSID")
+MAX_TYPE_NAME = 1_024           # characters of the name of a type (Windows' own have under 40): it is a path of keys, each part of which is looked for
 MAX_CLASSES = 20_000            # COM classes of one account, or of the machine (Windows 10 has under 7,000)
 MAX_CLASS_ROWS = 20_000
 DRIVERS, SERVICES, PER_USER = 0x0F, 0x30, 0xC0          # bits of a service's Type
@@ -619,7 +620,9 @@ class Finder:
             key = self._open(hive, path, prefix + ext)
             own = self._values(key, [MAX_PLACE_VALUES], path, ("",)).get("") if key is not None else None
             own = own.partition("\0")[0] if isinstance(own, str) else ""         # as Windows reads it: spaces are part of it
-            if own and own.lower() != usual:
+            if len(own) > MAX_TYPE_NAME:
+                self._tell(path, "type", f"not read: a {ext} file is of a type whose name has {len(own)} characters ({_cut(own)[:60]}...): what opens it is not listed")
+            elif own and own.lower() != usual:
                 types.setdefault(own, ())
                 self.notes.append(f"{path}: a {ext} file is of the type {own[:255]!r}, and not {usual}: what opens that type opens it")
         for name, usual in types.items():
@@ -793,27 +796,44 @@ class Finder:
         data = b"".join(files.stream(self.volume, self.disk, row))
         text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-16-le" if data[1:2] == b"\0" else "latin-1", "replace")
         section, scripts = "", {}
-        for line in text.splitlines():
-            line = line.strip()
-            if line.startswith("[") and line.endswith("]"):
-                section = line[1:-1].strip().lower()
-            elif got := re.fullmatch(r"(?i)(\d{1,9})(cmdline|parameters)\s*=(.*)", line):
-                scripts.setdefault((section, int(got[1])), {})[got[2].lower()] = got[3].strip()
+        for line in re.split(r"[\r\n]+", text):                     # Windows ends a line at these only: not at U+2028 and the like
+            line = line.strip(" \t\0")
+            if line.startswith("["):
+                section = line[1:].partition("]")[0].strip(" \t").lower()       # what follows the ] is passed over
+            elif got := re.fullmatch(r"(?is)([0-9]+)(cmdline|parameters)[ \t]*=(.*)", line):
+                said = got[3].strip(" \t")
+                if len(said) > 1 and said[0] == said[-1] and said[0] in "\"'":
+                    said = said[1:-1]
+                scripts.setdefault((section, got[1]), {}).setdefault(got[2].lower(), []).append(said)
         room = [MAX_SCRIPTS]
-        for (section, _), found in sorted(scripts.items()):
-            command = found.get("cmdline")
-            if not command or section not in POLICY_WHEN:
-                continue
-            if "\\" in command or "%" in command:
-                target, state = self.target(f'"{command}"', here, ext="")
-            else:
-                place = f"{row['parent_path']}/{section}/{command}"
-                target, state = self._shown(place, here), self._look(place)
-            if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
-                            p for p in (command, found.get("parameters")) if p), schedule=POLICY_WHEN[section], target=target, target_state=state,
-                            value=section, **self._times(row), note="a PowerShell script" if row["name"].lower() == "psscripts.ini" else None):
-                self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts: the rest is not listed")
-                return
+        for (section, number), found in sorted(scripts.items(), key=lambda one: (one[0][0], len(one[0][1]), one[0][1])):
+            for count, command in enumerate(found.get("cmdline", ())):
+                if not command:
+                    continue
+                note = ["a PowerShell script"] if row["name"].lower() == "psscripts.ini" else []
+                if count or len(number) > 1 and number.startswith("0"):
+                    note.append(f"its number ({_cut(number)[:40]}) is there more than once: Windows takes the first" if count else
+                                f"its number is written {_cut(number)[:40]}: Windows does not write it so, and may not run it")
+                if len(parameters := found.get("parameters", [])) > 1:
+                    note.append("there is more than one line of parameters for its number: the first is given")
+                target, state = self._script(command, f"{row['parent_path']}/{section}/", here)
+                when = POLICY_WHEN.get(section) or f"not known: it is in a section [{_cut(section)[:200]}], which is none of Windows' events"
+                if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
+                                p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section,
+                                **self._times(row), note="; ".join(note) or None):
+                    self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts: the rest is not listed")
+                    return
+
+    def _script(self, command: str, folder: str, here: Windows) -> tuple[str | None, str | None]:
+        """(a script's file, whether it is there). A bare name is in the folder of its event, or else where Windows looks for programs."""
+        if re.search(r"[\\/%]|^[A-Za-z]:", command):
+            return self.target('"' + command.replace("/", "\\") + '"', here, ext="")
+        place = folder + command
+        if (state := self._look(place)) == "not there":
+            target, other = self.target(f'"{command}"', here)
+            if other in ("there", "deleted"):
+                return target, other
+        return self._shown(place, here), state
 
     @staticmethod
     def _shown(path: str, here: Windows) -> str:

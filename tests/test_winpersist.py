@@ -561,6 +561,13 @@ def test_a_type_of_any_name_is_followed(tmp_path, monkeypatch, name):
     assert any(f"of the type {name!r}" in n for n in result.notes)
 
 
+def test_a_type_with_a_name_that_is_too_long_is_said(tmp_path, monkeypatch):
+    """The commit security review of 8c49b999: the name is a path of keys, and had no limit."""
+    name = "a\\" * 600
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), CLASSES: _hive({".exe": {"": name}})})
+    assert result.summary["not_whole"] == [CLASSES] and any("whose name has 1200 characters" in n for n in result.notes)
+
+
 def test_more_class_hives_than_are_read_is_said(tmp_path, monkeypatch):
     from cdexp import execution
 
@@ -584,6 +591,7 @@ def test_group_policy_scripts(tmp_path, monkeypatch):
     assert [(r["label"], r["program"], r["schedule"], r["target_state"], r["user"]) for r in found] == [
         ("\\\\srv\\s.ps1", "\\\\srv\\s.ps1", "at boot", "not looked for: on another computer", None),
         ("first.cmd", "first.cmd", "when any account signs in", "there", None), ("C:\\x\\in.bat", "C:\\x\\in.bat -a b", "when any account signs in", "not there", None),
+        ("no.cmd", "no.cmd", "not known: it is in a section [other], which is none of Windows' events", "not there", None),
         ("off.cmd", "off.cmd", "at shutdown", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545")]
     assert found[1]["target"] == "C:\\Windows\\System32\\GroupPolicy\\User\\Scripts\\logon\\first.cmd" and found[0]["note"] == "a PowerShell script"
     assert result.summary["not_whole"] == [] and "Group Policy" not in winpersist.NOT_READ
@@ -593,3 +601,19 @@ def test_group_policy_scripts(tmp_path, monkeypatch):
             patch.setattr(winpersist, name, most)
             rows, result = _run(tmp_path / str(n), monkeypatch, contents)
         assert sum(r["kind"] == "Group Policy script" for r in rows) == want and machine in result.summary["not_whole"]
+
+
+def test_a_list_of_policy_scripts_is_read_as_windows_reads_it(tmp_path, monkeypatch):
+    """The commit security review of 55c0688d: nothing in the list may be passed over without a word."""
+    path = "/Windows/System32/GroupPolicy/User/Scripts/scripts.ini"
+    text = ("[Logon] x\r\n0CmdLine=a.bat\r\n0CmdLine=b.bat\r\n00CmdLine=c.bat\r\n1CmdLine=\"C:/x/d.bat\"\r\n1Parameters=p\u2028q\x85r\r\n1Parameters=s\r\n"
+            "2CmdLine=C:e.bat\r\n10CmdLine=cmd.exe\r\n[Lo gon]\r\n0CmdLine=f.bat\r\n")
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({}), path: text.encode("utf-16"), "/x/d.bat": b"x", "/Windows/System32/cmd.exe": b"MZ"})
+    found = {r["label"]: r for r in rows if r["kind"] == "Group Policy script"}
+    assert list(found) == ["f.bat", "a.bat", "b.bat", "C:/x/d.bat", "C:e.bat", "c.bat", "cmd.exe"]
+    assert "none of Windows' events" in found["f.bat"]["schedule"] and found["a.bat"]["schedule"] == "when any account signs in"
+    assert found["a.bat"]["note"] is None and "Windows takes the first" in found["b.bat"]["note"] and "is written 00" in found["c.bat"]["note"]
+    assert found["C:/x/d.bat"]["program"] == "C:/x/d.bat p\\u2028q\\x85r" and "more than one line of parameters" in found["C:/x/d.bat"]["note"]
+    assert (found["C:/x/d.bat"]["target"], found["C:/x/d.bat"]["target_state"]) == ("C:\\x\\d.bat", "there")
+    assert found["C:e.bat"]["target"] == "C:\\e.bat"
+    assert (found["cmd.exe"]["target"], found["cmd.exe"]["target_state"]) == ("C:\\Windows\\system32\\cmd.exe", "there")
