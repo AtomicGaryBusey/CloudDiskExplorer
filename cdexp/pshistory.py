@@ -12,11 +12,12 @@ from __future__ import annotations
 import re
 
 # in whatever profile: a user's, SYSTEM's (System32 and SysWOW64, config\\systemprofile), a service account's, an older installation's
+_UNDER = r"/appdata/roaming/microsoft/windows/powershell/psreadline/[^/]+$"        # the profile folder, at once followed by this
 HISTORY = re.compile(r"(?i)^/(?:.*/)?appdata/roaming/microsoft/windows/powershell/psreadline/[^/]+_history\.txt$")
 ACCOUNTS = (
-    (re.compile(r"(?i)^(?:/windows\.old)?/(?:users|documents and settings)/([^/]+)/appdata/"), None),
-    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/(?:system32|syswow64)/config/systemprofile/"), "SYSTEM"),
-    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/serviceprofiles/([^/]+)/"), None))
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:users|documents and settings)/([^/]+)" + _UNDER), None),
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/(?:system32|syswow64)/config/systemprofile" + _UNDER), "SYSTEM"),
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/serviceprofiles/([^/]+)" + _UNDER), None))
 MAX_HISTORY = 32 << 20          # PSReadLine keeps 4096 commands by default; a file past this is not read
 MAX_COMMANDS = 200_000
 MAX_COMMAND = 16_384            # characters of one command given (a pasted script can be long); the rest is counted

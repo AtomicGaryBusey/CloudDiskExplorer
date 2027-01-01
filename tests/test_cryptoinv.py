@@ -142,6 +142,17 @@ def test_ssh_keys_of_windows_and_macos(tmp_path, monkeypatch):
     assert any(r["source"].startswith("/PROGRAMDATA/ssh/sshd_config") for r in rows)
 
 
+def test_ssh_file_names_in_any_case_where_the_system_opens_them_so(tmp_path, monkeypatch):
+    """The commit security review of 5ae080cb: Windows opens Authorized_Keys as well, and the list passed it by."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/Users/ann/.ssh/Authorized_Keys": key, "/ProgramData/ssh/Administrators_Authorized_Keys": key, "/ProgramData/ssh/SSHD_CONFIG": b"Ciphers aes256-ctr\n",
+        "/ProgramData/ssh/SSH_HOST_RSA_KEY.PUB": key, "/ProgramData/ssh/SSHD_CONFIG.D/A.CONF": b"MACs hmac-sha1\n", "/home/kim/.ssh/Authorized_Keys": key}))
+    assert {r["source"].split(":")[0] for r in rows} == {
+        "/Users/ann/.ssh/Authorized_Keys", "/ProgramData/ssh/Administrators_Authorized_Keys", "/ProgramData/ssh/SSHD_CONFIG",
+        "/ProgramData/ssh/SSH_HOST_RSA_KEY.PUB", "/ProgramData/ssh/SSHD_CONFIG.D/A.CONF"}       # not Linux': its sshd opens the exact name
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"

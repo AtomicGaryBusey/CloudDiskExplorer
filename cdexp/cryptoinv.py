@@ -282,9 +282,14 @@ def ssh(inv: Inventory, homes: list) -> None:
             if found:
                 _ssh_public(inv, f"{row['path']}:{number}", f"{found[1]} {found[2]}", "ssh-authorized-key", user)
 
-    for row in (row for folder in SSH_FOLDERS for row in _any_case(inv, folder)):
+    def named(row, exact: bool) -> str:
+        """Its name, as the system that reads it compares it: Windows and macOS open Authorized_Keys too, Linux does not."""
         name = row["path"].rsplit("/", 1)[-1]
-        if row["kind"] == "file" and name.lower() == "administrators_authorized_keys":
+        return name if exact else name.lower()
+
+    for folder, row in ((folder, row) for folder in SSH_FOLDERS for row in _any_case(inv, folder)):
+        name = named(row, folder == "/etc/ssh")
+        if row["kind"] == "file" and name == "administrators_authorized_keys":
             authorized(row, "every administrator")         # Windows' sshd reads it in place of an administrator's own
         elif row["kind"] == "file" and name.startswith("ssh_host_") and name.endswith("_key.pub"):
             _ssh_public(inv, row["path"], (inv.reader.text(row) or "").strip(), "ssh-host-key")
@@ -292,11 +297,12 @@ def ssh(inv: Inventory, homes: list) -> None:
             _ssh_config(inv, row["path"], inv.reader.text(row) or "")
         elif row["kind"] == "dir" and name in ("sshd_config.d", "ssh_config.d"):
             for inner in inv.reader.children(row["path"]):
-                if inner["kind"] == "file" and inner["path"].endswith(".conf"):
+                if inner["kind"] == "file" and named(inner, folder == "/etc/ssh").endswith(".conf"):
                     _ssh_config(inv, inner["path"], inv.reader.text(inner) or "")
+    linux = {home for home, _ in homes}
     for home, user in dict([*_other_homes(inv), *homes]).items():
         for row in inv.reader.children(f"{home}/.ssh") or _any_case(inv, f"{home}/.ssh"):
-            name = row["path"].rsplit("/", 1)[-1]
+            name = named(row, home in linux)
             if row["kind"] != "file":
                 continue
             if name.endswith(".pub"):

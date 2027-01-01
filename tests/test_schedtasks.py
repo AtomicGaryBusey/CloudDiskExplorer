@@ -143,6 +143,12 @@ def test_job_files_are_said_to_be_not_read(tmp_path, monkeypatch):
     assert note.startswith("1 .job file(s)") and "/WINDOWS/Tasks/At1.job" in note
 
 
+def test_very_many_job_files_are_counted_to_a_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(schedtasks, "MAX_TASKS", 20)
+    _, result = _tasks_of(tmp_path, monkeypatch, {f"/Windows/Tasks/{n:02}.job": b"x" for n in range(30)})
+    assert any(n.startswith("20 or more .job file(s)") and n.endswith("09.job and more") for n in result.notes)
+
+
 def _tree(change=lambda tree: None):
     """(the hive's bytes, the Tree's first keys A, B and C, each with an Id)."""
     root = hw.Key("SOFTWARE")

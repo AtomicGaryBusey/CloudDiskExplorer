@@ -57,7 +57,8 @@ def test_the_history_of_every_profile_is_read_and_says_whose_it_is(tmp_path, mon
     end = "/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
     of = {"/Users/ann": "ann", "/Windows/System32/config/systemprofile": "SYSTEM", "/Windows/SysWOW64/config/systemprofile": "SYSTEM",
           "/Windows/ServiceProfiles/NetworkService": "NetworkService", "/Windows.old/Users/bob": "bob",
-          "/Users/bob/Documents/Users/ann": None, "/Profiles/kim": None}            # a copy, or a profile on another path: whose is not known
+          "/Users/bob/Documents/Users/ann": None, "/Users/ann/AppData/Local/Temp/x": None, "/Windows/ServiceProfiles/a/b": None,
+          "/Windows/System32/config/systemprofile/x": None, "/Profiles/kim": None}            # a copy, or a profile on another path: whose is not known
     session = _session(tmp_path, monkeypatch, {folder + end: f"whoami {n}\n".encode() for n, folder in enumerate(of)})
     result = ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None)
     rows = list(result.rows)
