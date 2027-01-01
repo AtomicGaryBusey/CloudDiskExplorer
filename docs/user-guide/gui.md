@@ -910,7 +910,7 @@ them. It uses PhotoRec, a separate program. When PhotoRec is not installed, the 
 The activity shows how far the carve is. **Cancel** stops it. The results have one row for each picture, with its size, its hashes
 and its place on the disk. Select the name of a picture to see it. The pictures are in the output folder, with their hashes in
 `cdexp-manifest.csv`. If you move or change a picture there, the results do not show it any more: cdexp shows it only while its
-SHA-256 is the one that it recorded. A web browser cannot draw a TIFF picture: open it from the folder.
+SHA-256 is the one that it recorded. If a hash-set job matched the same contents to a known-bad set, the GUI asks you first. A web browser cannot draw a TIFF picture: open it from the folder.
 
 **A carved picture has no name, folder or times of its own.** Its name comes from PhotoRec, which makes it from the place where it
 found the picture. For what carving cannot find, read [Limits of carving](cli.md#limits-of-carving).

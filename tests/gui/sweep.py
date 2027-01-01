@@ -2041,8 +2041,13 @@ class Sweep:
                 route.fulfill(response=answer, json=told)
             page.route(re.compile(r"/api/jobs/\d+/result\?"), rows)
             asked = []
-            page.route(re.compile(r"/api/jobs/\d+/carved\?"), lambda route: (asked.append(route.request.url), route.fulfill(
-                body=png, headers={"X-Cdexp-Size": str(len(png)), "X-Cdexp-View-Cap": "1048576", "X-Cdexp-View-Cut": "0"})))
+
+            def carved(route):      # the picture's contents matched a known-bad set: given once that is confirmed
+                asked.append(route.request.url)
+                if not route.request.url.endswith("&confirm_known_bad=1"):
+                    return route.fulfill(status=409, json={"error": "it matched", "code": "known_bad", "sets": "badset"})
+                route.fulfill(body=png, headers={"X-Cdexp-Size": str(len(png)), "X-Cdexp-View-Cap": "1048576", "X-Cdexp-View-Cut": "0"})
+            page.route(re.compile(r"/api/jobs/\d+/carved\?"), carved)
             self.record("artifact-forms", "with free space only, Carve pictures does not say that the whole volume is copied",
                         dialog.get_by_text("The free space of the volume (at most").count() > 0
                         and dialog.get_by_text("The whole volume").count() == 0)
@@ -2055,6 +2060,15 @@ class Sweep:
             self.shot(page, "carve-results")
             self.record("artifact-forms", "a carve of the free space runs from its dialog to its results", done.count() > 0)
             page.get_by_role("button", name="View f0000001.png").first.click()
+            question = page.get_by_role("alertdialog")
+            try:
+                question.first.wait_for(timeout=10000)
+                self.shot(page, "carve-known-bad")
+                self.record("artifact-forms", "a carved picture that matched a known-bad set is asked about first, naming the set",
+                            "badset" in question.first.inner_text() and "f0000001.png" in question.first.inner_text())
+                question.get_by_role("button", name="Show").click()
+            except Exception as exc:
+                self.record("artifact-forms", "a carved picture that matched a known-bad set is asked about first, naming the set", False, str(exc))
             image = page.get_by_test_id("viewer-image")
             try:
                 image.first.wait_for(timeout=10000)
@@ -2063,7 +2077,7 @@ class Sweep:
             self.shot(page, "carve-picture")
             viewer = page.get_by_role("dialog", name="View f0000001.png")
             self.record("artifact-forms", "a carved picture is drawn from its row, with no path asked for and no Download",
-                        image.count() > 0 and len(asked) > 0 and asked[0].endswith("carved?row=0")
+                        image.count() > 0 and len(asked) > 0 and asked[-1].endswith("carved?row=0&confirm_known_bad=1")
                         and image.first.evaluate("(i) => i.complete && i.naturalWidth === 1")
                         and viewer.get_by_role("button", name="Download").count() == 0, str(asked))
             viewer.get_by_role("button", name="Close").first.click()

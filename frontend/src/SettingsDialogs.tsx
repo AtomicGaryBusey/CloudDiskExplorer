@@ -13,22 +13,24 @@ import {
   SpinButton,
   Switch,
 } from "@fluentui/react-components";
-import { settingsApi, type Entry, type Settings } from "./api";
+import { settingsApi, type KnownBadFile, type Settings } from "./api";
 import { printable } from "./format";
 
-export function KnownBadDialog({ entry, message, onAnswer }: { entry: Entry; message: string; onAnswer: (yes: boolean) => void }) {
+export function KnownBadDialog({ entry, message, onAnswer }: { entry: KnownBadFile; message: string; onAnswer: (yes: boolean) => void }) {
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onAnswer(false)} modalType="alert">
       <DialogSurface style={{ maxWidth: 560 }}>
         <DialogBody>
-          <DialogTitle>Download a file matched to a known-bad hash set?</DialogTitle>
+          <DialogTitle>{entry.toView ? "Show" : "Download"} a file matched to a known-bad hash set?</DialogTitle>
           <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             <span>
               <b>{printable(entry.name)}</b> has the hash of a file in a known-bad hash set: {printable(message)}.
             </span>
             <span>
-              Its contents may be contraband or malicious. Downloading saves a copy on this computer, and with a
-              case open the download is recorded.
+              Its contents may be contraband or malicious.{" "}
+              {entry.toView
+                ? "With a case open, that you looked at it is recorded."
+                : "Downloading saves a copy on this computer, and with a case open the download is recorded."}
             </span>
           </DialogContent>
           <DialogActions>
@@ -36,7 +38,7 @@ export function KnownBadDialog({ entry, message, onAnswer }: { entry: Entry; mes
               Cancel
             </Button>
             <Button appearance="primary" onClick={() => onAnswer(true)}>
-              Download
+              {entry.toView ? "Show" : "Download"}
             </Button>
           </DialogActions>
         </DialogBody>

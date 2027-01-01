@@ -30,7 +30,7 @@ import {
   Settings16Regular,
   LockClosedRegular,
 } from "@fluentui/react-icons";
-import { api, ApiError, setKnownBadAsk, token, type AnalysisKind, type CaseStatus, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
+import { api, ApiError, setKnownBadAsk, token, type KnownBadFile, type AnalysisKind, type CaseStatus, type DiskSummary, type Entry, type Job, type ServerInfo, type VolumeInfo } from "./api";
 import { ANALYSIS_TITLES, AnalysisDialog, type AnalysisRequest } from "./AnalysisDialogs";
 import { AboutDialog } from "./AboutDialog";
 import { KnownBadDialog, SettingsDialog } from "./SettingsDialogs";
@@ -205,7 +205,7 @@ function Explorer() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // A download of a file a hash-set job matched to a known-bad set waits for this question's answer (api.startDownload)
-  const [knownBad, setKnownBad] = useState<{ entry: Entry; message: string; answer: (yes: boolean) => void } | null>(null);
+  const [knownBad, setKnownBad] = useState<{ entry: KnownBadFile; message: string; answer: (yes: boolean) => void } | null>(null);
   useEffect(() => {
     setKnownBadAsk((entry, message) => new Promise<boolean>((answer) => setKnownBad({ entry, message, answer })));
     return () => setKnownBadAsk(null);

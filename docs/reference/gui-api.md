@@ -3247,6 +3247,7 @@ The first bytes of a file that the job carved, for the viewer (feature `carve-vi
 | Query | Meaning |
 |---|---|
 | `row` | The row of the results, from `0` |
+| `confirm_known_bad` | `1`: give a file whose contents a `hashset` job matched to a known-bad set, on any volume of the disk |
 
 Response `200`: the bytes, up to the limit of the viewer, with the headers `X-Cdexp-Size`, `X-Cdexp-View-Cap` and
 `X-Cdexp-View-Cut`, as [`view`](#get-apidisksdiskvolumeslabelview) gives them.
@@ -3255,7 +3256,7 @@ The request names a row, never a path. cdexp reads the file below the output fol
 file only if its SHA-256 is still the one in the row.**
 
 Errors: `404 not_found` (not a carve, or no such row), `409 output_changed` (the folder or the file is gone, or is not the same
-any more), `413 too_large_to_view`.
+any more), `409 known_bad` (see `confirm_known_bad`; `sets` names the sets), `413 too_large_to_view`.
 
 ### GET /api/jobs/{id}/result/provenance
 

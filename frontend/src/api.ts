@@ -1006,9 +1006,15 @@ export const settingsApi = {
   save: async (changes: Partial<Settings>) => (await call<Settings>("POST", "/api/settings", changes)).data,
 };
 
-/** What asks the examiner whether to download a file matched to a known-bad set (the app's dialog). */
-let askKnownBad: ((entry: Entry, message: string) => Promise<boolean>) | null = null;
-export function setKnownBadAsk(ask: ((entry: Entry, message: string) => Promise<boolean>) | null) {
+/** A file matched to a known-bad set, and whether it is asked for to be shown here, not to be downloaded. */
+export interface KnownBadFile {
+  name: string;
+  toView?: boolean;
+}
+
+/** What asks the examiner whether to download or show a file matched to a known-bad set (the app's dialog). */
+let askKnownBad: ((file: KnownBadFile, message: string) => Promise<boolean>) | null = null;
+export function setKnownBadAsk(ask: ((file: KnownBadFile, message: string) => Promise<boolean>) | null) {
   askKnownBad = ask;
 }
 
@@ -1060,17 +1066,24 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
     if (confirm) query.set("confirm_known_bad", "1");
     return fetchViewed(`${volBase(disk, volume)}/view?${query}`);
   };
+  return viewOnceAsked(entry, fetchView);
+}
+
+/** What `fetchView` gives, asked again with the confirmation where the file matched a known-bad set and the examiner says
+ *  yes to it; null where they say no. */
+async function viewOnceAsked(file: { name: string }, fetchView: (confirm: boolean) => Promise<Viewed>): Promise<Viewed | null> {
   try {
     return await fetchView(false);
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "known_bad" || !askKnownBad) throw e;
-    if (!(await askKnownBad(entry, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
+    if (!(await askKnownBad({ name: file.name, toView: true }, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
     return await fetchView(true);
   }
 }
 
 /** A carved picture, by its row of the carve's results: the server reads it where the carve wrote it, if it is unchanged. */
-export const viewCarved = (jobId: string, row: number): Promise<Viewed> => fetchViewed(`/api/jobs/${enc(jobId)}/carved?row=${row}`);
+export const viewCarved = (jobId: string, row: number, name: string): Promise<Viewed | null> =>
+  viewOnceAsked({ name }, (confirm) => fetchViewed(`/api/jobs/${enc(jobId)}/carved?row=${row}${confirm ? "&confirm_known_bad=1" : ""}`));
 
 async function fetchViewed(url: string): Promise<Viewed> {
   let response: Response;

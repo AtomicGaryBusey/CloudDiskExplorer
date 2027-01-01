@@ -8,6 +8,7 @@ Windows-made volume with a change journal and shadow copies).
 
 import csv
 import gzip
+import hashlib
 import io
 import json
 import sys
@@ -723,6 +724,21 @@ def test_a_carved_picture_is_shown_by_its_row_while_it_is_what_was_carved(gui, t
         def refused(why: bytes):
             response, raw = gui.request("GET", f"{base}?row=0")
             assert response.status == 409 and b"output_changed" in raw and why in raw, raw
+        known = hashlib.sha256(picture).hexdigest()
+        try:                    # a hash-set job matched a file of these contents, on a volume of the disk or another disk's
+            for disk, asked in (("ntfs-slack", False), ("history", True)):
+                gui.app.note_known_bad(disk, "another", [{"path": "/x.jpg", "verdict": "known-bad", "sets": "badset", "sha256": known}])
+                response, raw = gui.request("GET", f"{base}?row=0")
+                assert (response.status, b"known_bad" in raw and b"badset" in raw) == ((409, True) if asked else (200, False))
+            assert gui.request("GET", f"{base}?row=1")[0].status == 200
+            assert gui.request("GET", f"{base}?row=0&confirm_known_bad=0")[0].status == 409
+            assert gui.request("GET", f"{base}?row=0&confirm_known_bad=1")[1] == picture
+            with monkeypatch.context() as patch:
+                patch.setattr(settings, "load", lambda: {**loaded, "confirm_known_bad": False})
+                assert gui.request("GET", f"{base}?row=0")[1] == picture
+        finally:
+            gui.app.forget_known_bad("ntfs-slack")
+            gui.app.forget_known_bad("history")
         first = out / "carved.1" / "f0000001.jpg"
         kept = first.with_name("kept")
         first.rename(kept)

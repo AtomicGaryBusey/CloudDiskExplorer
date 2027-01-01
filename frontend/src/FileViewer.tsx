@@ -83,7 +83,7 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
 
 /** A carved picture (a row of a carve's results). It is a file on this computer already: no Download. */
 export function CarvedViewer({ jobId, row, name, onClose }: { jobId: string; row: number; name: string; onClose: () => void }) {
-  const read = useCallback(() => viewCarved(jobId, row), [jobId, row]);
+  const read = useCallback(() => viewCarved(jobId, row, name), [jobId, row, name]);
   return <Viewer name={name} read={read} onClose={onClose} />;
 }
 

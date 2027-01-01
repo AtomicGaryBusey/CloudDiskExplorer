@@ -253,6 +253,17 @@ class App:
         with self.lock:
             return self._known_bad_contents.get((name, label), {}).get(sha256)
 
+    def refuse_known_bad_copy(self, name: str, copy: str, sha256: str, confirmed: bool) -> None:
+        """As refuse_known_bad, for a file that was carved and has no path: by its contents, whichever volume of the
+        disk the matched file is in (a whole disk can be carved, and a copy of the file can be anywhere on it)."""
+        from . import settings
+
+        with self.lock:
+            sets = next((held[sha256] for (disk, _), held in self._known_bad_contents.items() if disk == name and sha256 in held), None)
+        if sets and not confirmed and settings.load()["confirm_known_bad"]:
+            raise ApiError(409, f"{copy} has the contents of a file that matched a known-bad hash set ({sets}); confirm to see it "
+                                f"(confirm_known_bad)", "known_bad", sets=sets)
+
     def forget_known_bad(self, name: str) -> None:
         """The disk of this name was removed, or is another one now."""
         with self.lock:
@@ -3676,6 +3687,8 @@ class Handler(BaseHTTPRequestHandler):
         from . import settings
 
         row, data = self.app.analyses.carved_file(job_id, query)
+        disk = self.app.jobs.get(job_id).meta["disk"]
+        self.app.refuse_known_bad_copy(disk, row["file"], row["sha256"], query.get("confirm_known_bad") == "1")
         self._redeemed = {"job": job_id, "row": query["row"], "file": row["file"], "file_sha256": row["sha256"]}
         cap = settings.load()["viewer_max_bytes"]
         self._stream("application/octet-stream", {
