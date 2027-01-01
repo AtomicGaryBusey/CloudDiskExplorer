@@ -162,6 +162,24 @@ def test_a_link_named_like_a_folder_being_deleted_is_not_followed(images, tmp_pa
     assert cachefolders.leftovers(images / "cache") == ["deleting-local-link"]
 
 
+def test_only_a_real_folder_is_handed_to_the_deletion(tmp_path, monkeypatch):
+    """remove_tree refuses a link and a file too: this is the first of two guards, which a fault in it does not show without."""
+    from cdexp import winpath
+
+    (tmp_path / "elsewhere").mkdir()
+    name = cachefolders.GOING + cachefolders.PREFIX
+    (tmp_path / f"{name}folder").mkdir()
+    (tmp_path / f"{name}file").write_bytes(b"x")
+    try:
+        (tmp_path / f"{name}link").symlink_to(tmp_path / "elsewhere", target_is_directory=True)
+    except OSError:         # Windows without the right to make links: the file alone shows the guard
+        pass
+    asked = []
+    monkeypatch.setattr(winpath, "remove_tree", lambda path: asked.append(path.name))
+    assert cachefolders.clear(tmp_path, []) == ([], [])
+    assert asked == [f"{name}folder"]
+
+
 def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):
     for row in _asked(capsys)["folders"]:
         (images / "cache" / row["folder"] / cachefolders.RECORD).unlink()
