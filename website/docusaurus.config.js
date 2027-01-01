@@ -38,6 +38,7 @@ const config = {
   trailingSlash: true, // each page is a folder with index.html: any static server, and an offline copy, serve it as it is
   onBrokenLinks: "throw",
   onBrokenAnchors: "warn",
+  customFields: { version: isPublic ? "Newest code" : "Draft" }, // the one entry in the list of versions
   noIndex: !isPublic, // no search engine should index a local copy or a preview that turns up somewhere
   markdown: { format: "md", mermaid: true, hooks: { onBrokenMarkdownLinks: "throw" } },
   themes: [
