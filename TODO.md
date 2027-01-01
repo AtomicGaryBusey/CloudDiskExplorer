@@ -306,6 +306,8 @@ The owner: "I do want carving available in the GUI."
   page says so.
 - [ ] (all but the real run on each platform done 2026-12-31) `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
   one real run on each platform (Windows x64 done 2026-12-31: three deleted pictures of a FAT16 volume, hashes equal to the originals).
+- [ ] The carve's results page: at 1200 x 850 the explanation and the summary fill the visible part, and the carved files' rows are below it. Rows first, or the
+  summary folded (seen on Windows, 2026-12-31). Look at the other analyses' pages for the same.
 
 ## Journal filters missing from the GUI's dialog (documentation review, 2026-12-30)
 
