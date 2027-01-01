@@ -215,6 +215,11 @@ def test_each_heading_of_a_cut_file_is_on_exactly_one_page(staged):
         if source == site.README:                       # but its install commands, which the site's install pages have
             install = text.split("\n## Install\n", 1)[1].split("\n## ", 1)[0]
             lost -= Counter(line for line in install.split("```")[1].splitlines() + ["```", "```sh"] if line.strip())
+            # and but the paragraph that sends a reader of GitHub to the two sites (2027-01-01)
+            [there] = [p for p in text.split("\n\n") if p.startswith("**Documentation:**")]
+            assert all(f"]({address})" in there for address in site.SITES.values())
+            assert "**Documentation:**" not in pages[0][3]
+            lost -= Counter(there.splitlines())
         assert not lost, source
 
 
