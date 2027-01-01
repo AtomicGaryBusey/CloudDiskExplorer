@@ -6,6 +6,9 @@ images and archives on your computer. It gets only the parts that it needs, and 
 
 Use it from the command line (`cdexp`) or in your browser (`cdexp gui`).
 
+**Documentation:** [docs.clouddiskexplorer.app](https://docs.clouddiskexplorer.app) has the guides, and
+[api.clouddiskexplorer.app](https://api.clouddiskexplorer.app) describes the HTTP API.
+
 > [!NOTE]
 > This is version 0.1, in early development. [Known limits](docs/user-guide/cli.md#limits) tells you what it cannot do.
 >
