@@ -428,6 +428,13 @@ def _hiding(hidden: bytes, after: bytes, *, wide: bool = True) -> bytes:
     return struct.pack("<H", 260 + len(hidden) // width) + inside + hidden + after
 
 
+def test_arguments_have_no_limit_of_260_characters():
+    """Windows takes them whole: an icon's path inside them, from the 261st on, is part of the command and not the icon."""
+    inside = _wstring("C:\\hidden.ico") + "z".encode("utf-16-le") * 40
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(inside, _wstring("C:\\shown.ico")), 0x20 | 0x40 | 0x80))
+    assert link.icon == "C:\\shown.ico" and len(link.arguments) == 260 + len(inside) // 2 and not any("what it reads and runs" in p for p in link.problems)
+
+
 def test_strings_that_end_before_they_are_read_as_windows_does_are_shown_by_their_counts():
     hidden = _wstring("/c hidden") + struct.pack("<H", 9000)                    # an icon that the file has no room for
     link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("/c shown") + _wstring("x.ico")), 0x4 | 0x20 | 0x40 | 0x80))
