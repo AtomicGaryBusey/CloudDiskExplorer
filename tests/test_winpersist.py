@@ -591,11 +591,12 @@ def test_group_policy_scripts(tmp_path, monkeypatch):
     assert [(r["label"], r["program"], r["schedule"], r["target_state"], r["user"]) for r in found] == [
         ("\\\\srv\\s.ps1", "\\\\srv\\s.ps1", "at boot", "not looked for: on another computer", None),
         ("first.cmd", "first.cmd", "when any account signs in", "there", None), ("C:\\x\\in.bat", "C:\\x\\in.bat -a b", "when any account signs in", "not there", None),
-        ("no.cmd", "no.cmd", "not known: it is in a section [other], which is none of Windows' events", "not there", None),
-        ("off.cmd", "off.cmd", "at shutdown", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545")]
+        ("off.cmd", "off.cmd", "at shutdown", "not there", None),
+        ("no.cmd", "no.cmd", "not known: it is in a section [other], which is none of Windows' events", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545")]
     assert found[1]["target"] == "C:\\Windows\\System32\\GroupPolicy\\User\\Scripts\\logon\\first.cmd" and found[0]["note"] == "a PowerShell script"
+    assert [r["scope"] for r in found] == ["machine"] * 5 + ["user"]
     assert result.summary["not_whole"] == [] and "Group Policy" not in winpersist.NOT_READ
-    for n, (name, most, want) in enumerate((("MAX_SCRIPTS", 1, 3), ("MAX_SCRIPT_LIST", 60, 1))):
+    for n, (name, most, want) in enumerate((("MAX_SCRIPTS", 1, 5), ("MAX_SCRIPT_LIST", 60, 1))):
         (tmp_path / str(n)).mkdir()
         with monkeypatch.context() as patch:
             patch.setattr(winpersist, name, most)
@@ -610,10 +611,30 @@ def test_a_list_of_policy_scripts_is_read_as_windows_reads_it(tmp_path, monkeypa
             "2CmdLine=C:e.bat\r\n10CmdLine=cmd.exe\r\n[Lo gon]\r\n0CmdLine=f.bat\r\n")
     rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({}), path: text.encode("utf-16"), "/x/d.bat": b"x", "/Windows/System32/cmd.exe": b"MZ"})
     found = {r["label"]: r for r in rows if r["kind"] == "Group Policy script"}
-    assert list(found) == ["f.bat", "a.bat", "b.bat", "C:/x/d.bat", "C:e.bat", "c.bat", "cmd.exe"]
+    assert list(found) == ["a.bat", "C:/x/d.bat", "C:e.bat", "cmd.exe", "f.bat", "b.bat", "c.bat"]
     assert "none of Windows' events" in found["f.bat"]["schedule"] and found["a.bat"]["schedule"] == "when any account signs in"
     assert found["a.bat"]["note"] is None and "Windows takes the first" in found["b.bat"]["note"] and "is written 00" in found["c.bat"]["note"]
     assert found["C:/x/d.bat"]["program"] == "C:/x/d.bat p\\u2028q\\x85r" and "more than one line of parameters" in found["C:/x/d.bat"]["note"]
     assert (found["C:/x/d.bat"]["target"], found["C:/x/d.bat"]["target_state"]) == ("C:\\x\\d.bat", "there")
     assert found["C:e.bat"]["target"] == "C:\\e.bat"
     assert (found["cmd.exe"]["target"], found["cmd.exe"]["target_state"]) == ("C:\\Windows\\system32\\cmd.exe", "there")
+
+
+def test_what_windows_passes_over_takes_no_room_from_what_it_runs(tmp_path, monkeypatch):
+    """The commit security review of 431f919e: three ways to put a script that runs out of sight."""
+    path = "/Windows/System32/GroupPolicy/User/Scripts/scripts.ini"
+    long = "s" * 300
+    text = ("[AAA]\n0CmdLine=x1\n1CmdLine=x2\n[Logon]\n0CmdLine=a.bat\n0CmdLine=b.bat\n0CmdLine=c.bat\n[Startup]\n0CmdLine=cmd.exe\n"
+            f"[{long}]\n0CmdLine=far.bat\n[Logoff]\n0CmdLine={long}\n[a/b]\n0CmdLine=up.bat\n")
+    gone = "/Windows/System32/GroupPolicy/User/Scripts/Startup/cmd.exe"
+    contents = {SOFTWARE: _software(), SYSTEM: _system({}), path: text.encode(), "/Windows/System32/cmd.exe": b"MZ", gone: b"MZ"}
+    rows, result = _run(tmp_path, monkeypatch, contents, deleted=(gone,))
+    found = {r["label"]: r for r in rows if r["kind"] == "Group Policy script"}
+    assert (found["cmd.exe"]["target"], found["cmd.exe"]["target_state"]) == ("C:\\Windows\\system32\\cmd.exe", "there")
+    assert any("GroupPolicy" in n and "deleted, and Windows tries it before C:\\Windows\\system32\\cmd.exe" in n for n in result.notes)
+    assert [found[name]["target_state"] for name in ("far.bat", long, "up.bat")] == [None] * 3 and len(found["far.bat"]["value"]) == 200
+    (tmp_path / "b").mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(winpersist, "MAX_SCRIPTS", 1)
+        rows, result = _run(tmp_path / "b", monkeypatch, contents)
+    assert [r["label"] for r in rows if r["kind"] == "Group Policy script"] == [long, "a.bat", "cmd.exe", "up.bat"] and path in result.summary["not_whole"]

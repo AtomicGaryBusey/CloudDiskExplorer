@@ -37,7 +37,8 @@ MAX_TEXT = 4_096                # characters of one command given
 MAX_TRIES = 24                  # spaces of a command without quotes at which its program can end
 MAX_LINK = 1 << 20              # bytes of a shortcut read
 MAX_SCRIPT_LIST = 1 << 20       # bytes of one list of Group Policy scripts
-MAX_SCRIPTS = 1_000             # scripts of one list
+MAX_SCRIPTS = 1_000             # scripts of one event in one list, and as many again of what Windows passes over
+MAX_NAME = 255                  # characters of the name of a file or folder
 MAX_STORES = 20                 # WMI repositories of one volume
 
 NOT_READ = ("Office add-ins, browser extensions, Winsock "
@@ -805,35 +806,43 @@ class Finder:
                 if len(said) > 1 and said[0] == said[-1] and said[0] in "\"'":
                     said = said[1:-1]
                 scripts.setdefault((section, got[1]), {}).setdefault(got[2].lower(), []).append(said)
-        room = [MAX_SCRIPTS]
+        runs, rest = [], []                 # what Windows runs, and what it passes over: that must not take the room of the first
         for (section, number), found in sorted(scripts.items(), key=lambda one: (one[0][0], len(one[0][1]), one[0][1])):
-            for count, command in enumerate(found.get("cmdline", ())):
-                if not command:
-                    continue
-                note = ["a PowerShell script"] if row["name"].lower() == "psscripts.ini" else []
-                if count or len(number) > 1 and number.startswith("0"):
-                    note.append(f"its number ({_cut(number)[:40]}) is there more than once: Windows takes the first" if count else
-                                f"its number is written {_cut(number)[:40]}: Windows does not write it so, and may not run it")
-                if len(parameters := found.get("parameters", [])) > 1:
-                    note.append("there is more than one line of parameters for its number: the first is given")
-                target, state = self._script(command, f"{row['parent_path']}/{section}/", here)
-                when = POLICY_WHEN.get(section) or f"not known: it is in a section [{_cut(section)[:200]}], which is none of Windows' events"
-                if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
-                                p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section,
-                                **self._times(row), note="; ".join(note) or None):
-                    self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts: the rest is not listed")
-                    return
+            usual = section in POLICY_WHEN and (number == "0" or not number.startswith("0"))
+            for count, command in enumerate(c for c in found.get("cmdline", ()) if c):
+                (rest if count or not usual else runs).append((section, number, count, command, found.get("parameters", [])))
+        rooms: dict = {}
+        for i, (section, number, count, command, parameters) in enumerate(runs + rest):
+            note = ["a PowerShell script"] if row["name"].lower() == "psscripts.ini" else []
+            if count:
+                note.append(f"its number ({number[:40]}) is there more than once: Windows takes the first")
+            elif len(number) > 1 and number.startswith("0"):
+                note.append(f"its number is written {number[:40]}: Windows does not write it so, and may not run it")
+            if len(parameters) > 1:
+                note.append("there is more than one line of parameters for its number: the first is given")
+            target, state = self._script(command, row["parent_path"], section, here)
+            when = POLICY_WHEN.get(section) or f"not known: it is in a section [{section[:200]}], which is none of Windows' events"
+            room = rooms.setdefault(section if i < len(runs) else None, [MAX_SCRIPTS])
+            if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
+                            p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section[:200],
+                            **self._times(row), note="; ".join(note) or None):
+                self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts of one event: the rest is not listed")
 
-    def _script(self, command: str, folder: str, here: Windows) -> tuple[str | None, str | None]:
+    def _script(self, command: str, folder: str, section: str, here: Windows) -> tuple[str | None, str | None]:
         """(a script's file, whether it is there). A bare name is in the folder of its event, or else where Windows looks for programs."""
         if re.search(r"[\\/%]|^[A-Za-z]:", command):
             return self.target('"' + command.replace("/", "\\") + '"', here, ext="")
-        place = folder + command
-        if (state := self._look(place)) == "not there":
+        if len(command) > MAX_NAME or len(section) > MAX_NAME or re.search(r"[\\/]", section):
+            return None, None                   # no file or folder can have this name
+        place = f"{folder}/{section}/{command}"
+        state, shown = self._look(place), self._shown(place, here)
+        if state in ("not there", "deleted"):
             target, other = self.target(f'"{command}"', here)
-            if other in ("there", "deleted"):
+            if other == "there" and state == "deleted":
+                self._tell(shown, "gone", f"deleted, and Windows tries it before {target}: it was started in its place, if it was there then")
+            if other == "there" or other == "deleted" and state == "not there":
                 return target, other
-        return self._shown(place, here), state
+        return shown, state
 
     @staticmethod
     def _shown(path: str, here: Windows) -> str:
