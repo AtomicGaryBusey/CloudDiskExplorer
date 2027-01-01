@@ -181,6 +181,18 @@ def test_two_folders_whose_names_differ_in_case_alone_are_both_given(tmp_path, m
         ("/Users/ann/.ssh/authorized_keys:1", "user ann"), ("/users/ann/.ssh/authorized_keys:1", "user kim")]
 
 
+@pytest.mark.parametrize("folders", [["/home/ann"], ["/Users/ann"], ["/Users/ANN", "/Users/ann"]])
+def test_keys_are_told_of_the_account_whose_folder_they_are_in(tmp_path, monkeypatch, folders):
+    """The commit security review of ee70b728: a line of /etc/passwd with the folder in other letters, before the account's own, or an
+    empty folder whose name differs in case alone, took the account's keys for its own."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    passwd = f"kim:x:1000:1000::{folders[-1].upper()}:/bin/sh\nann:x:1001:1001::{folders[-1]}:/bin/sh\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        f"{folders[-1]}/.ssh/authorized_keys": key, "/etc/passwd": passwd, **{f"{folder}/note.txt": b"x" for folder in folders[:-1]}}))
+    assert [(r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key"] == [
+        (f"{folders[-1]}/.ssh/authorized_keys:1", "user ann")]
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"

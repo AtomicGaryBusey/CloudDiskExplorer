@@ -302,10 +302,15 @@ def ssh(inv: Inventory, homes: list) -> None:
     others = dict(_other_homes(inv))            # what /etc/passwd says of one of these (a file can be planted) changes nothing of it
     linux = {home for home, _ in homes} - set(others)
     given: set = set()              # the index's own numbers of the entries read: a volume can hold /users/ann beside /Users/ann
-    for home, user in {**others, **{home: user for home, user in homes if home not in others}}.items():
-        for row in inv.reader.children(f"{home}/.ssh") or _any_case(inv, f"{home}/.ssh"):
+    everyone = {**others, **{home: user for home, user in homes if home not in others}}
+    exact = {home: inv.reader.children(f"{home}/.ssh") for home in everyone}
+    # A folder is first its own account's. Only Windows and macOS find it by other letters too: not a home that /etc/passwd alone names,
+    # as a line of it with such letters would give one account's keys to another (the commit security review of ee70b728)
+    for home, rows in [*exact.items(), *((home, _any_case(inv, f"{home}/.ssh")) for home in others if not exact[home])]:
+        user = everyone[home]
+        for row in rows:
             if row["id"] in given:
-                continue                        # the same one, its folder written in other letters in /etc/passwd
+                continue
             given.add(row["id"])
             name = named(row, home in linux)
             if row["kind"] != "file":
