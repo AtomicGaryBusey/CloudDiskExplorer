@@ -728,7 +728,7 @@ def test_a_request_body_sent_after_its_headers_is_read_and_answered(monkeypatch,
         time.sleep(0.4)                                     # the body in a later packet
         sock.sendall(body)
         answer = sock.recv(65536)
-        assert answer.startswith(b"HTTP/1.0 400")           # read whole, and refused for what it says
+        assert answer.startswith(b"HTTP/1.1 400")           # read whole, and refused for what it says
     finally:
         sock.close()
         _stop(httpd, app, worker)

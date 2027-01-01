@@ -11,8 +11,21 @@ This reference is for people who write scripts or programs that use the API.
 | Item | Value |
 |---|---|
 | Address | `http://127.0.0.1:PORT`. The server accepts connections from this computer only. `PORT` is `--port`, or a free port. |
-| Protocol | HTTP/1.0, one request for each connection. A download to an HTTP/1.1 client is answered with HTTP/1.1, in chunks, and the connection then closes. |
+| Protocol | HTTP/1.1. A connection can carry more than one request (see [Connections](#connections)). An HTTP/1.0 client gets one answer, in HTTP/1.0. |
 | Token | `cdexp gui --no-browser` prints it in the address: `http://127.0.0.1:PORT/#token=TOKEN`. A new token is made each time the server starts. |
+
+## Connections
+
+After the answer to a request that has the session token, the connection stays open for your next request (feature `keep-alive`).
+A program that makes many requests must use this: each closed connection keeps a port of the computer in use for some time.
+
+- The server closes a connection that waits for 30 seconds. It can close a waiting connection before that, if it needs the place for
+  another one. If a `GET` fails on a connection that was open, send it again on a new one. **Do not send a `POST` or `DELETE`
+  again**: the server can have done it.
+- The answer has `Connection: close` when it is the last one. This is so for a request without the token, a download, a file of the
+  page, a request with `Connection: close`, and a request whose body did not come whole.
+- A request needs plain headers, one `Content-Length` at most, and no `Transfer-Encoding`. If not: `400`, `bad_request`, and the
+  connection closes.
 
 ## Request processing
 
@@ -896,6 +909,7 @@ A flag says that this server has something that the first API did not have. Read
 | `carve` | the `carve` analysis |
 | `carve-plan` | `GET .../carve-plan` |
 | `carve-view` | `GET /api/jobs/{id}/carved` |
+| `keep-alive` | A connection carries more than one request (see [Connections](#connections)) |
 | `carve-output-identity` | `carve` takes `output_identity`, as export does |
 | `macos-system` | the `system` findings on a macOS volume |
 | `case-manage` | open, close, verify, and report cases |

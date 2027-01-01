@@ -36,6 +36,7 @@ import socket
 import sqlite3
 import struct
 import contextlib
+import contextvars
 import io
 import sys
 import threading
@@ -61,7 +62,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -2823,6 +2824,14 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "cdexp-gui"
     sys_version = ""
     app: App  # set on the subclass created by make_server
+    # An answer is two writes, its headers and its body: with Nagle's algorithm, the second of a later request on the
+    # same connection waits for the client's delayed acknowledgement of the first (about 40 ms)
+    disable_nagle_algorithm = True
+    _first = True               # this connection's first request is still to come
+
+    def setup(self):
+        super().setup()
+        self.rfile = _Requests(self.connection, self.rfile)
 
     def log_message(self, format, *args):
         pass  # request paths can name evidence files; keep the console quiet
@@ -2836,31 +2845,58 @@ class Handler(BaseHTTPRequestHandler):
         from here, not from the last byte) or when the server has asked this connection to make room. Nothing has
         to wake it from outside: closing a socket from another thread does not end a read on Windows (the Windows
         x64 run of the first version, whose watch thread did that: the threads stayed, and their places with
-        them). Then the request is handled as before, each socket operation with REQUEST_SECONDS. (The server
-        answers in HTTP/1.0: a connection carries one request.)"""
-        head = self._read_head()
-        if head is None:
+        them). Then the request is handled as before, each socket operation with REQUEST_SECONDS.
+
+        A connection whose last request had the session token may send another (feature keep-alive): it may wait
+        IDLE_SECONDS before the first byte of it, and then has HEADER_SECONDS as a new one has. Each request is handled
+        in a context of its own, as each was when it had a thread of its own: nothing that one sets is there for the next."""
+        if not self._read_head():
             self.close_connection = True
             return
+        self._first = False
         with contextlib.suppress(OSError):
             self.connection.settimeout(REQUEST_SECONDS)
-        self.rfile = io.BufferedReader(_HeadThenSocket(head, self.rfile, self.connection))
-        super().handle_one_request()
+        contextvars.copy_context().run(super().handle_one_request)
 
-    def _read_head(self) -> bytes | None:
-        """The request's bytes up to the end of its headers (and whatever came with them), or None when they did
+    def parse_request(self) -> bool:
+        """http.server's, then what must be sure before a connection can carry another request: where this one ends. One
+        that says it in two ways, or in a way not read here, is refused and its connection closed: what follows could be
+        taken for a request of its own. An HTTP/1.0 client is answered as before, in HTTP/1.0."""
+        self._answered = False          # this request's answer has begun
+        self._body_read = False         # and its body, if it has one, is read
+        self._keep = False              # the client may send another: http.server's word, used once the token is checked
+        self.protocol_version = "HTTP/1.1"      # else http.server takes every connection for one that closes
+        understood = super().parse_request()
+        keep, self.close_connection = not self.close_connection, True
+        if not understood:
+            return False
+        if self.request_version != "HTTP/1.1":
+            self.protocol_version, keep = "HTTP/1.0", False
+        self._keep = keep
+        lengths = self.headers.get_all("Content-Length") or []
+        if (self.headers.defects or self.headers.get_payload() or any("\n" in value or "\r" in value for value in self.headers.values())
+                or "Transfer-Encoding" in self.headers or len(lengths) > 1
+                or not all(re.fullmatch(r"[0-9]{1,18}", length, re.ASCII) for length in lengths)):
+            self._body_read = True      # where it ends is not known: nothing more is read
+            self._error(400, "a request needs plain headers, one Content-Length at most, and no Transfer-Encoding", "bad_request")
+            return False
+        return True
+
+    def _read_head(self) -> bool:
+        """Whether a request's headers are there whole, in self.rfile (with whatever came with them); False when they did
         not come whole in time, the client left, or the server asked for this connection's place."""
         server, connection = self.server, self.connection
         waiting = getattr(server, "waiting", None)
-        deadline = time.monotonic() + HEADER_SECONDS
+        data = self.rfile.held
+        idle = not self._first and not data
+        deadline = time.monotonic() + (IDLE_SECONDS if idle else HEADER_SECONDS)
         if waiting is not None:
             waiting(connection, True)
-        data = b""
         try:
             while b"\r\n\r\n" not in data and b"\n\n" not in data and len(data) <= MAX_HEAD:
                 left = deadline - time.monotonic()
                 if left <= 0 or (waiting is not None and server.asked_to_leave(connection)):
-                    return None
+                    return False
                 connection.settimeout(min(left, HEADER_POLL))
                 try:
                     # never past MAX_HEAD and the four bytes of an ending: the last read could take the head 64 KiB
@@ -2869,14 +2905,17 @@ class Handler(BaseHTTPRequestHandler):
                 except TimeoutError:
                     continue
                 except OSError:
-                    return None
+                    return False
                 if not piece:
-                    return None
+                    return False
+                if idle:                # the next request has begun
+                    idle, deadline = False, time.monotonic() + HEADER_SECONDS
                 data += piece
             # Only a request whose headers have ended goes on: one that filled MAX_HEAD without ending them would
             # be read on by the parser with each wait at REQUEST_SECONDS, the deadline behind it (the commit
             # security review of d41d10b2)
-            return data if (b"\r\n\r\n" in data or b"\n\n" in data) else None
+            self.rfile.held = data
+            return b"\r\n\r\n" in data or b"\n\n" in data
         finally:
             if waiting is not None:
                 waiting(connection, False)
@@ -2884,6 +2923,10 @@ class Handler(BaseHTTPRequestHandler):
     # -- plumbing ----------------------------------------------------------------------------
 
     def _headers(self, status, content_type, extra=None, length=None):
+        self._drain()               # a body that no one read would be taken for the next request
+        self._answered = True
+        if self.close_connection and self.protocol_version == "HTTP/1.1":
+            extra = {**(extra or {}), "Connection": "close"}
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         if length is not None:
@@ -2913,7 +2956,8 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _error(self, status, message, code="error", **extra):
-        self._drain()
+        if self._answered:
+            return self._abort()        # never a second answer after a part of the first
         self._json(status, {"error": scrub(message), "code": code, **extra})
 
     def _drain(self) -> None:
@@ -2934,7 +2978,8 @@ class Handler(BaseHTTPRequestHandler):
         previous = self.connection.gettimeout()
         try:
             self.connection.settimeout(0.5)
-            self.rfile.read(length)
+            if len(self.rfile.read(length)) < length:
+                self.close_connection = True
         except OSError:
             self.close_connection = True
         finally:
@@ -3035,13 +3080,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         # No CORS: refuse preflights outright so no other origin is ever granted access.
-        self._body_read = False
         self._error(405, "method not allowed", "method")
 
     do_PUT = do_PATCH = do_OPTIONS
 
     def _dispatch(self, method):
-        self._body_read = False         # per request: a kept-alive connection serves several
         if not self._host_ok():
             return self._error(HTTPStatus.MISDIRECTED_REQUEST, "bad Host header", "bad_host")
         url = urlsplit(self.path)
@@ -3060,6 +3103,8 @@ class Handler(BaseHTTPRequestHandler):
         public = method in ("GET", "HEAD") and "ticket" in query and _ticket_route(parts)
         if not public and not self._token_ok():
             return self._error(401, "missing or wrong X-Cdexp-Token", "bad_token")
+        if not public:
+            self.close_connection = not self._keep      # only the session's own requests keep their connection
         self._request_body = {}
         # The examination record takes a request only from the session (its token), or once its ticket is redeemed:
         # a forged ticket must not put a path of its sender's choosing in the record (commit review, 2026-11-21).
@@ -3082,6 +3127,7 @@ class Handler(BaseHTTPRequestHandler):
             self._error(exc.status, exc.message, exc.code, **exc.extra)
         except (BrokenPipeError, ConnectionResetError):
             self._status = "connection closed"
+            self.close_connection = True
         except Exception as exc:
             self._status = 500
             # Escaped like the CLI's output: the text can quote evidence names (control and bidi characters).
@@ -3850,34 +3896,47 @@ def _js_exact(value):
 
 
 HEADER_SECONDS = 10         # a request's headers must arrive whole within this, or the connection is closed
+IDLE_SECONDS = 30           # how long a connection that had an answer may wait before it begins its next request
 HEADER_POLL = 0.25          # the longest one wait for them: how soon a handler sees its deadline or a call to leave
 MAX_HEAD = 256 << 10        # bytes read looking for the end of the headers (http.server refuses longer lines itself)
 
 
-class _HeadThenSocket(io.RawIOBase):
-    """What a handler reads its request from once the headers are in: those bytes, then the connection's own, one
-    receive at a time (the connection's buffered reader would wait to fill the whole buffer asked for: a request
-    body shorter than that, sent after its headers, was waited on until the client gave up). `rest` is that reader,
-    closed with this one so the socket under it is closed."""
+class _Requests:
+    """What a connection's handler reads its requests from: `held`, the bytes that have come and no one has read, then the
+    connection, one receive at a time (the connection's buffered reader would wait to fill the whole buffer asked for: a
+    request body shorter than that, sent after its headers, was waited on until the client gave up). It is one for all
+    requests of the connection: bytes that came with a request and are not its own are the next one's. `rest` is the
+    connection's own reader, closed with this one so the socket under it is closed."""
 
-    def __init__(self, head: bytes, rest, connection):
-        self.head, self.rest, self.connection = head, rest, connection
+    closed = False
 
-    def readable(self):
-        return True
+    def __init__(self, connection, rest):
+        self.connection, self.rest, self.held = connection, rest, b""
 
-    def readinto(self, buffer):
-        if self.head:
-            n = min(len(buffer), len(self.head))
-            buffer[:n], self.head = self.head[:n], self.head[n:]
-            return n
-        return self.connection.recv_into(buffer)
+    def _take(self, n: int) -> bytes:
+        taken, self.held = self.held[:n], self.held[n:]
+        return taken
 
-    def close(self):
+    def readline(self, limit: int) -> bytes:
+        """A line of the headers. They are all held (Handler._read_head), so nothing is received for one."""
+        end = self.held.find(b"\n", 0, limit)
+        return self._take(limit if end < 0 else end + 1)
+
+    def read(self, n: int) -> bytes:
+        """`n` bytes, or fewer where the client has closed. A wait that ends in an error loses none that came."""
+        parts, size = [self.held], len(self.held)
         try:
-            self.rest.close()       # the connection's own reader: left open, the socket under it is never closed
+            while size < n and (piece := self.connection.recv(min(65536, n - size))):
+                parts.append(piece)
+                size += len(piece)
         finally:
-            super().close()
+            self.held = b"".join(parts)
+        return self._take(n)
+
+    def close(self) -> None:
+        self.closed = True
+        self.rest.close()           # left open, the socket under it is never closed
+
 
 REQUEST_SECONDS = 600       # after them: a socket operation of the request and its answer
 MAX_CONNECTIONS = 64        # connections served at once (the GUI's page uses a handful, an API client a few)
@@ -3890,8 +3949,8 @@ THREADS_PER_PLACE = 2        # so at most 2 * MAX_CONNECTIONS handler threads
 class BoundedServer(ThreadingHTTPServer):
     """The GUI's server, serving at most MAX_CONNECTIONS connections at once, so connections that send nothing cannot
     use up the process's threads. When one more comes at the cap, the connection that has waited longest without
-    sending its headers is asked to leave, and does within HEADER_POLL: connections that say nothing cannot keep a
-    real request out (the commit security review of the first version, which closed the newcomer). Only when every
+    sending its headers (one between two requests too) is asked to leave, and does within HEADER_POLL: connections
+    that say nothing cannot keep a real request out (the commit security review of the first version, which closed the newcomer). Only when every
     connection is a request being answered is the newcomer closed. A client that goes away, or is closed for
     sending no headers in time, is not a fault to print."""
 
@@ -3909,6 +3968,7 @@ class BoundedServer(ThreadingHTTPServer):
         self.evicted = 0            # connections asked to leave at the cap, for sending no headers
         self._waiting: dict = {}    # connection -> when it began to wait for its headers (monotonic)
         self._asked: set = set()    # connections asked to leave
+        self._closing = False       # the server is closed: connections that wait for a request end
 
     def waiting(self, connection, on: bool) -> None:
         with self._open_lock:
@@ -3921,7 +3981,11 @@ class BoundedServer(ThreadingHTTPServer):
                     self._leaving -= 1
 
     def asked_to_leave(self, connection) -> bool:
-        return connection in self._asked
+        return self._closing or connection in self._asked
+
+    def server_close(self):
+        self._closing = True
+        super().server_close()
 
     def process_request(self, request, client_address):
         with self._open_lock:

@@ -628,6 +628,10 @@ flowchart LR
   whose body is complete only with its final chunk. An error after the first bytes resets the connection
   (`_abort`), so the browser marks the download failed. Only `GET` and `HEAD` of the two download routes
   with a `ticket` skip the token check (`_ticket_route`).
+- A connection carries the session's requests one after another (`Handler.handle_one_request`, feature `keep-alive`). One reader,
+  `_Requests`, holds what has come for all of them. `parse_request` refuses a request whose end is not sure, `_headers` reads a
+  body that no one read, and each request runs in a context of its own, so a context variable that one sets is not there for the
+  next. State that a request keeps on the handler must be set again in `_dispatch`, and none may be kept in a `threading.local`.
 - `JobManager` runs index builds and exports in daemon threads and keeps their status for
   `/api/jobs`.
 - `export.export` mirrors `cli._export`, with progress, cancellation and the `gui` command value; a file
