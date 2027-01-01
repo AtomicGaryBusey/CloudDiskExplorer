@@ -32,7 +32,7 @@ import re
 import shlex
 import tomllib
 from collections import deque
-from itertools import chain
+from itertools import chain, islice
 
 from . import bolt, files
 from .bounded import Distinct, short
@@ -51,6 +51,7 @@ MAX_SQLITE = 256 << 20          # bytes of Podman's database read
 MAX_OBJECTS = 100_000           # containers, images, volumes and layers of one store, of each
 MAX_SHOWN = 200                 # labels, mounts, ports or variables of one row given
 MAX_LINKS = 16                  # links followed to a place
+MAX_WILD = 16                   # signs (* ? [) in one folder's part of a pattern
 MAX_NAME = 255                  # bytes of a name in a folder, on Linux
 MAX_PATH = 4096                 # characters of a path that is looked up (Linux's PATH_MAX is as many bytes)
 MAX_STORES = 256                # stores, those that are named and not there too
@@ -1223,6 +1224,96 @@ def _containerd_sandbox(found: Found, store: Store, space: str, ident: str, one:
         _spec(row, spec)
 
 
+def _go_match(part: str) -> re.Pattern | None:
+    """One folder's part of a pattern by the rules of Go's filepath.Match, or None where Go refuses it: `[^` and not `[!` is none of these,
+    and a backslash takes the next sign as it is. (Python's fnmatch has other rules: a store could be hidden between the two.)"""
+    signs, at, chunks = part, 0, [""]
+
+    def one() -> str:
+        nonlocal at
+        if signs[at] == "\\":
+            at += 1
+        at += 1
+        return signs[at - 1]                # past the end: IndexError, as a pattern cut short
+    try:
+        while at < len(signs):
+            if signs[at] == "*":
+                at += 1
+                chunks.append("")
+            elif signs[at] == "?":
+                at += 1
+                chunks[-1] += "."
+            elif signs[at] == "[":
+                at += 1
+                if none := signs[at] == "^":
+                    at += 1
+                held: list[str] = []
+                while True:
+                    if signs[at] == "]" and held:
+                        at += 1
+                        break
+                    if signs[at] in "-]":
+                        return None
+                    low = high = one()
+                    if signs[at] == "-":
+                        at += 1
+                        if signs[at] in "-]":
+                            return None
+                        high = one()
+                    held.append(f"{re.escape(low)}-{re.escape(high)}" if low <= high else "")       # (c-a is of no sign)
+                # one class, and no choice between several: each sign fits in one way only, so there is nothing to try again
+                ranges = "".join(held)
+                chunks[-1] += f"[{'^' * none}{ranges}]" if ranges else "." if none else "(?!)"
+            else:
+                chunks[-1] += re.escape(one())
+    except IndexError:
+        return None
+    if len(chunks) == 1:
+        return re.compile(chunks[0], re.DOTALL)
+    # each piece at the first place where it fits, for good: no way back, which could take for ever
+    return re.compile(chunks[0] + "".join(f"(?>.*?{piece})" for piece in chunks[1:-1] if piece) + ".*" + chunks[-1], re.DOTALL)
+
+
+def _matching(disk: _Disk, pattern: str) -> list[str]:
+    """The files that a pattern of containerd's `imports` names (Go's filepath.Glob), in order: a * is of one folder's names."""
+    heads, parts, plain = [""], [part for part in pattern.split("/") if part], ""
+    if len(pattern) > MAX_PATH or any(len(re.findall(r"[*?[]", part)) > MAX_WILD for part in parts):
+        disk.notes.append(f"{short(pattern, 300)}: a pattern of over {MAX_PATH} characters, or {MAX_WILD} signs in one part: the files it names are NOT READ")
+        return []
+    for number, part in enumerate(parts, 1):
+        if not re.search(r"[*?[\\]", part):
+            plain += f"/{part}"
+            continue
+        kind, rule = "file" if number == len(parts) else "dir", _go_match(part)
+        if rule is None:
+            disk.notes.append(f"{short(pattern, 300)}: no pattern that containerd takes: it does not start with it, and no file is looked for")
+            return []
+        heads, plain = [head + plain for head in heads], ""
+        found = (f"{head}/{name}" for head in heads for name in (posixpath.basename(row["path"]) for row in disk.children(head or "/", kind=kind))
+                 if rule.fullmatch(name))
+        heads = _places(disk, islice(found, MAX_PLACES), pattern)
+    return [head + plain for head in heads]
+
+
+def _containerd_configs(disk: _Disk, paths: list) -> list[tuple[str, dict]]:
+    """(path, settings) of containerd's configuration files and of those that they import, each once. An imported file's root takes the
+    place of the other's, for containerd; here each is a place to look in, as a store that was used before is still evidence."""
+    waiting, seen, out = deque(paths), set(), []
+    while waiting:
+        path = waiting.popleft()
+        if path in seen:
+            continue
+        seen.add(path)
+        if not disk.resolve(path) or not (held := disk.toml(path)):
+            continue
+        out.append((path, held))
+        named = held.get("imports")
+        named = [posixpath.normpath(posixpath.join(posixpath.dirname(path), one)) for one in named if _str(one)] if isinstance(named, list) else []
+        for one in _places(disk, named, f"imports in {path}"):
+            waiting += _matching(disk, one) if "*" in one else [one]
+    return out
+
+
 def _containerd(found: Found, homes: list, given: list) -> None:
     disk, configs = found.disk, ["/etc/containerd/config.toml"]
     waiting = [("/var/lib/containerd", USUAL), ("/var/lib/rancher/k3s/agent/containerd", USUAL), ("/var/lib/docker/containerd/daemon", USUAL)]
@@ -1231,8 +1322,9 @@ def _containerd(found: Found, homes: list, given: list) -> None:
         waiting += [(m, f"the daemon's options in {path}") for m in _places(disk, FLAG["containerd"].findall(text), path)]
         configs += _places(disk, FLAG["containerd config"].findall(text), path)
     configs += [f"{home}/.config/containerd/config.toml" for home in homes]
-    for path in dict.fromkeys(configs):
-        if disk.resolve(path) and (root := _str(disk.toml(path).get("root"))):
+    configs += _matching(disk, "/etc/containerd/conf.d/*.toml")          # read with no word of it in newer versions
+    for path, held in _containerd_configs(disk, configs):
+        if root := _str(held.get("root")):
             waiting.append((root, f"root in {path}"))
     waiting += [(f"{store}/containerd/daemon", USUAL) for engine, store in [*found.stores] if engine == "docker"]
     waiting += [(f"{home}/.local/share/{name}", USUAL) for home in homes for name in ("containerd", "docker/containerd/daemon")]

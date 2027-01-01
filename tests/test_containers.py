@@ -221,6 +221,58 @@ def test_a_store_is_found_where_the_configuration_says(tmp_path, monkeypatch):
     assert [r["store"] for r in rows if r["record"] == "container"] == ["/data/docker"]
 
 
+def test_a_containerd_store_is_found_where_an_imported_file_says(tmp_path, monkeypatch):
+    def root(name, *imports):
+        return f'imports = {json.dumps(imports)}\nroot = "/data/{name}"\n'.encode()
+    contents = {"/etc/containerd/config.toml": root("main", "own/*.toml", "/srv/*/[^b]?.toml", "../alone.toml", "gone.toml", "config.toml"),
+                "/etc/containerd/own/a.toml": root("a", "deep.toml"), "/etc/containerd/own/deep.toml": root("deep", "../config.toml"),
+                "/etc/containerd/own/a.conf": root("not-toml"), "/etc/containerd/own/sub/b.toml": root("below"),
+                "/srv/x/c1.toml": root("c1"), "/srv/y/b1.toml": root("b1"), "/srv/y/c22.toml": root("c22"), "/etc/alone.toml": b'root = "/data/alone"\nimports = 5\n',
+                "/etc/containerd/conf.d/z.toml": root("dropped-in", 7)}
+    rows, notes = _find(tmp_path, monkeypatch, contents)
+    stores = {r["store"]: r["named_by"] for r in rows if r["record"] == "store"}
+    assert stores == {"/data/main": "root in /etc/containerd/config.toml", "/data/a": "root in /etc/containerd/own/a.toml",
+                      "/data/deep": "root in /etc/containerd/own/deep.toml", "/data/c1": "root in /srv/x/c1.toml", "/data/alone": "root in /etc/alone.toml",
+                      "/data/dropped-in": "root in /etc/containerd/conf.d/z.toml"}
+    assert not any("TOML" in note or "NOT READ" in note for note in notes), notes          # two that import each other are each read once
+
+
+@pytest.mark.parametrize("pattern, takes, leaves", [
+    ("*.toml", ["a.toml", ".toml", "a\nb.toml"], ["a.tom", "a.toml~", "a.TOML"]), ("[!b]*", ["!x", "bx", "b"], ["ax"]), ("[^b]*", ["!x", "ax"], ["bx", ""]),
+    (r"\b*", ["bx"], [r"\bx", "ax"]), (r"[\]a-c]?", ["]x", "bx"], [r"\x", "-x", "d1"]), ("[c-a]*", [], ["b", "-"]), ("[^c-a]x", ["bx"], ["x"]),
+    ("a*b*c", ["abc", "axbxbc", "abcc"], ["acb", "ab"]), (r"a\*", ["a*"], ["ab", r"a\*"]), ("[a^]", ["^", "a"], ["b"]), ("a.c", ["a.c"], ["abc"]),
+    ("**", ["", "x"], []), ("[c-ax]", ["x"], ["b"]), (r"[\[\-&&~~||\^]", ["[", "-", "&", "~", "|", "^"], ["a", "\\"]), ("*a", ["a", "aba"], ["ab"])])
+def test_a_pattern_is_read_by_gos_rules(pattern, takes, leaves):
+    rule = containers._go_match(pattern)
+    assert [name for name in takes if not rule.fullmatch(name)] == [] and [name for name in leaves if rule.fullmatch(name)] == []
+
+
+@pytest.mark.parametrize("sign", ["[aaaaaaaa]", "[aa-zb-ya]", "[^bb]", "?"])
+def test_a_pattern_is_tried_in_one_way_only(sign):
+    """A name that does not fit took eight ways to the power of fifteen."""
+    for pattern in (sign * 15 + "x*", "*" + sign * 15 + "x", (sign + "*") * 8 + "x"):
+        assert not containers._go_match(pattern).fullmatch("a" * 200 + "y")
+
+
+def test_a_pattern_that_go_refuses_or_that_is_made_slow_is_said(tmp_path, monkeypatch):
+    for wrong in ("[", "[a", "[]a]", "[-a]", "[a-]", "[a--]", "a\\", "[^", "[a-", "[\\"):
+        assert containers._go_match(wrong) is None, wrong
+    named = ["own/[a*.toml", "own/" + "*a" * 17, "own/*" + "/x" * 3000, "own/[!b]*.toml", "s*b/deep/plain.toml"]
+    contents = {"/etc/containerd/config.toml": f"imports = [\n{''.join(json.dumps(n)[:1000] + (chr(34) if len(n) > 998 else '') + ',' + chr(10) for n in named)}]\n".encode(),
+                "/etc/containerd/own/b.toml": b'root = "/data/b"\n', "/etc/containerd/sub/deep/plain.toml": b'root = "/data/plain"\n'}
+    monkeypatch.setattr(containers, "MAX_PATH", 900)
+    rows, notes = _find(tmp_path, monkeypatch, contents)
+    assert sum("NOT READ" in note for note in notes) == 2 and sum("no pattern that containerd takes" in note for note in notes) == 1, notes
+    assert [r["store"] for r in rows if r["record"] == "store"] == ["/data/b", "/data/plain"]
+
+
+def test_imports_made_to_be_many_have_a_limit_and_it_is_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(containers, "MAX_STORES", 3)
+    contents = {"/etc/containerd/config.toml": b'imports = ["many/*.toml"]\n'} | {f"/etc/containerd/many/{n}.toml": b"version = 2\n" for n in range(5)}
+    _, notes = _find(tmp_path, monkeypatch, contents)
+    assert any("/etc/containerd/many/*.toml: names 5 places, of which the first 3 are looked in" in note for note in notes), notes
+
+
 def test_a_store_of_remapped_users_is_one_of_its_own(tmp_path, monkeypatch):
     rows, _ = _find(tmp_path, monkeypatch, _docker(OWN + "/100000.100000"))
     row, = [r for r in rows if r["record"] == "container"]

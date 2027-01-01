@@ -374,7 +374,8 @@ The owner: "I do want carving available in the GUI."
 
 ## Containers: what is not read (2026-12-31)
 
-- [ ] The `imports` of containerd's config.toml: other files in which `root` can be set. A store named only there is not found; `--root` reads it.
+- [x] The `imports` of containerd's config.toml, and `/etc/containerd/conf.d/*.toml`: other files in which `root` can be set. Read since 2026-12-31, by the rules
+  in containerd's own source (1.7.27, 2.1.4 and main).
 - [ ] Kubernetes' own records, LXC, and images kept in an archive.
 
 ## SQLite: what dissect.database does and cdexp works around (2026-12-31)

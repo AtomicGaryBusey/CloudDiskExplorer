@@ -2782,8 +2782,9 @@ registry login, or a leftover. A container row gives its name, image, state, tim
 `upper_path` is the folder with what the container wrote: read it with `ls` and `cat`. `source` is the file that the row was read
 from.
 
-cdexp looks in the usual folders, in each home folder, and where the settings of the engines point. A data folder on a volume
-of its own needs `--root`.
+cdexp looks in the usual folders, in each home folder, and where the settings of the engines point. For containerd, these include
+the files that its `config.toml` imports and those in `/etc/containerd/conf.d`. A data folder on a volume of its own needs
+`--root`.
 
 #### What a row does not prove
 
