@@ -306,10 +306,11 @@ The owner: "I do want carving available in the GUI."
   page says so.
 - [ ] (all but the real run on each platform done 2026-12-31) `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
   one real run on each platform (Windows x64 done 2026-12-31: three deleted pictures of a FAT16 volume, hashes equal to the originals).
-- [ ] **Windows: an app's entry on AppData refuses every carve.** On one Windows 11 laptop, AppData has an access entry with full control for an app
-  capability (`S-1-15-3-...`), made by something else than cdexp. The staging folder is under it, so each carve is refused as "not private" (the window checks
-  of 2026-12-31). The message says to set `CDEXP_CACHE`. To find out first: which capability it is, how common, and who can have it. An app capability is not
-  a user: a process needs it in its token. So decide whether such an entry makes the folder less private, or whether the staging folder gets its own closed access list.
+- [ ] **Windows: a carve is refused when cdexp is started from inside the Claude desktop app.** Programs that this app's shell starts see another `AppData` folder
+  than the account's own, with an access entry that gives the app's package full control (`S-1-15-3-...`). The staging folder is under it, so the carve is
+  refused as "not private". Seen on one Windows 11 laptop (2026-12-31); the same account outside the app is not refused, as its real `AppData` has no such
+  entry. Other packaged apps can have the same effect (not tested). The message says to set `CDEXP_CACHE`, which helps. To decide: whether an entry for an
+  app's package makes the folder less private, or whether the staging folder gets its own closed access list.
 - [ ] The carve's results page: at 1200 x 850 the explanation and the summary fill the visible part, and the carved files' rows are below it. Rows first, or the
   summary folded (seen on Windows, 2026-12-31). Look at the other analyses' pages for the same.
 
