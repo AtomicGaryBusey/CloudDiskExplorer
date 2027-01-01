@@ -558,6 +558,32 @@ def test_the_source_without_a_member_leaves_its_tokens_out():
     assert spaces.VirtualDisk.without(disk, b"z" * 16) is None
 
 
+def test_the_source_without_a_member_gives_nothing_of_an_address_held_in_memory_only(monkeypatch):
+    """The engineering review, 2027-01-01: the host and the path went into check-disk's report."""
+    import types
+
+    from cdexp import blob
+
+    monkeypatch.setattr(blob, "_UNWRITTEN", set())
+    urls = [f"https://hidden.example/vault/m{n}.vhd?sig=SECRET" for n in (1, 2)]
+    disk = types.SimpleNamespace(prefer_copy=None, space=types.SimpleNamespace(name="Data"), member_names=dict(zip((b"a" * 16, b"b" * 16), urls)))
+    blob.never_written(urls[1])
+    said = spaces.VirtualDisk.without(disk, b"a" * 16)
+    assert said.startswith("spaces:URL (held in memory only") and "#Data" in said and not any(w in said for w in ("hidden", "vault", "m2", "SECRET"))
+
+
+def test_an_address_held_in_memory_only_is_known_in_each_form_of_it(monkeypatch):
+    from cdexp import blob
+
+    monkeypatch.setattr(blob, "_UNWRITTEN", set())
+    blob.never_written("https://Hidden.Example/Vault/d.vhd?sig=A")
+    for same in ("https://hidden.example/Vault/d.vhd", "https://HIDDEN.example:443/Vault/d.vhd?sig=B", "HTTPS://u:p@hidden.example/Vault/d.vhd"):
+        assert blob.recorded(same).startswith("URL (held in memory only"), same
+    for other in ("https://hidden.example/vault/d.vhd", "https://hidden.example:8443/Vault/d.vhd", "http://hidden.example:443/Vault/d.vhd"):
+        assert blob.recorded(other) == other
+    assert blob.redact_source("parts:HTTPS://u:p@h.example/d.001?sig=SECRET") == "parts:HTTPS://h.example/d.001"
+
+
 @pytest.mark.parametrize("columns, groups, weights, dropped", [
     (7, None, (9, 1, 8, 2, 11), (3,)), (7, None, (9, 1, 8, 2, 11), (2, 3)), (7, None, (9, 1, 8, 2, 11), ())])
 def test_a_member_that_ends_early_is_a_failed_read_that_moves_nothing(columns, groups, weights, dropped):

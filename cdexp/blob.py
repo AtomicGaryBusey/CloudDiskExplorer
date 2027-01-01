@@ -475,7 +475,7 @@ def where(url: str) -> str:
 # query's end: a split on + before redacting kept part of one (the engineering review's D-304), and so did guessing
 # the end from what follows a + (the commit security review of 7a05232a: sig=AB+/CD). The parts after a signed URL in
 # a composite are left out with its query: a source is shown with less, never with a secret.
-_SOURCE_URL = re.compile(r"(?P<scheme>\bhttps?://)(?:[^\s/?@]*@)?(?P<rest>[^\s?#]*)(?:\?[^\s#]*)?")
+_SOURCE_URL = re.compile(r"(?P<scheme>\bhttps?://)(?:[^\s/?@]*@)?(?P<rest>[^\s?#]*)(?:\?[^\s#]*)?", re.I)
 
 
 def redact_source(text: str) -> str:
@@ -497,9 +497,16 @@ def _digest(url: str) -> str:
     return hashlib.sha256(redact(url).encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _one_form(url: str) -> str:
+    """The URL with what may be written in more than one way in one form: the host's case, and the port that the scheme has anyway."""
+    parts = urlsplit(url)
+    host = parts.netloc.rpartition("@")[2].lower().removesuffix({"https": ":443", "http": ":80"}.get(parts.scheme, " "))
+    return f"{parts.scheme}://{host}{parts.path}"
+
+
 def never_written(url: str) -> None:
     """Keep this URL's host and path out of every file from here on (recorded): a disk held in memory only, whose path can be the secret."""
-    _UNWRITTEN.add(_digest(url))
+    _UNWRITTEN.add(_digest(_one_form(url)))
 
 
 _MEMORY_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("cdexp_memory_only", default=False)
@@ -529,7 +536,7 @@ def as_opened_now(opener):
 
 
 def _unwritten(url: str) -> bool:
-    return bool(_UNWRITTEN) and _digest(url) in _UNWRITTEN
+    return bool(_UNWRITTEN) and _digest(_one_form(url)) in _UNWRITTEN
 
 
 def recorded(url: str) -> str:

@@ -1554,16 +1554,17 @@ class VirtualDisk(io.RawIOBase):
     def without(self, guid: bytes) -> str | None:
         """The source that opens this space from the members given, less the one with disk GUID `guid` (its column
         then rebuilt from parity); None where that cannot be said (not opened by open_space, or not a member). A URL's
-        query string (a SAS token) and user:password are left out, as in logs: the source goes into reports."""
-        from .blob import redact
+        query string (a SAS token) and user:password are left out, as in logs, and the whole of one that is held in memory
+        only: the source goes into reports."""
+        from .blob import recorded
 
         names = getattr(self, "member_names", None)
         if not names or guid not in names:
             return None
-        kept = [redact(n) if n.startswith(("http://", "https://")) else n for g, n in names.items() if g != guid]
+        kept = [recorded(n) if n.startswith(("http://", "https://")) else n for g, n in names.items() if g != guid]
         copy = f",copy={self.prefer_copy}" if self.prefer_copy is not None else ""
         source = f"spaces:{'+'.join(kept)}#{self.space.name}{copy}"
-        if any(n.startswith(("http://", "https://")) and redact(n) != n for g, n in names.items() if g != guid):
+        if any(n.startswith(("http://", "https://")) and recorded(n) != n for g, n in names.items() if g != guid):
             source += " (each URL's token left out: add it back, or give the members by saved name)"
         return source
 
