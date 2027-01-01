@@ -452,6 +452,7 @@ A flag says that this server has something that the first API did not have. Read
 
 | Flag | What it adds |
 | --- | --- |
+| `system-user-programs` | the programs installed for one account alone are read too: `user` and `hive` of a program and `programs_not_read` in `system`; `uninstall_entry` and the summary's `programs_not_read` in a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
 | `hashset-not-hashed` | the `summary` of a `hashset` job counts the files that it did not hash: `not_read`, `cut_short`, `never_read`, `over_max_size` |
 | `export-known-bad-compared` | an export says how much of the volume was looked up in a known-bad set: `known_bad_compared` of the job, and of a `hashset` job's `summary` |
 | `export-known-bad` | an export names the files that a hash-set job matched to a known-bad set: `known_bad` of the job, and the manifest's notes |
@@ -1554,7 +1555,7 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
   program on 64-bit Windows.
 - `user` is `null` for a program that is installed for all accounts. For one that is installed for one account alone it is the name of
   the profile folder, and `hive` is the path of the `NTUSER.DAT` that has its key. `programs_not_read` names the accounts whose
-  `NTUSER.DAT` could not be read: their programs are missing.
+  `NTUSER.DAT` could not be read: their programs are missing (feature `system-user-programs`).
 - Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
 - If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
 
@@ -2717,6 +2718,10 @@ The notes name the files that were not read. The summary has `files` and `unread
 - `ran` (`yes` or `no run recorded`)
 - `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere)
 - `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
+
+**Summary:** where the Uninstall keys were read, `ran_not_installed` has the programs that ran and match no such key, and
+`programs_not_read` the accounts whose own installed programs could not be read: theirs can be in that list (feature
+`system-user-programs`).
 
 **Formats:** `csv`, `json`
 

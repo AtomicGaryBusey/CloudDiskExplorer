@@ -872,13 +872,19 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     from cdexp import winsys
 
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
-        {"programs": [{"name": "Eraser 6.2", "install_location": "C:\\Program Files\\Eraser"}]}])
+        {"programs": [{"name": "Eraser 6.2", "install_location": "C:\\Program Files\\Eraser"}], "programs_not_read": ["kim", "ann"]}])
     keyed = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(),
                              lambda m: None)
     list(keyed.rows)
     assert keyed.summary["ran_not_installed"] == sorted([long_exe, "CCleaner64.exe", "Notepad (64-bit)"])
     assert any(n.startswith("3 program(s) ran with no Uninstall key matching them (summary.ran_not_installed)")
                for n in keyed.notes)
+    # the accounts whose own programs were not read, and a feature for it: a client knows an older answer, where every program
+    # installed for one account alone is in ran_not_installed (the MCP server, 2027-01-01)
+    from cdexp.gui import server
+
+    assert keyed.summary["programs_not_read"] == ["ann", "kim"] and "system-user-programs" in server.FEATURES
+    assert any("the NTUSER.DAT of 2 account(s) could not be read" in n and "(ann, kim)" in n for n in keyed.notes)
 
 
 def test_launched_names_the_uninstall_entry_or_none(monkeypatch):

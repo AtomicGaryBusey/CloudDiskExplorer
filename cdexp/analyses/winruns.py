@@ -329,6 +329,7 @@ def run_launched(session, opts, log) -> Result:
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
+    unread = []
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
@@ -438,6 +439,7 @@ def run_launched(session, opts, log) -> Result:
         if uninstall:
             loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
+            result.summary["programs_not_read"] = unread        # accounts whose own programs can be in that list
             if loose:
                 result.notes.append(
                     f"{len(loose)} program(s) ran with no Uninstall key matching them (summary.ran_not_installed"
