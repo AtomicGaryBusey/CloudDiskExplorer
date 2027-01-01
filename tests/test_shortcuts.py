@@ -433,6 +433,9 @@ def test_arguments_have_no_limit_of_260_characters():
     inside = _wstring("C:\\hidden.ico") + "z".encode("utf-16-le") * 40
     link = shortcuts.parse_lnk(_lnk_with(_hiding(inside, _wstring("C:\\shown.ico")), 0x20 | 0x40 | 0x80))
     assert link.icon == "C:\\shown.ico" and len(link.arguments) == 260 + len(inside) // 2 and not any("what it reads and runs" in p for p in link.problems)
+    hidden = _hiding(inside, _wstring("C:\\shown.ico"))                          # and so where Windows comes to them inside another text
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("/c other") + _wstring("other.ico")), 0x4 | 0x20 | 0x40 | 0x80))
+    assert link.icon == "C:\\shown.ico" and len(link.arguments) == 260 + len(inside) // 2
 
 
 def test_strings_that_end_before_they_are_read_as_windows_does_are_shown_by_their_counts():
