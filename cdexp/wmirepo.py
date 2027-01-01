@@ -194,7 +194,7 @@ def read(source, size: int, maps: list[tuple[str, bytes]]) -> Found:
                 number = numbers.get(at)
                 while missing:                          # the rest is in the pages whose numbers follow
                     number = None if number is None else number + 1
-                    if number is None or number >= len(pages) or pages[number] == NOT_MAPPED:
+                    if number is None or number >= len(pages):
                         raise ValueError("the pages with the rest of it are not known")
                     source.seek(pages[number] * PAGE)
                     more = source.read(min(PAGE, missing))

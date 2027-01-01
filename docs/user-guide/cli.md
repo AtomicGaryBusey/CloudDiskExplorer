@@ -2319,6 +2319,8 @@ It reads each Windows on the volume: the one at the root, an older one (`Windows
 | `AppInit_DLLs`, `AppCertDlls`, LSA packages, security providers, print monitors, time providers, `netsh` helpers | Yes | |
 | `BootExecute` and other boot programs, the safe mode shell, the programs of a remote desktop session | Yes | |
 | PowerShell profiles | Yes | Yes |
+| COM classes that the account registered for itself | | Yes |
+| The command that opens a program (`exefile` and others), and Settings (`ms-settings`) | Yes | Yes |
 | WMI event subscriptions: a command or a script that an event of Windows starts | Yes | |
 | `AutoRun` of the command prompt | Yes | Yes |
 | Logon script, screen saver, and the `Load` and `Run` values | | Yes |
@@ -2347,8 +2349,11 @@ for. A *consumer* is what to start. A *binding* connects the two.
 - cdexp reads the five types of consumer that Windows includes. It lists a binding to a different type, but does not read that consumer.
 - cdexp does not know the namespace of a subscription. If two consumers have the same name, a note says this.
 
-**Not read:** COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock providers,
-credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for the scheduled tasks.
+**COM classes of an account.** They are in its `UsrClass.dat`. Many programs register classes there, for example OneDrive. If the
+machine has a class with the same number, the class of the account goes before it. The `kind` of such a row is
+`COM class in place of the machine's`: examine these rows first.
+
+**Not read:** Group Policy scripts, Office add-ins, browser extensions, Winsock providers, credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for the scheduled tasks.
 
 #### What persistence shows on macOS
 

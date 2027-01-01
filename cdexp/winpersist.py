@@ -1,6 +1,6 @@
 """What starts by itself on Windows, for `persistence`: Run keys, services and drivers, Winlogon, and the other places of the
-registry where Windows finds a program to start; Startup folders; PowerShell profiles; WMI event subscriptions (wmirepo.py). Each
-for the machine and for one account.
+registry where Windows finds a program to start; Startup folders; PowerShell profiles; WMI event subscriptions (wmirepo.py);
+the COM classes of an account, and the commands that open a program. Each for the machine and for one account.
 
 Three tables (MACHINE, ACCOUNT, SYSTEM) say where to look. Their names were compared with the ForensicArtifacts project's list, and what
 they give with three published images (Windows XP, 7 and 10).
@@ -38,7 +38,7 @@ MAX_TRIES = 24                  # spaces of a command without quotes at which it
 MAX_LINK = 1 << 20              # bytes of a shortcut read
 MAX_STORES = 20                 # WMI repositories of one volume
 
-NOT_READ = ("COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock "
+NOT_READ = ("Group Policy scripts, Office add-ins, browser extensions, Winsock "
             "providers, credential providers, and the Explorer's own extensions")
 
 RUN = "Microsoft\\Windows\\CurrentVersion\\Run"
@@ -121,7 +121,16 @@ SYSTEM = (          # below the control set
     Place("remote desktop program", "Control\\Terminal Server\\WinStations\\RDP-Tcp", "when a remote desktop session starts", ("InitialProgram",)),
 )
 
-LAST = {"netsh helper": 1, "service failure command": 2, "service": 3, "per-user service": 4, "driver": 5}
+LAST = {"netsh helper": 1, "open command": 2, "COM class": 3, "service failure command": 4, "service": 5, "per-user service": 6, "driver": 7}
+# what the kinds of file that are programs are called, each with its command in shell\\open\\command; an account's own goes first
+PROGRAM_TYPES = {".exe": "exefile", ".com": "comfile", ".bat": "batfile", ".cmd": "cmdfile", ".pif": "piffile", ".scr": "scrfile", ".msc": "mscfile"}
+# what each has itself, and what Windows' Settings are opened as
+OPENED_TYPES = {**{name: ('"%1" %*',) for name in ("exefile", "comfile", "piffile")}, **{name: ('"%1" %*', 'cmd.exe /c "%1" %*') for name in ("batfile", "cmdfile")},
+                "scrfile": ('"%1" /s',), "mscfile": ('mmc.exe "%1" %*',), "ms-settings": ()}
+COM_SERVERS = ("InprocServer32", "InprocHandler32", "LocalServer32", "LocalServer", "InprocServer", "TreatAs", "ScriptletURL")
+COM_BASES = ("CLSID", "Wow6432Node\\CLSID")
+MAX_CLASSES = 20_000            # COM classes of one account, or of the machine (Windows 10 has under 7,000)
+MAX_CLASS_ROWS = 20_000
 DRIVERS, SERVICES, PER_USER = 0x0F, 0x30, 0xC0          # bits of a service's Type
 STARTS = {0: "at boot, by the boot loader", 1: "at boot", 2: "at boot", 3: "when something asks for it", 4: "never"}
 SUFFIX = re.compile(r"\.(?:exe|dll|sys|com|bat|cmd|scr|cpl|ocx|vbs|vbe|js|jse|wsf|ps1|hta|msi|drv)(?=$|[\s,\"/])", re.IGNORECASE)
@@ -165,6 +174,7 @@ class Windows:
     folder: str = "\\windows"
     known: bool = False                 # its SOFTWARE was read: its drive's letter is what it says
     names: dict = field(default_factory=dict)
+    classes: dict = field(default_factory=dict)         # {one of COM_BASES: (the machine's classes, whether that is all of them)}
 
 
 def _cut(text: str) -> str:
@@ -183,6 +193,7 @@ class Finder:
         self.windows: dict[str, Windows] = {}
         self.seen: dict[str, tuple] = {}            # a path asked for: what was found
         self.approved: dict = {}                    # (hive path, "run" / "run32" / "startupfolder"): {name: (disabled, since)}
+        self.class_hives: list = []                 # the UsrClass.dat files
         self.startup: dict[str, str | None] = {}    # other Startup folders that a hive names, on the volume: the account
         self.on_request = self.disabled = 0
 
@@ -228,6 +239,8 @@ class Finder:
         """(the file that a command starts, whether it is on the volume). Without quotes a program's name can end at each space:
         they are tried in Windows' order, the shortest first, so a C:\\Program.exe is found before what was meant."""
         text = self._expand(command.strip()[:MAX_TEXT], here, profile).replace("/", "\\") if "://" not in command else ""
+        if text.lstrip('"').startswith("%1"):           # what is opened is what starts
+            return None, None
         if not text or command.lstrip().startswith("/"):            # an option, and no program: "/UserInstall" of Active Setup
             return None, None
         if text.startswith('"'):
@@ -235,6 +248,7 @@ class Finder:
         else:
             cuts = [m.start() for m in re.finditer(r"\s+", text)][:MAX_TRIES]
             tries = [text[:at] for at in cuts] + [text]
+            tries = [name for name in tries if '"' not in name] or tries[:1]       # no file's name has one: what is quoted is an option
         named = gone = None
         suffix = SUFFIX.search(text) if not text.startswith('"') else None
         for name in tries:
@@ -411,7 +425,7 @@ class Finder:
                     if "RunOnce" in place.kind and label[:1] in "!*" and label:
                         note.append({"!": "deleted only after it has run", "*": "runs in safe mode too"}[label[0]])
                     target, state = self.target(command, here, profile, place.ext, wow)
-                    row = {"kind": place.kind, "scope": scope, "user": user, "label": of or label, "program": text,
+                    row = {"kind": place.kind, "scope": scope, "user": user, "label": of or label or place.key.rpartition("\\shell\\")[0], "program": text,
                            "schedule": place.when.format(of), "path": path, "registry_key": at, "value": label,
                            "key_written": registry.key_written_ns(key), "target": target, "target_state": state,
                            "disabled": self._off(place, path, label, values, wow), "windows_value": self._usual(place, self._expand(text, here, None), here) or None,
@@ -579,6 +593,90 @@ class Finder:
             for prefix in ("", "WOW6432Node\\"):
                 self._part(path, prefix + place.key, self.read_place, hive, path, place, prefix, here, "machine", wow=bool(prefix))
         self._startup_of(hive, path, "Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Common Startup", here, None, None)
+        self._part(path, "how programs are opened", self.read_opened, hive, path, "Classes\\", here, "machine")
+        if self.class_hives:
+            for base in COM_BASES:
+                self._part(path, f"Classes\\{base}", self._machine_classes, hive, path, base, here)
+
+    def _machine_classes(self, hive, path: str, base: str, here: Windows) -> None:
+        here.classes[base] = set(), False
+        key = self._open(hive, path, f"Classes\\{base}")
+        if key is None:
+            return
+        room = [MAX_CLASSES]
+        names = {registry.fold(sub.name) for sub in self._subkeys(key, path, f"Classes\\{base}", room)}
+        here.classes[base] = names, room[0] > 0 and not key.problems.values
+
+    def read_opened(self, hive, path: str, prefix: str, here: Windows, scope: str, user: str | None = None, profile: str | None = None) -> None:
+        """The command by which each kind of program is opened: with another one, every program starts that first."""
+        types = dict(OPENED_TYPES)
+        for ext, usual in PROGRAM_TYPES.items():
+            key = self._open(hive, path, prefix + ext)
+            own = self._values(key, [MAX_PLACE_VALUES], path, ("",)).get("") if key is not None else None
+            if isinstance(own, str) and 0 < len(own.strip("\0 ")) < 256 and own.strip("\0 ").lower() != usual:
+                types.setdefault(own.strip("\0 "), ())
+                self.notes.append(f"{path}: a {ext} file is of the type {own[:255].strip(chr(0) + ' ')!r}, and not {usual}: what opens that type opens it")
+        for name, usual in types.items():
+            for verb in ("open", "runas"):
+                place = Place("open command", f"{name}\\shell\\{verb}\\command", f"when {'Settings are' if name == 'ms-settings' else f'a program ({name}) is'} opened"
+                              f"{' as administrator' if verb == 'runas' else ''}{' by the account' if user else ''}", ("",), usual=usual)
+                self._part(path, prefix + place.key, self.read_place, hive, path, place, prefix, here, scope, user, profile)
+
+    def read_classes(self, row) -> None:
+        """A UsrClass.dat: for its account, a class in it goes before the machine's of the same number."""
+        from . import winsys
+
+        path = row["path"]
+        got = ACCOUNT_FOLDER.fullmatch(path)
+        here = self.windows.setdefault(got[1].lower(), Windows(got[1])) if got else Windows(path.rpartition("/")[0])
+        user = got[2] if got else path
+        profile = winsys._profile_of(re.sub(r"(?is)^((?:/[^/]+){2})/.*", r"\1/ntuser.dat", path[len(here.root):])) if got else None
+        hive = self._load(row)
+        if hive is None:
+            return
+        self._part(path, "how programs are opened", self.read_opened, hive, path, "", here, "user", user, profile)
+        for base in COM_BASES:
+            top = self._open(hive, path, base)
+            room, left, below = [MAX_CLASS_ROWS], [MAX_SERVICE_VALUES], [MAX_KEYS]
+            for sub in self._subkeys(top, path, base, [MAX_KEYS]) if top is not None else ():
+                if self._part(path, f"{base}\\{sub.name}", self._class, sub, path, base, here, user, profile, room, left, below) is False:
+                    self._tell(path, "rows", f"not read: more COM classes than cdexp gives of one hive; the rest from {base}\\{sub.name} on is not listed")
+                    break
+
+    def _class(self, sub, path: str, base: str, here: Windows, user: str, profile: str | None, room: list, left: list, below: list) -> bool:
+        """One COM class. False: there is no room for more rows."""
+        at = f"{base}\\{sub.name}"
+        servers = {registry.fold(name): name for name in COM_SERVERS}
+        machine, whole = here.classes.get(base, (set(), False))
+        both = registry.fold(sub.name) in machine
+        count = 0
+        for count, key in enumerate(self._subkeys(sub, path, at, below, MAX_KEYS_BELOW), 1):
+            if (server := servers.pop(registry.fold(key.name), None)) is None:
+                continue                        # the first of a name, as Windows takes it
+            values = self._values(key, left, path, ("", "ServerExecutable", "CodeBase", "Assembly"))
+            program = values.get("").strip("\0 ") if isinstance(values.get(""), str) else ""
+            note = ["the machine has a class of this number: for this account, this one goes before it"] if both else []
+            if not both and not whole:
+                note.append("the machine's own classes were not read, or not all: whether this goes before one of them is not known")
+            if not values.whole:
+                note.append("not all of its values were read")
+            for name in ("ServerExecutable", "CodeBase", "Assembly"):
+                if isinstance(said := values.get(name), str) and said.strip("\0 "):
+                    note.append(f"{name}: {_cut(said.strip(chr(0) + ' '))[:500]}")
+            executable = values.get("ServerExecutable")
+            start = f'"{executable.strip(chr(0) + " ")}"' if server == "LocalServer32" and isinstance(executable, str) and executable.strip("\0 ") else program
+            target, state = (None, None) if server in ("TreatAs", "ScriptletURL") else self.target(start, here, profile, ".dll" if server.startswith("Inproc") else ".exe",
+                                                                                                    base != "CLSID")
+            if not self.add(room, kind="COM class in place of the machine's" if both else "COM class", scope="user", user=user, label=sub.name, program=program or None,
+                            schedule="when a program of the account asks for the class", path=path, registry_key=f"{at}\\{key.name}", value="",
+                            key_written=registry.key_written_ns(key), target=target, target_state=state, note="; ".join(note) or None):
+                return False
+        if sub.problems.values or below[0] <= 0 or count >= MAX_KEYS_BELOW:
+            self._tell(path, "subkeys", f"{at}: not all of its subkeys were read")
+            if len(servers) == len(COM_SERVERS):        # a name is more than nothing
+                return self.add(room, kind="COM class", scope="user", user=user, label=sub.name, path=path, registry_key=at,
+                                key_written=registry.key_written_ns(sub), note="its subkeys were not read, or not all: what it starts is not known")
+        return True
 
     def read_system(self, row) -> None:
         path = row["path"]
@@ -773,6 +871,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     that were not read whole, whether there are more hives than are read) of every Windows on the volume: at its root,
     an older installation's, and one in a folder (a collection's zip)."""
     finder, over = Finder(volume, disk, index, every), False
+    finder.class_hives, more_classes = execution.class_hives(index)
     for name, read in (("software", finder.read_software), ("system", finder.read_system)):
         hives, more = timezone.config_hives(index, name)
         for row in hives:
@@ -785,10 +884,14 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
         finder._part(row["path"], "the rest of it", finder.read_account, row)
     if more:
         finder.notes.append("not read: more NTUSER.DAT files than cdexp reads on one volume")
+    for row in finder.class_hives:
+        finder._part(row["path"], "the rest of it", finder.read_classes, row)
+    if more_classes:
+        finder.notes.append("not read: more UsrClass.dat files than cdexp reads on one volume")
     finder._part("Startup folders and PowerShell profiles", "the rest of them", finder.read_files)
     finder._part("WMI repositories", "the rest of them", finder.read_wmi)
     for (path, kind), count in finder.alike.items():
         if count > MAX_ALIKE:
             finder.notes.append(f"{path}: {count - MAX_ALIKE} more notes on its {NOTED[kind]}, not listed")
     finder.rows.sort(key=lambda row: LAST.get(row["kind"], 0))       # what is hundreds of rows, after what is few
-    return finder.rows, finder.notes, finder.on_request, finder.disabled, sorted(finder.not_whole), over or more
+    return finder.rows, finder.notes, finder.on_request, finder.disabled, sorted(finder.not_whole), over or more or more_classes

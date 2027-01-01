@@ -138,13 +138,15 @@ def test_a_consumer_without_a_binding_a_binding_without_a_filter_and_names_that_
     assert [r["label"] for r in rows] == ["evil", "EVIL", "idle"]
     assert all("its filter is not in the repository" in r["note"] and "more than one consumer" in r["note"] and r["schedule"] is None for r in rows[:2])
     assert "no binding names it" in rows[2]["note"]
+    (row,), _ = rows_of(tmp_path / "b", monkeypatch, page(EVENT, record("__EventFilter", Name="EV", Query="Y"), EVIL, BOUND))
+    assert "more than one" in row["note"] and row["schedule"] == "at a WMI event: SELECT * FROM X or Y"
 
 
 def test_a_page_that_is_out_of_use_and_a_record_that_is_not_in_its_table(tmp_path, monkeypatch):
     """What was deleted is listed as that, and an older copy of what is listed is not."""
     gone = record("CommandLineEventConsumer", Name="gone", CommandLineTemplate="C:\\gone.exe")
     was = record("CommandLineEventConsumer", Name="evil", CommandLineTemplate="C:\\was.exe")
-    data = page(EVENT, EVIL, BOUND, gone, listed=3) + page(EVIL, was, bound("CommandLineEventConsumer", "gone"), BOUND) + page(EVIL)
+    data = page(EVENT, EVIL, BOUND, gone, listed=3) + page(EVIL, was, was, bound("CommandLineEventConsumer", "gone"), BOUND) + page(EVIL)
     rows, result = rows_of(tmp_path, monkeypatch, data, {"MAPPING1.MAP": mapped([1], 1), "MAPPING2.MAP": mapped([0], 2), "MAPPING3.MAP": mapped([1], 1)})
     assert [(r["label"], r["program"], r["disabled"]) for r in rows] == [
         ("evil", "C:\\evil.exe -q", None), ("gone", "C:\\gone.exe", "no longer in use"), ("evil", "C:\\was.exe", "no longer in use")]

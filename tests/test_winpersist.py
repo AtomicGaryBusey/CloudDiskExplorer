@@ -493,3 +493,59 @@ def test_an_account_record_with_an_odd_identifier_takes_no_row_away(tmp_path, mo
 def test_a_deleted_file_is_named_before_what_is_not_known(tmp_path, monkeypatch, after):
     rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": {"A": f"C:\\evil.exe {after}"}}), "/evil.exe": b"MZ"}, deleted=["/evil.exe"])
     assert (rows[0]["target"], rows[0]["target_state"]) == ("C:\\evil.exe", "deleted")
+
+
+CLASSES = "/Users/ann/AppData/Local/Microsoft/Windows/UsrClass.dat"
+ONE, TWO = "{11111111-0000-0000-0000-000000000001}", "{22222222-0000-0000-0000-000000000002}"
+
+
+def test_the_com_classes_of_an_account(tmp_path, monkeypatch):
+    """One of the same number goes before the machine's, in its own half (64 or 32 bits); every one is listed."""
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"Classes\\CLSID\\{ONE.lower()}": {}, f"Classes\\Wow6432Node\\CLSID\\{TWO}": {}}), SYSTEM: _system({}), "/Windows/System32/a.dll": b"MZ",
+        CLASSES: _hive({f"CLSID\\{ONE}\\InProcServer32": {"": "a.dll"}, f"CLSID\\{ONE}\\ProgID": {"": "x"}, f"CLSID\\{TWO}\\TreatAs": {"": ONE},
+                        f"Wow6432Node\\CLSID\\{TWO}\\LocalServer32": {"": "C:\\no.exe", "ServerExecutable": "C:\\Windows\\system32\\a.dll"},
+                        f"Wow6432Node\\CLSID\\{ONE}\\InprocServer32": {"": "mscoree.dll", "CodeBase": "file:///C:/b.dll"}})})
+    found = [r for r in rows if "COM" in r["kind"]]
+    assert [(r["label"], r["program"], r["kind"] != "COM class", r["target"], r["target_state"]) for r in found] == [
+        (ONE, "a.dll", True, "C:\\Windows\\system32\\a.dll", "there"), (TWO, "C:\\no.exe", True, "C:\\Windows\\system32\\a.dll", "there"),
+        (TWO, ONE, False, None, None), (ONE, "mscoree.dll", False, "C:\\Windows\\SysWOW64\\mscoree.dll", "not there")]
+    assert {(r["user"], r["scope"]) for r in found} == {("ann", "user")} and "goes before it" in found[0]["note"] and found[2]["note"] is None
+    assert found[3]["note"] == "CodeBase: file:///C:/b.dll" and "ServerExecutable: C:" in found[1]["note"]
+    assert result.summary["not_whole"] == [] and "COM" not in winpersist.NOT_READ
+
+
+def test_com_classes_where_the_machines_or_their_own_are_not_read_whole(tmp_path, monkeypatch):
+    hive = {CLASSES: _hive({f"CLSID\\{ONE}\\InprocServer32": {"": "a.dll"}, f"CLSID\\{TWO}\\InprocServer32": {"": "b.dll"}})}
+    rows, _ = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), **hive})
+    assert "whether this goes before one of them is not known" in _one([r for r in rows if r["label"] == ONE], "COM class")["note"]
+    (tmp_path / "b").mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(winpersist, "MAX_CLASS_ROWS", 1)
+        rows, result = _run(tmp_path / "b", monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), **hive})
+    assert sum(r["kind"] == "COM class" for r in rows) == 1 and result.summary["not_whole"] == [CLASSES]
+    (tmp_path / "c").mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(winpersist, "MAX_KEYS_BELOW", 1)
+        rows, result = _run(tmp_path / "c", monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), CLASSES: _hive({
+            f"CLSID\\{ONE}\\A": {}, f"CLSID\\{ONE}\\InprocServer32": {"": "a.dll"}})})
+    row = _one(rows, "COM class")
+    assert row["label"] == ONE and "what it starts is not known" in row["note"] and result.summary["not_whole"] == [CLASSES]
+
+
+def test_the_command_that_opens_programs(tmp_path, monkeypatch):
+    """What Windows has is marked, for its own type only; a type of another name that programs were given is followed."""
+    rows, result = _run(tmp_path, monkeypatch, {
+        SYSTEM: _system({}), "/evil.exe": b"MZ",
+        SOFTWARE: _software({"Classes\\.exe": {"": "exefile"}, "Classes\\exefile\\shell\\open\\command": {"": '"%1" %*'},
+                             "Classes\\scrfile\\shell\\open\\command": {"": '"%1" %*'},
+                             "Classes\\batfile\\shell\\runas\\command": {"": '%SystemRoot%\\System32\\cmd.exe /C "%1" %*'}}),
+        CLASSES: _hive({".exe": {"": "secfile"}, "secfile\\shell\\open\\command": {"": '"C:\\evil.exe" "%1" %*'},
+                        "ms-settings\\shell\\open\\command": {"": "C:\\evil.exe"}})})
+    found = {(r["user"], r["label"]): r for r in rows if r["kind"] == "open command"}
+    assert {k: (r["windows_value"], r["target"]) for k, r in found.items()} == {
+        (None, "exefile"): (True, None), (None, "scrfile"): (None, None), (None, "batfile"): (True, "C:\\Windows\\System32\\cmd.exe"),
+        ("ann", "secfile"): (None, "C:\\evil.exe"), ("ann", "ms-settings"): (None, "C:\\evil.exe")}
+    assert found["ann", "secfile"]["schedule"] == "when a program (secfile) is opened by the account"
+    assert found[None, "batfile"]["schedule"].endswith("as administrator") and found["ann", "ms-settings"]["schedule"] == "when Settings are opened by the account"
+    assert [n for n in result.notes if "file is of the type" in n] == [f"{CLASSES}: a .exe file is of the type 'secfile', and not exefile: what opens that type opens it"]
