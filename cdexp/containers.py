@@ -1309,7 +1309,7 @@ def _containerd_configs(disk: _Disk, paths: list) -> list[tuple[str, dict]]:
         out.append((path, held))
         named = held.get("imports")
         named = [posixpath.normpath(posixpath.join(posixpath.dirname(path), one)) for one in named if _str(one)] if isinstance(named, list) else []
-        for one in _places(disk, named, f"imports in {path}"):
+        for one in _places(disk, named, f"imports in {path}"):       # (containerd too takes one for a pattern only where it has a *)
             waiting += _matching(disk, one) if "*" in one else [one]
     return out
 

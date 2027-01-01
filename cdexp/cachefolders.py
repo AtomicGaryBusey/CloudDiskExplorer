@@ -84,6 +84,17 @@ def _outdated(folder: Path) -> bool:
     return bool(indexes)
 
 
+def _measure(folder: str | Path) -> tuple[int, float]:
+    """(the bytes of its files, when the last was written)."""
+    size, last = 0, 0.0
+    for inside, _, names in os.walk(folder):
+        for name in names:
+            with contextlib.suppress(OSError):
+                held = os.lstat(os.path.join(inside, name))
+                size, last = size + held.st_size, max(last, held.st_mtime)
+    return size, last
+
+
 def survey(root: Path) -> list[dict]:
     """Each local image's folder under `root`, the largest first."""
     found = []
@@ -92,12 +103,7 @@ def survey(root: Path) -> list[dict]:
     except FileNotFoundError:
         return []
     for entry in entries:
-        size, last = 0, 0.0
-        for folder, _, names in os.walk(entry.path):
-            for name in names:
-                with contextlib.suppress(OSError):
-                    held = os.lstat(os.path.join(folder, name))
-                    size, last = size + held.st_size, max(last, held.st_mtime)
+        size, last = _measure(entry.path)
         state, source, files = _state(Path(entry.path))
         found.append({"folder": entry.name, "state": state, "source": source, "files": files, "bytes": size, "written": last})
     return sorted(found, key=lambda row: (-row["bytes"], row["folder"]))
@@ -111,8 +117,8 @@ def totals(rows: list[dict]) -> list[dict]:
 
 
 def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[dict], list[dict]]:
-    """Delete these folders of a survey; (deleted, left). Each is looked at again first: an image can be back since. One written to
-    within RECENT is left. A folder takes another name before it is deleted: Windows refuses that while a file in it is open, so that none
+    """Delete these folders of a survey; (deleted, left). Each is looked at again first: an image can be back since, or the
+    folder in use. One written to within RECENT is left. A folder takes another name before it is deleted: Windows refuses that while a file in it is open, so that none
     is deleted in part."""
     from .winpath import remove_tree
 
@@ -123,7 +129,7 @@ def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[
     for row in rows:
         folder = Path(root) / row["folder"]
         again = _state(folder)[0] if folder.is_dir() and not folder.is_symlink() else None
-        if again != row["state"] or again not in CLEARED or now - row["written"] < RECENT:
+        if again != row["state"] or again not in CLEARED or now - _measure(folder)[1] < RECENT:
             left.append(row)
             continue
         going = folder.with_name(GOING + folder.name)

@@ -175,6 +175,7 @@ def test_waiting_connections_make_room_and_end_with_the_server(served, monkeypat
     client.sendall(ask(httpd, app))
     assert answer(client)[0].endswith("200 OK")
     assert closed(clients[0]) and (httpd.evicted, httpd.refused) == (1, 0)
+    httpd.shutdown()            # first: Windows has a fault when a socket that is waited on is closed
     httpd.server_close()
     for client in clients[1:]:
         client.settimeout(3)

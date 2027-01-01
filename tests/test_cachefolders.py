@@ -86,6 +86,18 @@ def test_a_folder_in_use_or_whose_image_is_back_is_left(images, capsys):
     assert cachefolders.clear(images / "cache", [rows["present"] | {"written": 0}])[0] == []
 
 
+def test_a_folder_written_to_since_it_was_listed_is_left(images, capsys):
+    """The engineering review, 2027-01-01: the time in the list was believed, and a folder in use again was deleted."""
+    (images / "gone.img").unlink(missing_ok=True)
+    _age(images / "cache")
+    row = next(row for row in cachefolders.survey(images / "cache") if row["state"] == "missing")
+    folder = images / "cache" / row["folder"]
+    (folder / "index-1.sqlite").write_bytes(b"new")
+    assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
+    _age(images / "cache")
+    assert cachefolders.clear(images / "cache", [row]) == ([row], []) and not folder.exists()
+
+
 def test_a_folder_with_an_open_file_is_left_whole_on_windows(images, capsys, monkeypatch):
     """Windows refuses the folder another name then, here it is a stand-in that refuses; and what an earlier stop left goes."""
     _age(images / "cache")
