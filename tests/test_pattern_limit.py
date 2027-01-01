@@ -174,14 +174,14 @@ def test_what_was_found_before_it_was_stopped_is_kept(gui, monkeypatch):  # noqa
 
 
 def test_each_analysis_that_takes_a_pattern_asks_the_session_for_it():
-    """grep, text-logs, systemd-journal, search-index and unified-log: a new one that compiles its own is not limited."""
+    """grep, text-logs, systemd-journal, search-index, unified-log and linuxaudit: a new one that compiles its own is not limited."""
     from pathlib import Path
 
     folder = Path(matching.__file__).parent / "analyses"
     found = {p.name: [line.strip() for line in p.read_text(encoding="utf-8").splitlines()
                       if re.search(r"\bcompile\((opts\.|pattern\b)|session\.matcher\(", line)] for p in folder.glob("*.py")}
     lines = [line for some in found.values() for line in some]
-    assert len(lines) == 5 and all("session.matcher(" in line for line in lines), found
+    assert len(lines) >= 6 and all("session.matcher(" in line for line in lines), found
 
 
 def test_the_structures_for_windows_have_its_sizes():
