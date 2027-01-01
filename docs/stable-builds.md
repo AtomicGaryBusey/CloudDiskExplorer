@@ -214,7 +214,7 @@ Commit `a45bdc3a47f5e829203ef87f53178240f25424ce`. Every whole run was at this c
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,035 passed, 173 skipped, 0 failed | 15 reports, all met | 1,016 of 1,016 | four Pythons: 192 each; both installs | 150 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,056 passed, 152 skipped, 0 failed | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons: 194 each; both installs | 67 min |
 | Linux x64, Azure VM | 2 | `tools/ci.py run` | 11,053 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons; both installs | about 2 h |
-| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | running when the build was named | | | | |
+| Windows 11 ARM64 (the Surface laptop; ended after the build was named) | 2 | `tools/ci.py run` | 11,039 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons: 193 each; both installs | 153 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
