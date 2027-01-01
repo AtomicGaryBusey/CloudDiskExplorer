@@ -1483,7 +1483,8 @@ def test_lnk_reads_a_desktop_in_onedrive_and_names_one_that_was_moved(tmp_path, 
         "/Users/ann/OneDrive - Contoso/Desktop/Tools/a.lnk": make_lnk(), "/Users/bob/OneDrive/Desktop/b.lnk": make_lnk(),
         "/Users/bob/OneDrive/Documents/c.lnk": make_lnk(), "/Work/Bureau/d.lnk": make_lnk(),
         "/Users/ann/NTUSER.DAT": _desktop_at("%USERPROFILE%\\OneDrive - Contoso\\Desktop"), "/Users/bob/NTUSER.DAT": _desktop_at("C:\\Work\\Bureau"),
-        "/Users/kim/NTUSER.DAT": b"no hive", "/copies/x/NTUSER.DAT": _desktop_at("E:\\")})
+        "/Users/kim/NTUSER.DAT": b"no hive", "/copies/x/NTUSER.DAT": _desktop_at("E:\\"),
+        "/Users/ann/backup/NTUSER.DAT": _desktop_at("F:\\")})
     result = ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None)
     assert sorted(r["lnk"][-5:] for r in result.rows) == ["a.lnk", "b.lnk"] and result.summary["elsewhere"] == 2
     said = [n for n in result.notes if "Desktop of" in n]

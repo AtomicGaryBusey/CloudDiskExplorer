@@ -217,9 +217,9 @@ def _moved_desktops(session) -> list[str]:
     hives, more = execution.user_hives(session.index)
     notes, unread = [], []
     for row in hives:
-        user = shortcuts.user_of(row["path"])
-        if user is None or not shortcuts.USER_HIVES.match(row["path"]):
+        if not shortcuts.USER_HIVES.match(row["path"]):       # a copy in some folder says nothing of the account
             continue
+        user = shortcuts.user_of(row["path"])
         try:
             hive, _, _ = timezone.load_hive(session.volume, session.disk, session.index, row)
             place = shortcuts.moved_desktop(hive, row["path"])
