@@ -284,6 +284,19 @@ only a new empty folder in it, and on one that could not be removed whole (it wa
 - [ ] An address that is held in memory only (`blob.never_written`) is known again by its host, port and path. The same address written in another way (`:0443`,
   a dot at the host's end, `%6d` for `m`, `x/../`) is not known again, so its host and path are recorded. Nothing in cdexp is known to write it so.
 
+## Wrong and silent answers, first after 0.1.2 (2027-01-01)
+
+From the reviews of other tools and the MCP server. Each is run on a made-up file before it is changed.
+
+- [ ] `evtx`: a record whose time cannot be read is left out under `--after` and `--before`, and nothing counts it (`records.py`): a count in
+  the summary, `left_out_no_time`, where it is above 0. The other analyses with these options too.
+- [ ] `evtx`: the fields of a `ComplexData` element are given under its own name and not the one in its `Name` attribute.
+- [ ] `evtx`: logon type 0 and some failure codes have no meaning beside them; a record's header time that is not its `TimeCreated` gets no note.
+- [ ] ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it.
+- [ ] `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
+  streams of other devices (`remote`) and does not count them.
+- [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
+
 ## Windows: one account, the whole machine, and older installations (audit, 2027-01-01)
 
 The owner: an app can be installed for all users or for one, and coverage of both is "a broader pattern we need to fix for Windows
