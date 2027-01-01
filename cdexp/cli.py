@@ -5562,6 +5562,15 @@ def cmd_ai_agents(args):
     session.close()
 
 
+def cmd_ai_settings(args):
+    """What the settings of AI agents start, allow and trust (see ops.run_ai_settings)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ai_settings(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_webapps(args):
     """Web applications and their versions (see ops.run_webapps)."""
     from . import ops
@@ -9205,6 +9214,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
 
     p = disk_command("ai-agents", cmd_ai_agents, "AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which "
                                                  "account, and where their sessions, settings and logs are: by names and times, no file is opened")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("ai-settings", cmd_ai_settings, "what the settings of AI agents start, allow and trust: hooks, MCP servers, permission checks that are turned "
+                                                     "off, what is allowed without a question, trusted folders, and addresses that requests are sent to")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

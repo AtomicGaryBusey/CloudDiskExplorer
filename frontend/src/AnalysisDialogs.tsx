@@ -118,6 +118,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   packages: "Linux packages",
   webapps: "Web applications",
   "ai-agents": "AI agents and apps",
+  "ai-settings": "AI agent settings",
   containers: "Containers",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
@@ -220,6 +221,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "persistence", label: "What starts by itself…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: on Windows, Run keys, services and drivers, Winlogon, Startup folders and PowerShell profiles, each with whether its file is there; on macOS, launchd jobs, login items and hooks; on Linux, cron jobs, systemd units, start files and SSH keys" },
   { group: "Any volume", kind: "ai-agents", label: "AI agents and apps…", icon: <DocumentSearch16Regular />, hint: "cdexp ai-agents: the AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which account, and where their sessions, settings and logs are; no file is opened" },
+  { group: "Any volume", kind: "ai-settings", label: "AI agent settings…", icon: <DocumentSearch16Regular />, hint: "cdexp ai-settings: what the settings of AI agents start, allow and trust (hooks, MCP servers, permission checks that are turned off, trusted folders, addresses of requests)" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
   { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
   { group: "Linux", kind: "xfs-deleted", label: "XFS deleted files…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-deleted: deleted files from the free inodes that still hold their extents, named from the entries left in directory blocks, with their times and whether their blocks are still free" },
@@ -759,6 +761,7 @@ export function AnalysisDialog({
       case "packages":
       case "webapps":
       case "ai-agents":
+      case "ai-settings":
       case "burns":
       case "forte-agent":
       case "launched":

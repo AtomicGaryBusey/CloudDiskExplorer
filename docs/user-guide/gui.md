@@ -810,6 +810,7 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
 | macOS ▸ Downloads (quarantine)… | `quarantine` (`all`) | CSV, JSON |
 | Any volume ▸ AI agents and apps… | [`ai-agents`](cli.md#ai-agents) | CSV, JSON |
+| Any volume ▸ AI agent settings… | [`ai-settings`](cli.md#ai-settings) | CSV, JSON |
 | Any volume ▸ What starts by itself… | `persistence` (`all`) | CSV, JSON |
 | Any volume ▸ Search file contents… | `grep` (`text`, `hex`, `regex`, `ignore_case`, `name`, `under`, `exclude`, `deleted`, `max_size`) | CSV, JSON |
 | macOS ▸ Spotlight store… | `spotlight` (`deleted_only`, `grep`, `attributes`) | CSV, JSON |

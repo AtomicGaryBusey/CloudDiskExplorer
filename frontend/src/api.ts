@@ -368,6 +368,7 @@ export type AnalysisKind =
   | "packages"
   | "webapps"
   | "ai-agents"
+  | "ai-settings"
   | "containers"
   | "linuxaudit"
   | "clock-changes"
