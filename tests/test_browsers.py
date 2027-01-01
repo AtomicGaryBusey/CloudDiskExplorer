@@ -337,6 +337,11 @@ def test_android_accounts_are_only_told_where_android_keeps_them(path):
     assert browsers.user_of(path) == ("bob" if "bob" in path else None)
 
 
+def test_a_folder_of_thousands_of_digits_is_no_account():
+    """int() refuses more than 4,300 of them, and ended the analysis (an archive's names can be that long)."""
+    assert browsers.user_of(f"/data/user/{'9' * 5000}/com.android.chrome/app_chrome/Default/History") is None
+
+
 def test_history_databases_at_places_not_known_are_told_of(tmp_path, monkeypatch):
     make_chrome(tmp_path / "History")
     data = (tmp_path / "History").read_bytes()
