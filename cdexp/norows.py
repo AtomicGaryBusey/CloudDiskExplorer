@@ -42,7 +42,6 @@ _BELOW = (("Windows", "dir", re.compile(r"(/.+)/(?:windows|winnt)/system32/confi
           ("Linux", "file", re.compile(r"(/.+)/etc/(?:passwd|crontab)", re.IGNORECASE)),
           ("Linux", "dir", re.compile(r"(/.+)/etc/(?:systemd|init\.d)", re.IGNORECASE)))
 _A_MACS_OWN = re.compile(r"/(?:private|system)(?:/volumes/[^/]+(?:/private)?)?", re.IGNORECASE)
-MAX_BELOW = 100
 
 
 def systems_below(index, mac_root: bool = False) -> list[tuple[str, str]]:
@@ -57,23 +56,23 @@ def systems_below(index, mac_root: bool = False) -> list[tuple[str, str]]:
                 if not (_A_MACS_OWN.fullmatch(match[1]) or mac_root and system == "macOS"):
                     found[system, match[1]] = None
                 break
-        if len(found) >= MAX_BELOW:
-            break
-    return list(found)
+    return list(found)          # all of them: with a limit, made-up folders hid the one that counts (the commit security review)
 
 
 def said_below(below: list[tuple[str, str]]) -> str:
-    shown = ", ".join(f"{system} in {cli._printable(folder)}" for system, folder in below[:5])
+    first = list({system: (system, folder) for system, folder in reversed(below)}.values())[::-1]        # one of each system is always told
+    shown = ", ".join(f"{system} in {cli._printable(folder)}" for system, folder in list(dict.fromkeys(first + below))[:5])
     return (f"this command looks at the root of a volume only, and here the files of a system are in a folder "
             f"({shown}{' and more' if len(below) > 5 else ''})")
 
 
 def here_below(index, path: str, below: list[tuple[str, str]]) -> str | None:
     """Where a path that is not on the volume is, in the folder of a system; None when in none."""
-    for _, folder in below:
-        found = next((r for r in index.lookup_all(f"{folder}/{path.strip('/')}", case_insensitive=True) if not r["deleted"]), None)
-        if found is not None:
-            return found["path"]
+    folders, tail = {folder.lower() for _, folder in below}, "/" + path.replace("\\", "/").strip("/").lower()
+    if folders and len(tail) > 1:
+        for row in index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND name = ? COLLATE NOCASE ORDER BY path", (tail.rpartition("/")[2],)):
+            if (found := row["path"].lower()).endswith(tail) and found[:-len(tail)] in folders:
+                return row["path"]
     return None
 
 

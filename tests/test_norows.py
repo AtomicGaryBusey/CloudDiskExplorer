@@ -528,3 +528,14 @@ def test_the_system_views_say_that_a_linux_in_a_folder_is_not_read(tmp_path, mon
     said = str(run(capsys, view, str(archive)))
     assert "only for Linux and macOS" in said and "Linux in /auto" in said
     assert '"not_read": "' in str(run(capsys, view, str(archive), "--json"))
+
+
+def test_no_number_of_made_up_folders_hides_a_system(tmp_path, monkeypatch):
+    """With a limit of 100 systems, as many empty Windows folders took a Linux out of sight (the commit security review, 2027-01-01)."""
+    paths = [f"/a{n:03}/Windows/System32/config/x" for n in range(150)] + ["/z/etc/passwd", "/z/var/log/wtmp", "/z/var/log/WTMP.1"]
+    index = _session(tmp_path, monkeypatch, dict.fromkeys(paths, b"x")).index
+    below = norows.systems_below(index)
+    assert len(below) == 151 and "Linux in /z" in norows.said_below(below) and "and more" in norows.said_below(below)
+    assert "Linux in /z" in norows.unix_below(index)
+    assert norows.here_below(index, "/var/log/wtmp", below) == "/z/var/log/wtmp" and norows.here_below(index, "VAR/log/wtmp/", below)
+    assert norows.here_below(index, "/log/wtmp", below) is None is norows.here_below(index, "/", below)
