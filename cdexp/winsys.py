@@ -467,9 +467,11 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
             notes.append(f"{of}{base}: the subkey list cannot be read: {type(exc).__name__}")
             continue
         for sub in subkeys:
-            values = _values(sub)
+            lost: list = []
+            values = registry.values(sub, unreadable=lost)
             name = _text(values, "DisplayName")
-            if sub.problems.values:         # its name can be among what is lost
+            if sub.problems.values or sub.cell.ValueList.Count > registry.MAX_VALUES or any(
+                    registry.fold(n) == "DISPLAYNAME" for n in lost):       # its name can be among what is lost
                 cut.append(base)
             if name is None:
                 unnamed += 1
@@ -993,9 +995,10 @@ def find_system(volume, disk, index) -> list[dict]:
                         finding["notes"].append(f"SAM hive not read for its last logons: {_hive_error(sam_row['path'], exc)}")
         except Exception as exc:
             finding["error"] = _hive_error(row["path"], exc)
+            finding["programs_for_all_not_whole"] = True
         found.append(finding)
     if more:
-        found.append({"artifact": None, "location": "elsewhere",
+        found.append({"artifact": None, "location": "elsewhere", "programs_for_all_not_whole": True,
                       "error": f"more than {timezone.MAX_HIVES} files are named .../System32/config/SOFTWARE; only "
                                f"the first {timezone.MAX_HIVES} (Windows' own locations first) were read"})
     from . import linuxsys

@@ -153,6 +153,14 @@ def test_ssh_file_names_in_any_case_where_the_system_opens_them_so(tmp_path, mon
         "/ProgramData/ssh/SSH_HOST_RSA_KEY.PUB", "/ProgramData/ssh/SSHD_CONFIG.D/A.CONF"}       # not Linux': its sshd opens the exact name
 
 
+def test_a_planted_passwd_changes_nothing_of_a_windows_account(tmp_path, monkeypatch):
+    """The commit security review of d7042abf: an /etc/passwd with /Users/ann in it had her key file compared as on Linux."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/Users/ann/.ssh/Authorized_Keys": key, "/etc/passwd": b"kim:x:1000:1000::/Users/ann:/bin/sh\n"}))
+    assert [(r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key"] == [("/Users/ann/.ssh/Authorized_Keys:1", "user ann")]
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"

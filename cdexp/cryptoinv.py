@@ -299,8 +299,9 @@ def ssh(inv: Inventory, homes: list) -> None:
             for inner in inv.reader.children(row["path"]):
                 if inner["kind"] == "file" and named(inner, folder == "/etc/ssh").endswith(".conf"):
                     _ssh_config(inv, inner["path"], inv.reader.text(inner) or "")
-    linux = {home for home, _ in homes}
-    for home, user in dict([*_other_homes(inv), *homes]).items():
+    others = dict(_other_homes(inv))            # what /etc/passwd says of one of these (a file can be planted) changes nothing of it
+    linux = {home for home, _ in homes} - set(others)
+    for home, user in {**dict(homes), **others}.items():
         for row in inv.reader.children(f"{home}/.ssh") or _any_case(inv, f"{home}/.ssh"):
             name = named(row, home in linux)
             if row["kind"] != "file":

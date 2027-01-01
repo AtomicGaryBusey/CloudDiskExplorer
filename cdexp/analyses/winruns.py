@@ -341,7 +341,9 @@ def run_launched(session, opts, log) -> Result:
         uninstall = [p for finding in systems for p in finding.get("programs") or []]
         accounts_left_out = any(finding.get("programs_accounts_left_out") for finding in systems)
         not_whole = any(finding.get("programs_for_all_not_whole") for finding in systems)
-        if not_whole:
+        notes += [f"the programs for all accounts are not all known: {cli._printable(finding['error'])}" for finding in systems
+                  if finding.get("programs_for_all_not_whole") and finding.get("error")][:5]
+        if any(finding.get("programs_for_all_not_whole") and not finding.get("error") for finding in systems):
             notes.append("the list of the programs for all accounts is not whole (the SOFTWARE hive is damaged there, or has more than are read): one "
                          "that is missing from it is counted in ran_not_installed")
         if accounts_left_out:
@@ -449,6 +451,8 @@ def run_launched(session, opts, log) -> Result:
                               jump_list_programs=len(apps), **({"left_out": dict(left_out)} if left_out else {}))
         # Ran, and installed by no Uninstall key: listed (the MCP server's round r1219: worked out by hand from the
         # rows, bettercap and SDelete on the Windows 10 image; Burp Suite was named with them, and is installed there for one account); only where Uninstall keys were read
+        if not_whole:           # with no program read at all too: the lists below are then not there
+            result.summary["programs_for_all_not_whole"] = True
         if uninstall:
             loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]

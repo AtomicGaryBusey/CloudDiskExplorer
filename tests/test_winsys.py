@@ -596,6 +596,19 @@ def test_an_account_read_in_part_is_named_as_not_read(monkeypatch):
     cli.programs_against(now, then, "1@vss1")
     assert now[0]["programs_against"]["added"] == [] and now[0]["programs_against"]["not_compared"] == [
         {"hive": "/Windows/System32/config/SOFTWARE", "why": "not read in full there"}]
+    # a name that is there and cannot be read, or is past the values read: the program is lost from the list (the review of 9d4b06fd)
+    ann = bytearray(_account(("A", "a name too long to be in the record itself", None)))
+    value = ann.index(b"DisplayName") - 20
+    assert ann[value:value + 2] == b"vk"
+    ann[value + 8:value + 12] = struct.pack("<I", 0x7FFFFF0)
+    found, = _windows(monkeypatch, {**files, "/Users/ann/NTUSER.DAT": bytes(ann)})
+    assert found["programs_not_read"] == ["ann"]
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "MAX_VALUES", 0)
+        found, = _windows(patch, files)
+        assert found["programs_not_read"] == ["ann"] and found["programs_for_all_not_whole"] is True
+    found, = _windows(monkeypatch, {**files, "/Windows/System32/config/SOFTWARE": ValueError("damaged")})
+    assert "damaged" in found["error"] and found["programs_for_all_not_whole"] is True
     with monkeypatch.context() as patch:
         patch.setattr(registry, "MAX_SIBLINGS", 0)
         hive, _ = registry.open_hive(files["/Users/ann/NTUSER.DAT"])

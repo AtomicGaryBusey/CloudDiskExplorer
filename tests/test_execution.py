@@ -900,6 +900,10 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     list(jumped.rows)
     assert jumped.summary["ran_installed_by_account"] == ["CCleaner64.exe"]
     assert own.summary["programs_for_all_not_whole"] and any("the programs for all accounts is not whole" in n for n in own.notes)
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"error": "/x/SOFTWARE: damaged", "programs_for_all_not_whole": True}])
+    none = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
+    list(none.rows)
+    assert none.summary["programs_for_all_not_whole"] and any("are not all known: /x/SOFTWARE: damaged" in n for n in none.notes)
     assert own.summary["programs_accounts_left_out"] and any("match only an Uninstall key of one account" in n for n in own.notes)
 
 
