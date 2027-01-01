@@ -284,6 +284,45 @@ only a new empty folder in it, and on one that could not be removed whole (it wa
 - [ ] An address that is held in memory only (`blob.never_written`) is known again by its host, port and path. The same address written in another way (`:0443`,
   a dot at the host's end, `%6d` for `m`, `x/../`) is not known again, so its host and path are recorded. Nothing in cdexp is known to write it so.
 
+## Windows: one account, the whole machine, and older installations (audit, 2027-01-01)
+
+The owner: an app can be installed for all users or for one, and coverage of both is "a broader pattern we need to fix for Windows
+coverage in general". The audit looked at each analysis for the places of one account, the machine, 32-bit programs, SYSTEM and the
+service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed (`persistence`, `tasks`, `ps-history`,
+`crypto-inventory`), and `system` and `launched` list the programs of one account. Left, after 0.1.2; the owner chooses the order:
+
+- [ ] One table of places (`cdexp/winplaces.py`): per account, machine, 32-bit, XP, Store apps. The analyses and the collection sets
+  take their places from it. A test plants a marked file in each place, and another looks for places written out elsewhere.
+- [ ] `collect`, set `windows`: XP's user hives, `.Evt` and RECYCLER, Windows.old, SYSTEM's PowerShell history and the SSH keys are
+  not taken, and it does not say which of its patterns matched nothing. Browsers: the packaged Firefox, Chrome Beta, Brave, Opera,
+  Vivaldi, and the `-wal` files. Also the Remote Desktop client's cache and `Default.rdp`.
+- [ ] `shellbags`, `explorer`, `jumplists`, `sticky-notes` and `google-drive` read profiles at the root only: not Windows.old's, nor
+  those elsewhere, and do not say so.
+- [ ] `evtx`, `prefetch`, `srum`, `search-index` and `clock-changes` read one Windows folder, while the hives of an older
+  installation are read: say what was left out, or read it.
+- [ ] `lnk` and the Desktop that OneDrive moved (`OneDrive/Desktop`): it says that the Desktops were read.
+- [ ] Windows Search's index of each account (`SID.edb`, `SID.db`).
+- [ ] SYSTEM's own hive (`System32/config/DEFAULT`) in `system`, `usb`, `execution` and the certificate stores; the policy stores of
+  an account and the stores of a service.
+- [ ] `browser-history`: Chromium databases of makers that are not known are passed by without a word.
+- [ ] The journal rule `script-in-temp`: `Windows/SystemTemp`, SYSTEM's own Temp, XP's.
+- [ ] `launched` and `execution` add the runs of two installations together, with no word of which.
+- [ ] What starts by itself on Windows, for one account and for all: Run keys, services and drivers, Startup folders, Winlogon,
+  Image File Execution Options, AppInit, Active Setup, WMI, COM, LSA packages, PowerShell profiles. Today only scheduled tasks.
+- [ ] `.job` files: read them, not only name them.
+- [ ] Small: the user of SYSTEM's browser history; Outlook Express accounts of Windows.old; XP's store files; browsers in `diff`.
+
+Found at the same time by reading public sample files beside another reader's numbers: shell items shown as `<UNKNOWN>` with no note
+(folders on an FTP server, folders in a ZIP on Windows XP, class 0x39, some items of the Control Panel).
+
+## Test files written to the internal disk (2027-01-01)
+
+One whole run writes about 141 GB, a quarter of it by tests/test_spaces.py. On this Mac the lanes now put their temporary files on an
+external disk. In the code, each with a measurement before and after:
+
+- [ ] tests/test_spaces.py unpacks the spaces-2025-regen pool a second time, in a test that the module's fixture covers (about 4 GB).
+- [ ] fixturecopy.copy: APFS clones (clonefile) for the copies of images, as in tests/test_dedup.py.
+
 ## The owner's GUI requests of 2026-12-18: a file viewer, and expansion into archives and images
 
 Done the same day, before the rest of r1218 (the owner's order): **View** (text, images, hex; the cap a setting of

@@ -91,8 +91,7 @@ manifest. PhotoRec can join the parts of a broken file incorrectly, thus examine
 | Read the index slack | **Index slack…** |
 | Check the volume | **Check volume…** |
 | Search the free space | **Any volume** > **Search free space…** |
-
-Picture carving has no menu item. Use the command line.
+| Find pictures in the free space | **Any volume** > **Carve pictures…** |
 
 ## Before you rely on the results
 
