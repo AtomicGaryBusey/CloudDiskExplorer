@@ -476,6 +476,7 @@ def _windows(monkeypatch, files: dict):
     monkeypatch.setattr(winsys, "_each_installation", lambda _index, name: (
         [(row, "system") for row in rows if row["path"].lower().endswith("/config/software")], False))
     monkeypatch.setattr(execution, "user_hives", lambda _index: ([r for r in rows if r["path"].lower().endswith("ntuser.dat")], False))
+    monkeypatch.setattr(execution, "class_hives", lambda _index: ([r for r in rows if r["path"].lower().endswith("usrclass.dat")], False))
     monkeypatch.setattr(winsys, "_macos", lambda *_: [])
     return [f for f in winsys.find_system(None, None, None) if f.get("system") != "linux"]
 
@@ -510,6 +511,77 @@ def test_programs_installed_for_one_account_are_listed_with_it(monkeypatch):
     assert [(p["user"], p["name"]) for p in against["added"]] == [("bob", "Discord"), ("bob", "Cursor (User)")]
     assert against["duplicates"] == against["removed"] == against["changed"] == []
     assert "in /Users/bob/NTUSER.DAT" in "\n".join(cli.programs_against_lines({"volume": "1@vss1", **against}))
+
+
+def _classes(*packages):
+    """A UsrClass.dat with these (full name, DisplayName, PackageRootFolder) registered."""
+    hive = hw.Key("ROOT")
+    held = hive
+    for part in winsys.STORE_PACKAGES.split("\\"):
+        held = held.key(part)
+    for full, name, place in packages:
+        package = held.key(full)
+        for value, text in (("DisplayName", name), ("PackageRootFolder", place)):
+            if text:
+                package.value(value, hw.REG_SZ, text)
+    return hw.hive(hive)
+
+
+CLASSES = "/Users/{}/AppData/Local/Microsoft/Windows/UsrClass.dat"
+SKYPE = "Microsoft.SkypeApp_15.68.96.0_x86__kzf8qxf38zg5c"
+PHOTOS = "Microsoft.Windows.Photos_2020.20120.4004.0_x64__8wekyb3d8bbwe"
+
+
+def test_store_packages_are_listed_for_each_account(monkeypatch):
+    """Names and values as a real Windows 10 has them. Until 2027-01-01 a note said only that packages are not listed."""
+    from cdexp import cli, timezone
+    from cdexp.gui import server
+
+    store, aside = "C:\\Program Files\\WindowsApps\\", "C:\\Users\\bob\\made\\app"
+    found, = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(),
+        CLASSES.format("ann"): _classes((SKYPE, "Skype", store + SKYPE),
+                                        (PHOTOS, "@{" + PHOTOS + "?ms-resource://Microsoft.Windows.Photos/Resources/AppStoreName}", store + PHOTOS)),
+        CLASSES.format("bob"): _classes((SKYPE, "Skype", aside), ("odd name", None, None)),
+        CLASSES.format("kim"): timezone.TimezoneError("not a hive"),
+        "/copies/UsrClass.dat": _classes((SKYPE, None, None))})
+    rows = {(p["user"], p["package"]): p for p in found["store_packages"]}
+    assert list(rows) == [("ann", SKYPE), ("ann", PHOTOS), ("bob", SKYPE), ("bob", "odd name"), ("copies", SKYPE)]
+    skype = dict(rows["ann", SKYPE])
+    assert skype.pop("written") is not None
+    assert skype == {"name": "Microsoft.SkypeApp", "display_name": "Skype", "version": "15.68.96.0", "architecture": "x86",
+                     "publisher_id": "kzf8qxf38zg5c", "package": SKYPE, "location": store + SKYPE, "user": "ann", "hive": CLASSES.format("ann"),
+                     "profile": "\\users\\ann"}
+    assert rows["ann", PHOTOS]["display_name"] is None and rows["ann", PHOTOS]["name"] == "Microsoft.Windows.Photos"
+    odd = rows["bob", "odd name"]
+    assert (odd["name"], odd["version"], odd["publisher_id"], odd["location"]) == ("odd name", None, None, None)
+    assert rows["copies", SKYPE]["profile"] is None
+    assert found["store_packages_not_read"] == ["kim"] and found["store_packages_accounts_left_out"] is False
+    notes = "\n".join(found["notes"])
+    assert "the packages registered for the account of kim are missing: not a hive" in notes and "the account itself can write to" in notes
+    assert "1 of the packages are in a UsrClass.dat that is not where Windows keeps" in notes
+    text = "\n".join(cli.system_lines(found))
+    assert "store packages:  5, each for one account" in text and "  Skype  (15.68.96.0, x86)  [for ann]" in text
+    assert "  Microsoft.Windows.Photos  (2020" in text and f"in {aside}" in text and f"in {store}" not in text     # only an unusual place is said
+    assert "store-packages" in server.FEATURES
+
+
+def test_an_accounts_packages_go_to_its_own_installation_and_have_a_limit_each(monkeypatch):
+    monkeypatch.setattr(winsys, "MAX_ACCOUNT_PACKAGES", 1)
+    old = "/Windows.old" + CLASSES.format("ann")
+    found = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows.old/Windows/System32/config/SOFTWARE": _xp_software(),
+        CLASSES.format("ann"): _classes((PHOTOS, None, None), (SKYPE, None, None)), CLASSES.format("bob"): _classes((SKYPE, None, None)),
+        old: _classes((SKYPE, None, None))})
+    assert [[(p["user"], p["hive"]) for p in f["store_packages"]] for f in found] == [
+        [("ann", CLASSES.format("ann")), ("bob", CLASSES.format("bob"))], [("ann", old)]]
+    assert [f["store_packages_not_read"] for f in found] == [["ann"], []]
+    assert any("more than 1 packages: only the first 1 are listed" in n for n in found[0]["notes"])
+    assert found[1]["store_packages"][0]["profile"] is None         # an older installation's: not that account today
+    none, = _windows(monkeypatch, {"/Windows/System32/config/SOFTWARE": _xp_software()})
+    assert none["store_packages"] == [] and any(n.startswith("no UsrClass.dat of this installation was found") for n in none["notes"])
+    empty, = _windows(monkeypatch, {"/Windows/System32/config/SOFTWARE": _xp_software(), CLASSES.format("ann"): hw.hive(hw.Key("ROOT"))})
+    assert empty["store_packages"] == empty["store_packages_not_read"] == []       # Windows 7: no such key, and nothing missing
 
 
 def test_an_accounts_programs_go_to_its_own_installation(monkeypatch):

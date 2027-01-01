@@ -55,6 +55,8 @@ CURRENT_VERSION = "Microsoft\\Windows NT\\CurrentVersion"
 UNINSTALL = ("Microsoft\\Windows\\CurrentVersion\\Uninstall",
              "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
 USER_UNINSTALL = tuple(f"Software\\{base}" for base in UNINSTALL)     # in an account's NTUSER.DAT: installed for it alone
+STORE_PACKAGES = "Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"      # in UsrClass.dat
+MAX_ACCOUNT_PACKAGES = 1_000    # of one UsrClass.dat (a Windows 11 laptop had 161)
 MAX_PROGRAMS = 10_000
 MAX_ACCOUNT_PROGRAMS = 500      # of one NTUSER.DAT, each its own: no account's entries can push another's out of the list
 
@@ -684,7 +686,7 @@ def summary(software, system=None) -> dict:
     # programs are what the Uninstall keys list now: one uninstalled since has none, and gives no time here (the MCP
     # server's round r1221: CCleaner, installed, run and uninstalled, was found only through launched)
     found["notes"].append("programs are those the Uninstall keys list now: a program uninstalled since (or one that "
-                          "never wrote a key: a portable one, a Microsoft Store package) is not here; launched's ran_not_installed lists the "
+                          "never wrote a key: a portable one) is not here, and Microsoft Store packages are in store_packages; launched's ran_not_installed lists the "
                           "programs that ran with no Uninstall key, with what Windows recorded of their runs, and "
                           "system compared with a shadow copy shows the keys since removed")
     return found
@@ -955,12 +957,94 @@ def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
         finding["notes"].append("more NTUSER.DAT files than are read: programs installed for some accounts alone are missing")
 
 
+CLASS_TAIL = "/appdata/local/microsoft/windows/usrclass.dat"
+
+
+def _class_owner(path: str) -> tuple[str, str | None]:
+    """(the name of the account's folder, its profile as _profile_of gives it) of a UsrClass.dat. A hive that is not where Windows
+    keeps one has the name of the folder it is in, and no profile."""
+    if not path.lower().endswith(CLASS_TAIL):
+        return path.rsplit("/", 2)[-2] or path, None
+    folder = path[:-len(CLASS_TAIL)]
+    return folder.rpartition("/")[2] or path, _profile_of(folder + "/ntuser.dat")
+
+
+def _packages(hive, user: str, path: str, profile: str | None) -> tuple[list[dict], list[str], bool]:
+    """(the packages registered for the account whose UsrClass.dat this is, notes, whether that is all of them). A package is what
+    the Microsoft Store installs, and any other MSIX package, a part of Windows or a shared library among them."""
+    notes: list = []
+    key, whole = registry.open_whole(hive, STORE_PACKAGES, notes)
+    found = []
+    for sub in key.subkeys() if key is not None else ():
+        if len(found) >= MAX_ACCOUNT_PACKAGES:
+            notes.append(f"{path}: more than {MAX_ACCOUNT_PACKAGES} packages: only the first {MAX_ACCOUNT_PACKAGES} are listed")
+            whole = False
+            break
+        values = registry.values(sub)
+        # NAME_VERSION_ARCHITECTURE_RESOURCE_PUBLISHER, its full name; one made otherwise is given whole, and not taken apart
+        parts = sub.name.split("_")
+        name, version, architecture, _, publisher = parts if len(parts) == 5 else (sub.name, None, None, None, None)
+        shown = _text(values, "DisplayName")
+        found.append({"name": name, "display_name": None if shown and shown.startswith("@{") else shown,        # (a resource's address)
+                      "version": version, "architecture": architecture, "publisher_id": publisher, "package": sub.name,
+                      "location": _text(values, "PackageRootFolder"), "written": registry.key_written_ns(sub), "user": user, "hive": path,
+                      "profile": profile})
+    return found, notes, whole
+
+
+def _accounts_packages(volume, disk, index) -> tuple[list, bool]:
+    """_accounts_programs for the packages of each UsrClass.dat: [(user, (path, _packages' answer or why there is none), path)]."""
+    from . import execution
+
+    hives, more = execution.class_hives(index)
+    found = []
+    for row in hives:
+        path = row["path"]
+        user, profile = _class_owner(path)
+        try:
+            hive, _, _ = timezone.load_hive(volume, disk, index, row)
+            got = _packages(hive, user, path, profile)
+            registry.add_lookup_notes(got[1], hive)
+        except Exception as exc:
+            got = _hive_error(path, exc)
+        found.append((user, (path, got), path))
+    return found, more
+
+
+def _add_packages(finding: dict, its: list, more: bool) -> None:
+    """Put the accounts' packages into a finding. Until 2027-01-01 a note said only that they are not listed: on a Windows 11 laptop
+    161 apps, libraries and parts of Windows."""
+    finding.update(store_packages=[], store_packages_not_read=[], store_packages_accounts_left_out=more)
+    for user, (path, got) in its:
+        if isinstance(got, str):
+            finding["store_packages_not_read"].append(user)
+            finding["notes"].append(f"the packages registered for the account of {user} are missing: {got}")
+            continue
+        packages, notes, whole = got
+        finding["store_packages"] += packages
+        finding["notes"] += notes
+        if not whole:
+            finding["store_packages_not_read"].append(user)
+            finding["notes"].append(f"{path}: the list of its packages is not whole")
+    if finding["store_packages"]:
+        finding["notes"].append("store_packages are those registered for an account now, in its UsrClass.dat (hive), which the account itself can "
+                                "write to: apps of the Microsoft Store and others, parts of Windows, and libraries. One removed since is not here")
+        if apart := sum(1 for p in finding["store_packages"] if p["profile"] is None):
+            finding["notes"].append(f"{apart} of the packages are in a UsrClass.dat that is not where Windows keeps an account's (hive): user is only "
+                                    "the name of a folder")
+    elif not its:
+        finding["notes"].append("no UsrClass.dat of this installation was found: packages of the Microsoft Store are not listed")
+    if more:
+        finding["notes"].append("more UsrClass.dat files than are read: the packages of some accounts are missing")
+
+
 def find_system(volume, disk, index) -> list[dict]:
     """The system summary and installed programs from every SOFTWARE hive on the volume, with the SYSTEM hive beside
     it for the last shutdown, and the programs that its accounts' NTUSER.DAT have for one account alone."""
     found = []
     rows, more = _each_installation(index, "software")
     theirs, more_users = _accounts_programs(volume, disk, index) if rows else ([], False)
+    packaged, more_packaged = _accounts_packages(volume, disk, index) if rows else ([], False)
     installations = [row["path"].rsplit("/", 3)[0] for row, _ in rows]      # .../System32/config/SOFTWARE: the Windows folder
     for row, where in rows:
         finding = {"artifact": row["path"], "location": where, "system": None}
@@ -980,6 +1064,11 @@ def find_system(volume, disk, index) -> list[dict]:
                 [(user, got) for user, got, _ in theirs], None)
             _add_accounts_programs(finding, its, more_users)
             if unsure:
+                finding["notes"].append(unsure)
+            held, unsure = _users_of(row["path"].rsplit("/", 3)[0], installations, packaged) if len(rows) > 1 else (
+                [(user, got) for user, got, _ in packaged], None)
+            _add_packages(finding, held, more_packaged)
+            if unsure and unsure not in finding["notes"]:
                 finding["notes"].append(unsure)
             if finding.get("last_logon") or finding.get("profiles"):
                 sam_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SAM")

@@ -369,6 +369,13 @@ def user_hives(index) -> tuple[list, bool]:
     return rows[:MAX_USER_HIVES], len(rows) > MAX_USER_HIVES
 
 
+def class_hives(index) -> tuple[list, bool]:
+    """(the live UsrClass.dat files on the volume, whether more were left out), shortest paths first."""
+    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'usrclass.dat' "
+                            "ORDER BY length(path), path LIMIT ?", (MAX_USER_HIVES + 1,)).fetchall()
+    return rows[:MAX_USER_HIVES], len(rows) > MAX_USER_HIVES
+
+
 def amcache_hives(index) -> tuple[list, bool]:
     rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'amcache.hve' "
                             "ORDER BY length(path), path LIMIT ?", (MAX_AMCACHE + 1,)).fetchall()

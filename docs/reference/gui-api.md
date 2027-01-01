@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
 | `encrypted-said` | a download or `view` of a file that is encrypted by EFS or fscrypt has the header `X-Cdexp-Encrypted`; the notes of an export, a hash-set match and a bookmark's hash say it for EFS too |
 | `program-system-component` | `system_component`, `parent_key` and `release_type` of the programs that `system` lists; the `uninstall_entry` of `launched` says when Windows leaves the entry out of its own list |
 | `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`, or of a `clock-changes` job: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where. Also `installations` in the summary of `execution` and `launched`: the folders of the Windows installations that gave rows, where there are more than one |
@@ -1558,7 +1559,8 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
                "written": 1093619719121321000, "wow64": false,
                "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst", "user": null, "hive": null, "profile": null}],
  "programs_not_read": [], "programs_hives_not_read": [], "programs_accounts_left_out": false,
- "programs_for_all_not_whole": false}
+ "programs_for_all_not_whole": false,
+ "store_packages": [], "store_packages_not_read": [], "store_packages_accounts_left_out": false}
 ```
 
 - A value that is missing, or not of the type that Windows writes, is `null`.
@@ -1574,6 +1576,11 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
   `NTUSER.DAT` could not be read, or not in full (500 programs for each): their programs are missing. `programs_hives_not_read` has the
   paths. `programs_accounts_left_out` is `true` when there are more such files than are read. `programs_for_all_not_whole` is `true` when the
   list of the programs for all accounts is not complete: that part of the `SOFTWARE` file is damaged, or has more than are read (feature `system-user-programs`).
+- `store_packages` has the packages that are registered for each account, from its `UsrClass.dat`: apps of the Microsoft Store and others, parts
+  of Windows, and libraries (feature `store-packages`). Each has `name`, `display_name` (`null` when the registry has only the address of a
+  text in the package), `version`, `architecture`, `publisher_id`, `package` (the full name), `location`, `written` (the last write of its
+  key), and `user`, `hive` and `profile` as a program has them. At most 1,000 for each account. `store_packages_not_read` names the accounts
+  whose file could not be read, or not in full. `store_packages_accounts_left_out` is `true` when there are more such files than are read.
 - Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
 - If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
 
