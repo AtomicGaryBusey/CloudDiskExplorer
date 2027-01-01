@@ -3688,13 +3688,16 @@ cdexp lnk web01 --all
 
 | Option | Meaning |
 |---|---|
-| `PATH` | Shortcut files or folders. Default: the Recent folders, desktops, and network shortcuts of every user, also deleted files |
+| `PATH` | Shortcut files or folders. Default: the Recent folders, desktops (also in a folder of OneDrive), and network shortcuts of every user, also deleted files |
 | `--all` | Read every shortcut of the volume |
 | `--clock-corrected` | NTFS: also correct the times of the shortcut file written on a wrong clock. The times of the target are not changed |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
 
 Windows makes a shortcut in Recent when a user opens a file.
+
+A desktop can be moved to another place, such as a share. If the registry of a user says so, a note gives the place: it is not read, unless you
+give it as `PATH`.
 
 #### What lnk shows
 

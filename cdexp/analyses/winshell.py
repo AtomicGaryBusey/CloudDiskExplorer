@@ -210,6 +210,34 @@ def _usb_volume_note(result, usb_matched, what="shortcut(s)"):
                             f"exactly one, said as by label only")
 
 
+def _moved_desktops(session) -> list[str]:
+    """Notes: the accounts whose Desktop is at a place that run_lnk's default does not read, and those of which that is not known."""
+    from .. import execution, shortcuts, timezone
+
+    hives, more = execution.user_hives(session.index)
+    notes, unread = [], []
+    for row in hives:
+        user = shortcuts.user_of(row["path"])
+        if user is None or not shortcuts.USER_HIVES.match(row["path"]):
+            continue
+        try:
+            hive, _, _ = timezone.load_hive(session.volume, session.disk, session.index, row)
+            place = shortcuts.moved_desktop(hive, row["path"])
+        except Exception:           # a crafted hive can fail anywhere in the parser
+            unread.append(user)
+            continue
+        if place:
+            notes.append(f"not read: the Desktop of {cli._printable(user)}, which its registry says is at {cli._printable(place[:1000])}: give that "
+                         "folder as PATH if it is on this volume")
+    if unread:
+        notes.append(f"whether the Desktop of {len(unread)} account(s) was moved is not known ({cli._printable(', '.join(unread[:5]))}): NTUSER.DAT was not read")
+    if more:
+        notes.append("more NTUSER.DAT files than are read: whether the Desktops of some accounts were moved is not known")
+    if len(notes) > 20:
+        notes[20:] = [f"and {len(notes) - 20} more notes on Desktops"]
+    return notes
+
+
 def run_lnk(session, opts, log) -> Result:
     """Shortcut files (shortcuts.py): each .lnk named, or under each folder named, or with --all every .lnk on the
     volume, or with neither every .lnk in the users' Recent folders (Windows' and Office's; XP's too), Desktops and
@@ -233,6 +261,7 @@ def run_lnk(session, opts, log) -> Result:
         for row in session.index.db.execute("SELECT path FROM entries WHERE kind = 'file'"):
             if is_lnk(row["path"].rsplit("/", 1)[-1]) and not shortcuts.USER_SHORTCUTS.match(row["path"]):
                 elsewhere[row["path"].rsplit("/", 1)[0] or "/"] += 1
+    moved = _moved_desktops(session) if not opts.path and not every else []
     log(f"reading {len(found)} shortcut file(s)")
     problems = []
     usb_volume, usb_matched, usb_pairing = _usb_volume_matcher(session, problems)
@@ -267,6 +296,7 @@ def run_lnk(session, opts, log) -> Result:
                               elsewhere_by_folder=None if opts.path or every else
                               {folder: n for folder, n in by_folder[:LNK_FOLDERS_SHOWN]})
         result.notes.append(f"read: {covered}")
+        result.notes.extend(moved)
         if elsewhere:
             shown = "; ".join(f"{cli._printable(folder)} ({n})" for folder, n in
                               sorted(elsewhere.items(), key=lambda item: (-item[1], item[0]))[:LNK_FOLDERS_SHOWN])

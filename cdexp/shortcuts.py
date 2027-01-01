@@ -33,6 +33,7 @@ Nothing here writes.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import struct
 import uuid
@@ -889,9 +890,9 @@ RECENT = re.compile(r"(?i)^/(?:users/[^/]+/appdata/roaming/microsoft/(?:windows|
 # is a folder holding target.lnk), user activity all; Start Menu and program folders are mostly installers' own
 # (the MCP server's round r1203: 8 runs reached for Desktop and NetHood after the default).
 # The Desktop at any depth: its subfolders are where users keep shortcuts (the MCP server's round r1204: a default run
-# said it covered Desktops and passed over a Desktop\Tools folder of 12)
+# said it covered Desktops and passed over a Desktop\Tools folder of 12). OneDrive's backup of the Desktop moves it into OneDrive's folder
 USER_SHORTCUTS = re.compile(
-    r"(?i)^/(?:users/[^/]+/(?:appdata/roaming/microsoft/(?:windows|office)/recent|desktop(?:/[^/]+)*"
+    r"(?i)^/(?:users/[^/]+/(?:appdata/roaming/microsoft/(?:windows|office)/recent|(?:onedrive[^/]*/)?desktop(?:/[^/]+)*"
     r"|appdata/roaming/microsoft/windows/network shortcuts/[^/]+)"
     r"|documents and settings/[^/]+/(?:recent|application data/microsoft/office/recent|desktop(?:/[^/]+)*"
     r"|nethood/[^/]+))"
@@ -902,6 +903,24 @@ JUMPLISTS = re.compile(r"(?i)^/users/[^/]+/appdata/roaming/microsoft/windows/rec
 USER_HIVES = re.compile(r"(?i)^/(?:(?:users|documents and settings)/[^/]+/ntuser\.dat"
                         r"|(?:users/[^/]+/appdata/local|documents and settings/[^/]+/local settings/application data)"
                         r"/microsoft/windows/usrclass\.dat)$")
+
+
+SHELL_FOLDERS = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+
+
+def moved_desktop(hive, path: str) -> str | None:
+    """Where the account whose NTUSER.DAT this is (at `path` on the volume) has its Desktop, as its registry says it, if that is a
+    place whose shortcuts USER_SHORTCUTS does not take: another drive, a share, a folder with another name. Else None."""
+    try:
+        said = registry.values(registry.open_path(hive, SHELL_FOLDERS)).get("Desktop")
+    except KeyError:
+        return None
+    if not isinstance(said, str) or not (said := said.strip("\0").strip()):
+        return None
+    profile = path.rpartition("/")[0]
+    text = re.sub(r"(?i)^%userprofile%", lambda _: "C:" + profile, said).replace("\\", "/")
+    on_c = re.fullmatch(r"(?i)(?:c:|%systemdrive%)(/.*)", text)
+    return None if on_c and USER_SHORTCUTS.match(posixpath.normpath(on_c[1]) + "/x.lnk") else said
 
 
 def user_of(path: str) -> str | None:

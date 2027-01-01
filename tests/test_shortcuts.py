@@ -1032,6 +1032,7 @@ def test_the_commands_over_an_index(tmp_path, monkeypatch):
     assert len(list(every.rows)) == 7 and every.summary["covered"] == "every .lnk on the volume"
     assert every.summary["elsewhere"] is None and every.summary["elsewhere_by_folder"] is None
     assert not any(n.startswith("not read: ") for n in every.notes)
+    assert not any("Desktop of" in n or "whether the Desktop" in n for n in result.notes)
     with pytest.raises(SystemExit, match="not both"):
         ops.run_lnk(session, types.SimpleNamespace(path=["/Users"], all=True), lambda m: None)
 
@@ -1456,3 +1457,37 @@ def test_a_shortcuts_volume_is_paired_by_label_where_emdmgmt_has_no_record(tmp_p
     monkeypatch.setattr(winsys, "find_usb", lambda volume, disk, index: [two])
     (row,) = list(ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert row["usb_volume"] is None and row["usb_pairing"] is None
+
+
+def _desktop_at(place, kind=hw.REG_SZ):
+    hive = hw.Key("ROOT")
+    key = hive
+    for part in shortcuts.SHELL_FOLDERS.split("\\"):
+        key = key.key(part)
+    key.value("Desktop", kind, place)
+    return hw.hive(hive)
+
+
+@pytest.mark.parametrize("place,moved", [
+    ("%USERPROFILE%\\Desktop", False), ("C:\\Users\\ann\\OneDrive - Contoso\\Desktop", False), ("%USERPROFILE%\\OneDrive\\Bureau", True),
+    ("D:\\Users\\ann\\Desktop", True), ("\\\\server\\home\\ann\\Desktop", True), ("C:\\Users\\ann\\Desktop\\..\\..\\..\\Temp", True), ("", False)])
+def test_where_an_accounts_desktop_is(place, moved):
+    from cdexp import registry
+
+    assert shortcuts.moved_desktop(registry.open_hive(_desktop_at(place))[0], "/Users/ann/NTUSER.DAT") == (place if moved else None)
+
+
+def test_lnk_reads_a_desktop_in_onedrive_and_names_one_that_was_moved(tmp_path, monkeypatch):
+    """The Windows audit of 2027-01-01: `lnk` said that the Desktops were read, and passed by those that OneDrive keeps."""
+    session = _session(tmp_path, monkeypatch, {
+        "/Users/ann/OneDrive - Contoso/Desktop/Tools/a.lnk": make_lnk(), "/Users/bob/OneDrive/Desktop/b.lnk": make_lnk(),
+        "/Users/bob/OneDrive/Documents/c.lnk": make_lnk(), "/Work/Bureau/d.lnk": make_lnk(),
+        "/Users/ann/NTUSER.DAT": _desktop_at("%USERPROFILE%\\OneDrive - Contoso\\Desktop"), "/Users/bob/NTUSER.DAT": _desktop_at("C:\\Work\\Bureau"),
+        "/Users/kim/NTUSER.DAT": b"no hive", "/copies/x/NTUSER.DAT": _desktop_at("E:\\")})
+    result = ops.run_lnk(session, types.SimpleNamespace(path=None), lambda m: None)
+    assert sorted(r["lnk"][-5:] for r in result.rows) == ["a.lnk", "b.lnk"] and result.summary["elsewhere"] == 2
+    said = [n for n in result.notes if "Desktop of" in n]
+    assert len(said) == 2 and said[0].startswith("not read: the Desktop of bob, which its registry says is at C:\\Work\\Bureau: give that folder as PATH")
+    assert said[1].startswith("whether the Desktop of 1 account(s) was moved is not known (kim)")
+    named = ops.run_lnk(session, types.SimpleNamespace(path=["/Work/Bureau"]), lambda m: None)
+    assert [r["lnk"] for r in named.rows] == ["/Work/Bureau/d.lnk"] and not any("Desktop of" in n for n in named.notes)
