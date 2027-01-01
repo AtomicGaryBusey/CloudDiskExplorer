@@ -1544,13 +1544,17 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
                "uninstall_command": "\"C:\\Program Files\\WinPcap\\Uninstall.exe\" \"C:\\Program Files\\WinPcap\\install.log\"",
                "display_icon": null,
                "written": 1093619719121321000, "wow64": false,
-               "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst"}]}
+               "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst", "user": null, "hive": null}],
+ "programs_not_read": []}
 ```
 
 - A value that is missing, or not of the type that Windows writes, is `null`.
 - `install_date` and `install_time` (Windows 10 and later) are nanoseconds since 1970, in UTC.
 - A program's `install_date` is text, as its installer wrote it. `written` is the last write of its key. `wow64` marks a 32-bit
   program on 64-bit Windows.
+- `user` is `null` for a program that is installed for all accounts. For one that is installed for one account alone it is the name of
+  the profile folder, and `hive` is the path of the `NTUSER.DAT` that has its key. `programs_not_read` names the accounts whose
+  `NTUSER.DAT` could not be read: their programs are missing.
 - Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
 - If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
 

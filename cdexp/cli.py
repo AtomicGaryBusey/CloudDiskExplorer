@@ -4845,15 +4845,18 @@ def system_lines(finding: dict) -> list[str]:
     lines += guest_clock_lines(finding.get("guest_clock"))
     if finding.get("system_error"):
         lines.append(f"note:            SYSTEM hive: {_printable(finding['system_error'])}")
-    lines.append(f"programs:        {len(finding['programs'])} (Uninstall keys with a DisplayName)")
+    own = sum(1 for program in finding["programs"] if program.get("user"))
+    lines.append(f"programs:        {len(finding['programs'])} (Uninstall keys with a DisplayName)"
+                 + (f", {own} of them for one account alone" if own else ""))
     for program in finding["programs"]:
         about = ", ".join(_printable(part) for part in (program["version"], program["publisher"]) if part)
         lines.append(f"  {_printable(program['name'])}" + (f"  ({about})" if about else "")
-                     + ("  [32-bit]" if program["wow64"] else ""))
+                     + ("  [32-bit]" if program["wow64"] else "")
+                     + (f"  [for {_printable(program['user'])} alone]" if program.get("user") else ""))
         lines.append(f"    installed {_printable(program['install_date'] or '-')}, key written "
                      f"{_time(program['written'])}"
                      + (f", in {_printable(program['install_location'])}" if program.get("install_location") else ""))
-        lines.append(f"    key {_printable(program['key'])}")
+        lines.append(f"    key {_printable(program['key'])}" + (f", in {_printable(program['hive'])}" if program.get("hive") else ""))
     against = finding.get("programs_against")
     if against:
         lines += programs_against_lines(against)
@@ -4870,8 +4873,8 @@ def programs_against_lines(against: dict) -> list[str]:
              f"{len(against['changed'])} changed (matched by Uninstall key)"]
     for what, programs in (("added", against["added"]), ("removed", against["removed"])):
         for program in programs:
-            lines.append(f"  {what:<8}{_printable(program['name'])}  key {_printable(program['key'])}, written "
-                         f"{_time(program['written'])}")
+            lines.append(f"  {what:<8}{_printable(program['name'])}  key {_printable(program['key'])}"
+                         + (f" in {_printable(program['hive'])}" if program.get("hive") else "") + f", written {_time(program['written'])}")
     for change in against["changed"]:
         fields = "; ".join(f"{f}: {_printable(str(v[0]))} -> {_printable(str(v[1]))}" for f, v in change["fields"].items()
                            if f != "written")

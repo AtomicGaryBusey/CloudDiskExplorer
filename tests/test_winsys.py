@@ -446,6 +446,90 @@ def test_system_summary_shutdown_and_programs():
     assert len(found["notes"]) == 2 and found["notes"][1].startswith("programs are those the Uninstall keys")
 
 
+def _account(*programs):
+    """An NTUSER.DAT with these (key, DisplayName, InstallLocation) under its Uninstall key."""
+    user = hw.Key("ROOT")
+    uninstall = user.key("Software").key("Microsoft").key("Windows").key("CurrentVersion").key("Uninstall")
+    for key, name, place in programs:
+        entry = uninstall.key(key).value("DisplayName", hw.REG_SZ, name)
+        if place:
+            entry.value("InstallLocation", hw.REG_SZ, place)
+    uninstall.key("an update")
+    return hw.hive(user)
+
+
+def _windows(monkeypatch, files: dict):
+    """find_system over made-up hives: {path: its bytes, or an exception to raise}."""
+    from cdexp import execution, registry, timezone
+
+    rows = [{"path": path, "kind": "file"} for path in files]
+
+    def load(_volume, _disk, _index, row):
+        held = files[row["path"]]
+        if isinstance(held, Exception):
+            raise held
+        hive, replayed = registry.open_hive(held)
+        return hive, replayed, []
+
+    monkeypatch.setattr(timezone, "load_hive", load)
+    monkeypatch.setattr(timezone, "_lookup", lambda _index, path: None)
+    monkeypatch.setattr(winsys, "_each_installation", lambda _index, name: (
+        [(row, "system") for row in rows if row["path"].lower().endswith("/config/software")], False))
+    monkeypatch.setattr(execution, "user_hives", lambda _index: ([r for r in rows if r["path"].lower().endswith("ntuser.dat")], False))
+    monkeypatch.setattr(winsys, "_macos", lambda *_: [])
+    return [f for f in winsys.find_system(None, None, None) if f.get("system") != "linux"]
+
+
+def test_programs_installed_for_one_account_are_listed_with_it(monkeypatch):
+    """The owner, 2027-01-01: on Windows an app can be installed for all or for one account; the second kind was not read, and
+    nothing said so."""
+    from cdexp import cli, timezone
+
+    place = "C:\\Users\\ann\\AppData\\Local\\Programs\\cursor"
+    found, = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(),
+        "/Users/ann/NTUSER.DAT": _account(("{1}", "Cursor (User)", place)),
+        "/Users/bob/NTUSER.DAT": _account(("{1}", "Cursor (User)", None), ("Discord", "Discord", None)),
+        "/Users/kim/NTUSER.DAT": timezone.TimezoneError("not a hive")})
+    by_user = {}
+    for program in found["programs"]:
+        by_user.setdefault(program["user"], []).append(program)
+    assert {user: [p["name"] for p in held] for user, held in by_user.items()} == {
+        None: ["WinPcap 3.01 alpha", "WebFldrs XP", "7-Zip 9.20"], "ann": ["Cursor (User)"], "bob": ["Discord", "Cursor (User)"]}
+    ann, = by_user["ann"]
+    assert (ann["hive"], ann["install_location"], ann["wow64"]) == ("/Users/ann/NTUSER.DAT", place, False)
+    assert ann["key"] == "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{1}"
+    assert found["programs_not_read"] == ["kim"] and found["programs_unnamed"] == 4
+    notes = "\n".join(found["notes"])
+    assert "the account of kim alone are missing: not a hive" in notes and "3 of the programs are installed for one account alone" in notes
+    text = "\n".join(cli.system_lines(found))
+    assert "programs:        6 (Uninstall keys with a DisplayName), 3 of them for one account alone" in text
+    assert "Cursor (User)  [for ann alone]" in text and "in /Users/bob/NTUSER.DAT" in text
+    # one key name in two accounts is two programs: neither hides the other when volumes are compared
+    against = winsys.compare_programs(found["programs"], [p for p in found["programs"] if p["user"] != "bob"])
+    assert [(p["user"], p["name"]) for p in against["added"]] == [("bob", "Discord"), ("bob", "Cursor (User)")]
+    assert against["duplicates"] == against["removed"] == against["changed"] == []
+    assert "in /Users/bob/NTUSER.DAT" in "\n".join(cli.programs_against_lines({"volume": "1@vss1", **against}))
+
+
+def test_an_accounts_programs_go_to_its_own_installation(monkeypatch):
+    found = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows.old/Windows/System32/config/SOFTWARE": _xp_software(),
+        "/Users/ann/NTUSER.DAT": _account(("A", "New", None)), "/Windows.old/Users/ann/NTUSER.DAT": _account(("A", "Old", None))})
+    assert [[p["name"] for p in f["programs"] if p["user"]] for f in found] == [["New"], ["Old"]]
+    alone, = _windows(monkeypatch, {"/Windows/System32/config/SOFTWARE": _xp_software()})
+    assert any(n.startswith("no NTUSER.DAT of this installation was found") for n in alone["notes"])
+
+
+def test_the_cap_on_programs_counts_all_accounts_together(monkeypatch):
+    monkeypatch.setattr(winsys, "MAX_PROGRAMS", 3)
+    found, = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(),
+        "/Users/ann/NTUSER.DAT": _account(("A", "1", None), ("B", "2", None)), "/Users/bob/NTUSER.DAT": _account(("A", "3", None), ("B", "4", None))})
+    assert sum(1 for p in found["programs"] if p["user"]) == 3
+    assert any(n.startswith("/Users/bob/NTUSER.DAT: more than 3 installed programs") for n in found["notes"])
+
+
 def test_damaged_and_missing_values_do_not_raise():
     from cdexp import registry
 

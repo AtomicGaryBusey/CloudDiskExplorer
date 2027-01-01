@@ -40,8 +40,26 @@ def _windows_path(path: str | None) -> tuple[str | None, str] | None:
     return None
 
 
+def _own_folder(path: str, user: str | None) -> bool:
+    """Whether a folder (from its volume's root, lower case) is one that a single program can own: PROGRAM_FOLDER, and for a
+    program installed for one account also a folder in that account's own AppData, where many such installers put it (Discord, Slack)."""
+    if PROGRAM_FOLDER.fullmatch(path):
+        return True
+    if not user:
+        return False
+    for base in (f"\\users\\{user.lower()}\\appdata\\local\\", f"\\users\\{user.lower()}\\appdata\\roaming\\",
+                 f"\\documents and settings\\{user.lower()}\\local settings\\application data\\",
+                 f"\\documents and settings\\{user.lower()}\\application data\\"):
+        if path.startswith(base):
+            first, _, deeper = path[len(base):].partition("\\")
+            # a folder that many programs share is none's; of a maker's folder, one below it can be
+            return bool(first) and first not in ("temp", "packages") and bool(
+                deeper or first not in ("microsoft", "google", "programs", "apps", "npm", "virtualstore"))
+    return False
+
+
 @functools.lru_cache(maxsize=16_384)
-def _command_folders(command: str | None, icon: str | None) -> tuple:
+def _command_folders(command: str | None, icon: str | None, user: str | None = None) -> tuple:
     """The folders of the files an Uninstall entry's UninstallString and DisplayIcon name, as (drive, path), each one a
     program can own (PROGRAM_FOLDER): an entry with no InstallLocation, as most are on Windows XP, still says where
     its program is by where its uninstaller is. PROGRA~1 and PROGRA~2 are read as Program Files and Program Files
@@ -55,9 +73,16 @@ def _command_folders(command: str | None, icon: str | None) -> tuple:
             drive, path = place
             path = re.sub(r"^\\progra~([12])(?=\\)", lambda m: "\\program files" + (" (x86)" if m[1] == "2" else ""), path)
             folder = path.rpartition("\\")[0]
-            if PROGRAM_FOLDER.fullmatch(folder) and (drive, folder) not in folders:
+            # one account's entry: only in its own profile. A web app that Edge made there names Edge's setup.exe as its uninstaller
+            if user and not folder.startswith((f"\\users\\{user.lower()}\\", f"\\documents and settings\\{user.lower()}\\")):
+                continue
+            if _own_folder(folder, user) and (drive, folder) not in folders:
                 folders.append((drive, folder))
     return tuple(folders)
+
+
+def _entry_name(program: dict) -> str:
+    return program["name"] + (f" (for {program['user']} alone)" if program.get("user") else "")
 
 
 def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, str | None]:
@@ -72,10 +97,10 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
         if program.get("install_location"):
             place = _windows_path(program["install_location"])
             # no drive letter, or not a folder one program can own: claims nothing
-            places = () if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]) else (place,)
+            places = () if place is None or place[0] is None or not _own_folder(place[1], program.get("user")) else (place,)
             shown = f"InstallLocation {program['install_location']}"
         else:
-            places, shown = _command_folders(program.get("uninstall_command"), program.get("display_icon")), None
+            places, shown = _command_folders(program.get("uninstall_command"), program.get("display_icon"), program.get("user")), None
         hits = [(place, drive) for place in places for drive, path in runs
                 if path.startswith(place[1] + "\\") and (drive is None or drive == place[0])]
         if hits:
@@ -87,7 +112,7 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
     if held:
         held.sort(key=lambda item: -item[0])
         standard = all(item[2] for item in held)
-        names = [item[1]["name"] for item in held]
+        names = [_entry_name(item[1]) for item in held]
         shown = " | ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
         how = (f"its folder: {held[0][3]}" if len(held) == 1 else
                f"its folder, held by {len(held)} entries' InstallLocations, the most specific first "
@@ -111,13 +136,13 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
             continue
         if program.get("install_location"):
             place = _windows_path(program["install_location"])
-            if place is None or place[0] is None or not PROGRAM_FOLDER.fullmatch(place[1]) or runs and not any(
+            if place is None or place[0] is None or not _own_folder(place[1], program.get("user")) or runs and not any(
                     path.startswith(place[1] + "\\") and (drive is None or drive == place[0]) for drive, path in runs):
                 continue
         matched.append(program)
     if not matched:
         return None, None
-    shown = " | ".join(p["name"] for p in matched[:3]) + (f" and {len(matched) - 3} more" if len(matched) > 3 else "")
+    shown = " | ".join(_entry_name(p) for p in matched[:3]) + (f" and {len(matched) - 3} more" if len(matched) > 3 else "")
     return shown, ("its name (the entry's first word is the file name's: an inference)" if len(matched) == 1 else
                    f"its name, by {len(matched)} entries alike (each one's first word is the file name's: an inference)")
 
@@ -308,8 +333,11 @@ def run_launched(session, opts, log) -> Result:
     try:
         from .. import winsys
 
-        uninstall = [p for finding in winsys.find_system(session.volume, session.disk, session.index)
-                     for p in finding.get("programs") or []]
+        systems = winsys.find_system(session.volume, session.disk, session.index)
+        uninstall = [p for finding in systems for p in finding.get("programs") or []]
+        if unread := sorted({user for finding in systems for user in finding.get("programs_not_read") or ()}):
+            notes.append(f"the NTUSER.DAT of {len(unread)} account(s) could not be read for the programs installed for one account alone "
+                         f"({cli._printable(', '.join(unread[:5]))}): such a program is counted in ran_not_installed")
     except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
         uninstall = []
         notes.append(f"the installed programs (Uninstall keys) not read: {cli._printable(failed_because(exc))}")
@@ -406,7 +434,7 @@ def run_launched(session, opts, log) -> Result:
         result.summary.update(programs=len(programs), ran=sum(1 for r in made if r["ran"] == "yes"),
                               jump_list_programs=len(apps), **({"left_out": dict(left_out)} if left_out else {}))
         # Ran, and installed by no Uninstall key: listed (the MCP server's round r1219: worked out by hand from the
-        # rows, bettercap, Burp Suite and SDelete on the Windows 10 image); only where Uninstall keys were read
+        # rows, bettercap and SDelete on the Windows 10 image; Burp Suite was named with them, and is installed there for one account); only where Uninstall keys were read
         if uninstall:
             loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
@@ -414,7 +442,7 @@ def run_launched(session, opts, log) -> Result:
                 result.notes.append(
                     f"{len(loose)} program(s) ran with no Uninstall key matching them (summary.ran_not_installed"
                     + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(loose) > MAX_RAN_NOT_INSTALLED else "")
-                    + "): copied in or unpacked, portable, part of Windows or of another program, or removed after; "
+                    + "): copied in or unpacked, portable, a Microsoft Store package, part of Windows or of another program, or removed after; "
                       "where each ran from is in its paths")
         if after:
             # the MCP server's round r1225: a first run later than the last read as an error. On three images (Windows

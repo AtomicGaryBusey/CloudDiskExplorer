@@ -53,6 +53,7 @@ CURRENT_VERSION = "Microsoft\\Windows NT\\CurrentVersion"
 # The installed programs' keys: 64-bit (or the only ones, on 32-bit Windows), then 32-bit programs on 64-bit Windows.
 UNINSTALL = ("Microsoft\\Windows\\CurrentVersion\\Uninstall",
              "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
+USER_UNINSTALL = tuple(f"Software\\{base}" for base in UNINSTALL)     # in an account's NTUSER.DAT: installed for it alone
 MAX_PROGRAMS = 10_000
 
 
@@ -437,17 +438,20 @@ def _shutdown(system) -> dict:
     return found
 
 
-def _programs(software) -> tuple[list[dict], list[str], int]:
+def _programs(software, bases=UNINSTALL, user=None, hive=None, room=None) -> tuple[list[dict], list[str], int]:
     """The installed programs in the Uninstall keys: (programs, notes, subkeys with no DisplayName). Such a subkey (an
-    update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out."""
+    update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out. `user` and `hive`: the
+    account whose NTUSER.DAT this is, and its path; None for SOFTWARE, whose programs are for all accounts."""
     programs, notes, unnamed_total = [], [], 0
-    for base in UNINSTALL:
+    room = MAX_PROGRAMS if room is None else room
+    of = f"{hive}: " if hive else ""
+    for base in bases:
         key = _open(software, base, notes)
         unnamed = 0
         try:
             subkeys = list(key.subkeys()) if key is not None else []
         except Exception as exc:
-            notes.append(f"{base}: the subkey list cannot be read: {type(exc).__name__}")
+            notes.append(f"{of}{base}: the subkey list cannot be read: {type(exc).__name__}")
             continue
         for sub in subkeys:
             values = _values(sub)
@@ -455,8 +459,8 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
             if name is None:
                 unnamed += 1
                 continue
-            if len(programs) >= MAX_PROGRAMS:
-                notes.append(f"more than {MAX_PROGRAMS} installed programs: only the first {MAX_PROGRAMS} are listed")
+            if len(programs) >= room:
+                notes.append(f"{of}more than {MAX_PROGRAMS} installed programs: only the first {MAX_PROGRAMS} are listed")
                 return programs, notes, unnamed_total + unnamed
             date = values.get("InstallDate")
             programs.append({"name": name, "version": _text(values, "DisplayVersion"),
@@ -466,9 +470,9 @@ def _programs(software) -> tuple[list[dict], list[str], int]:
                              "uninstall_command": _text(values, "UninstallString"),
                              "display_icon": _text(values, "DisplayIcon"),
                              "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
-                             "wow64": base.startswith("WOW6432Node")})
+                             "wow64": "WOW6432Node" in base, "user": user, "hive": hive})
         if unnamed:
-            notes.append(f"{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
+            notes.append(f"{of}{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
         unnamed_total += unnamed
     return programs, notes, unnamed_total
 
@@ -656,7 +660,7 @@ def summary(software, system=None) -> dict:
     # programs are what the Uninstall keys list now: one uninstalled since has none, and gives no time here (the MCP
     # server's round r1221: CCleaner, installed, run and uninstalled, was found only through launched)
     found["notes"].append("programs are those the Uninstall keys list now: a program uninstalled since (or one that "
-                          "never wrote a key, a portable one) is not here; launched's ran_not_installed lists the "
+                          "never wrote a key: a portable one, a Microsoft Store package) is not here; launched's ran_not_installed lists the "
                           "programs that ran with no Uninstall key, with what Windows recorded of their runs, and "
                           "system compared with a shadow copy shows the keys since removed")
     return found
@@ -667,7 +671,7 @@ PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_locat
 
 def compare_programs(now: list[dict], then: list[dict]) -> dict:
     """The installed programs of one volume against another's (a shadow copy, an earlier image): matched by their
-    Uninstall key's path, the entry's own name in the registry (the MCP server's eval round r1205: programs installed
+    Uninstall key's path, and the NTUSER.DAT it is in for one account's: the entry's own name in the registry (the MCP server's eval round r1205: programs installed
     and removed between the shadow copy and the image). {"added": programs only now, "removed": only then,
     "changed": [{"key", "fields": {field: [then, now]}}], "duplicates": [{"side", "program"}]}; programs whose key and
     fields are the same are left out. Windows keeps subkey names unique whatever their case, but a hive can be made
@@ -676,7 +680,7 @@ def compare_programs(now: list[dict], then: list[dict]) -> dict:
     def by_key(programs):
         out: dict = {}
         for p in programs:
-            out.setdefault(p["key"].lower(), []).append(p)
+            out.setdefault(((p.get("hive") or "").lower(), p["key"].lower()), []).append(p)
         return out
     a_all, b_all = by_key(then), by_key(now)
     clash = {k for k in set(a_all) | set(b_all) if len(a_all.get(k, ())) > 1 or len(b_all.get(k, ())) > 1}
@@ -848,11 +852,59 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
     return found
 
 
+def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
+    """(for each NTUSER.DAT: (the profile folder's name, what its Uninstall keys give, its path), whether more were left out).
+    What they give is _programs' answer, or why the hive was not read."""
+    from . import execution
+
+    hives, more = execution.user_hives(index)
+    found, room = [], MAX_PROGRAMS
+    for row in hives:
+        parts = row["path"].rsplit("/", 2)
+        user = parts[-2] if len(parts) == 3 and parts[-2] else row["path"]
+        try:
+            hive, _, _ = timezone.load_hive(volume, disk, index, row)
+            programs, notes, unnamed = _programs(hive, USER_UNINSTALL, user, row["path"], room)
+            registry.add_lookup_notes(notes, hive)
+            room -= len(programs)
+            found.append((user, (programs, notes, unnamed), row["path"]))
+        except Exception as exc:
+            found.append((user, _hive_error(row["path"], exc), row["path"]))
+    return found, more
+
+
+def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
+    """Put the programs installed for one account into a finding's list, after those for all. Until 2027-01-01 only SOFTWARE's
+    were listed, and nothing said so: an app that installs itself for one account was missing, and `launched` called it run with
+    no Uninstall key."""
+    finding["programs_not_read"] = []
+    own = 0
+    for user, got in its:
+        if isinstance(got, str):
+            finding["programs_not_read"].append(user)
+            finding["notes"].append(f"the programs installed for the account of {user} alone are missing: {got}")
+            continue
+        programs, notes, unnamed = got
+        finding["programs"] += programs
+        finding["programs_unnamed"] += unnamed
+        finding["notes"] += notes
+        own += len(programs)
+    if not its:
+        finding["notes"].append("no NTUSER.DAT of this installation was found: programs installed for one account alone are not here")
+    elif own:
+        finding["notes"].append(f"{own} of the programs are installed for one account alone (user): their Uninstall keys are in its NTUSER.DAT "
+                                "(hive), which the account itself can write to")
+    if more:
+        finding["notes"].append("more NTUSER.DAT files than are read: programs installed for some accounts alone are missing")
+
+
 def find_system(volume, disk, index) -> list[dict]:
     """The system summary and installed programs from every SOFTWARE hive on the volume, with the SYSTEM hive beside
-    it for the last shutdown."""
+    it for the last shutdown, and the programs that its accounts' NTUSER.DAT have for one account alone."""
     found = []
     rows, more = _each_installation(index, "software")
+    theirs, more_users = _accounts_programs(volume, disk, index) if rows else ([], False)
+    installations = [row["path"].rsplit("/", 3)[0] for row, _ in rows]      # .../System32/config/SOFTWARE: the Windows folder
     for row, where in rows:
         finding = {"artifact": row["path"], "location": where, "system": None}
         try:
@@ -867,6 +919,11 @@ def find_system(volume, disk, index) -> list[dict]:
                     finding["system_error"] = _hive_error(system_row["path"], exc)
             finding.update(logs=logs, replay=timezone.replay_json(replayed), **summary(software, system))
             registry.add_lookup_notes(finding["notes"], software, system)
+            its, unsure = _users_of(row["path"].rsplit("/", 3)[0], installations, theirs) if len(rows) > 1 else (
+                [(user, got) for user, got, _ in theirs], None)
+            _add_accounts_programs(finding, its, more_users)
+            if unsure:
+                finding["notes"].append(unsure)
             if finding.get("last_logon") or finding.get("profiles"):
                 sam_row = timezone._lookup(index, row["path"].rpartition("/")[0] + "/SAM")
                 if sam_row is not None and sam_row["kind"] == "file":

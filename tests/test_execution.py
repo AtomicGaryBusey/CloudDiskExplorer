@@ -975,6 +975,27 @@ def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
     assert entry == "Tool A | Tool B" and how.startswith("its name, by 2 entries alike")
 
 
+def test_a_program_installed_for_one_account_claims_only_that_accounts_folders():
+    """The owner, 2027-01-01: such a program counted as run with no Uninstall key."""
+    def owner(path, place, user="ann", command=None):
+        return ops._uninstall_of([path], "zz.exe", [{"name": "App", "install_location": place, "uninstall_command": command, "user": user}])
+
+    local = "C:\\Users\\Ann\\AppData\\Local\\"
+    entry, how = owner(local + "Discord\\app-1.0\\zz.exe", local + "Discord")
+    assert entry == "App (for ann alone)" and "an inference" in how
+    assert owner(local + "Programs\\cursor\\zz.exe", local + "Programs\\cursor")[0] == "App (for ann alone)"
+    assert owner(local + "slack\\zz.exe", None, command=f'"{local}slack\\Update.exe" --uninstall')[0] == "App (for ann alone)"
+    assert owner(local + "Google\\Chrome\\zz.exe", local + "Google\\Chrome")[0] == "App (for ann alone)"
+    for shared in ("", "Google", "Microsoft", "Programs", "Temp", "Temp\\x", "Packages\\x"):       # folders of many programs, or of none
+        assert owner(local + shared + "\\a\\b\\zz.exe", (local + shared).rstrip("\\")) == (None, None), shared
+    assert owner(local + "Discord\\zz.exe", local + "Discord", user="bob") == (None, None)            # another account's folder
+    assert owner(local + "Discord\\zz.exe", local + "Discord", user=None) == (None, None)             # as before for one of SOFTWARE
+    edge = "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\"                                       # a web app made by Edge (a real image's)
+    assert owner(edge + "zz.exe", None, command=f'"{edge}90.0\\Installer\\setup.exe" --uninstall') == (None, None)
+    assert owner(edge + "zz.exe", None, user=None, command=f'"{edge}setup.exe" --uninstall')[0] == "App"
+    xp = "C:\\Documents and Settings\\ann\\Local Settings\\Application Data\\"
+    assert owner(xp + "App\\zz.exe", xp + "App")[0] == "App (for ann alone)"
+
 def test_prefetch_says_whether_the_program_was_on_this_volume_and_where(tmp_path, monkeypatch):
     """The MCP server's round r1212: a filter on \\VOLUME{...} matched nothing across files (the GUID's first half, the
     volume's creation time, differs). The row says whether the executable's volume serial is this volume's, and the
