@@ -5020,7 +5020,7 @@ def programs_against(found: list, theirs: list, label: str) -> None:
         skipped = winsys.not_comparable(finding, then)
         now, before = ([p for p in side["programs"] if (p.get("hive") or "").lower() not in skipped] for side in (finding, then))
         finding["programs_against"] = {"volume": label, **winsys.compare_programs(now, before),
-                                       "not_compared": [{"hive": hive, "why": why} for hive, why in sorted(skipped.items())]}
+                                       "not_compared": [{"hive": hive or finding.get("artifact"), "why": why} for hive, why in sorted(skipped.items())]}
 
 
 def cmd_system(args):

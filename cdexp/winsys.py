@@ -453,9 +453,9 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
     for base in bases:
         unnamed = 0
         try:
-            key = registry.open_path(software, base, notes)
-        except KeyError:            # no such key: the usual case of a 32-bit or an account's one
-            key = None
+            key, whole = registry.open_whole(software, base, notes)
+            if not whole:
+                cut.append(base)
         except Exception as exc:
             cut.append(base)
             notes.append(f"{of}{base}: the key cannot be read: {type(exc).__name__}")
@@ -469,6 +469,8 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
         for sub in subkeys:
             values = _values(sub)
             name = _text(values, "DisplayName")
+            if sub.problems.values:         # its name can be among what is lost
+                cut.append(base)
             if name is None:
                 unnamed += 1
                 continue
@@ -669,8 +671,12 @@ def summary(software, system=None) -> dict:
     else:
         found.update(control_set=None, shutdown_key=None, shutdown_time=None)
         found["notes"].append("no SYSTEM hive read: last shutdown not shown")
-    found["programs"], notes, found["programs_unnamed"] = _programs(software)
+    cut: list = []
+    found["programs"], notes, found["programs_unnamed"] = _programs(software, cut=cut)
+    found["programs_for_all_not_whole"] = bool(cut)
     found["notes"] += notes
+    if cut:
+        found["notes"].append("the list of the programs for all accounts is not whole: the hive is damaged there, or has more than are read")
     # programs are what the Uninstall keys list now: one uninstalled since has none, and gives no time here (the MCP
     # server's round r1221: CCleaner, installed, run and uninstalled, was found only through launched)
     found["notes"].append("programs are those the Uninstall keys list now: a program uninstalled since (or one that "
@@ -684,10 +690,12 @@ PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_locat
 
 
 def not_comparable(now: dict, then: dict) -> dict:
-    """{NTUSER.DAT's path, lower case: why} of the accounts whose programs two find_system findings cannot compare: a hive not
+    """{NTUSER.DAT's path, lower case ("": SOFTWARE, the programs for all): why} of the accounts whose programs two find_system findings cannot compare: a hive not
     read, or not in full, on either side would make each of its programs look added or removed."""
     out = {}
     for side, finding in (("here", now), ("there", then)):
+        if finding.get("programs_for_all_not_whole"):
+            out.setdefault("", f"not read in full {side}")
         for path in finding.get("programs_hives_not_read") or ():
             out.setdefault(path.lower(), f"not read, or not in full, {side}")
     for side, finding, other in (("here", now, then), ("there", then, now)):
@@ -906,8 +914,6 @@ def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
             cut: list = []
             got = _programs(hive, USER_UNINSTALL, user, row["path"], _profile_of(row["path"]), MAX_ACCOUNT_PROGRAMS, cut)
             registry.add_lookup_notes(got[1], hive)
-            if registry.lookups_capped(hive):
-                cut.append("lookup")
             found.append((user, (row["path"], got, not cut), row["path"]))
         except Exception as exc:
             found.append((user, (row["path"], _hive_error(row["path"], exc), False), row["path"]))

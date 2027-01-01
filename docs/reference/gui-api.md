@@ -1546,7 +1546,8 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
                "display_icon": null,
                "written": 1093619719121321000, "wow64": false,
                "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst", "user": null, "hive": null, "profile": null}],
- "programs_not_read": [], "programs_hives_not_read": [], "programs_accounts_left_out": false}
+ "programs_not_read": [], "programs_hives_not_read": [], "programs_accounts_left_out": false,
+ "programs_for_all_not_whole": false}
 ```
 
 - A value that is missing, or not of the type that Windows writes, is `null`.
@@ -1557,12 +1558,13 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
   the profile folder, and `hive` is the path of the `NTUSER.DAT` that has its key. `profile` is the account's folder, such as
   `\\users\\ann`; it is `null` when the `NTUSER.DAT` is not where Windows keeps one. `programs_not_read` names the accounts whose
   `NTUSER.DAT` could not be read, or not in full (500 programs for each): their programs are missing. `programs_hives_not_read` has the
-  paths. `programs_accounts_left_out` is `true` when there are more such files than are read (feature `system-user-programs`).
+  paths. `programs_accounts_left_out` is `true` when there are more such files than are read. `programs_for_all_not_whole` is `true` when the
+  list of the programs for all accounts is not complete: that part of the `SOFTWARE` file is damaged, or has more than are read (feature `system-user-programs`).
 - Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
 - If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
 
 **`?against=LABEL`** compares the programs with another indexed volume of the disk, such as `1@vss1` (feature `system-against`).
-`programs_against` has `volume`, `added`, `removed`, `changed`, and `not_compared` (the `NTUSER.DAT` files that were not read, or not in
+`programs_against` has `volume`, `added`, `removed`, `changed`, and `not_compared` (the `NTUSER.DAT` files, or the `SOFTWARE` file, that were not read, or not in
 full, on one side, each with `why`), or `error`. The same volume gives `400`.
 
 **`guest_clock`**, on a disk inside another source (feature `guest-clock`), compares the last shutdown with the time of the disk
@@ -2724,7 +2726,8 @@ The notes name the files that were not read. The summary has `files` and `unread
 
 **Summary:** where the Uninstall keys were read, `ran_not_installed` has the programs that ran and match no such key, and
 `programs_not_read` the accounts whose own installed programs could not be read, or not in full: theirs can be in that list.
-`programs_accounts_left_out` says that there are more accounts than are read. `ran_installed_by_account` has the programs that match
+`programs_accounts_left_out` says that there are more accounts than are read, and `programs_for_all_not_whole` that the list for all
+accounts is not complete. `ran_installed_by_account` has the programs that match
 only a key of one account: that account can write such a key itself, so the key does not prove an installation (feature
 `system-user-programs`).
 

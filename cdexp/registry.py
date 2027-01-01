@@ -657,14 +657,6 @@ def add_lookup_notes(notes: list, *hives) -> list:
     return notes
 
 
-def lookups_capped(*hives) -> bool:
-    """Whether a key was looked for in these hives among more subkeys than are looked through: "not there" is then not certain."""
-    return any(n.endswith(_NOT_LOOKED_THROUGH) for n in lookup_notes(*hives))
-
-
-_NOT_LOOKED_THROUGH = "the rest not looked through"
-
-
 def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = False):
     """The subkey `name` of `key`, from the subkeys themselves. dissect.regf's subkey() goes by the list's hash or
     name hint and caches by the lower-cased name, so a crafted hive holding both Run and RUN showed the first one's
@@ -678,7 +670,7 @@ def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = F
     name = escape_lone_surrogates(name)         # as names are given (hivecells): half a surrogate pair as \\uD83D
     matches = by_fold.get(fold(name), [])
     if capped:
-        _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, {_NOT_LOOKED_THROUGH}")
+        _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
     if not matches:
         raise KeyError(name)
     exact = by_name.get(name, [])
@@ -712,6 +704,25 @@ def open_path(hive, path: str, notes: list | None = None):
     if notes is not None:
         notes.extend(found)
     return key
+
+
+def open_whole(hive, path: str, notes: list | None = None) -> tuple:
+    """(the key at `path` or None, whether that is certain): not where a key on the way, or the key itself, has damage on record
+    (a list of subkeys that cannot be read gives none and raises nothing), or more subkeys than are looked through."""
+    key, whole, above = hive.root(), True, []
+    for name in (p for p in path.split("\\") if p):
+        above.append(name)
+        try:
+            sub = _child(key, name, "\\".join(above), notes)
+        except KeyError:
+            sub = None
+        whole &= not _names(key)[2] and not key.problems.values
+        if sub is None:
+            return None, whole
+        key = sub
+    for _ in key.subkeys():         # its own list is read now, so that its damage is known
+        pass
+    return key, whole and not key.problems.values
 
 
 def child(key, name: str, notes: list | None = None):

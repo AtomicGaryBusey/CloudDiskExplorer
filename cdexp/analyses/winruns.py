@@ -332,7 +332,7 @@ def run_launched(session, opts, log) -> Result:
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
-    unread, accounts_left_out, by_account = [], False, set()
+    unread, accounts_left_out, not_whole, by_account = [], False, False, set()
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
@@ -340,6 +340,10 @@ def run_launched(session, opts, log) -> Result:
         systems = winsys.find_system(session.volume, session.disk, session.index)
         uninstall = [p for finding in systems for p in finding.get("programs") or []]
         accounts_left_out = any(finding.get("programs_accounts_left_out") for finding in systems)
+        not_whole = any(finding.get("programs_for_all_not_whole") for finding in systems)
+        if not_whole:
+            notes.append("the list of the programs for all accounts is not whole (the SOFTWARE hive is damaged there, or has more than are read): one "
+                         "that is missing from it is counted in ran_not_installed")
         if accounts_left_out:
             notes.append("more NTUSER.DAT files than are read: a program installed for one of those accounts alone is counted in ran_not_installed")
         if unread := sorted({user for finding in systems for user in finding.get("programs_not_read") or ()}):
@@ -450,6 +454,7 @@ def run_launched(session, opts, log) -> Result:
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
             result.summary["programs_not_read"] = unread        # accounts whose own programs can be in that list
             result.summary["programs_accounts_left_out"] = accounts_left_out
+            result.summary["programs_for_all_not_whole"] = not_whole
             # the account, and what ran as it, can write such an entry: it takes a program out of ran_not_installed, never out of sight
             claimed = sorted(r["program"] for r in made if r["ran"] == "yes" and r["program"] in by_account)
             result.summary["ran_installed_by_account"] = claimed[:MAX_RAN_NOT_INSTALLED]

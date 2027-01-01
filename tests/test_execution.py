@@ -883,11 +883,11 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     # installed for one account alone is in ran_not_installed (the MCP server, 2027-01-01)
     from cdexp.gui import server
 
-    assert keyed.summary["programs_accounts_left_out"] is False and keyed.summary["ran_installed_by_account"] == []
+    assert keyed.summary["programs_for_all_not_whole"] is False and keyed.summary["programs_accounts_left_out"] is False and keyed.summary["ran_installed_by_account"] == []
     assert keyed.summary["programs_not_read"] == ["ann", "kim"] and "system-user-programs" in server.FEATURES
     assert any("the NTUSER.DAT of 2 account(s) could not be read" in n and "(ann, kim)" in n for n in keyed.notes)
     # a program that only an account's own key claims leaves ran_not_installed, and is named apart
-    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"programs_accounts_left_out": True, "programs": [
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"programs_accounts_left_out": True, "programs_for_all_not_whole": True, "programs": [
         {"name": "Eraser", "install_location": None, "user": "u", "profile": "\\program files"}]}])
     own = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
     own_rows = {r["program"]: r for r in own.rows}
@@ -899,6 +899,7 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     jumped = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
     list(jumped.rows)
     assert jumped.summary["ran_installed_by_account"] == ["CCleaner64.exe"]
+    assert own.summary["programs_for_all_not_whole"] and any("the programs for all accounts is not whole" in n for n in own.notes)
     assert own.summary["programs_accounts_left_out"] and any("match only an Uninstall key of one account" in n for n in own.notes)
 
 

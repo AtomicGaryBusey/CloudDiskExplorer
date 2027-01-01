@@ -228,7 +228,7 @@ def run_tasks(session, opts, log) -> Result:
                 jobs.extend(r["path"] for r in index.walk(folder["path"]) if r["kind"] == "file" and r["name"].lower().endswith(".job")
                             and r["path"] not in jobs)
         if jobs:
-            notes.append(f"{len(jobs)} .job file(s) are not read: tasks of Task Scheduler 1.0 (Windows XP, Server 2003, and `at` jobs), which have no "
+            notes.append(f"{len(jobs)} .job file(s) are not read: tasks of Task Scheduler 1.0 (Windows XP, Server 2003, `at` jobs, and what older programs make on a later Windows), which have no "
                          f"row here: {', '.join(cli._printable(p) for p in jobs[:10])}{' and more' if len(jobs) > 10 else ''}")
         log(f"reading the task files and {len(hives)} SOFTWARE hive(s)")
         counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}

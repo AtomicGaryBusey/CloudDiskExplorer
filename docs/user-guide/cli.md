@@ -2034,7 +2034,7 @@ cdexp tasks web01 -o tasks.csv
 #### What tasks shows
 
 Each registry file is compared with the task files of its own installation, also in `Windows.old`. The `.job` files of Windows XP,
-Server 2003, and the `at` command are not read: a note names them.
+Server 2003, the `at` command, and some older programs are not read: a note names them.
 
 For each task: its path, author, registration date, user, run level, triggers, and the programs that it runs. From the
 registry: when it last ran and the result.

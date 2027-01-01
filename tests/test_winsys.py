@@ -559,11 +559,11 @@ def test_an_account_not_read_on_one_side_is_not_compared(monkeypatch):
 
 def test_an_account_read_in_part_is_named_as_not_read(monkeypatch):
     """The commit security review of 979f3812: a damaged key, or one not looked for to the end, left the account as fully read."""
-    from cdexp import registry
+    from cdexp import cli, registry
 
     files = {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Users/ann/NTUSER.DAT": _account(("A", "1", None))}
     assert _windows(monkeypatch, files)[0]["programs_not_read"] == []            # no WOW6432Node there: nothing is missing
-    real = registry.open_path
+    real = registry.open_whole
 
     def broken(hive, path, notes=None):
         if path.startswith("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"):
@@ -571,28 +571,37 @@ def test_an_account_read_in_part_is_named_as_not_read(monkeypatch):
         return real(hive, path, notes)
 
     with monkeypatch.context() as patch:
-        patch.setattr(registry, "open_path", broken)
+        patch.setattr(registry, "open_whole", broken)
         found, = _windows(patch, files)
     assert found["programs_not_read"] == ["ann"] and any("Uninstall: the key cannot be read: ValueError" in n for n in found["notes"])
+    assert found["programs_for_all_not_whole"] is False
 
-    class Broken:
-        def subkeys(self):
-            raise ValueError("damaged")
+    def _damaged(data: bytes, name: bytes) -> bytes:
+        """The hive with the list of subkeys of the key `name` pointing past its end."""
+        data = bytearray(data)
+        nk = data.index(name) - 76
+        assert data[nk:nk + 2] == b"nk"
+        data[nk + 28:nk + 32] = struct.pack("<I", 0x7FFFFF0)
+        return bytes(data)
 
-    with monkeypatch.context() as patch:
-        patch.setattr(registry, "open_path", lambda hive, path, notes=None: Broken() if path in winsys.USER_UNINSTALL else real(hive, path, notes))
-        found, = _windows(patch, files)
-    assert found["programs_not_read"] == ["ann"] and any("the subkey list cannot be read" in n for n in found["notes"])
+    # the reader gives no subkeys where their list cannot be read, and raises nothing (the same review of d542a7f4): of the key
+    # itself, and of one on the way to it
+    for name in (b"Uninstall", b"Microsoft", b"CurrentVersion"):
+        found, = _windows(monkeypatch, {**files, "/Users/ann/NTUSER.DAT": _damaged(files["/Users/ann/NTUSER.DAT"], name)})
+        assert found["programs_not_read"] == ["ann"] and not found["programs_for_all_not_whole"], name
+    found, = _windows(monkeypatch, {**files, "/Windows/System32/config/SOFTWARE": _damaged(_xp_software(), b"Uninstall")})
+    assert found["programs_not_read"] == [] and found["programs_for_all_not_whole"] is True
+    assert any("the programs for all accounts is not whole" in n for n in found["notes"])
+    now, then = _windows(monkeypatch, files), [found]
+    cli.programs_against(now, then, "1@vss1")
+    assert now[0]["programs_against"]["added"] == [] and now[0]["programs_against"]["not_compared"] == [
+        {"hive": "/Windows/System32/config/SOFTWARE", "why": "not read in full there"}]
     with monkeypatch.context() as patch:
         patch.setattr(registry, "MAX_SIBLINGS", 0)
         hive, _ = registry.open_hive(files["/Users/ann/NTUSER.DAT"])
-        assert winsys._programs(hive, winsys.USER_UNINSTALL, "ann", "x")[0] == [] and registry.lookups_capped(hive)
+        assert registry.open_whole(hive, winsys.USER_UNINSTALL[0]) == (None, False)
     hive, _ = registry.open_hive(files["/Users/ann/NTUSER.DAT"])
-    assert winsys._programs(hive, winsys.USER_UNINSTALL, "ann", "x")[0] and not registry.lookups_capped(hive)
-    with monkeypatch.context() as patch:
-        patch.setattr(registry, "lookups_capped", lambda *hives: True)
-        found, = _windows(patch, files)
-    assert found["programs_not_read"] == ["ann"]
+    assert registry.open_whole(hive, winsys.USER_UNINSTALL[0])[1] and registry.open_whole(hive, winsys.USER_UNINSTALL[1]) == (None, True)
 
 
 def test_a_hive_outside_a_profile_speaks_for_no_account(monkeypatch):
