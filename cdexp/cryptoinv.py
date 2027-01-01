@@ -304,10 +304,12 @@ def ssh(inv: Inventory, homes: list) -> None:
     given: set = set()              # the index's own numbers of the entries read: a volume can hold /users/ann beside /Users/ann
     everyone = {**others, **{home: user for home, user in homes if home not in others}}
     exact = {home: inv.reader.children(f"{home}/.ssh") for home in everyone}
-    # A folder is first its own account's. Only Windows and macOS find it by other letters too: not a home that /etc/passwd alone names,
-    # as a line of it with such letters would give one account's keys to another (the commit security review of ee70b728)
-    for home, rows in [*exact.items(), *((home, _any_case(inv, f"{home}/.ssh")) for home in others if not exact[home])]:
+    # A folder is first its own account's: a line of /etc/passwd with it in other letters gave one account's keys to another (the commit
+    # security review of ee70b728). Windows and macOS find it by such letters too; for a home that /etc/passwd alone names, it is said
+    for home, rows in [*exact.items(), *((home, _any_case(inv, f"{home}/.ssh")) for home in everyone if not exact[home])]:
         user = everyone[home]
+        if home not in others and not exact[home]:
+            user = f"{user}, perhaps: /etc/passwd has this folder in other letters"
         for row in rows:
             if row["id"] in given:
                 continue

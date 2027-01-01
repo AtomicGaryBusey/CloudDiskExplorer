@@ -193,6 +193,15 @@ def test_keys_are_told_of_the_account_whose_folder_they_are_in(tmp_path, monkeyp
         (f"{folders[-1]}/.ssh/authorized_keys:1", "user ann")]
 
 
+def test_a_folder_that_passwd_has_in_other_letters_alone_is_read_and_said(tmp_path, monkeypatch):
+    """Linux finds no such folder, macOS may: its keys are given, and that the account is not sure."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/srv/ann/.ssh/authorized_keys": key, "/etc/passwd": b"ann:x:1001:1001::/srv/ANN:/bin/sh\n"}))
+    assert [(r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key"] == [
+        ("/srv/ann/.ssh/authorized_keys:1", "user ann, perhaps: /etc/passwd has this folder in other letters")]
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"
