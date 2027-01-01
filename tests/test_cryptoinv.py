@@ -172,6 +172,15 @@ def test_nor_does_one_that_writes_the_folder_in_another_way(tmp_path, monkeypatc
         ("/Users/ann/.ssh/authorized_keys:1", "user ann"), ("/Users/ann/work/.ssh/authorized_keys:1", "user svc")]
 
 
+def test_two_folders_whose_names_differ_in_case_alone_are_both_given(tmp_path, monkeypatch):
+    """The commit security review of 72563ad6: on a case-sensitive volume the second is a folder of its own, and was left out."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/Users/ann/.ssh/authorized_keys": key, "/users/ann/.ssh/authorized_keys": key, "/etc/passwd": b"kim:x:1000:1000::/users/ann:/bin/sh\n"}))
+    assert sorted((r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key") == [
+        ("/Users/ann/.ssh/authorized_keys:1", "user ann"), ("/users/ann/.ssh/authorized_keys:1", "user kim")]
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"
