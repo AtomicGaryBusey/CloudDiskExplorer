@@ -14,7 +14,7 @@ import re
 import shlex
 import tomllib
 from collections import Counter
-from itertools import zip_longest
+from itertools import islice, zip_longest
 from typing import NamedTuple
 
 from . import bounded, files
@@ -30,6 +30,7 @@ MAX_ROWS = 5_000                # of one file, for each kind: thousands of allow
 MAX_DEPTH = 64
 MAX_TEXT = 4_096                # characters of a command, a name or a value
 MAX_NAMES = 64                  # variables named in a row
+MAX_COMMANDS = 64               # commands, and addresses, of one hook or server
 
 ALL, PROJECT = "all accounts", "project"
 
@@ -140,7 +141,11 @@ def _text(value) -> str | None:
     if value is None:
         return None
     value = _line(value)
-    return value if len(value) <= MAX_TEXT else f"{value[:MAX_TEXT]}… ({len(value)} characters)"
+    return _cut(value, len(value))
+
+
+def _cut(text: str, length: int) -> str:
+    return text if length <= MAX_TEXT else f"{text[:MAX_TEXT]}… ({length} characters)"
 
 
 def _names(what: str, value) -> list[str]:
@@ -253,16 +258,31 @@ class Settings:
             if isinstance(value, dict):         # {"command": {"path": …}}, {"windows": {"command": …}}
                 got += Settings._run({"command": value.get("path"), "args": value.get("args")}) + Settings._run({k: v for k, v in value.items() if not isinstance(v, dict)})
             else:
-                got.append(_text(_line(value) + more))
+                text = _line(value)             # the arguments are cut first: as long as the file, they would be copied for each name
+                got.append(_cut(text[:MAX_TEXT + 1] + more[:MAX_TEXT + 1], len(text) + len(more)))
+            if len(got) > MAX_COMMANDS:
+                break
         return got
 
     @staticmethod
     def _addresses_of(node: dict) -> list[str]:
-        return [_text(value) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value]
+        found = (_text(value) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value)
+        return list(islice(found, MAX_COMMANDS + 1))
+
+    def _pairs(self, commands: list, addresses: list, said: list[str]) -> list[tuple]:
+        """(command, address) for each row of a hook or a server; what there is to say about them goes to `said`."""
+        if len(commands) > 1 or len(addresses) > 1:
+            said.append("it has more than one command or address, each in a row: an app uses one of them")
+        if len(commands) > MAX_COMMANDS or len(addresses) > MAX_COMMANDS:
+            said.append(f"only {MAX_COMMANDS} of them are listed: read the file")
+            self.notes.append(f"a hook or a server in it has more than {MAX_COMMANDS} commands or addresses, and not all are listed")
+        return list(zip_longest(commands[:MAX_COMMANDS], addresses[:MAX_COMMANDS])) or [(None, None)]
 
     def _command(self, node: dict, at: list[str], name) -> None:
-        for command in self._run(node):
-            self.add("command", at, name=_text(name), command=command, variables="; ".join(_names("variables", node.get("env"))) or None)
+        names, said = "; ".join(_names("variables", node.get("env"))) or None, []
+        for command, _ in self._pairs(self._run(node), [], said):
+            if command:
+                self.add("command", at, name=_text(name), command=command, variables=names, note="; ".join(said) or None)
 
     def _servers(self, value, at: list[str]) -> None:
         if not isinstance(value, (dict, list)):
@@ -281,11 +301,10 @@ class Settings:
             names = [one for node in both for what, keys in (("variables", ("env", "environment")), ("headers", ("headers", "http_headers"))) for key in keys
                      for one in _names(what, node.get(key))]
             said = ["the file turns it off"] if server.get("disabled") is True or server.get("enabled") is False else []
-            if len(commands) > 1 or len(addresses) > 1:
-                said.append("it has more than one command or address, each in a row: an app uses one of them")
-            for command, address in list(zip_longest(commands, addresses)) or [(None, None)]:
+            pairs, names = self._pairs(commands, addresses, said), "; ".join(names) or None
+            for command, address in pairs:
                 self.add("mcp-server", [*at, str(name)], name=_text(server.get("name") if isinstance(server.get("name"), str) else name), command=command, address=address,
-                         variables="; ".join(names) or None, note="; ".join(said) or None)
+                         variables=names, note="; ".join(said) or None)
             for key in ("autoApprove", "alwaysAllow"):
                 if isinstance(server.get(key), list):
                     for tool in server[key]:
@@ -316,13 +335,15 @@ class Settings:
                 said.append(f"it gives a model a prompt of {len(prompt)} characters: read the file")
             if node.get("disabled") is True or node.get("enabled") is False:
                 said.append("the file turns it off")
-            for command, address in list(zip_longest(commands, addresses)) or [(None, None)]:
-                self.add("hook", at, event=_text(event), command=command, address=address, variables="; ".join(_names("variables", node.get("env"))) or None,
+            pairs, names = self._pairs(commands, addresses, said), "; ".join(_names("variables", node.get("env"))) or None
+            for command, address in pairs:
+                self.add("hook", at, event=_text(event), command=command, address=address, variables=names,
                          note=_text("; ".join(said)) or None)
         for key, one in node.items():
             low = str(key).lower()
-            if not is_one or low == "hooks" or isinstance(one, dict) and low not in COMMANDS and low not in ("env", "headers"):     # one can have others inside it
-                self._hooks(one, [*at, str(key)], event if is_one or low == "hooks" else key, matcher, depth + 1)
+            deep = isinstance(one, dict) or isinstance(one, list) and any(isinstance(each, (dict, list)) for each in one)
+            if not is_one or low == "hooks" or deep and low not in COMMANDS and low not in ("args", "env", "headers"):     # one can have others inside it, or beside it
+                self._hooks(one, [*at, str(key)], event if low == "hooks" or is_one and isinstance(one, dict) else key, matcher, depth + 1)
 
     def read(self, value) -> None:
         if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict) and "hooks" not in value:

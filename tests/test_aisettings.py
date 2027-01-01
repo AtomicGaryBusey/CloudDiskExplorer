@@ -11,6 +11,7 @@ from cdexp import aisettings, files, ops
 from cdexp.aisettings import CHECKS_OFF
 
 HOME = "/Users/ann"
+SEVERAL = "it has more than one command or address, each in a row: an app uses one of them"
 
 
 def _find(tmp_path, contents, deleted=(), links=None):
@@ -65,8 +66,8 @@ def test_hooks_in_their_forms(tmp_path):
         ("Codex", "SessionStart", "e.sh", None, None, None, "SessionStart.0"),
         ("Antigravity", "PostToolUse", "d.sh", None, None, "for *", "mine.PostToolUse.0.hooks.0"),
         ("Cursor", "beforeShellExecution", "./b.sh", None, None, None, "hooks.beforeShellExecution.0"),
-        ("GitHub Copilot CLI", "sessionStart", "c.sh", None, None, None, "hooks.sessionStart.0"),
-        ("GitHub Copilot CLI", "sessionStart", "c.ps1", None, None, None, "hooks.sessionStart.0")]
+        ("GitHub Copilot CLI", "sessionStart", "c.sh", None, None, SEVERAL, "hooks.sessionStart.0"),
+        ("GitHub Copilot CLI", "sessionStart", "c.ps1", None, None, SEVERAL, "hooks.sessionStart.0")]
 
 
 def test_servers_in_their_forms_and_no_value_of_a_variable(tmp_path):
@@ -191,11 +192,37 @@ def test_a_command_cannot_be_hidden_behind_another(tmp_path):
         f"{HOME}/.claude/settings.json": {"hooks": {"Stop": [{"command": "a", "COMMAND": "b", "hooks": [{"command": "c"}], "more": {"command": "d"}, "env": {"command": "secret-7"}, "tools": ["x"]}]}},
         f"{HOME}/.claude.json": {"mcpServers": {"m": {"command": "e", "connection": {"command": "f", "url": "u1"}, "url": "u2"}, "n": {"command": {"path": "g", "args": ["h"], "env": {"K": "secret-8"}}}}}},
         "kind", "event", "command", "address", "where", "note")
-    assert {row[-1] for row in got if row[2] in ("e", "f")} == {"it has more than one command or address, each in a row: an app uses one of them"} and got[-1][-1] is None
+    assert {row[-1] for row in got if row[2] in ("e", "f")} == {SEVERAL} and got[-1][-1] is None
     got = [row[:-1] for row in got]
     assert got == [("hook", "Stop", "a", None, "hooks.Stop.0"), ("hook", "Stop", "b", None, "hooks.Stop.0"), ("hook", "Stop", "c", None, "hooks.Stop.0.hooks.0"),
                    ("hook", "Stop", "d", None, "hooks.Stop.0.more"), ("mcp-server", None, "e", "u2", "mcpServers.m"), ("mcp-server", None, "f", "u1", "mcpServers.m"),
                    ("mcp-server", None, "g h", None, "mcpServers.n")]
+
+
+@pytest.mark.parametrize("decoy", [{"url": "x"}, {"command": "x"}, {"prompt": "x"}])
+def test_events_beside_a_decoy_are_read(tmp_path, decoy):
+    hooks = {**decoy, "Stop": [{"command": "a"}], "args": [{"command": "no"}], "env": {"x": [{"command": "no"}]}, "headers": {"y": {"command": "no"}}, "z": {"command": "b"}, "hooks": ["c"]}
+    got = _rows(tmp_path, {f"{HOME}/.claude/settings.json": {"hooks": hooks}}, "event", "command")
+    assert got[1:] == [("Stop", "a"), (None, "b"), (None, "c")]
+
+
+def test_many_commands_of_one_server_are_cut_and_that_is_said(tmp_path):
+    names = ["".join(c.upper() if n >> k & 1 else c for k, c in enumerate("commandwindows")) for n in range(16384)]
+    long = {"args": ["y" * (4 << 20)], "env": dict.fromkeys(map(str, range(70)), "1")}
+    assert len(aisettings.Settings._run({**dict.fromkeys(names, "x"), **long})) == 65
+    begun = time.process_time()
+    rows, _, notes = _find(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {"m": {**dict.fromkeys(names, "x"), **long}}, "hooks": {"Stop": [{**dict.fromkeys(names, "x"), **long}]},
+                                                                "statusLine": {**dict.fromkeys(names, "x"), **long}}})
+    assert time.process_time() - begun < 10
+    assert [sum(r["kind"] == kind for r in rows) for kind in ("mcp-server", "hook", "command")] == [64, 64, 64]
+    assert {r["command"] for r in rows} == {"x " + "y" * 4094 + "… (4194306 characters)"}
+    assert all("only 64 of them are listed" in r["note"] for r in rows) and len({id(r["variables"]) for r in rows}) == 3
+    assert notes == [f"{HOME}/.claude.json: a hook or a server in it has more than 64 commands or addresses, and not all are listed"] * 3
+    (tmp_path / "b").mkdir()
+    urls = {("u" if n & 1 else "U") + "".join(c.upper() if n >> k & 2 else c for k, c in enumerate("rl")) + "": "x" for n in range(8)}
+    many = {"".join(c.upper() if n >> k & 1 else c for k, c in enumerate("serverurl")): f"u{n}" for n in range(100)}
+    rows, _, notes = _find(tmp_path / "b", {f"{HOME}/.claude.json": {"mcpServers": {"m": many, "n": urls}}})
+    assert [sum(r["name"] == name for r in rows) for name in "mn"] == [64, len(urls)] and len(notes) == 1
 
 
 def test_a_value_that_cannot_be_written_ends_nothing(tmp_path, monkeypatch):
