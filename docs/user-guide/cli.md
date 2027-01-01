@@ -1657,7 +1657,8 @@ UTC.
   records disagree.
 - Profiles have no load times on Windows XP.
 - **Programs are those installed for all accounts, and those installed for one account alone.** The second kind is in the registry file
-  of the account (`NTUSER.DAT`), and its row names the account. The account itself can write there.
+  of the account (`NTUSER.DAT`), and its row names the account. The account itself can write there. The account `SYSTEM` has such a file too
+  (`System32\config\DEFAULT`): software distribution can install programs for it.
 - If such a file cannot be read, a note names the account, as its programs are missing. `--against` does not compare that account.
 - **Microsoft Store packages** have their own list, for each account, from its `UsrClass.dat`. Apps that were not installed from the
   Store, parts of Windows, and libraries can be packages too. The account itself can write to that file. The place of a package is
@@ -2814,7 +2815,7 @@ On a Linux, macOS, or Windows system:
   `administrators_authorized_keys` lets in every administrator.
 - The TLS settings of nginx and Apache.
 - The encryption of each volume of the disk, from its header: LUKS, BitLocker, FileVault, or ZFS. No key is necessary, but a locked ZFS dataset must be unlocked first.
-- The certificate stores of Windows, for the machine and each user. A certificate in `Disallowed` is one that Windows
+- The certificate stores of Windows, for the machine, each service, each user, and `SYSTEM`. A certificate in `Disallowed` is one that Windows
   does not trust.
 
 #### The classes

@@ -900,12 +900,17 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
 
 
 def _profile_of(path: str) -> str | None:
-    """The profile folder, as Windows' paths name it in lower case (\\users\\ann), of an NTUSER.DAT that is where Windows keeps an
-    account's: in Users or Documents and Settings at the volume's root. None for a hive anywhere else: a copy that anyone can
-    make in a folder named for another account, or an older installation's (Windows.old, a folder that can be made too). Its
+    """The profile folder, as Windows' paths name it in lower case (\\users\\ann), of a hive that is where Windows keeps an account's:
+    an NTUSER.DAT in Users or Documents and Settings at the volume's root, or a service's in Windows' ServiceProfiles, and SYSTEM's
+    own. None for a hive anywhere else: a copy that anyone can make in a folder named for another account, or an older installation's (Windows.old, a folder that can be made too). Its
     programs are listed, but say nothing of that account today."""
     got = re.fullmatch(r"/(users|documents and settings)/([^/]+)/ntuser\.dat", path.lower())
-    return f"\\{got[1]}\\{got[2]}" if got else None
+    if got:
+        return f"\\{got[1]}\\{got[2]}"
+    if got := re.fullmatch(r"/(windows|winnt)/system32/config/default", path.lower()):
+        return f"\\{got[1]}\\system32\\config\\systemprofile"
+    got = re.fullmatch(r"/windows/serviceprofiles/([^/]+)/ntuser\.dat", path.lower())
+    return f"\\windows\\serviceprofiles\\{got[1]}" if got else None
 
 
 def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
@@ -916,8 +921,7 @@ def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
     hives, more = execution.user_hives(index)
     found = []
     for row in hives:
-        parts = row["path"].rsplit("/", 2)
-        user = parts[-2] if len(parts) == 3 and parts[-2] else row["path"]
+        user = execution.hive_account(row["path"]) or row["path"]
         try:
             hive, _, _ = timezone.load_hive(volume, disk, index, row)
             cut: list = []
@@ -951,11 +955,12 @@ def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
     if elsewhere:
         finding["notes"].append(f"{elsewhere} of the programs are in an NTUSER.DAT that is not where Windows keeps an account's (hive): a copy, an older "
                                 "installation's, or a profile on another path; user is only the name of the folder it is in")
-    if not its:
+    if all(path.lower().endswith("/config/default") for _, (path, _, _) in its):
         finding["notes"].append("no NTUSER.DAT of this installation was found: programs installed for one account alone are not here")
     elif own:
-        finding["notes"].append(f"{own} of the programs are installed for one account alone (user): their Uninstall keys are in its NTUSER.DAT "
-                                "(hive), which the account itself can write to")
+        finding["notes"].append(f"{own} of the programs are installed for one account alone (user): their Uninstall keys are in its NTUSER.DAT"
+                                + (", or SYSTEM's DEFAULT" if any(p["user"] and p["hive"].lower().endswith("/config/default")
+                                                                  for p in finding["programs"]) else "") + " (hive), which the account itself can write to")
     if more:
         finding["notes"].append("more NTUSER.DAT files than are read: programs installed for some accounts alone are missing")
 
@@ -1151,10 +1156,9 @@ def find_usb(volume, disk, index) -> list[dict]:
     users = []
     hives, more_users = execution.user_hives(index)
     for row in hives:
-        parts = row["path"].rsplit("/", 2)
         try:
-            users.append((parts[-2] if len(parts) == 3 else row["path"], timezone.load_hive(volume, disk, index,
-                                                                                              row)[0], row["path"]))
+            users.append((execution.hive_account(row["path"]) or row["path"], timezone.load_hive(volume, disk, index, row)[0],
+                          row["path"]))
         except Exception:
             continue
     found = []

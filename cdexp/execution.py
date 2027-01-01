@@ -363,10 +363,21 @@ def _link_date(seconds: int) -> str:
 # -- finding the hives ------------------------------------------------------------------------------------
 
 def user_hives(index) -> tuple[list, bool]:
-    """(the live NTUSER.DAT files on the volume, whether more were left out), shortest paths first."""
+    """(the live hives of accounts on the volume, whether more were left out): each NTUSER.DAT, shortest paths first, then SYSTEM's
+    own, which is no NTUSER.DAT but System32\\config\\DEFAULT (what a program that runs as SYSTEM has as its HKEY_CURRENT_USER)."""
     rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'ntuser.dat' "
                             "ORDER BY length(path), path LIMIT ?", (MAX_USER_HIVES + 1,)).fetchall()
-    return rows[:MAX_USER_HIVES], len(rows) > MAX_USER_HIVES
+    systems, more = timezone.config_hives(index, "default")
+    return rows[:MAX_USER_HIVES] + systems, more or len(rows) > MAX_USER_HIVES
+
+
+def hive_account(path: str) -> str | None:
+    """The name of the account whose hive user_hives gave: SYSTEM for config\\DEFAULT, else the folder that an NTUSER.DAT is in
+    (None: it is at the volume's root)."""
+    if path.lower().endswith("/system32/config/default"):
+        return "SYSTEM"
+    parts = path.rsplit("/", 2)
+    return parts[-2] if len(parts) == 3 and parts[-2] else None
 
 
 def class_hives(index) -> tuple[list, bool]:

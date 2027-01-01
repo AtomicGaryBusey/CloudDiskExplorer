@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
 | `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
@@ -1574,7 +1575,8 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
   the values `ParentKeyName` and `ReleaseType`, which the key of an update can have (feature `program-system-component`).
 - `user` is `null` for a program that is installed for all accounts. For one that is installed for one account alone it is the name of
   the profile folder, and `hive` is the path of the `NTUSER.DAT` that has its key. `profile` is the account's folder, such as
-  `\\users\\ann`; it is `null` when the `NTUSER.DAT` is not where Windows keeps one. `programs_not_read` names the accounts whose
+  `\\users\\ann`; it is `null` when the `NTUSER.DAT` is not where Windows keeps one. `user` is `SYSTEM` for the hive of that account,
+  `System32/config/DEFAULT`, here and in `usb` and `execution` (feature `system-own-hive`). `programs_not_read` names the accounts whose
   `NTUSER.DAT` could not be read, or not in full (500 programs for each): their programs are missing. `programs_hives_not_read` has the
   paths. `programs_accounts_left_out` is `true` when there are more such files than are read. `programs_for_all_not_whole` is `true` when the
   list of the programs for all accounts is not complete: that part of the `SOFTWARE` file is damaged, or has more than are read (feature `system-user-programs`).

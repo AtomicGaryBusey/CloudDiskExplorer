@@ -348,8 +348,7 @@ def run_execution(session, opts, log) -> Result:
             if more:
                 problems.append(f"more than {execution.MAX_USER_HIVES} NTUSER.DAT files: only the first ones read")
             for hive_row in hives:
-                parts = hive_row["path"].rsplit("/", 2)
-                user = parts[-2] if len(parts) == 3 and parts[-2] else None
+                user = execution.hive_account(hive_row["path"])
                 for e in hive_of(hive_row, execution.userassist) or ():
                     yield row("userassist", e["path"], time=when(e["last_run"]), time_is="last run",
                               run_count=e["run_count"], focus_count=e["focus_count"], focus_time_ms=e["focus_time_ms"],

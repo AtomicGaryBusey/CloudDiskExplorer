@@ -477,10 +477,27 @@ def _windows(monkeypatch, files: dict):
     monkeypatch.setattr(timezone, "_lookup", lambda _index, path: None)
     monkeypatch.setattr(winsys, "_each_installation", lambda _index, name: (
         [(row, "system") for row in rows if row["path"].lower().endswith("/config/software")], False))
-    monkeypatch.setattr(execution, "user_hives", lambda _index: ([r for r in rows if r["path"].lower().endswith("ntuser.dat")], False))
+    monkeypatch.setattr(execution, "user_hives", lambda _index: (
+        [r for r in rows if r["path"].lower().endswith(("ntuser.dat", "/config/default"))], False))
     monkeypatch.setattr(execution, "class_hives", lambda _index: ([r for r in rows if r["path"].lower().endswith("usrclass.dat")], False))
     monkeypatch.setattr(winsys, "_macos", lambda *_: [])
     return [f for f in winsys.find_system(None, None, None) if f.get("system") != "linux"]
+
+
+def test_the_program_that_system_installed_for_itself_is_listed(monkeypatch):
+    """The Windows audit of 2027-01-01: SYSTEM's own hive is config/DEFAULT, which no reader of the accounts' hives read."""
+    place = "C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\Programs\\agent"
+    found, = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows/System32/config/DEFAULT": _account(("{1}", "Agent", place)),
+        "/Windows/ServiceProfiles/LocalService/NTUSER.DAT": _account(("{2}", "Helper", None))})
+    held = {p["user"]: (p["name"], p["hive"], p["profile"]) for p in found["programs"] if p["user"]}
+    assert held == {"SYSTEM": ("Agent", "/Windows/System32/config/DEFAULT", "\\windows\\system32\\config\\systemprofile"),
+                    "LocalService": ("Helper", "/Windows/ServiceProfiles/LocalService/NTUSER.DAT", "\\windows\\serviceprofiles\\localservice")}
+    assert not any("is not where Windows keeps" in n for n in found["notes"])
+    assert any("in its NTUSER.DAT, or SYSTEM's DEFAULT (hive)" in n for n in found["notes"])
+    found, = _windows(monkeypatch, {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Windows/System32/config/DEFAULT": _account()})
+    assert any(n.startswith("no NTUSER.DAT of this installation was found") for n in found["notes"])
+    assert winsys._profile_of("/Windows.old/Windows/System32/config/DEFAULT") is None and winsys._profile_of("/x/config/DEFAULT") is None
 
 
 def test_programs_installed_for_one_account_are_listed_with_it(monkeypatch):

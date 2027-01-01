@@ -436,12 +436,17 @@ def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch
 
     software = make_hive(tmp_path / "SOFTWARE", {"Microsoft": {"time": t, "values": [], "subkeys": {
         "SystemCertificates": {"time": t, "values": [], "subkeys": {
-            "ROOT": store({"AA11": _blob(der_root)}), "Disallowed": store({"BB22": _blob(sha1), "CC33": b"junk"})}}}}},
+            "ROOT": store({"AA11": _blob(der_root)}), "Disallowed": store({"BB22": _blob(sha1), "CC33": b"junk"})}},
+        "Cryptography": {"time": t, "values": [], "subkeys": {"Services": {"time": t, "values": [], "subkeys": {
+            "NTDS": {"time": t, "values": [], "subkeys": {"SystemCertificates": {"time": t, "values": [], "subkeys": {
+                "My": store({"FF66": _blob(der_root)})}}}}}}}}}}},
         root_name="ROOT").read_bytes()
     ntuser = make_hive(tmp_path / "NTUSER.DAT", {"Software": {"time": t, "values": [], "subkeys": {
         "Microsoft": {"time": t, "values": [], "subkeys": {"SystemCertificates": {"time": t, "values": [],
-                                                                                  "subkeys": {"My": store({"DD44": _blob(der_user)})}}}}}}}).read_bytes()
-    contents = {"/Windows/System32/config/SOFTWARE": software, "/Users/bob/NTUSER.DAT": ntuser,
+                                                                                  "subkeys": {"My": store({"DD44": _blob(der_user)})}}}},
+        "Policies": {"time": t, "values": [], "subkeys": {"Microsoft": {"time": t, "values": [], "subkeys": {
+            "SystemCertificates": {"time": t, "values": [], "subkeys": {"Root": store({"AB77": _blob(der_user)})}}}}}}}}}).read_bytes()
+    contents = {"/Windows/System32/config/SOFTWARE": software, "/Users/bob/NTUSER.DAT": ntuser, "/Windows/System32/config/DEFAULT": ntuser,
                 "/Users/bob/AppData/Roaming/Microsoft/SystemCertificates/My/Certificates/EE55": _blob(der_user)}
     ix = _volume(tmp_path, monkeypatch, contents)
     rows, notes = cryptoinv.find(None, None, ix)
@@ -452,6 +457,9 @@ def test_windows_certificate_stores_machine_user_and_files(tmp_path, monkeypatch
     assert by["CC33"]["class"] == "unknown" and "serialized certificate not read" in by["CC33"]["note"]
     assert by["DD44"]["algorithm"] == "EC secp384r1" and by["DD44"]["detail"].startswith("store My")
     assert by["EE55"]["source"].endswith("/My/Certificates/EE55") and by["EE55"]["detail"].startswith("store My")
+    # a service's own store, an account's from Group Policy, and SYSTEM's own hive (the Windows audit of 2027-01-01)
+    assert "Services" in by["FF66"]["source"] and by["FF66"]["detail"].startswith("store My")
+    assert sorted(r["source"].split("/")[-1][:7] for r in certs if r["source"].endswith(("DD44", "AB77"))) == ["DEFAULT"] * 2 + ["NTUSER."] * 2
     assert cryptoinv.store_certificate(struct.pack("<III", 20, 1, 999)) is None       # a length past its end
     # the review of 8e89aa43: the per-hive cap ends the whole walk, said once (two stores, a cap of one)
     monkeypatch.setattr(cryptoinv, "MAX_STORE_CERTS", 1)

@@ -15,6 +15,7 @@ Each row's class comes from one fixed table (CLASSES, dated in TABLE_DATE), neve
 """
 
 import base64
+import itertools
 import re
 import struct
 
@@ -600,6 +601,9 @@ def _tls_file(inv: Inventory, path: str, text: str, enabled_by: str | None = Non
 
 STORE_ROOTS = ("Microsoft\\SystemCertificates", "Policies\\Microsoft\\SystemCertificates",
                "Microsoft\\EnterpriseCertificates")
+USER_STORE_ROOTS = ("Software\\Microsoft\\SystemCertificates", "Software\\Policies\\Microsoft\\SystemCertificates")
+SERVICES = "Microsoft\\Cryptography\\Services"       # SOFTWARE: SERVICE\\SystemCertificates, the stores of a service
+MAX_SERVICES = 2000
 CERT_PROP = 32                       # CERT_CERT_PROP_ID: the certificate's DER in a store's serialized property list
 MAX_STORE_CERTS = 20_000             # certificates read from one hive
 MAX_PROPS = 256                      # properties of one serialized certificate
@@ -624,7 +628,8 @@ def store_certificate(blob: bytes) -> bytes | None:
 
 def windows_stores(inv: Inventory, volume, disk, index) -> None:
     """The certificates of Windows' certificate stores: the machine's (SOFTWARE: SystemCertificates, its Group
-    Policy copy, EnterpriseCertificates), each user's (NTUSER.DAT: SystemCertificates) and each user's store files
+    Policy copy, EnterpriseCertificates, those of a service), each user's and SYSTEM's own (NTUSER.DAT, config\\DEFAULT: SystemCertificates,
+    its Group Policy copy) and each user's store files
     (AppData\\Roaming\\Microsoft\\SystemCertificates). Each store's name is in the row (Root, CA, My, Disallowed...)."""
     from . import execution, registry, timezone
 
@@ -632,14 +637,19 @@ def windows_stores(inv: Inventory, volume, disk, index) -> None:
     users, more_users = execution.user_hives(index)
     if more_users:
         inv.notes.append(f"more than {execution.MAX_USER_HIVES} NTUSER.DAT files: only the first ones read")
-    for row, roots in [(h, STORE_ROOTS) for h in hives] + [(u, ("Software\\Microsoft\\SystemCertificates",))
-                                                            for u in users]:
+    for row, roots in [(h, STORE_ROOTS) for h in hives] + [(u, USER_STORE_ROOTS) for u in users]:
         try:
             hive, _replayed, _logs = timezone.load_hive(volume, disk, index, row)
         except Exception as exc:                        # noqa: BLE001 (a crafted hive can fail anywhere)
             inv.notes.append(f"{row['path']}: " + unread_because(exc, f"not read: {failed_because(exc)}"))
             continue
         notes: list = []
+        if roots is STORE_ROOTS:
+            services, whole = registry.open_whole(hive, SERVICES)
+            names = [sub.name for sub in itertools.islice(services.subkeys(), MAX_SERVICES + 1)] if services is not None else []
+            if len(names) > MAX_SERVICES or not whole:
+                inv.notes.append(f"{row['path']}: not every service was looked at for certificate stores of its own")
+            roots = roots + tuple(f"{SERVICES}\\{name}\\SystemCertificates" for name in names[:MAX_SERVICES])
         _hive_stores(inv, hive, row, roots, notes)
         for said in registry.add_lookup_notes(notes, hive):
             absent = said.startswith("no ") and "read" not in said          # (a key that is not there)
