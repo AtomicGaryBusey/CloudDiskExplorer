@@ -94,8 +94,8 @@ There is no formatter or linter configured. Match the code around you:
   explain *why*, not *what*.
 - Lines up to about 120 characters.
 - Standard library first. A new dependency needs a good reason; say why in the commit message, and
-  add it to [Credits and acknowledgements](README.md#credits-and-acknowledgements) in the README. So
-  does a specification, article, tool or project whose work the code follows.
+  add it to [CREDITS.md](CREDITS.md). So does a specification, article, tool or project whose work the
+  code follows. A bug reported to another project goes in [UPSTREAM_ISSUES.md](UPSTREAM_ISSUES.md).
 - Small, direct functions. No frameworks, no classes where a function will do.
 - Error messages for users are one line, start in lower case, and say what to do next where
   possible (for example `unlock it first with \`cdexp unlock ...\``). The CLI raises

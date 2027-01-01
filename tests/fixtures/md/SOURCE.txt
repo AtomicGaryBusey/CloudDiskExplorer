@@ -11,7 +11,7 @@ These are Fox-IT's own test images from dissect.volume, reused to test cdexp's M
   md-raid5-1, -2, -3       a three-member RAID5
 
 The images hold a known raw pattern, not a file system (they verify the array is assembled and striping/parity
-reconstructed). Credited in the README. A first-party fixture (QEMU-built with a file system on the array) is a
+reconstructed). Credited in CREDITS.md. A first-party fixture (QEMU-built with a file system on the array) is a
 follow-up; see docs/forensics/volume-layer-coverage.md.
 
 Arrays holding a file system (fs-raid{5,1,0,6,10}-N.img.gz, md-fs-files.txt), 2026-12-03

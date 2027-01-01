@@ -49,7 +49,7 @@ def test_every_command_has_its_own_page(staged):
 
 def test_only_the_listed_pages_are_on_the_site(staged):
     site, docs = staged
-    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"}) | {"index", "reference/credits"}
+    listed = {page for _, page, _, _ in site.PAGES} | (site.GENERATED_PAGES - {"cli/syntax"}) | {"index"}
     on_site = {p.relative_to(docs).with_suffix("").as_posix() for p in docs.rglob("*.md")}
     cut = ("cli/", "gui/", "reference/gui-api/")            # the pages of the files in CUT
     others = {p for p in on_site if not p.startswith(cut)}
@@ -310,12 +310,16 @@ def test_each_endpoint_has_a_page_with_its_methods_in_the_menu(staged):
         assert shown[name] == list(dict.fromkeys(site.METHOD.findall(heading))), name
 
 
-def test_the_readme_is_a_short_front_page_and_its_credits_a_page_of_their_own(staged):
-    """The owner's request of 2026-12-30: the front page was the whole README, 1,265 lines."""
+def test_the_readme_is_a_short_front_page_and_links_to_the_credits_and_the_upstream_issues(staged):
+    """The owner's request of 2026-12-30: the front page was the whole README, 1,265 lines. Since 2027-01-01 the credits and
+    the bugs reported to other projects are files of their own, CREDITS.md and UPSTREAM_ISSUES.md."""
     site, docs = staged
     front = (docs / "index.md").read_text(encoding="utf-8")
-    assert len(front.splitlines()) < 100 and "Credits and acknowledgements" not in front
+    assert len(front.splitlines()) < 100 and "Code it runs on" not in front
+    assert "](/reference/credits)" in front and "](/reference/upstream-issues)" in front
     assert "Independence and trademarks" in (docs / "reference" / "credits.md").read_text(encoding="utf-8")
+    assert (docs / "reference" / "upstream-issues.md").read_text(encoding="utf-8").count("\n| [") > 30
+    assert len((ROOT / "README.md").read_text(encoding="utf-8").splitlines()) < 120
 
 
 def test_githubs_alerts_are_boxes_on_the_site(staged):

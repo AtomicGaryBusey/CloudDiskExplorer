@@ -1430,6 +1430,9 @@ practitioner material.
 
 ## Upstream reports to consider
 
+The reports that are filed, with the state of each, are in [UPSTREAM_ISSUES.md](UPSTREAM_ISSUES.md). This section has the bugs not
+filed yet, and the longer notes.
+
 - **dissect.volume, MD RAID: an array's size and reads across chunks** (found 2026-12-03 with arrays Linux made,
   checked on the locked dissect.volume): `MDVirtualDisk` takes the superblock's `size` as the array's for
   RAID1/4/5/6/10, but in metadata 1.x it is each member's used size (md_p.h), so a RAID5 of 3 reads as half; and

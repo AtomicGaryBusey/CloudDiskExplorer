@@ -23,7 +23,7 @@
 - [ ] Test data is synthetic, or public with its source and license named
 - [ ] The documentation is updated (not CHANGELOG.md: it is written from the commit messages)
 - [ ] A change in `frontend/` includes the rebuilt `cdexp/gui/static/`, and works without a mouse and at 200% zoom
-- [ ] A new dependency, or work whose code or format description this follows, is in the README's credits
+- [ ] A new dependency, or work whose code or format description this follows, is in CREDITS.md
 
 I have read [CONTRIBUTING.md](https://github.com/AtomicGaryBusey/CloudDiskExplorer/blob/main/CONTRIBUTING.md), and I
 agree that my contribution is licensed under AGPL-3.0-or-later.

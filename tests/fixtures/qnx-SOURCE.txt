@@ -14,4 +14,4 @@ Downloaded 2026-11-20 with the owner's approval. Each is a 512 KiB volume: QNX4,
 byte order, holding the same tree (from dissect.qnxfs's tests/test_qnx.py): file.txt ("wow much qnx"), a folder
 `directory` with another.txt ("very realtime"), two symlinks (dir -> directory, symlink.txt ->
 directory/another.txt), two files with long names, and .boot (QNX4 also .altboot, .bitmap, .inodes,
-.longfilenames). Credited in the README. A first-party fixture from a real QNX device is a follow-up (see TODO.md).
+.longfilenames). Credited in CREDITS.md. A first-party fixture from a real QNX device is a follow-up (see TODO.md).

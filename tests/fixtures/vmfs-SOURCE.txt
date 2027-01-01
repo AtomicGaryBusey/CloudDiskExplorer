@@ -10,5 +10,5 @@ dissect.vmfs project, reused here to test cdexp's integration of that reader:
   tests/_data/vmfs/vmfs6.bin.gz
 
 Each is a small, sparse VMFS5/VMFS6 datastore (about 2.1 GiB logical, a few MiB of real data) holding a few known
-files (small, big, bigger), a symlink, a directory and some VMDKs. Credited in the README. A first-party fixture
+files (small, big, bigger), a symlink, a directory and some VMDKs. Credited in CREDITS.md. A first-party fixture
 from a real ESXi datastore is a follow-up (see TODO.md).

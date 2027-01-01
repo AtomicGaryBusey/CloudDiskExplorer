@@ -9,7 +9,7 @@ dissect.volume, reused to verify cdexp's LVM assembly (cdexp/disk.py _lvm_volume
   tests/_data/lvm/lvm.bin.gz       a single-PV volume group with one linear LV
   tests/_data/lvm/lvm-thin.bin.gz  a volume group with a thin pool
 
-Credited in the README. A first-party LVM/MD fixture (QEMU-built) is a follow-up; see docs/forensics/volume-layer-coverage.md.
+Credited in CREDITS.md. A first-party LVM/MD fixture (QEMU-built) is a follow-up; see docs/forensics/volume-layer-coverage.md.
 
 lvm-mirror-1.bin.gz, lvm-mirror-2.bin.gz
 ----------------------------------------

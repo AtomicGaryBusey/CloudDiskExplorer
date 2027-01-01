@@ -42,7 +42,7 @@ when you must show that the tool is correct for your work. It is not the validat
 
 We compared `system`, `accounts` and `network` with `sw_vers`, `dscl`, `id`, `networksetup` and `ipconfig` from macOS. We
 compared the flags of `fsevents` with the API of Apple, the package lists of `installs` with `lsbom`, and `yara` with the
-classic YARA program. [Credits](../../README.md#credits-and-acknowledgements) lists the sources for each format.
+classic YARA program. [Credits](../../CREDITS.md) lists the sources for each format.
 
 ## Volumes on more than one disk
 

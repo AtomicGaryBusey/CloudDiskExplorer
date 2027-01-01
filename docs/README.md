@@ -111,6 +111,8 @@ pages below.
 | [findings/2026-10-24-zlib-truncation-audit.md](findings/2026-10-24-zlib-truncation-audit.md) | Audit: compressed data accepted although its stream was cut short, and what was changed |
 | [findings/trim-2026-12-23/README.md](findings/trim-2026-12-23/README.md) | Measured on Windows 11: what is left of deleted files on NTFS, ReFS and exFAT after TRIM |
 | [benchmarks.md](benchmarks.md) | Measurements from home and from inside Azure: latency, throughput, cold index times, extraction |
+| [../UPSTREAM_ISSUES.md](../UPSTREAM_ISSUES.md) | The bugs that we found in other projects and reported to them, with the state of each |
+| [../CREDITS.md](../CREDITS.md) | The projects, specifications, research and test images that Cloud Disk Explorer stands on |
 | [TODO.md](../TODO.md) | The backlog: upstream reports to consider, feature candidates from the coverage reviews, open research questions |
 | [research-log.md](research-log.md) | What was tried, measured and learned while building Cloud Disk Explorer, including all performance figures |
 

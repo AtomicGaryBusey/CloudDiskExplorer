@@ -64,13 +64,15 @@ PAGES = [
     ("docs/user-guide/post-quantum-forensics.md", "post-quantum-forensics", "Reference", "Post-quantum forensics"),
     ("docs/user-guide/how-it-reads.md", "how-it-reads", "Reference", "How cdexp reads a disk"),
     ("docs/user-guide/how-we-tested.md", "how-we-tested", "Reference", "How we tested the readers"),
+    ("CREDITS.md", "reference/credits", "Reference", "Credits"),
+    ("UPSTREAM_ISSUES.md", "reference/upstream-issues", "Reference", "Upstream issues"),
     ("docs/release-notes/index.md", "release-notes/index", "Reference > Release notes", "All releases"),
     ("docs/release-notes/0.1.2.md", "release-notes/0.1.2", "Reference > Release notes", "0.1.2"),
     ("docs/release-notes/0.1.1.md", "release-notes/0.1.1", "Reference > Release notes", "0.1.1"),
     ("docs/release-notes/0.1.0.md", "release-notes/0.1.0", "Reference > Release notes", "0.1.0"),
 ]
 GENERATED_PAGES = {"cli/syntax", "reference/optional-readers"}     # made from cdexp's own code, not a page
-README = "README.md"                    # cut into the front page and reference/credits
+README = "README.md"                    # the front page, without its install commands
 CLI = "docs/user-guide/cli.md"          # cut into cli/<section> and cli/commands/<command>
 GUI = "docs/user-guide/gui.md"          # cut into gui/<section>
 API = "docs/reference/gui-api.md"       # cut into reference/gui-api/<section> and /<subject>/<endpoint>
@@ -275,17 +277,14 @@ def cut_api(text: str) -> list[tuple[str, str, str, str]]:
 
 
 def cut_readme(text: str) -> list[tuple[str, str | None, str, str]]:
-    """The README: its credits are a page of the reference, and the rest is the front page. The install commands stay
-    on GitHub: the site has a page for each system, so the front page only links to them. The paragraph that sends a
-    reader of GitHub to the two sites is left out too."""
+    """The README is the front page. The install commands stay on GitHub: the site has a page for each system, so the
+    front page only links to them. The paragraph that sends a reader of GitHub to the two sites is left out too."""
     lines = re.sub(r"(?m)^\*\*Documentation:\*\*.*\n(?:.+\n)*\n", "", text, count=1).splitlines()
     [(start, end)] = [(a, b) for title, a, b in sections(lines, 2)[1] if title == "Install"]
     fences = [i for i in range(start, end) if FENCE.match(lines[i])]
     if fences:
         del lines[fences[0]:fences[-1] + 2]                          # the block and the blank line after it
-    [(a, b)] = [(a, b) for title, a, b in sections(lines, 2)[1] if title.startswith("Credits")]
-    return [("index", None, "Introduction", "\n".join(lines[:a] + lines[b:])),
-            ("reference/credits", "Reference", "Credits", "\n".join(_promote(lines[a:b], by=1)))]
+    return [("index", None, "Introduction", "\n".join(lines))]
 
 
 CUT = {README: cut_readme, GUI: cut_gui, CLI: cut_cli, API: cut_api}
