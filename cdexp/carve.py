@@ -385,7 +385,8 @@ def run(session, opts, log, out_dir: Path):
             except privateroot.NotPrivate as exc:
                 problem = str(exc)
         if problem:
-            raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}")
+            raise CarveError(f"the staging folder is not private, so the carve is not made: {problem}. The staging folder is where cdexp keeps the copy "
+                             "that it carves, in its cache: set CDEXP_CACHE to a folder that only your account can change, and start cdexp again")
 
     # the folders above it by their real path (macOS's /var is a link to /private/var), the staging folder itself as
     # it is, so one that is a link is refused, not followed

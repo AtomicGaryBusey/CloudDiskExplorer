@@ -614,6 +614,7 @@ def test_the_staging_folder_is_verified_private_or_the_carve_is_refused(env, cap
         cli.main(["carve", str(image), "--out", str(env / "out")])
     said = str(refused.value) + capsys.readouterr().err
     assert "is not private" in said and "a link" in said, said
+    assert "in its cache: set CDEXP_CACHE to a folder that only your account can change" in said      # the GUI showed no more than the first words
     assert list(elsewhere.iterdir()) == []                          # nothing written through the link
     assert not (env / "out").exists()                               # nor the output folder made (Windows x64, 12-17)
 

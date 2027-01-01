@@ -305,7 +305,7 @@ The owner: "I do want carving available in the GUI."
   file viewer if that can be done without the GUI reading a path that the page names. A carved file has no name, path or times of its own: the
   page says so.
 - [ ] (all but the real run on each platform done 2026-12-31) `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and
-  one real run on each platform.
+  one real run on each platform (Windows x64 done 2026-12-31: three deleted pictures of a FAT16 volume, hashes equal to the originals).
 
 ## Journal filters missing from the GUI's dialog (documentation review, 2026-12-30)
 
@@ -574,7 +574,10 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-31: `reg --without-logs`, API `without_logs`) Registry: `reg` cannot show a hive without its logs, to compare the two: an option for it.
 - [x] (done 2026-12-31, on made-up hives: it was so, and the old entries also rolled the hive back) Registry: where the entry that follows the hive is an old one, left after a log was started again, and newer ones are in the other log, only the old one is applied. Seen in no test yet: try to make it.
-- [ ] Registry: compare that case with what Windows 11 shows of the same files (`_turns` in tests/test_registry.py makes them).
+- [x] (done 2026-12-31 on Windows 11 x64, build 26200: five of six cases were equal; the sixth, newer entries after a gap, is now warned about and can be shown) Registry: compare that case with what Windows 11 shows of the same files (`_turns` in tests/test_registry.py makes them).
+- [ ] Registry: Windows' own answers for those cases as fixtures, with logs of 4,096-byte pages.
+- [ ] Shortcuts: Windows 11 (one build) rewrote each shortcut that it opened whose target came from an environment block, and added the computer's name and the account's SID. Say so to the
+  examiner once a second build shows it: such a file can name who opened it, not only who made it.
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
 - [x] (done 2026-12-27) logfile, check-times and its history: `$LogFile` is read in pieces, and of one larger than 256 MiB the part
