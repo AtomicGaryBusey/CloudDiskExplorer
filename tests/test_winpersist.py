@@ -496,7 +496,7 @@ def test_a_deleted_file_is_named_before_what_is_not_known(tmp_path, monkeypatch,
 
 
 CLASSES = "/Users/ann/AppData/Local/Microsoft/Windows/UsrClass.dat"
-ONE, TWO = "{11111111-0000-0000-0000-000000000001}", "{22222222-0000-0000-0000-000000000002}"
+ONE, TWO = "{ABCDEF11-0000-0000-0000-000000000001}", "{22222222-0000-0000-0000-000000000002}"
 
 
 def test_the_com_classes_of_an_account(tmp_path, monkeypatch):
@@ -549,6 +549,16 @@ def test_the_command_that_opens_programs(tmp_path, monkeypatch):
     assert found["ann", "secfile"]["schedule"] == "when a program (secfile) is opened by the account"
     assert found[None, "batfile"]["schedule"].endswith("as administrator") and found["ann", "ms-settings"]["schedule"] == "when Settings are opened by the account"
     assert [n for n in result.notes if "file is of the type" in n] == [f"{CLASSES}: a .exe file is of the type 'secfile', and not exefile: what opens that type opens it"]
+
+
+@pytest.mark.parametrize("name", ["exefile ", " a", "a{}b", "{0!r:>999999999}", "{", "x" * 255])
+def test_a_type_of_any_name_is_followed(tmp_path, monkeypatch, name):
+    """The commit security review of 475eedd6: a name was taken into a template, and spaces were taken off it."""
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), CLASSES: _hive({
+        ".exe": {"": name}, f"{name}\\shell\\open\\command": {"": "C:\\evil.exe"}})})
+    row = _one(rows, "open command")
+    assert (row["label"], row["program"], row["schedule"]) == (name, "C:\\evil.exe", f"when a program ({name}) is opened by the account")
+    assert any(f"of the type {name!r}" in n for n in result.notes)
 
 
 def test_more_class_hives_than_are_read_is_said(tmp_path, monkeypatch):

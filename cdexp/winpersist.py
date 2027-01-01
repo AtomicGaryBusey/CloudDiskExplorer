@@ -431,7 +431,7 @@ class Finder:
                         note.append({"!": "deleted only after it has run", "*": "runs in safe mode too"}[label[0]])
                     target, state = self.target(command, here, profile, place.ext, wow)
                     row = {"kind": place.kind, "scope": scope, "user": user, "label": of or label or place.key.rpartition("\\shell\\")[0], "program": text,
-                           "schedule": place.when.format(of), "path": path, "registry_key": at, "value": label,
+                           "schedule": place.when.replace("{}", of) if of else place.when, "path": path, "registry_key": at, "value": label,
                            "key_written": registry.key_written_ns(key), "target": target, "target_state": state,
                            "disabled": self._off(place, path, label, values, wow), "windows_value": self._usual(place, self._expand(text, here, None), here) or None,
                            "note": "; ".join(note) or None}
@@ -618,9 +618,10 @@ class Finder:
         for ext, usual in PROGRAM_TYPES.items():
             key = self._open(hive, path, prefix + ext)
             own = self._values(key, [MAX_PLACE_VALUES], path, ("",)).get("") if key is not None else None
-            if isinstance(own, str) and 0 < len(own.strip("\0 ")) < 256 and own.strip("\0 ").lower() != usual:
-                types.setdefault(own.strip("\0 "), ())
-                self.notes.append(f"{path}: a {ext} file is of the type {own[:255].strip(chr(0) + ' ')!r}, and not {usual}: what opens that type opens it")
+            own = own.partition("\0")[0] if isinstance(own, str) else ""         # as Windows reads it: spaces are part of it
+            if own and own.lower() != usual:
+                types.setdefault(own, ())
+                self.notes.append(f"{path}: a {ext} file is of the type {own[:255]!r}, and not {usual}: what opens that type opens it")
         for name, usual in types.items():
             for verb in ("open", "runas"):
                 place = Place("open command", f"{name}\\shell\\{verb}\\command", f"when {'Settings are' if name == 'ms-settings' else f'a program ({name}) is'} opened"
