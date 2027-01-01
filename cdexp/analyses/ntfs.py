@@ -6,6 +6,7 @@ from .. import bulkhash
 from .. import ops as _ops
 from .. import bounded
 from .. import cli
+from .. import norows
 from .. import private
 from ..account import MAX_NAMED, NO_ANSWER
 from .. import unread
@@ -182,6 +183,8 @@ def run_journal(session, opts, log) -> Result:
     pending_renames: dict = {}     # file ref -> the path its RENAME_OLD_NAME record gave, until its RENAME_NEW_NAME
     # A name filter also keeps a RENAME_NEW_NAME row whose old name it matches: the file's new name, by its old one.
     unnamed = dataclasses.replace(wanted, name=None) if wanted.name else None
+    windowed, without_time = wanted.since is not None or wanted.until is not None, [0]
+    any_time, any_time_unnamed = (dataclasses.replace(f, since=None, until=None) if f else None for f in (wanted, unnamed))
     if unnamed is not None:
         result.notes.append(f"names matching {cli._printable(' or '.join(wanted.names()))}, and every record of a file that had "
                             f"such a name at any time, under its other names too (renamed to or from one, then "
@@ -285,8 +288,9 @@ def run_journal(session, opts, log) -> Result:
                     by_ref["seen"] += 1
                     if record.reason & 0x1000:
                         by_ref["renames"] += 1
-                if not wanted.match(record) and not (
-                        unnamed is not None and unnamed.match(record) and (
+                no_time = windowed and record.time is None      # it can be from the time asked for: counted, if as asked for otherwise
+                if not (any_time if no_time else wanted).match(record) and not (
+                        unnamed is not None and (any_time_unnamed if no_time else unnamed).match(record) and (
                             tuple(record.ref) in named_files
                             or (renamed_from and wanted.name_matches(renamed_from.rsplit("/", 1)[-1])))):
                     continue
@@ -306,6 +310,9 @@ def run_journal(session, opts, log) -> Result:
                     continue
                 record.rules = [rule.id for rule in rules if rule.match(record)]
                 if rules and not record.rules:
+                    continue
+                if no_time:
+                    without_time[0] += 1
                     continue
                 tally.add(record)
                 if segment is not None:     # its own records, and its children's (records whose parent it is)
@@ -399,6 +406,7 @@ def run_journal(session, opts, log) -> Result:
                                    f"or its folder's" if posix[1] < posix[0] else ""))
         # as fields, not only words (the MCP server's list of notes it matched by their words, 2026-12-19, item 5)
         result.summary["journal_records"] = sum(versions[v] for v in (2, 3))
+        norows.no_time(result, without_time[0], "record(s)", "--since and --until")
         if not opts.summary:
             result.summary["listed"] = listed
             result.notes.append(f"{listed} of {sum(versions[v] for v in (2, 3))} records listed"

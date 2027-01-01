@@ -288,8 +288,9 @@ only a new empty folder in it, and on one that could not be removed whole (it wa
 
 From the reviews of other tools and the MCP server. Each is run on a made-up file before it is changed.
 
-- [ ] `evtx`: a record whose time cannot be read is left out under `--after` and `--before`, and nothing counts it (`records.py`): a count in
-  the summary, `left_out_no_time`, where it is above 0. The other analyses with these options too.
+- [x] (2027-01-01) `evtx`: a record whose time cannot be read is left out under `--after` and `--before`, and nothing counts it (`records.py`): a count in
+  the summary, `left_out_no_time`, where it is above 0. The other analyses with these options too: `browser-history`, `text-logs`, `journal`
+  (`unified-log` and `ext-deleted` said it already; `linuxaudit` and `systemd-journal` have a time in every row).
 - [ ] `evtx`: the fields of a `ComplexData` element are given under its own name and not the one in its `Name` attribute.
 - [ ] `evtx`: logon type 0 and some failure codes have no meaning beside them; a record's header time that is not its `TimeCreated` gets no note.
 - [ ] ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it.

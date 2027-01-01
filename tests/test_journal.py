@@ -7,6 +7,7 @@ and the folder's name survives only in that deletion record, after its files' re
 """
 
 import csv
+import dataclasses
 import gzip
 import io
 import json
@@ -445,6 +446,35 @@ def test_a_file_renamed_into_the_recycle_bin_is_recycled_though_the_bin_is_exclu
             for name in ("pic.jpg", "S9wQm9ff")]
         assert all(lives[k]["names_outside_bin"] is None for k in ("40-1", "41-1", "42-1"))
         assert result.summary["deleted_as"] == {"recycled": 3, "deleted": 1}
+
+
+def test_records_without_a_time_that_a_filter_leaves_out_are_counted(env, image, capsys, monkeypatch):
+    read = journal.read
+
+    def some_untimed(*args):
+        for number, record in enumerate(read(*args)):
+            yield dataclasses.replace(record, time=None) if number % 3 == 0 else record
+
+    everything = _csv(capsys, str(image))
+    monkeypatch.setattr(journal, "read", some_untimed)
+    said = "record(s) otherwise as asked for have no time known in UTC: --since and --until leave them out"
+
+    def run(*args):
+        cli.main(["journal", str(image), *args])
+        out, err = capsys.readouterr()
+        return len(list(csv.DictReader(io.StringIO(out)))), [int(line.split(said)[0].split()[-1]) for line in err.splitlines() if said in line]
+
+    untimed = (len(everything) + 2) // 3
+    assert run() == (len(everything), [])
+    named = [n for n, r in enumerate(everything) if "DATA_EXTEND" in r["reasons"]]
+    gone = sum(n % 3 == 0 for n in named)
+    assert 0 < gone < len(named)
+    for window in (["--since", "2000-01-01"], ["--until", "2100-01-01"]):
+        assert run(*window) == (len(everything) - untimed, [untimed])
+        assert run("--reason", "DATA_EXTEND", *window) == (len(named) - gone, [gone])
+    name = next(r["name"] for n, r in enumerate(everything) if n % 3 == 0)
+    shown, left = run("--name", name, "--since", "2000-01-01")
+    assert left and shown + left[0] == run("--name", name)[0]
 
 
 def test_replacements_are_marked_on_records_outside_lifecycles(env, image, capsys):

@@ -227,6 +227,34 @@ def test_gui_kind_and_feature():
             analysis.Analyses._options("evtx", bad)
 
 
+def test_records_without_a_time_that_a_filter_leaves_out_are_counted(tmp_path, monkeypatch):
+    """A time past the year 9999, which an intruder can write, took a record out of --after and --before with no word."""
+    log = f"{LOGS}/TestLogX.evtx"
+    session = _session(tmp_path, monkeypatch, {log: DISSECT_LOG.read_bytes()})
+    read = evtx.read
+
+    def some_untimed(data, told):
+        for rec in read(data, told):
+            if rec.event_id in (2, 65534):
+                rec.time_created = None
+            yield rec
+
+    monkeypatch.setattr(evtx, "read", some_untimed)
+
+    def run(**kw):
+        result = ops.run_evtx(session, _opts(path=[log], **kw), lambda m: None)
+        return [r["event_id"] for r in result.rows], result.summary.get("left_out_no_time"), sum(
+            "have no time known in UTC: --after and --before leave them out" in n for n in result.notes)
+
+    everything = run()
+    assert len(everything[0]) == 5 and everything[1:] == (None, 0)
+    for window in ({"after": "2000-01-01T00:00:00Z"}, {"before": "2030-01-01T00:00:00Z"}):
+        ids, left, notes = run(**window)
+        assert (len(ids), left, notes) == (3, 2, 1) and not {2, 65534} & set(ids)
+        assert run(ids=[2], **window) == ([], 1, 1)                 # only those asked for otherwise
+        assert run(ids=[1], **window)[1:] == (None, 0)
+
+
 def test_the_cli_parses_the_command():
     args = cli.build_parser().parse_args(["evtx", "disk", "--id", "4624", "--id", "1102", "--provider", "EventLog",
                                           "--after", "2024-01-01", "/Windows/System32/winevt/Logs/Security.evtx"])

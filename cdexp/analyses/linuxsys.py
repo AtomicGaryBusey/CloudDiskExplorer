@@ -650,6 +650,7 @@ def run_text_logs(session, opts, log) -> Result:
     boots = accountlog.boots_local(session.volume, session.disk, index, zone, problems)
     log(f"reading {len(found)} text log(s); time zone {zone_name or zone_unknown}; {len(boots)} boot(s) in wtmp")
     counts = {"files": len(found), "lines": 0, "shown": 0, "without_time": 0, "continued": 0}
+    no_time = [0]                   # as asked for, but for --after and --before: no time is known for them
     record_zone = [...]
 
     def mirc_utc(lines):
@@ -810,6 +811,7 @@ def run_text_logs(session, opts, log) -> Result:
                 if grep is not None and not grep.search(ln.text):
                     continue
                 if (after is not None or before is not None) and ln.time_ns is None:
+                    no_time[0] += 1
                     continue
                 if after is not None and ln.time_ns < after or before is not None and ln.time_ns >= before:
                     continue
@@ -857,6 +859,7 @@ def run_text_logs(session, opts, log) -> Result:
                            _continuation_note(ln) if ln.kind == "continuation" else None, ln.note, kernel_note,
                            f"names {wanted} in its text, not as its remote host" if how == "text" else None])) or None}
         result.summary.update(counts, problems=len(problems))
+        norows.no_time(result, no_time[0], "line(s)")
         if counts.get("kernel_left_out") or counts.get("kernel_tagged_kept"):
             result.notes.append(
                 f"--no-kernel: {counts.get('kernel_left_out', 0)} line(s) left out as the kernel's own (tagged kernel, "

@@ -232,6 +232,7 @@ def run_evtx(session, opts, log) -> Result:
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0,
                                               "linked_logons": 0, "linked_logons_unmatched": 0}
+    no_time = [0]                      # as asked for, but for --after and --before: their time is not known
     by_event: Counter = Counter()      # (provider, event ID) -> records read
     clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
     counts_over = [0]
@@ -310,7 +311,10 @@ def run_evtx(session, opts, log) -> Result:
                 if ids and rec.event_id not in ids or providers and (rec.provider or "").lower() not in providers \
                         or pairs and ((rec.provider or "").lower(), rec.event_id) not in pairs:
                     continue
-                if after is not None and (ns is None or ns < after) or before is not None and (ns is None or ns >= before):
+                if ns is None and (after is not None or before is not None):
+                    no_time[0] += 1
+                    continue
+                if after is not None and ns < after or before is not None and ns >= before:
                     continue
                 counts["shown"] += 1
                 own["shown"] += 1
@@ -330,6 +334,7 @@ def run_evtx(session, opts, log) -> Result:
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
         result.summary.update(counts, problems=len(problems), dirty=len(dirty), per_file=per_file)
+        norows.no_time(result, no_time[0], "record(s)")
         # Event IDs mean something only with their provider (the cdexp MCP server's round 30: a Diagnosis-Scripted 104
         # was read as a log cleared, which 104 is only from the Eventlog provider)
         result.summary["events"] = [{"provider": p, "event_id": i, "records": n}
@@ -949,6 +954,7 @@ def run_browser_history(session, opts, log) -> Result:
         tor_error = f"Tor Browser folders were not looked for: {type(exc).__name__}: {cli._printable(failed_because(exc))}"
     log(f"reading {len(found)} browser history database(s)")
     problems, counts = [], {"databases": len(found), "events": 0, "shown": 0, "wal_applied": 0}
+    no_time = [0]                      # events that --after and --before leave out as their time is not known
     unread: list = []           # of the problems, those that leave something unread
 
     def read(path, limit):
@@ -1106,8 +1112,11 @@ def run_browser_history(session, opts, log) -> Result:
                    for e in events):
                 localised(events)
             counts["events"] += len(events)
-            events = [e for e in events if not (after is not None and (e.time_ns is None or e.time_ns < after) or
-                                                before is not None and (e.time_ns is None or e.time_ns >= before))]
+            if after is not None or before is not None:
+                no_time[0] += sum(e.time_ns is None and not (no_ad_hosts and e.kind in ("visit", "host") and
+                                                             browsers.ad_domain(browsers.host_of(e.url))) for e in events)
+                events = [e for e in events if e.time_ns is not None and (after is None or e.time_ns >= after) and
+                          (before is None or e.time_ns < before)]
             if once:
                 before_once = sum(e.kind == "search" for e in events)
                 events = browsers.searches_once(events)
@@ -1236,6 +1245,7 @@ def run_browser_history(session, opts, log) -> Result:
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told)
         yield from ie_given()
         result.summary.update(counts, problems=len(problems))
+        norows.no_time(result, no_time[0], "event(s)")
         result.notes.append(f"{counts['databases']} history database(s), {counts['events']} event(s) read, "
                             f"{counts['shown']} shown; times are UTC, to the microsecond; records SQLite and ESE "
                             f"have freed are not recovered (index.dat's freed records are listed, marked freed)")

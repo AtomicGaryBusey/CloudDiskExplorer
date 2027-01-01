@@ -452,6 +452,7 @@ A flag says that this server has something that the first API did not have. Read
 
 | Flag | What it adds |
 | --- | --- |
+| `left-out-no-time` | `left_out_no_time` in the summary of an `evtx`, `browser-history`, `text-logs` or `journal` job: how many rows a filter by time left out because their time is not known |
 | `system-user-programs` | the programs installed for one account alone are read too: `user`, `hive` and `profile` of a program, `programs_not_read`, `programs_hives_not_read`, `programs_accounts_left_out`, and `not_compared` of `programs_against` in `system`; `programs_not_read`, `programs_accounts_left_out` and `ran_installed_by_account` in the summary of a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
 | `hashset-not-hashed` | the `summary` of a `hashset` job counts the files that it did not hash: `not_read`, `cut_short`, `never_read`, `over_max_size` |
 | `export-known-bad-compared` | an export says how much of the volume was looked up in a known-bad set: `known_bad_compared` of the job, and of a `hashset` job's `summary` |
@@ -2085,6 +2086,7 @@ and its first note starts `INCOMPLETE:`.
 **Rows:** records (none with `summary`), among their columns `file_now` (on NTFS: the record's own file, by MFT segment and sequence, `on the volume` now or `deleted`, its record free or holding another file), `path_now` (that file's path today), `path_before_delete`, `took_name_of`, `name_taken_by` and `recycled` (what the record has to do with a Recycle Bin, and on what basis: moved into it, deleted from it and where it was before, or `perhaps a move into the Recycle Bin, not certain`; null otherwise; feature `journal-recycled`)
 
 - `summary.moved_to_bin` counts the files and folders renamed into a bin in the whole journal
+- With `since` or `until`, `summary.left_out_no_time` when that is not 0: the records that fit the other filters and have no time known in UTC, not among the rows (feature `left-out-no-time`)
 
 **Formats:** `csv`, `json`, `bodyfile`; with `summary`: `txt`, `json`
 
@@ -2167,7 +2169,9 @@ Windows event logs. Works on any file system.
 `data` (JSON), `chunk`, `recovered`. `recovered` says why the header of the file does not count this record, or is `null`.
 
 The notes name damaged chunks and records. The summary has `files`, `records`, `shown`, `recovered`, `problems`, and `audit_policy`:
-for each Security log, what Windows was set to write to it (feature `evtx-audit-policy`).
+for each Security log, what Windows was set to write to it (feature `evtx-audit-policy`). With `after` or `before`, it also has
+`left_out_no_time` when that is not 0: the records that fit the other filters and have no time known in UTC. They are not among the
+rows, and a note says so (feature `left-out-no-time`).
 
 **With `ranges`,** the rows come from the headers of each log: `file`, `format` (`evtx` or `evt`), `oldest_record`, `oldest_written`,
 `newest_record`, `newest_written`, `chunks` (how many 64 KiB chunks the file has room for), `chunks_with_records`, `header_chunks` (the
@@ -2209,6 +2213,9 @@ Works on any file system.
 | `url_accounts` | The accounts that the URL names, as `PARAMETER=VALUE`, with ` \| ` between them (feature `browser-url-accounts`) |
 
 The first four are `null` with `search_urls`.
+
+With `after` or `before`, the summary has `left_out_no_time` when that is not 0: the events that fit the other filters and have no time
+known in UTC. They are not among the rows, and a note says so (feature `left-out-no-time`).
 
 **What to know about the times and the searches:**
 
@@ -2657,6 +2664,7 @@ Its notes name each database and table that could not be read, and each log that
 - `repeated` (N on a syslog "message repeated N times: [...]" line, which stands for N more of the message inside; its `address` and `user` are that message's)
 
 - The summary counts `repeated_lines` and `repeated_events` too, and `files`, `lines`, `shown`, `without_time` and `problems`
+- With `after` or `before`, `left_out_no_time` when that is not 0: the lines that fit the other filters and have no time known in UTC, not among the rows (feature `left-out-no-time`)
 
 **Formats:** `csv`, `json`
 

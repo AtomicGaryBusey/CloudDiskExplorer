@@ -34,6 +34,15 @@ class Looked:
     hint: str = ""                          # where else to look, when there is none
 
 
+def no_time(result, count: int, what: str, options: str = "--after and --before") -> None:
+    """Rows otherwise as asked for whose time in UTC is not known, which a filter by time leaves out: counted and said, as they can be
+    from the time asked for."""
+    if count:
+        result.summary["left_out_no_time"] = count
+        result.notes.append(f"{count} {what} otherwise as asked for have no time known in UTC: {options} leave them out, and they can be "
+                            f"from the time asked for. Run without these options to see them")
+
+
 def asked_places(path) -> list[str] | None:
     """The folders an analysis' `path` or `under` option names, one or several; None for the whole volume, and for a pattern."""
     paths = [path] if isinstance(path, str) else [p for p in path or () if isinstance(p, str)]

@@ -9,6 +9,7 @@ tests/fixtures/webcache-dissect.dat.xz is WebCacheV01.dat from dissect.target's 
 Explorer 11's WebCache of a Windows 10 test machine, user John, on 2023-02-24 (the only ESE database here; nothing on
 macOS writes one)."""
 
+import contextlib
 import lzma
 from collections import Counter
 import random
@@ -310,6 +311,30 @@ def test_the_command_finds_every_profile(tmp_path, monkeypatch):
     assert rows == [] and "not found: /nowhere/History" in result.notes
     csv = "".join(result.renderers["csv"](run(path=[CHROME])[0], {}))
     assert csv.splitlines()[0] == ",".join(ops.BROWSER_COLUMNS) and "cdexp forensics" in csv
+
+
+def test_events_without_a_time_that_a_filter_leaves_out_are_counted(tmp_path, monkeypatch):
+    make_chrome(tmp_path / "History")
+    with contextlib.closing(sqlite3.connect(tmp_path / "History")) as con:
+        con.execute("INSERT INTO urls VALUES (8,'https://ad.doubleclick.net/x','',1,0,0,0)")
+        con.executemany("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (?,?,0,0,0)", [(8, 1), (9, 8)])
+        con.commit()
+    session = _session(tmp_path, monkeypatch, {CHROME: (tmp_path / "History").read_bytes()})
+
+    def run(no_ad_hosts=False, **kw):
+        opts = _opts(**kw)
+        opts.no_ad_hosts = no_ad_hosts
+        result = ops.run_browser_history(session, opts, lambda m: None)
+        return [r["time"] for r in result.rows], result.summary.get("left_out_no_time"), sum(
+            "have no time known in UTC: --after and --before leave them out" in n for n in result.notes)
+
+    times, left, notes = run()
+    assert times.count(None) == 2 and (left, notes) == (None, 0)
+    for window in ({"after": "2000-01-01T00:00:00Z"}, {"before": "2030-01-01T00:00:00Z"}):
+        given, left, notes = run(**window)
+        assert given == [t for t in times if t] and (left, notes) == (2, 1)
+        assert run(no_ad_hosts=True, **window)[1:] == (1, 1)        # that host's is left out for another reason
+        assert run(kinds=["download"], **window)[1:] == (None, 0)
 
 
 def test_the_command_applies_the_wal_beside_the_database(tmp_path, monkeypatch):

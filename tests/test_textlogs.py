@@ -118,6 +118,28 @@ def test_the_command_reads_the_logs_with_the_volumes_zone_and_wtmp(tmp_path, mon
     assert len(list(folded.rows)) <= len(found) and "collapsed_lines" in folded.summary     # --collapse reaches it
 
 
+def test_lines_without_a_time_that_a_filter_leaves_out_are_counted(tmp_path, monkeypatch):
+    log = b"worker started\nworker ready\n192.0.2.9 - - [05/Oct/2019:13:17:48 +0200] \"GET / HTTP/1.1\" 200 1\n"
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    ix._insert([("/", None, "", "dir", 0, 1, 0), ("/a.log", "/", "a.log", "file", len(log), 2, 0)])
+    ix._finish({})
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([log]))
+    session = types.SimpleNamespace(index=ix, case_insensitive=False, matcher=lambda regex: regex, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ext", label="0"))
+
+    def run(**kw):
+        result = ops.run_text_logs(session, types.SimpleNamespace(path=["/a.log"], **kw), lambda m: None)
+        return [r["line"] for r in result.rows], result.summary.get("left_out_no_time"), sum(
+            "have no time known in UTC: --after and --before leave them out" in n for n in result.notes)
+
+    assert run() == ([1, 2, 3], None, 0)
+    for window in ({"after": "2000-01-01T00:00:00Z"}, {"before": "2030-01-01T00:00:00Z"}):
+        assert run(**window) == ([3], 2, 1)
+        assert run(grep="ready", **window) == ([], 1, 1)
+        assert run(grep="GET", **window) == ([3], None, 0)
+
+
 # The remote address and the user of login lines (the cdexp MCP server's round 24: `address` was empty on sshd lines
 # that name the IP). Each form below is one the OSDFCon 2019 webserver's auth.log holds (1,178 of its sshd lines get
 # an address), with documentation addresses.

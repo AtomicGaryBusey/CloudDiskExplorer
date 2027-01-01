@@ -3109,7 +3109,7 @@ cdexp text-logs web01 --address 192.168.56.104 -o attacker.csv
 | `PATH` | Log files or folders. Default: the usual logs in `/var/log`, the web server logs, their old copies, and mIRC logs |
 | `--address ADDRESS` | All events of one address or host name, from every log and the login records, in time order |
 | `--grep REGEX` | Lines that match |
-| `--after TIME`, `--before TIME` | Lines in this time window |
+| `--after TIME`, `--before TIME` | Lines in this time window. A note counts those with no known time, which are left out |
 | `--collapse` | One row for equal lines that follow each other |
 | `--group` | One row for equal messages anywhere in a file |
 | `--no-kernel` | Leave out the lines of the kernel, and count them |
@@ -3314,7 +3314,7 @@ cdexp evtx web01 --ranges
 | `--id N` | Only this event ID. Can be repeated |
 | `--provider NAME` | Only this source. Can be repeated |
 | `--event PROVIDER:ID` | Only this pair of source and ID. Can be repeated |
-| `--after TIME`, `--before TIME` | Records in this time window (UTC unless you give an offset) |
+| `--after TIME`, `--before TIME` | Records in this time window (UTC unless you give an offset). A note counts those with no known time, which are left out |
 | `--sort record\|time` | The order of each file (default), or all files by time |
 | `--free` | Also search free space for records of deleted logs (NTFS, ext) |
 | `--ranges` | One row for each log: its oldest and newest record, in place of the records |
@@ -3397,7 +3397,7 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 |---|---|
 | `PATH` | History databases or folders. Default: every one of the volume |
 | `--kind` | `visit`, `search`, `download`, or `host`. Can be repeated |
-| `--after TIME`, `--before TIME` | Rows in this time window |
+| `--after TIME`, `--before TIME` | Rows in this time window. A note counts those with no known time, which are left out |
 | `--search-urls` | One row for each address of a search, in place of one for each search |
 | `--search-once` | One row for each set of search words in a database, however far apart |
 | `--visits-once` | List each Internet Explorer visit once |
@@ -4382,7 +4382,7 @@ cdexp journal web01 --format bodyfile -o journal.body && mactime -b journal.body
 | `--format` | `csv` (default), `json`, or `bodyfile` for `mactime` |
 | `-o`, `--output FILE` | Write to a file |
 | `--reason NAME` | Only records with these reasons, for example `FILE_DELETE` |
-| `--since TIME`, `--until TIME` | Only this time window |
+| `--since TIME`, `--until TIME` | Only this time window. A note counts those with no known time, which are left out |
 | `--name GLOB` | Files that had a matching name, under all their names |
 | `--ref SEGMENT[-SEQUENCE]` | Only this file record, or the files in it |
 | `--under PATH` | Only files in this folder |
