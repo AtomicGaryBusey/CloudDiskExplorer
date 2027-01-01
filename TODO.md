@@ -1517,6 +1517,14 @@ Not filed and in no list before: dissect.ntfs gives the last part of some compre
 
 ## Feature candidates
 
+- [ ] **Microsoft Copilot and GitHub Copilot: what an image shows of them** (owner's idea, 2027-01-01, through the Windows ARM64 session; no priority set yet).
+  On Windows, macOS and Linux: what is installed (apps, packages, services, tasks, editor extensions, command-line tools), which policies are set (a policy
+  that is not set is "not set", never "enabled"), blocks in the hosts file, and later the use itself (the app's Chromium profile, VS Code's chat stores,
+  `~/.copilot`), and Recall when a machine with it is at hand. Installed is not used. Chats are private: their text only when asked for. Each name has to be
+  checked against the vendor's documents before it goes into the documentation. Steps: 1. the app's profile folder as a Chromium browser, the host names as a
+  flag, the places in the collection sets; 2. a `copilot` analysis of installs, policies and blocks; 3. use and conversations, with made-up chats as test
+  data (cdexp has no LevelDB reader yet); 4. Recall.
+
 - **The Mac's GUI sweep hung for seven hours** (2026-12-13, `tools/ci.py run` at 04bf731d): after the `recycle_bin`
   step at both sizes, the browsers idle and Playwright waiting, its timeouts never firing; run again alone it passed
   560 of 560. Not understood. Next time, sample the process and keep Playwright's trace before stopping it. Since then `tools/ci.py` stops a sweep whose log is silent for 20 minutes, so a recurrence ends the run as failed instead of holding it.
