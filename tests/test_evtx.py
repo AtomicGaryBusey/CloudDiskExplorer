@@ -1393,6 +1393,30 @@ def test_complex_data_is_given_by_its_own_name():
                            "Disk_Inner": "8", "Disk_Inner_Size": "9", "ComplexData": "10", "Size": "11"}
 
 
+def test_names_in_names_are_counted_before_they_are_put_together():
+    """The commit security review of 09d54204: one long name given to ComplexData in ComplexData makes each longer than the last."""
+    from cdexp import binxml
+
+    log = made.Log()
+    inner = made.data("x", "1")
+    for _ in range(40):
+        inner = ("ComplexData", [("Name", made.sub(4, made.STRING))], [inner])
+    log.add([("EventData", [], [inner])], [made.text("n" * 1000)])
+    spent = []
+
+    class Counted(binxml.Reader):
+        def spend(self, nodes, text):
+            spent.append(text)
+            super().spend(nodes, text)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(binxml, "Reader", Counted)
+        patched.setattr(binxml, "MAX_TEXT", 100_000)
+        records, problems = _read(log.bytes())
+    assert records == [] and any("could not be decoded" in p or "not decoded" in p for p in problems)
+    assert 100_000 < sum(spent) < 130_000 and max(spent) < 26_000       # stopped at once, not at the end
+
+
 @pytest.mark.parametrize("code, said", [
     ("0xc000005e", "no logon server could be reached"), ("0xc0000133", "the clock here and the domain controller's are too far apart"),
     ("0xc000018a", "the computer has no trust secret for the domain"), ("0xc000018c", "the trust between the domains failed"),

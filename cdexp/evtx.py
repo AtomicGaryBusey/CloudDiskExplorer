@@ -535,6 +535,12 @@ class _Names(dict):
         self.reader = reader                # which counts what is given ...
         self.nodes = self.text = 0          # ... told of it now and then, by count()
 
+    def named(self, length: int) -> None:
+        """Count a name of this length, before it is put together."""
+        self.text += length
+        if self.text > 10_000:
+            self.count()
+
     def count(self) -> None:
         nodes, text, self.nodes, self.text = self.nodes, self.text, 0, 0
         self.reader.spend(nodes, text)
@@ -559,8 +565,8 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
             _collect(part, [], path, out, group)
     elif isinstance(node, binxml.BxmlTag):
         if path and node.name == "ComplexData" and (named := _own_name(node, values)):
+            out.named(len(named) + (len(group[0]) + 1 if group else 0))
             group = (f"{group[0]}_{named}" if group else named, len(path) + 1)
-            out.text += len(group[0])
         for text, pieces in itertools.groupby(node.children, lambda child: isinstance(child, str)):
             for child in ["".join(pieces)] if text else pieces:     # a text with an entity in it is in pieces
                 _collect(child, values, [*path, node], out, group)
@@ -575,10 +581,10 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
         tag = path[-1]
         name = _own_name(tag, values) if tag.name == "Data" else None
         if not name:
-            out.text += sum(len(t.name) for t in path)
-            if out.text > 10_000:
-                out.count()                 # before they are put together
+            out.named(sum(len(t.name) for t in path))
             name = "_".join(t.name for t in path[group[1] if group else 1:]) or ("" if group else tag.name)
+        if group and name:
+            out.named(len(group[0]) + len(name) + 1)
         out.put(f"{group[0]}_{name}" if group and name else group[0] if group else name, node)
 
 
