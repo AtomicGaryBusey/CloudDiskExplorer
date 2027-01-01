@@ -152,6 +152,7 @@ ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+
 
 
 # where Windows keeps the lists of Group Policy scripts: the computer's own policy, one for an account (by SID), and a domain's, kept here
+KERNEL_PATH = re.compile(r'(?i)("?)(\\\?\?\\|\\\\\?\\|\\systemroot\\)')     # \??\, \\?\ and \SystemRoot\: no name of such a path is changed
 POLICY_LIST = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/(?:grouppolicy(?:/datastore/.*)?|grouppolicyusers/([^/]+))/(machine|user)/scripts")
 POLICY_WHEN = {"startup": "at boot", "shutdown": "at shutdown", "logon": ANY_SIGN_IN, "logoff": "when any account signs out"}
 WMI_FOLDER = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/wbem/repository(\.\d{1,3})?(?:/fs)?")
@@ -241,16 +242,15 @@ class Finder:
                          localappdata=home + ("\\local settings\\application data" if old else "\\appdata\\local"))
             known.setdefault("temp", known["localappdata"] + "\\temp")
         text = re.sub(r"%([^%]{1,40})%", lambda m: known.get(m[1].lower(), m[0]), text)
-        for start, put in (("\\??\\", ""), ("\\\\?\\", ""), ("\\systemroot\\", windows + "\\")):
-            if text.lower().startswith(start):
-                text = put + text[len(start):]
+        if got := KERNEL_PATH.match(text):
+            text = got[1] + (windows + "\\" if got[2].lower() == "\\systemroot\\" else "") + text[got.end():]
         return text
 
     def target(self, command: str, here: Windows, profile: str | None = None, ext: str = ".exe", wow: bool = False,
                driver: bool = False) -> tuple[str | None, str | None]:
         """(the file that a command starts, whether it is on the volume). Without quotes a program's name can end at each space:
         they are tried in Windows' order, the shortest first, so a C:\\Program.exe is found before what was meant."""
-        command = command.partition("\0")[0]            # Windows reads to the first one
+        raw = driver or KERNEL_PATH.match(command.strip()) is not None
         text = self._expand(command.strip()[:MAX_TEXT], here, profile).replace("/", "\\") if "://" not in command else ""
         if text.lstrip('"').startswith("%1"):           # what is opened is what starts
             return None, None
@@ -265,7 +265,7 @@ class Finder:
         named = gone = None
         suffix = SUFFIX.search(text) if not text.startswith('"') else None
         for name in tries:
-            for full in self._places(name.strip().rstrip(","), here, ext, wow, driver):
+            for full in self._places(name.strip().rstrip(","), here, ext, wow, driver, raw):
                 if isinstance(full, str):
                     return gone or (name.strip(), full)
                 path, shown = full
@@ -282,7 +282,7 @@ class Finder:
                     named = named if named and named[2] == name else (shown, said, name)
         return gone or (named[:2] if named else (None, None))
 
-    def _places(self, name: str, here: Windows, ext: str, wow: bool, driver: bool):
+    def _places(self, name: str, here: Windows, ext: str, wow: bool, driver: bool, raw: bool):
         """(the path on the volume, as Windows writes it) of each file that a program's name can be; or why it is not looked for."""
         if not name:
             return
@@ -313,8 +313,8 @@ class Finder:
         else:
             bases = [system, here.folder]
         leaf = name.rpartition("\\")[2]
-        name = "\\".join(p if p == ".." else p.rstrip(". ") for p in name.split("\\"))       # as Windows opens a path
-        for base in bases:
+        plain = "\\".join(p if p == ".." else p.rstrip(". ") for p in name.split("\\"))      # as Windows opens a path: but one of the kernel's as it is
+        for base, name in [(base, name) for name in ([name, plain] if raw and name != plain else [plain]) for base in bases]:
             full = "\\" + "\\".join(p for p in f"{base}\\{name}".split("\\") if p and p != ".")
             if "\\..\\" in full:
                 yield "not known: its path goes up with .."
@@ -653,7 +653,7 @@ class Finder:
             return
         left, room = [MAX_PLACE_VALUES], [MAX_PLACE_ROWS]
         said = self._values(shell, left, path, ("",)).get("")
-        said = said.partition("\0")[0] if isinstance(said, str) else ""
+        said = said if isinstance(said, str) else ""
         there = [sub.name for sub in self._subkeys(shell, path, at, [MAX_VERBS], MAX_VERBS)]
         named = [said, *re.split(r"[ ,]+", said)]
         if len(said) > MAX_TYPE_NAME or len(named) > MAX_VERBS:
@@ -843,15 +843,20 @@ class Finder:
     def read_policy_scripts(self) -> None:
         """scripts.ini (commands) and psscripts.ini (PowerShell) of Group Policy. A name without a folder is in the folder of its event."""
         rows = self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ('scripts.ini', 'psscripts.ini') "
-                                     "ORDER BY path COLLATE NOCASE LIKE '%/datastore/%', path")     # the computer's own before the copies of a domain's
-        room, lists = [MAX_POLICY_ROWS], 0
+                                     "ORDER BY path")
+        groups: dict = defaultdict(lambda: ([MAX_POLICY_ROWS], [MAX_POLICY_LISTS]))
         for row in rows:
             if got := POLICY_LIST.fullmatch(row["parent_path"]):
-                lists += 1
-                if lists > MAX_POLICY_LISTS or room[0] <= 0:
-                    self._tell(row["path"], "part", f"not read, nor those after it: more than {MAX_POLICY_LISTS} lists of scripts, or {MAX_POLICY_ROWS} scripts in them")
-                    return
-                self._part(row["path"], "its scripts", self._scripts_of, row, self.windows.get(got[1].lower()) or Windows(got[1]), got[2], room)
+                # each Windows has its own room, and in it the computer's lists, those of single accounts, and the copies of a domain's: what
+                # is put in one of them, or in a folder that no hive speaks for, takes nothing from another
+                here = self.windows.get(got[1].lower())
+                room, lists = groups[here and got[1].lower(), "accounts" if got[2] else "/datastore/" in row["path"].lower()]
+                lists[0] -= 1
+                if lists[0] < 0 or room[0] <= 0:
+                    self._tell(row["path"], "part", f"not read: more than {MAX_POLICY_LISTS} lists of scripts of its kind, or {MAX_POLICY_ROWS} scripts in them", "lists of scripts")
+                    self.not_whole[row["path"]] = None
+                    continue
+                self._part(row["path"], "its scripts", self._scripts_of, row, here or Windows(got[1]), got[2], room)
 
     def _scripts_of(self, row, here: Windows, sid: str | None, total: list) -> None:
         path = row["path"]
@@ -868,7 +873,7 @@ class Finder:
             elif one or two:                # its form can be made to look like another: a script is listed in whichever it can be read
                 other = True
                 rest += [(*script[:5], form) for script in one + two]
-        if not runs and not rest and re.search(r"[^\s\0\ufeff]", re.sub(r"(?m)^[\s\0\ufeff]*\[.*$", "", data.decode(taken, "replace"))):
+        if not runs and not rest and any(line.strip(" \t\0\ufeff")[:1] not in ("", "[") for line in re.split(r"[\r\n]+", data.decode(taken, "replace"))):
             self._tell(path, "part", "not read: it has text, and no script in it was found")
         rooms: dict = defaultdict(lambda: [MAX_SCRIPTS])
         left: Counter = Counter()
