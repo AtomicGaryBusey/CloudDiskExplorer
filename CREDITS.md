@@ -300,6 +300,9 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   for `collect`'s artifact sets. The patterns were written for this project; no target files were copied.
 - **[ForensicArtifacts](https://github.com/ForensicArtifacts/artifacts)**: its list of Windows registry keys. The places that
   `persistence` reads on Windows were compared with it. Only the names were used, and no file was copied.
+- **[python-cim](https://github.com/mandiant/flare-wmi/tree/master/python-cim)** by Willi Ballenthin (Mandiant) and
+  **[cimreader](https://github.com/abrignoni/cimreader)** by Alexis Brignoni: the format of the repository of WMI. `persistence` reads
+  event subscriptions from it with a reader that was written for this project.
 - **Azure Storage Explorer**: the GUI follows its layout and feel. Its source isn't public; no code or
   assets from it are used.
 - Public malware research on data hidden in NTFS extended attributes (Regin, ZeroAccess) motivated

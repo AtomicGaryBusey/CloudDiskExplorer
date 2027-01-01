@@ -42,10 +42,10 @@ _UNTRACED = "before bf61be93 (the package rename)"
 
 KNOWN: list[Limit] = [
     # What a reader does not read
-    Limit("windows-persistence-places", "persistence (Windows)", "of what starts by itself on Windows, not read: WMI event subscriptions, COM classes of "
+    Limit("windows-persistence-places", "persistence (Windows)", "of what starts by itself on Windows, not read: COM classes of "
           "an account, Group Policy scripts, Office add-ins, browser extensions, Winsock providers, credential providers and Explorer's own extensions; "
           "the places read were compared with three published images (Windows XP, 7 and 10), none of which had a program in AppInit_DLLs, AppCertDlls, "
-          "SilentProcessExit or a Startup folder", "a note in each result: \"Not read here: WMI event subscriptions, ...: that none is listed says "
+          "SilentProcessExit or a Startup folder", "a note in each result: \"Not read here: COM classes of an account, ...: that none is listed says "
           "nothing of them\"", "tests/test_persistence.py::test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none"),
     Limit("efs-ciphertext", "NTFS, ReFS", "EFS-encrypted files are exported as their ciphertext: they are not decrypted",
           "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"; cat, hashset: "

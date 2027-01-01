@@ -363,7 +363,9 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [x] (2027-01-01: said) `launched` and `execution` add the runs of two installations together, with no word of which.
 - [x] (2027-01-01: `persistence`, `cdexp/winpersist.py`) What starts by itself on Windows, for one account and for all: Run keys, services and
   drivers, Startup folders, Winlogon, Image File Execution Options, AppInit, Active Setup, LSA packages, PowerShell profiles and more.
-- [ ] What starts by itself on Windows, what is left: WMI event subscriptions (`OBJECTS.DATA`, also in its free space), COM classes of an account
+- [x] (2027-01-01: `persistence`, `cdexp/wmirepo.py`) WMI event subscriptions, deleted ones too. Left: the namespace of each (`INDEX.BTR`), and
+  the properties of a consumer that is not one of Windows' five classes (from its class definition).
+- [ ] What starts by itself on Windows, what is left: COM classes of an account
   (`UsrClass.dat` against SOFTWARE), Group Policy scripts (`scripts.ini`), Office add-ins, browser extensions, Winsock and credential
   providers, Explorer's extensions. Deleted files in Startup folders. The signature of a program is not checked.
 - [x] (2027-01-01: `system_component`; the other two values are given, with no claim on what Windows does with them) `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay

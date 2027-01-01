@@ -229,7 +229,7 @@ def test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none(tmp_path,
     """Our audit of 2027-01-01: on a Windows with a program in Startup the answer was "launchd jobs, ...: none found"."""
     rows, result = _persistence_of(tmp_path, monkeypatch, {f"{folder}/SOFTWARE": b"x"})
     assert rows == [] and result.summary["no_rows"] == "not read" and result.summary["system"] == "windows"
-    assert any(f"{folder}/SOFTWARE: not read" in n for n in result.notes) and any("WMI event subscriptions" in n for n in result.notes)
+    assert any(f"{folder}/SOFTWARE: not read" in n for n in result.notes) and any("Not read here: COM classes" in n for n in result.notes)
     assert not any("none found" in n or "launchd" in n for n in result.notes)
 
 

@@ -1,5 +1,6 @@
 """What starts by itself on Windows, for `persistence`: Run keys, services and drivers, Winlogon, and the other places of the
-registry where Windows finds a program to start; Startup folders; PowerShell profiles. Each for the machine and for one account.
+registry where Windows finds a program to start; Startup folders; PowerShell profiles; WMI event subscriptions (wmirepo.py). Each
+for the machine and for one account.
 
 Three tables (MACHINE, ACCOUNT, SYSTEM) say where to look. Their names were compared with the ForensicArtifacts project's list, and what
 they give with three published images (Windows XP, 7 and 10).
@@ -17,7 +18,7 @@ import struct
 from collections import Counter
 from dataclasses import dataclass, field
 
-from . import execution, files, registry, shortcuts, timezone
+from . import execution, files, registry, shortcuts, timezone, wmirepo
 from .unread import Notes, failed_because
 
 # Limits are each place's own, and a key's: what fills one of them must not end the reading of the others
@@ -35,8 +36,9 @@ MAX_ITEMS = 100                 # programs of one value that holds a list
 MAX_TEXT = 4_096                # characters of one command given
 MAX_TRIES = 24                  # spaces of a command without quotes at which its program can end
 MAX_LINK = 1 << 20              # bytes of a shortcut read
+MAX_STORES = 20                 # WMI repositories of one volume
 
-NOT_READ = ("WMI event subscriptions, COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock "
+NOT_READ = ("COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock "
             "providers, credential providers, and the Explorer's own extensions")
 
 RUN = "Microsoft\\Windows\\CurrentVersion\\Run"
@@ -132,6 +134,14 @@ PROFILE_FOLDER = re.compile(r"(?is).*/(?:(?P<user>documents|my documents)/(?:win
 ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+)/.*")
 
 
+WMI_FOLDER = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/wbem/repository(\.\d{1,3})?(?:/fs)?")
+# what Windows has itself: (class, name, command or source, query)
+WMI_USUAL = {("NTEventLogEventConsumer", "SCM Event Log Consumer", "Service Control Manager", "select * from MSFT_SCMEventLogEvent"),
+             ("CommandLineEventConsumer", "BVTConsumer", "cscript KernCap.vbs", "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE "
+              "TargetInstance ISA \"Win32_Processor\" AND TargetInstance.LoadPercentage > 99")}
+WMI_DOES = {"ActiveScriptEventConsumer": "it runs a script", "NTEventLogEventConsumer": "it starts no program: it writes an event of {SourceName}",
+            "LogFileEventConsumer": "it starts no program: it writes to the file {Filename}",
+            "SMTPEventConsumer": "it starts no program: it sends mail to {ToLine} by {SMTPServer}"}
 SWITCHES = ("LoadAppInit_DLLs", "IsInstalled", "ScreenSaveActive")          # beside what they turn off (Finder._off)
 SERVICE_VALUES = ("Type", "Start", "ImagePath", "ServiceDll", "DisplayName", "DelayedAutostart", "ObjectName", "FailureCommand")
 NOTED = {"left": "keys", "values": "values", "subkeys": "lists of subkeys", "part": "parts", "rows": "rows", "gone": "place in a command"}
@@ -661,6 +671,70 @@ class Finder:
                 self.notes.append(f"not read: more than {MAX_FILE_ROWS * 10} files: the rest of the PowerShell profiles is not listed")
                 return
 
+    # -- WMI --------------------------------------------------------------------------------------------------------------
+
+    def read_wmi(self) -> None:
+        """The subscriptions of each WMI repository: an installation's, and the copies of it beside it (Repository.001)."""
+        rows = self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE = 'objects.data' ORDER BY path")
+        count = 0
+        for row in rows:
+            if (got := WMI_FOLDER.fullmatch(row["parent_path"])) is None:
+                continue
+            count += 1
+            if count > MAX_STORES:
+                self._tell(row["path"], "part", f"not read, nor those after it: more than {MAX_STORES} WMI repositories")
+                return
+            self._part(row["path"], "its WMI event subscriptions", self._wmi_of, row, Windows(got[1]) if got[2] else
+                       self.windows.get(got[1].lower()) or Windows(got[1]))
+
+    def _wmi_of(self, row, here: Windows) -> None:
+        path, maps = row["path"], []
+        for beside in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND parent_path = ? AND name COLLATE NOCASE IN "
+                                            "('mapping1.map', 'mapping2.map', 'mapping3.map', 'objects.map') ORDER BY name", (row["parent_path"],)):
+            if (beside["size"] or 0) > wmirepo.MAX_MAP:
+                self._tell(path, "part", f"{beside['name']}: not read: {beside['size']} bytes")
+                continue
+            maps.append((beside["name"], b"".join(files.stream(self.volume, self.disk, beside))))
+        source = files.open_entry(self.volume, row)[0]
+        found = wmirepo.read(source, row["size"] or 0, maps)
+        for text in found.notes:
+            self._tell(path, "part", text)
+        if not found.whole:
+            self.not_whole[path] = None
+        if not found.mapped and found.things:
+            self.notes.append(f"{path}: no mapping file of it was read: which of its pages are in use is not known, so what is listed of it can be out of use")
+        room = [MAX_PLACE_ROWS]
+        for consumer, binding, filters, said in wmirepo.subscriptions(found):
+            if not self.add(room, **self._wmi_row(path, here, consumer, binding, filters, said)):
+                self._tell(path, "rows", f"not read: more than {MAX_PLACE_ROWS} subscriptions: the rest is not listed")
+                break
+
+    def _wmi_row(self, path: str, here: Windows, consumer, binding, filters: list, said: list) -> dict:
+        values = consumer.values if consumer else {}
+        of = consumer.of if consumer else None
+        named = wmirepo.reference(binding.values.get("Consumer")) if binding else None
+        program = values.get("CommandLineTemplate") or values.get("ExecutablePath") or values.get("ScriptFilename") or values.get("ScriptText")
+        target = state = None
+        if start := values.get("ExecutablePath"):           # where it is set, it is what starts, and the template is its arguments
+            target, state = self.target(f'"{start}"', here)
+        elif start := values.get("CommandLineTemplate"):
+            target, state = self.target(start, here)
+        elif start := values.get("ScriptFilename"):
+            target, state = self.target(f'"{start}"', here, ext="")
+        queries = list(dict.fromkeys(f.values.get("Query") or "(no query)" for f in filters))
+        said = [WMI_DOES.get(of, "").format(**{k: _cut(values.get(k) or "?")[:500] for k in ("Filename", "ToLine", "SMTPServer", "SourceName")}), *said]
+        if values.get("ExecutablePath") and values.get("CommandLineTemplate"):
+            said.append(f"it starts {_cut(values['ExecutablePath'])!r}, with this command line")
+        if sids := list(dict.fromkeys(t.sid for t in (consumer, binding, *filters) if t and t.sid)):
+            said.append(f"made by {', '.join(sids[:5])}")
+        label = consumer.name if consumer else named[1] if named else (binding.values.get("Consumer") if binding else None)
+        return {"kind": "WMI subscription", "scope": "machine", "user": None, "label": label, "program": program, "target": target, "target_state": state,
+                "schedule": _cut("at a WMI event: " + " or ".join(queries[:5])) if queries else None,
+                "disabled": "no longer in use" if consumer and not consumer.live else None, "path": path,
+                "key_written": consumer.written if consumer else binding.written, "note": "; ".join(s for s in said if s) or None,
+                "windows_value": True if consumer and consumer.live and len(queries) == 1 and
+                (of, consumer.name, values.get("CommandLineTemplate") or values.get("SourceName"), queries[0]) in WMI_USUAL else None}
+
     @staticmethod
     def _times(row) -> dict:
         from .linuxpersist import _iso
@@ -707,6 +781,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     if more:
         finder.notes.append("not read: more NTUSER.DAT files than cdexp reads on one volume")
     finder._part("Startup folders and PowerShell profiles", "the rest of them", finder.read_files)
+    finder._part("WMI repositories", "the rest of them", finder.read_wmi)
     for (path, kind), count in finder.alike.items():
         if count > MAX_ALIKE:
             finder.notes.append(f"{path}: {count - MAX_ALIKE} more notes on its {NOTED[kind]}, not listed")

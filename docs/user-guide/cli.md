@@ -2319,6 +2319,7 @@ It reads each Windows on the volume: the one at the root, an older one (`Windows
 | `AppInit_DLLs`, `AppCertDlls`, LSA packages, security providers, print monitors, time providers, `netsh` helpers | Yes | |
 | `BootExecute` and other boot programs, the safe mode shell, the programs of a remote desktop session | Yes | |
 | PowerShell profiles | Yes | Yes |
+| WMI event subscriptions: a command or a script that an event of Windows starts | Yes | |
 | `AutoRun` of the command prompt | Yes | Yes |
 | Logon script, screen saver, and the `Load` and `Run` values | | Yes |
 
@@ -2329,16 +2330,25 @@ These columns are for Windows:
 | `program` | The command, as the registry has it |
 | `target` | The file that the command starts. For a command without quotes, cdexp tries the names in the sequence that Windows uses |
 | `target_state` | If that file is on the volume: `there`, `not there`, `deleted`, or why cdexp does not know |
-| `disabled` | If Task Manager or Settings set it to off, and when. For a service: if it is disabled |
-| `key_written` | When the registry key was last changed. The change can be to a different value of the key |
+| `disabled` | If Task Manager or Settings set it to off, and when. For a service: if it is disabled. For a WMI subscription: `no longer in use` if it was deleted |
+| `key_written` | When the registry key was last changed. The change can be to a different value of the key. For a WMI subscription: when Windows wrote the consumer |
 | `windows_value` | The value is as Windows sets it. This says nothing about the file: an attacker can replace the file |
 
 By default, the result does not list services that are disabled, or that start only when a program asks for them. A note gives
 their number. Use `--all` to list them.
 
-**Not read:** WMI event subscriptions, COM classes of an account, Group Policy scripts, Office add-ins, browser extensions,
-Winsock providers, credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for
-the scheduled tasks.
+**WMI event subscriptions.** Windows keeps them in the file `OBJECTS.DATA`, and not in the registry. A *filter* is the event to wait
+for. A *consumer* is what to start. A *binding* connects the two.
+
+- `schedule` has the query of the filter. `program` has the command, the script file, or the text of the script.
+- `note` has the SID of the account that made the subscription, if Windows recorded it.
+- Windows has some of its own. They have `windows_value`, and the result lists them too.
+- cdexp also lists consumers that were deleted, if their records are still in the file.
+- cdexp reads the five types of consumer that Windows includes. It lists a binding to a different type, but does not read that consumer.
+- cdexp does not know the namespace of a subscription. If two consumers have the same name, a note says this.
+
+**Not read:** COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock providers,
+credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for the scheduled tasks.
 
 #### What persistence shows on macOS
 
