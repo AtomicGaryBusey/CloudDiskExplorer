@@ -350,6 +350,7 @@ def _follow(session, method, url, options, here) -> requests.Response:
     review, 2026-12-25). Never from https to http, and no name or password goes to another server."""
     headers = {**(options.pop("headers", None) or {}), "Accept-Encoding": "identity"}
     hops: list[str] = []
+    hidden = _unwritten(url)
 
     def proxied(url: str) -> bool:
         settings = session.merge_environment_settings(url, {}, None, None, None)
@@ -371,6 +372,8 @@ def _follow(session, method, url, options, here) -> requests.Response:
                 reached = paced.SELF if paced.is_self(host) else paced.nearness(host)
             here.floor = max(here.floor, paced.PUBLIC if reached is None else reached)
             before, url = response.url, _next_place(response, here.floor, proxied)
+            if hidden:      # where it leads to can hold the secret as well
+                never_written(url)
             hops.append(where(url))
             if session.should_strip_auth(before, url):
                 headers = {name: value for name, value in headers.items() if _FOR_ANY_SERVER.fullmatch(name)}
@@ -497,6 +500,20 @@ def _digest(url: str) -> str:
 def never_written(url: str) -> None:
     """Keep this URL's host and path out of every file from here on (recorded): a disk held in memory only, whose path can be the secret."""
     _UNWRITTEN.add(_digest(url))
+
+
+_MEMORY_ONLY: contextvars.ContextVar[bool] = contextvars.ContextVar("cdexp_memory_only", default=False)
+
+
+@contextlib.contextmanager
+def in_memory_only(urls):
+    """While a disk made of `urls` is opened: if one of them is never_written, so is each further URL that the opening makes of it (the next
+    segment of a split image, a disk's parent, an image's descriptor)."""
+    token = _MEMORY_ONLY.set(_MEMORY_ONLY.get() or any(_unwritten(url) for url in urls))
+    try:
+        yield
+    finally:
+        _MEMORY_ONLY.reset(token)
 
 
 def _unwritten(url: str) -> bool:
@@ -1234,6 +1251,8 @@ class RemoteDisk(io.RawIOBase):
         that check(value, response) then uses to authenticate the answer (raising RemoteError); see gcp.ReaderAuth."""
         self.url = url
         self.auth = auth
+        if _MEMORY_ONLY.get():
+            never_written(url)
         self.etag_header = None   # the validator sent as If-Match once the HEAD has given one
         self.weak_validator = None    # a weak ETag the HEAD gave: each GET's is compared with it
         self.unmodified_since = None  # the HEAD's Last-Modified, sent as If-Unmodified-Since without a strong ETag
@@ -1275,7 +1294,7 @@ class RemoteDisk(io.RawIOBase):
                     log.writelines(json.dumps({**json.loads(line), "url": recorded(url)}) + "\n"
                                    for line in self._pending_log)
             raise
-        self.size = _reported_size(head, redact(url))
+        self.size = _reported_size(head, recorded(url))
         self.pages = (self.size + page - 1) // page
         self.etag = head.headers.get("ETag", "").strip('"')
         etag = head.headers.get("ETag", "")

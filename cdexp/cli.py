@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
-from .blob import RemoteError, kept_by_all_sources, recorded, redact, scrub, sources_noted
+from .blob import RemoteError, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
@@ -298,7 +298,7 @@ def _say_encrypted(inner, disk):
 
 def open_any(source: str, keys: dict | None = None):
     """Open a disk source (see _open_any); `main` closes it when the command ends, if the command did not."""
-    with sources_noted() as noted:
+    with sources_noted() as noted, in_memory_only(source_urls(source)):
         disk = _open_any(source, keys)
     with contextlib.suppress(AttributeError):       # (a disk class with no room for it: its version is not known)
         disk.cdexp_sources = noted      # what an index records of its source (blob.source_version)
@@ -814,9 +814,9 @@ def _open_afd(source: str):
                 if number and path.startswith(("http://", "https://")):
                     break                       # past the last file of a remote folder
                 raise
-            opened.append((fh, redact(path) if path.startswith(("http://", "https://")) else path))
+            opened.append((fh, recorded(path) if path.startswith(("http://", "https://")) else path))
         if not opened:
-            raise SystemExit(f"AFD: no file_000.aff in {redact(source) if '://' in source else source}")
+            raise SystemExit(f"AFD: no file_000.aff in {recorded(source) if '://' in source else source}")
         first, *rest = opened
         return aff.AffDisk(first[0], first[1], more=rest)
     except (aff.AffError, OSError) as exc:
@@ -830,7 +830,7 @@ def _open_aff(source: str, fh):
     from . import aff
 
     try:
-        return aff.AffDisk(fh, redact(source) if source.startswith(("http://", "https://")) else source)
+        return aff.AffDisk(fh, recorded(source) if source.startswith(("http://", "https://")) else source)
     except (aff.AffError, OSError) as exc:
         fh.close()
         raise SystemExit(f"AFF: {exc}")
@@ -846,7 +846,7 @@ def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = No
     from . import aff4
     from .parts import sibling
 
-    shown = redact(source) if source.startswith(("http://", "https://")) else source
+    shown = recorded(source) if source.startswith(("http://", "https://")) else source
     opened = []
     try:
         try:
@@ -878,7 +878,7 @@ def _open_aff4(source: str, fh, siblings: bool = True, password: str | None = No
                         if not _exists(path, CACHE):    # past the last file of the set: its 404 is no failed read
                             break
                     # opened outside the probe: a failure reading a file that is there is counted
-                    opened.append((open_source(path, cache_dir=CACHE), redact(path) if remote else path))
+                    opened.append((open_source(path, cache_dir=CACHE), recorded(path) if remote else path))
                 except (OSError, RemoteError) as exc:
                     from .parts import ProbeFailed
 
@@ -925,7 +925,7 @@ def _open_parts(sources: list[str]):
             disk.close()
         raise
     log(f"split set: {len(disks)} parts")
-    return ConcatDisk(disks, [redact(p) if p.startswith(("http://", "https://")) else p for p in sources],
+    return ConcatDisk(disks, [recorded(p) if p.startswith(("http://", "https://")) else p for p in sources],
                       cache_root=CACHE)
 
 
@@ -1171,6 +1171,26 @@ def _format_of(disk) -> str | None:
     return f"{what}; {container}" if container else what
 
 
+def source_urls(source: str) -> list[str]:
+    """Every http(s) URL a disk's source is made of, split as cdexp splits it to open it."""
+    if source.startswith(("http://", "https://")):
+        return [source]
+    if source.startswith("inner:"):
+        from .inner import split_outer
+
+        return source_urls(split_outer(source)[0])
+    kind, colon, body = source.partition(":")
+    if kind == "raw":
+        return source_urls(body)
+    if kind == "snapshot":
+        return source_urls(body.partition("#")[2])
+    if kind == "parents":
+        folders, _, child = body.partition("#")
+        return [url for folder in folders.split("+") for url in source_urls(folder)] + source_urls(child)
+    joined = joined_members(source)
+    return [url for part in joined[0] for url in source_urls(part)] if joined else []
+
+
 def joined_members(source: str) -> tuple[list[str], str] | None:
     """The members of a source that joins several with +, and what it picks from them after a "#": each kind split as
     its opener splits it. chain:, parts: and zpool: pick nothing, so a "#" there is a member's own. None for others."""
@@ -1216,7 +1236,7 @@ def _local_identity(source: str, files: list | None = None) -> str:
             if files is not None:
                 files.append([os.path.abspath(part), stat.st_size, stat.st_mtime_ns])
         else:
-            out.append(redact(part) if part.startswith(("http://", "https://")) else part)
+            out.append(recorded(part) if part.startswith(("http://", "https://")) else part)
     return "+".join(out) + (f"#{selector}" if selector else "")
 
 
@@ -1274,7 +1294,7 @@ def _open_container(disk, source: str, opener=None, parent=None, search=(), pass
 
     if aff.is_aff(disk):            # an AFF image, wherever it was found (inside an archive too)
         try:
-            return aff.AffDisk(disk, redact(source) if source.startswith(("http://", "https://")) else source)
+            return aff.AffDisk(disk, recorded(source) if source.startswith(("http://", "https://")) else source)
         except aff.AffError as exc:
             raise ContainerError(f"AFF: {exc}") from None
     unsupported = _unsupported_format(disk)
@@ -1497,7 +1517,7 @@ def _open_parent(source: str, seen: tuple = (), search=()):
     evidence: a parent already in the chain (a loop), a chain deeper than MAX_CHAIN, and anything local that is
     not a regular file (a FIFO or a terminal would block) are refused."""
     if _chain_key(source) in seen:
-        shown = redact(source) if source.startswith(("http://", "https://")) else source
+        shown = recorded(source) if source.startswith(("http://", "https://")) else source
         raise ContainerError(f"{shown}: already in this differencing chain (the parent locators loop)")
     if len(seen) >= MAX_CHAIN:
         raise ContainerError(f"a differencing chain deeper than {MAX_CHAIN} disks; give it as chain:CHILD+PARENT+...")
@@ -6219,7 +6239,7 @@ def _export(session, targets, out_dir: Path, note: str, left: files.LeftOut | No
     manifest_path = out_dir / "cdexp-manifest.csv"
     manifest, write_row = files.open_manifest(manifest_path, problems=session.index.problems())
 
-    source = redact(session.source) if session.source.startswith("http") else session.source
+    source = _describe(session.source)      # every URL in it without its query, a composite's too
     total = 0
     start = time.perf_counter()
     taken: dict = {}        # each output path: the path in the evidence it holds

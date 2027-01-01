@@ -80,6 +80,21 @@ def test_a_raw_disk_is_carved_and_each_files_runs_are_its_bytes_on_the_disk(env,
 
 
 @needs_photorec
+def test_the_manifest_of_a_carve_has_no_signature_of_a_source_made_of_several_urls(env, capsys, range_server):
+    """The commit security review: only a source that began with http had its queries taken out, so parts:https://...?sig=
+    wrote its signature into each row."""
+    data, _ = _laid_out(_pictures())
+    half, urls = len(data) // 1024 * 512, []
+    for n, content in enumerate((data[:half], data[half:])):
+        (env / f"{n}.raw").write_bytes(bytes(content))
+        urls.append(range_server(env / f"{n}.raw"))
+    cli.main(["carve", "parts:" + "+".join(urls), "--out", str(env / "out")])
+    assert _rows(capsys)
+    manifest = (env / "out" / "cdexp-manifest.csv").read_text(encoding="utf-8")
+    assert "parts:http://127.0.0.1" in manifest and "SECRET" not in manifest
+
+
+@needs_photorec
 def test_a_volume_is_copied_for_photorec_and_its_runs_are_given_on_the_disk_too(env, capsys):
     """A volume (here an MBR partition from sector 2048) is first written to a temporary raw file, deleted after;
     the runs are the volume's, and the disk's are the volume's plus where it starts."""

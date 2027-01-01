@@ -104,29 +104,9 @@ def release_secret(*values) -> None:
                 _HELD.pop(value, None)
 
 
-def source_urls(source: str) -> list[str]:
-    """Every http(s) URL a disk's source is made of, split as cdexp splits it to open it."""
-    if source.startswith(("http://", "https://")):
-        return [source]
-    if source.startswith("inner:"):
-        from ..inner import split_outer
-
-        return source_urls(split_outer(source)[0])
-    kind, colon, body = source.partition(":")
-    if kind == "raw":
-        return source_urls(body)
-    if kind == "snapshot":
-        return source_urls(body.partition("#")[2])
-    if kind == "parents":
-        folders, _, child = body.partition("#")
-        return [url for folder in folders.split("+") for url in source_urls(folder)] + source_urls(child)
-    joined = cli.joined_members(source)
-    return [url for part in joined[0] for url in source_urls(part)] if joined else []
-
-
 def _source_secrets(source: str) -> list[str]:
     """Each URL as it was given and as it is asked for (with no "#..."), and its query."""
-    return [text for url in source_urls(source) for text in (url, url.partition("#")[0], urlsplit(url).query)]
+    return [text for url in cli.source_urls(source) for text in (url, url.partition("#")[0], urlsplit(url).query)]
 
 
 def hold_source(source: str) -> None:

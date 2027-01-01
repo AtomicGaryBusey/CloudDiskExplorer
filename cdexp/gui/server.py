@@ -57,7 +57,7 @@ from .analysis import CSV_BOM, Analyses, clean_stale_results
 from .jobs import JobManager
 from ..disk import at_place, holds_note, merged_data_label
 from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError, DiskView, Library, VolumeState, entry_json, held_secrets,
-                    hold_source, iso_time, redactable, release_source, resolve_entry, retry_after, scrub, source_urls, source_waiting, waiting_on)
+                    hold_source, iso_time, redactable, release_source, resolve_entry, retry_after, scrub, source_waiting, waiting_on)
 
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
@@ -840,7 +840,7 @@ class App:
                 raise ApiError(409, f"at most {MAX_TRANSIENT} disks are open this way; remove one first", "busy")
             previous = self.library.transient.get(name)
             self.library.transient[name] = url
-        for one in source_urls(url):
+        for one in cli.source_urls(url):
             blob.never_written(one)
         hold_source(url)
         if previous is not None:

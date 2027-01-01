@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import http.client
+import http.server
 import json
 import threading
 import os
@@ -1265,6 +1266,62 @@ def test_settings_saved_from_many_threads_at_once_all_land(env):
         t.join()
     assert errors == []
     assert len(settings.recent_cases()) == settings.MAX_RECENT_CASES       # the newest ten of sixteen, none lost
+
+
+def test_what_is_opened_with_a_transient_disk_is_written_to_no_file_either(server, fat_image, env):
+    """The commit security review of the first fix: the other files of a split image, and the place that a redirect leads
+    to, have the secret in their paths too. Each is opened by a URL that the examiner did not give."""
+    import rangehttp
+
+    data, half = fat_image.read_bytes(), 1 << 20
+    places = {"/folder77/d.001": data[:half], "/folder77/d.002": data[half:], "/folder88/r.img": data,
+              "/folder88/saved.img": data}
+    for name, content in places.items():
+        (env / "served" / name[1:]).parent.mkdir(parents=True, exist_ok=True)
+        (env / "served" / name[1:]).write_bytes(content)
+
+    class Folder(rangehttp.RangeHandler):
+        def _answer(self, how):
+            path = self.path.partition("?")[0]
+            if path == "/folder66/r.img":
+                self.send_response(302)
+                self.send_header("Location", "/folder88/r.img?sig=SECRET")
+            elif path in places:
+                self.path_on_disk = env / "served" / path[1:]
+                return how()
+            else:
+                self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def do_HEAD(self):
+            self._answer(super().do_HEAD)
+
+        def do_GET(self):
+            self._answer(super().do_GET)
+
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Folder)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_port}"
+    try:
+        for name, path in (("split", "/folder77/d.001"), ("moved", "/folder66/r.img")):
+            added = server.json("POST", "/api/disks", {"name": name, "url": f"{base}{path}?sig=SECRET", "transient": True},
+                                expect=201)
+            label = added["volumes"][0]["label"]
+            job = server.json("POST", vol_url(name, label, "index"), {}, expect=202)["job"]
+            assert server.wait_job(job["id"])["status"] == "done"
+            assert server.json("GET", vol_url(name, label, "ls", path="/"))
+        logs = "".join(p.read_text(encoding="utf-8") for p in (env / "cache").rglob("*.json*"))
+        assert "redirected_to" in logs and logs.count("held in memory only") > 3
+        assert not _files_holding(env / "cache", *places, "folder66", "folder77", "folder88", "SECRET")
+
+        # A saved disk in the same folder, opened after them, still has its place recorded
+        server.json("POST", "/api/disks", {"name": "kept", "url": f"{base}/folder88/saved.img?sig=SECRET"}, expect=201)
+        server.json("GET", "/api/disks/kept")
+        assert any("/folder88/saved.img" in p.read_text(encoding="utf-8") for p in (env / "cache").glob("*/source.json"))
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_a_refresh_keeps_a_transient_disk_open(server, fat_image, tmp_path):

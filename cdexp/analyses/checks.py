@@ -443,7 +443,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
     import time
 
     from .. import timecheck
-    from ..blob import redact
+    from ..blob import recorded
 
     from .. import journal as change_journal
 
@@ -463,7 +463,7 @@ def _check_times(session, opts, log, root, db, paths, directories, wanted, check
             other = cli.open_any(cli.resolve_source(name), cli.load_keys(name))
             opened.append(other)
             # The name labels the copy in the report: never a SAS token.
-            shown = redact(name) if name.startswith(("http:", "https:")) else name
+            shown = recorded(name) if name.startswith(("http:", "https:")) else name
             others.append((shown, other, label or session.volume.label, cli.load_keys(name)))
         try:
             copies = history.gather(session.disk, session.volume.label, session.keys, others, log)

@@ -448,7 +448,9 @@ def run(session, opts, log, out_dir: Path):
         if room < total + files.FREE_RESERVE:
             raise CarveError(f"{total} bytes carved, {room} free in the output folder: not copied (1 GiB kept free)")
         still_there()
-        source = blob.recorded(session.source) if session.source.startswith("http") else session.source
+        from .cli import _describe
+
+        source = _describe(session.source)      # every URL in it without its query, a composite's too
         manifest, write_row = files.open_manifest(out_dir / "cdexp-manifest.csv", anchor=anchor,
                                                   sources=getattr(opts, "sources", None))
         rows = []
