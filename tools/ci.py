@@ -299,13 +299,14 @@ def old_runs(runs: Path, this: Path, keep: int) -> list[Path]:
 def previous_run(runs: Path, this: Path) -> Path | None:
     """The latest earlier run whose validation step finished (its summary.json records the step, and it ran): a run
     stopped partway leaves a folder, perhaps a part-written validation folder, and is no result to compare with (the
-    x64 session's cancelled run of 5436751b, 2026-12-11)."""
+    x64 session's cancelled run of 5436751b, 2026-12-11). Nor is a step that gave no report."""
     def finished(folder: Path) -> bool:
         try:
             step = json.loads((folder / "summary.json").read_text(encoding="utf-8"))["steps"]["validation"]
         except (OSError, ValueError, KeyError, TypeError):
             return False
-        return isinstance(step, dict) and "exit" in step and (folder / "validation").is_dir()
+        return (isinstance(step, dict) and "exit" in step and step.get("verdicts") != {}    # {}: it gave no report
+                and (folder / "validation").is_dir())
 
     earlier = sorted(p for p in runs.iterdir() if p.is_dir() and p.name < this.name and finished(p))
     return earlier[-1] if earlier else None
@@ -320,8 +321,7 @@ def run_validation(run: Path, runs: Path) -> dict:
     for report in sorted(out.glob("validation-*.json")):
         data = json.loads(report.read_text(encoding="utf-8"))
         verdicts[data.get("function", report.stem)] = data.get("verdict", "")
-    result.update(verdicts=verdicts, ok=result["exit"] == 0 and all(v.startswith(("met", "partly met"))
-                                                                     for v in verdicts.values()))
+    result.update(verdicts=verdicts, ok=validated(result["exit"], verdicts))
     before = previous_run(runs, run)
     if before is not None:
         compared = step([PYTHON, "-m", "cdexp", "validation", "--compare", before / "validation", out],
@@ -631,6 +631,23 @@ def run(runs: Path, skip: set[str], keep: int, jobs: int = 1) -> int:
     return 0 if summary["ok"] else 1
 
 
+def validated(status: int, verdicts: dict) -> bool:
+    """Whether the validation step passed: it ended well, and gave reports (none is no pass), each met or partly met."""
+    return status == 0 and bool(verdicts) and all(v.startswith(("met", "partly met")) for v in verdicts.values())
+
+
+def _validation_line(r: dict) -> str:
+    verdicts = r.get("verdicts", {})
+    if not verdicts:
+        return f"  validation: NO REPORTS: nothing was validated (exit {r.get('exit', '?')}; see validation.log)"
+    bad = [f for f, v in verdicts.items() if not v.startswith(("met", "partly met"))]
+    return (f"  validation: {len(verdicts)} reports" + (f", not met: {', '.join(bad)}" if bad else ", all met or partly met")
+            + (f", but the step FAILED (exit {r['exit']})" if r.get("exit") else "")
+            + (f"; the same as {r['compared_with']}" if r.get("same_as_before") else
+               f"; differs from {r['compared_with']} (validation-compare.log)" if r.get("compared_with")
+               else "; nothing earlier to compare with"))
+
+
 def describe(folder: Path) -> str:
     s = json.loads((folder / "summary.json").read_text(encoding="utf-8"))
     lines = [f"{folder}: {'passed' if s.get('ok') else 'NOT passed'} (commit {s['commit'][:8]}"
@@ -645,12 +662,7 @@ def describe(folder: Path) -> str:
                          f"errors, {r.get('resource_warnings', 0)} ResourceWarnings; lowest free "
                          f"{min(p.get('lowest_free_gib', 0) for p in r['parts'])} GiB")
         elif name == "validation":
-            bad = {f: v for f, v in r.get("verdicts", {}).items() if not v.startswith(("met", "partly met"))}
-            lines.append(f"  validation: {len(r.get('verdicts', {}))} reports" + (f", not met: {', '.join(bad)}" if bad
-                                                                                     else ", all met or partly met")
-                         + (f"; the same as {r['compared_with']}" if r.get("same_as_before") else
-                            f"; differs from {r['compared_with']} (validation-compare.log)" if r.get("compared_with")
-                            else "; nothing earlier to compare with"))
+            lines.append(_validation_line(r))
         elif name == "sweep":
             lines.append(f"  sweep: {r.get('passed', '?')} of {r.get('checks', '?')} checks passed"
                          + (f"; stopped as hung at {', '.join(r['stalled'])} (no line for "

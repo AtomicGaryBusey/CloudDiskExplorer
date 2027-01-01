@@ -239,6 +239,34 @@ def test_the_validation_compare_takes_only_a_finished_earlier_run(tmp_path):
     assert ci.previous_run(runs, this) == dead                   # a summary cut off as it was written
 
 
+def test_a_validation_that_gave_no_report_is_no_pass_and_says_so(tmp_path):
+    """The Windows x64 run of 34c25d09 (2026-12-31): the step was ended by a memory watcher, and its line said
+    "0 reports, all met or partly met"."""
+    import json
+
+    def line(**step):
+        (tmp_path / "summary.json").write_text(json.dumps({"ok": False, "commit": "0" * 40, "dirty": False,
+                                                           "steps": {"validation": step}}))
+        return ci.describe(tmp_path).splitlines()[1].strip()
+
+    said = line(exit=1, ok=False, verdicts={}, compared_with="20261230-1", same_as_before=False)
+    assert said == "validation: NO REPORTS: nothing was validated (exit 1; see validation.log)"
+    assert line(exit=0, ok=True, verdicts={"a": "met", "b": "partly met: c"}, compared_with="20261230-1", same_as_before=True
+                ) == "validation: 2 reports, all met or partly met; the same as 20261230-1"
+    assert line(exit=1, ok=False, verdicts={"a": "met"}
+                ) == "validation: 1 reports, all met or partly met, but the step FAILED (exit 1); nothing earlier to compare with"
+    assert line(exit=0, ok=False, verdicts={"a": "met", "b": "not met"}
+                ) == "validation: 2 reports, not met: b; nothing earlier to compare with"
+    assert ci.validated(0, {"a": "met", "b": "partly met: c"})
+    assert not ci.validated(0, {}) and not ci.validated(1, {"a": "met"}) and not ci.validated(0, {"a": "met", "b": "not met"})
+
+    runs = tmp_path / "runs"
+    for name, verdicts in (("20261230-1", {"a": "met"}), ("20261230-2", {})):
+        (runs / name / "validation").mkdir(parents=True)
+        (runs / name / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "verdicts": verdicts}}}))
+    assert ci.previous_run(runs, runs / "20261231-1").name == "20261230-1"      # not the one with nothing to compare
+
+
 def test_pruning_takes_only_this_tools_old_runs_never_the_current_or_other_folders(tmp_path):
     """The x64 session's run of b3f0a4d4 (2026-12-12): every subfolder of --runs was pruned by name, and its own
     folders (bt-*, skip-lists, ...) sorted after the dated runs, so the run just made was removed before its verdict.
