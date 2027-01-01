@@ -135,10 +135,13 @@ ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+
 
 
 WMI_FOLDER = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/wbem/repository(\.\d{1,3})?(?:/fs)?")
-# what Windows has itself: (class, name, command or source, query)
-WMI_USUAL = {("NTEventLogEventConsumer", "SCM Event Log Consumer", "Service Control Manager", "select * from MSFT_SCMEventLogEvent"),
-             ("CommandLineEventConsumer", "BVTConsumer", "cscript KernCap.vbs", "SELECT * FROM __InstanceModificationEvent WITHIN 60 WHERE "
-              "TargetInstance ISA \"Win32_Processor\" AND TargetInstance.LoadPercentage > 99")}
+# what Windows has itself: everything that the consumer says, its class too, and what its one filter says
+WMI_USUAL = (
+    ({"": "NTEventLogEventConsumer", "Name": "SCM Event Log Consumer", "SourceName": "Service Control Manager", "NameOfUserSIDProperty": "sid"},
+     {"Name": "SCM Event Log Filter", "QueryLanguage": "WQL", "Query": "select * from MSFT_SCMEventLogEvent", "EventNamespace": "root\\cimv2"}),
+    ({"": "CommandLineEventConsumer", "Name": "BVTConsumer", "CommandLineTemplate": "cscript KernCap.vbs", "WorkingDirectory": "C:\\\\tools\\\\kernrate"},
+     {"Name": "BVTFilter", "QueryLanguage": "WQL", "EventNamespace": "root\\cimv2", "Query": "SELECT * FROM __InstanceModificationEvent WITHIN 60 "
+      "WHERE TargetInstance ISA \"Win32_Processor\" AND TargetInstance.LoadPercentage > 99"}))
 WMI_DOES = {"ActiveScriptEventConsumer": "it runs a script", "NTEventLogEventConsumer": "it starts no program: it writes an event of {SourceName}",
             "LogFileEventConsumer": "it starts no program: it writes to the file {Filename}",
             "SMTPEventConsumer": "it starts no program: it sends mail to {ToLine} by {SMTPServer}"}
@@ -703,16 +706,15 @@ class Finder:
             self.not_whole[path] = None
         if not found.mapped and found.things:
             self.notes.append(f"{path}: no mapping file of it was read: which of its pages are in use is not known, so what is listed of it can be out of use")
-        room = [MAX_PLACE_ROWS]
-        for consumer, binding, filters, said in wmirepo.subscriptions(found):
-            if not self.add(room, **self._wmi_row(path, here, consumer, binding, filters, said)):
-                self._tell(path, "rows", f"not read: more than {MAX_PLACE_ROWS} subscriptions: the rest is not listed")
+        room = [MAX_SERVICE_ROWS]
+        for one in wmirepo.subscriptions(found):
+            if not self.add(room, **self._wmi_row(path, here, one)):
+                self._tell(path, "rows", f"not read: more than {MAX_SERVICE_ROWS} subscriptions: the rest is not listed")
                 break
 
-    def _wmi_row(self, path: str, here: Windows, consumer, binding, filters: list, said: list) -> dict:
-        values = consumer.values if consumer else {}
-        of = consumer.of if consumer else None
-        named = wmirepo.reference(binding.values.get("Consumer")) if binding else None
+    def _wmi_row(self, path: str, here: Windows, one: wmirepo.Started) -> dict:
+        consumer = one.consumer
+        values, of = (consumer.values, consumer.of) if consumer else ({}, None)
         program = values.get("CommandLineTemplate") or values.get("ExecutablePath") or values.get("ScriptFilename") or values.get("ScriptText")
         target = state = None
         if start := values.get("ExecutablePath"):           # where it is set, it is what starts, and the template is its arguments
@@ -721,19 +723,22 @@ class Finder:
             target, state = self.target(start, here)
         elif start := values.get("ScriptFilename"):
             target, state = self.target(f'"{start}"', here, ext="")
-        queries = list(dict.fromkeys(f.values.get("Query") or "(no query)" for f in filters))
-        said = [WMI_DOES.get(of, "").format(**{k: _cut(values.get(k) or "?")[:500] for k in ("Filename", "ToLine", "SMTPServer", "SourceName")}), *said]
+        said = [WMI_DOES.get(of, "").format(**{k: _cut(values.get(k) or "?")[:500] for k in ("Filename", "ToLine", "SMTPServer", "SourceName")})]
         if values.get("ExecutablePath") and values.get("CommandLineTemplate"):
             said.append(f"it starts {_cut(values['ExecutablePath'])!r}, with this command line")
-        if sids := list(dict.fromkeys(t.sid for t in (consumer, binding, *filters) if t and t.sid)):
-            said.append(f"made by {', '.join(sids[:5])}")
-        label = consumer.name if consumer else named[1] if named else (binding.values.get("Consumer") if binding else None)
-        return {"kind": "WMI subscription", "scope": "machine", "user": None, "label": label, "program": program, "target": target, "target_state": state,
-                "schedule": _cut("at a WMI event: " + " or ".join(queries[:5])) if queries else None,
+        if values.get("WorkingDirectory"):
+            said.append(f"in the folder {_cut(values['WorkingDirectory'])!r}")
+        queries = one.queries
+        if len(queries) > 5:
+            said.append(f"{len(queries) - 5} more events start it, which are not given")
+        said += one.said
+        if sids := list(dict.fromkeys(t.sid for t in (consumer, *one.bindings, *one.filters) if t and t.sid)):
+            said.append(f"made by {', '.join(sids[:5])}" + (f" and {len(sids) - 5} more" if len(sids) > 5 else ""))
+        usual = (consumer and consumer.live and len(one.filters) == 1 and ({"": of, **values}, one.filters[0].values) in WMI_USUAL)
+        return {"kind": "WMI subscription", "scope": "machine", "user": None, "label": consumer.name if consumer else one.label, "program": program,
+                "target": target, "target_state": state, "schedule": _cut("at a WMI event: " + " or ".join(queries[:5])) if queries else None,
                 "disabled": "no longer in use" if consumer and not consumer.live else None, "path": path,
-                "key_written": consumer.written if consumer else binding.written, "note": "; ".join(s for s in said if s) or None,
-                "windows_value": True if consumer and consumer.live and len(queries) == 1 and
-                (of, consumer.name, values.get("CommandLineTemplate") or values.get("SourceName"), queries[0]) in WMI_USUAL else None}
+                "key_written": (consumer or one.bindings[0]).written, "note": "; ".join(s for s in said if s) or None, "windows_value": usual or None}
 
     @staticmethod
     def _times(row) -> dict:

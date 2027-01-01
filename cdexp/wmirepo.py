@@ -22,7 +22,7 @@ MAX_RECORD = 1 << 20                # bytes of one record: a script can be long
 MAX_HELD = 16 << 20                 # characters of their texts in all: of those in use, and as many of those that are not
 MAX_RECORDS = 10_000                # the same
 AT_ONCE = 128                       # pages read at one time
-MAX_ALIKE = 10                      # objects of one name: one for each namespace
+MAX_READ = 64 << 20                 # bytes read for them, the same: what fails to be read counts too
 NOT_MAPPED = 0x3FFFFFFF
 
 FILTER, BINDING = "__EventFilter", "__FilterToConsumerBinding"
@@ -144,10 +144,12 @@ def decode(name: str, data: bytes, live: bool, hashed: int) -> Thing:
         raise ValueError("it is cut short")
     if _text(region, own).lower() != name.lower():
         raise ValueError("it is of another class")
-    values, sid = {}, None
+    values, sid, texts = {}, None, {}           # a crafted record can have one place for several properties
     for label, (raw, kind) in slots.items():
         if kind == "s":
-            values[label] = _text(region, raw)
+            if raw not in texts:
+                texts[raw] = _text(region, raw)
+            values[label] = texts[raw]
         elif label == "CreatorSID":
             count = struct.unpack_from("<I", region, raw)[0]
             got = sid_text(region[raw + 4:raw + 4 + min(count, 68)])
@@ -167,7 +169,7 @@ def read(source, size: int, maps: list[tuple[str, bytes]]) -> Found:
     found.mapped = bool(good)
     if size > MAX_PAGES * PAGE:
         found.lost(f"not read: what is after its first {MAX_PAGES * PAGE >> 20} MiB")
-    held, count, chunk = {True: 0, False: 0}, {True: 0, False: 0}, b""        # what is no longer in use must not push out what is
+    held, spent, count, chunk = {True: 0, False: 0}, {True: 0, False: 0}, {True: 0, False: 0}, b""     # what is no longer in use must not push out what is
     for at in range(min(size // PAGE, MAX_PAGES)):
         if at % AT_ONCE == 0:
             source.seek(at * PAGE)
@@ -181,24 +183,27 @@ def read(source, size: int, maps: list[tuple[str, bytes]]) -> Found:
             live = where in records and (at in numbers or not good)
             length = records.get(where, PAGE - where)
             name = HASHES[hit[0]]
-            if length > MAX_RECORD or held[live] >= MAX_HELD or count[live] >= MAX_RECORDS:
+            if length > MAX_RECORD or spent[live] + length > MAX_READ or held[live] >= MAX_HELD or count[live] >= MAX_RECORDS:
                 found.lost(f"not read: {name} at byte {at * PAGE + where}: of {length} bytes, or after more of them than cdexp reads")
                 continue
             count[live] += 1
-            data = page[where:where + length]
+            spent[live] += length
+            parts = [page[where:where + length]]
+            missing = length - len(parts[0])
             try:
                 number = numbers.get(at)
-                while len(data) < length:               # the rest is in the pages whose numbers follow
+                while missing:                          # the rest is in the pages whose numbers follow
                     number = None if number is None else number + 1
                     if number is None or number >= len(pages) or pages[number] == NOT_MAPPED:
                         raise ValueError("the pages with the rest of it are not known")
                     source.seek(pages[number] * PAGE)
-                    more = source.read(min(PAGE, length - len(data)))
+                    more = source.read(min(PAGE, missing))
                     if not more:
                         raise ValueError("the file ends before it does")
-                    data += more
-                thing = decode(name, data, live, len(hit[0]))
-                held[live] += sum(map(len, thing.values.values()))      # as held: several properties can have one place
+                    parts.append(more)
+                    missing -= len(more)
+                thing = decode(name, b"".join(parts), live, len(hit[0]))
+                held[live] += sum(map(len, thing.values.values()))
                 found.things.append(thing)
             except (ValueError, IndexError, struct.error) as exc:
                 if live:                                # what is left of a deleted one is often not whole
@@ -206,56 +211,78 @@ def read(source, size: int, maps: list[tuple[str, bytes]]) -> Found:
     return found
 
 
+@dataclass
+class Started:
+    """One thing that an event starts, with every event that does."""
+    consumer: Thing | None
+    bindings: list                          # those that name it
+    filters: list                           # those that the bindings name
+    said: list                              # what is to be said of it
+    label: str | None = None                # its name, where there is no consumer
+
+    @property
+    def queries(self) -> list[str]:
+        return list(dict.fromkeys(f.values.get("Query") or "(no query)" for f in self.filters))
+
+
 def subscriptions(found: Found):
-    """(consumer or None, binding or None, filter or None, what is to be said of it) for each thing that an event starts: of each binding
-    in use; then of each consumer that no binding names; then of those that are in the file and no longer in use."""
-    def named(live: bool) -> dict:
-        names: dict = {}
-        for thing in found.things:
-            if thing.live == live and thing.of != BINDING:
-                names.setdefault((thing.of.lower(), thing.name.lower()), []).append(thing)
-        return names
+    """Each consumer in use, once, with the filters that a binding connects it to; each binding whose consumer was not read; then each
+    consumer that is in the file and no longer in use. Objects of one name (in several namespaces) share their bindings: nothing that
+    an account can add to the repository leaves another out."""
+    names: dict = {True: {}, False: {}}             # {in use: {(class, name): [what has it]}}
+    bound: dict = {True: {}, False: {}}             # {the binding is in use: {(class, name) of the consumer, or its text: [bindings]}}
+    for thing in found.things:
+        if thing.of != BINDING:
+            names[thing.live].setdefault((thing.of.lower(), thing.name.lower()), []).append(thing)
+        else:
+            text = thing.values.get("Consumer")
+            of = reference(text)
+            bound[thing.live].setdefault((of[0].lower(), of[1].lower()) if of else text, []).append(thing)
+    known = {name.lower() for name in CLASSES}
 
-    def put(values: dict) -> tuple:
-        return tuple(sorted(values.items()))
+    def filters_of(bindings: list, *where: dict) -> tuple[list, int]:
+        """(the filters that the bindings name, how many of those names have none)."""
+        got, lost = [], 0
+        for key in dict.fromkeys((by[0].lower(), by[1].lower()) if (by := reference(b.values.get("Filter"))) else None for b in bindings):
+            there = next((having[key] for having in where if key in having), [])
+            got += there
+            lost += not there
+        return got, lost
 
-    now, before = named(True), named(False)
-    used = set()
-    filters_of: dict = {}               # of each consumer, by all the bindings: the names of its filters
-    for binding in found.things:
-        of = reference(binding.values.get("Consumer")) if binding.of == BINDING else None
-        if of and (by := reference(binding.values.get("Filter"))):
-            filters_of.setdefault((of[0].lower(), of[1].lower()), {})[by[0].lower(), by[1].lower()] = None
-    for binding in found.things:
-        if binding.of != BINDING or not binding.live:
-            continue
+    def started(key, consumers: list):
+        bindings = bound[True].get(key, [])
+        filters, lost = filters_of(bindings, names[True])
         said = []
-        of, by = reference(binding.values.get("Consumer")), reference(binding.values.get("Filter"))
-        key = (of[0].lower(), of[1].lower()) if of else None
-        consumers, filters = now.get(key, []), now.get((by[0].lower(), by[1].lower()), []) if by else []
-        used.add(key)
-        if len(consumers) > 1 or len(filters) > 1:
-            said.append(f"{max(len(consumers), 1)} consumers and {max(len(filters), 1)} filters have these names, in different namespaces: "
-                        "which of them the binding means is not known")
-        if not filters:
-            said.append("its filter is not in the repository, or not read: when it starts is not known")
-        if not consumers:
-            said.append("its consumer is of a kind that is not read" if of and of[0].lower() not in {c.lower() for c in CLASSES}
-                        else "its consumer is not in the repository, or not read")
-        for consumer in consumers[:MAX_ALIKE] or [None]:
-            yield consumer, binding, filters[:MAX_ALIKE], said
-    for key, things in now.items():
-        if key[0] != FILTER.lower() and key not in used:
-            for consumer in things[:MAX_ALIKE]:
-                yield consumer, None, [], ["no binding names it: as it is, nothing starts it"]
-    for key, things in before.items():
+        if lost:
+            said.append(f"{lost} of its filters are not in the repository, or not read: the events of those are not known" if filters else
+                        "its filter is not in the repository, or not read: when it starts is not known")
+        if len(consumers) > 1 or len(filters) > len({f.name.lower() for f in filters}):
+            said.append("more than one consumer or filter has this name, each in its own namespace: which of them a binding means is not known")
+        if not bindings:
+            said.append("no binding names it: as it is, nothing starts it")
+        for consumer in consumers:
+            yield Started(consumer, bindings, filters, said)
+
+    for key, things in names[True].items():
+        if key[0] != FILTER.lower():
+            yield from started(key, things)
+    for key, bindings in bound[True].items():
+        if key in names[True] and key[0] != FILTER.lower():
+            continue
+        filters, _ = filters_of(bindings, names[True])
+        of = reference(bindings[0].values.get("Consumer"))
+        yield Started(None, bindings, filters, ["its consumer is of a kind that is not read" if of and of[0].lower() not in known
+                                                else "its consumer is not in the repository, or not read"], of[1] if of else key)
+    for key, things in names[False].items():
         if key[0] == FILTER.lower():
             continue
-        forms = {put(t.values) for t in now.get(key, [])}
-        filters = [t for by in [*filters_of.get(key, ())][:MAX_ALIKE] for t in (now.get(by) or before.get(by, []))[:MAX_ALIKE]]
+        forms = {tuple(t.values.items()) for t in names[True].get(key, [])}
+        bindings = bound[True].get(key, []) + bound[False].get(key, [])
+        filters, _ = filters_of(bindings, names[True], names[False])
+        said = ["no longer in use: from a part of the repository that Windows has freed"
+                + (", and the consumer of this name has other values now" if key in names[True] else "")]
         for consumer in things:
-            if put(consumer.values) in forms:
-                continue                        # an older copy of one that is listed
-            forms.add(put(consumer.values))
-            yield consumer, None, filters[:MAX_ALIKE], ["no longer in use: from a part of the repository that Windows has freed"
-                                                        + (", and its consumer of this name has other values now" if key in now else "")]
+            form = tuple(consumer.values.items())
+            if form not in forms:               # else an older copy of one that is listed
+                forms.add(form)
+                yield Started(consumer, bindings, filters, said)

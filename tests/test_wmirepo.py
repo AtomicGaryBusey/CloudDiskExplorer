@@ -104,13 +104,15 @@ def test_names_in_every_form_and_the_repository_of_windows_xp(tmp_path, monkeypa
 
 
 def test_what_windows_has_itself_is_marked_and_listed_and_only_as_it_is(tmp_path, monkeypatch):
-    def scm(source, query="select * from MSFT_SCMEventLogEvent"):
-        return page(record("NTEventLogEventConsumer", Name="SCM Event Log Consumer", SourceName=source), record("__EventFilter", Name="ev", Query=query),
-                    bound("NTEventLogEventConsumer", "SCM Event Log Consumer"))
+    def scm(source="Service Control Manager", query="select * from MSFT_SCMEventLogEvent", others=(), **more):
+        return page(record("NTEventLogEventConsumer", Name="SCM Event Log Consumer", SourceName=source, NameOfUserSIDProperty="sid", **more),
+                    record("__EventFilter", Name="SCM Event Log Filter", QueryLanguage="WQL", Query=query, EventNamespace="root\\cimv2"), *others,
+                    bound("NTEventLogEventConsumer", "SCM Event Log Consumer", "SCM Event Log Filter"))
 
-    (row,), _ = rows_of(tmp_path, monkeypatch, scm("Service Control Manager"))
+    (row,), _ = rows_of(tmp_path, monkeypatch, scm())
     assert row["windows_value"] is True and "writes an event of Service Control Manager" in row["note"] and row["program"] is None
-    for n, other in enumerate((scm("Other"), scm("Service Control Manager", "select * from Y"))):
+    for n, other in enumerate((scm("Other"), scm(query="select * from Y"), scm(UNCServerName="pc"),
+                               scm(others=[record("__EventFilter", Name="SCM Event Log Filter", Query="X")]))):
         (row,), _ = rows_of(tmp_path / str(n), monkeypatch, other)
         assert row["windows_value"] is None
 
@@ -134,7 +136,7 @@ def test_a_consumer_without_a_binding_a_binding_without_a_filter_and_names_that_
     other = record("CommandLineEventConsumer", Name="EVIL", CommandLineTemplate="C:\\b.exe")
     rows, _ = rows_of(tmp_path, monkeypatch, page(EVIL, other, BOUND, record("LogFileEventConsumer", Name="idle")))
     assert [r["label"] for r in rows] == ["evil", "EVIL", "idle"]
-    assert all("its filter is not in the repository" in r["note"] and "2 consumers" in r["note"] and r["schedule"] is None for r in rows[:2])
+    assert all("its filter is not in the repository" in r["note"] and "more than one consumer" in r["note"] and r["schedule"] is None for r in rows[:2])
     assert "no binding names it" in rows[2]["note"]
 
 
@@ -165,7 +167,7 @@ def test_a_script_longer_than_a_page_is_read_by_the_numbers_of_its_pages(tmp_pat
 
 def test_without_a_mapping_file_the_records_are_listed_and_said_to_be_perhaps_out_of_use(tmp_path, monkeypatch):
     rows, result = rows_of(tmp_path, monkeypatch, page(EVENT, EVIL, BOUND), {})
-    assert [r["label"] for r in rows] == ["evil"] and any("which of its pages are in use is not known" in n for n in result.notes)
+    assert [(r["label"], r["disabled"]) for r in rows] == [("evil", None)] and any("which of its pages are in use is not known" in n for n in result.notes)
     rows, result = rows_of(tmp_path / "b", monkeypatch, page(EVENT, EVIL, BOUND), {"MAPPING1.MAP": mapped([0])[:-4], "MAPPING2.MAP": mapped([0], 0)})
     assert len(rows) == 1 and any("MAPPING1.MAP: not read" in n for n in result.notes)
     assert result.summary["not_whole"] == [f"{FOLDER}/OBJECTS.DATA"]
@@ -184,7 +186,7 @@ def test_a_damaged_record_is_said_and_takes_no_other_away(tmp_path, monkeypatch,
 
 def test_freed_records_do_not_push_out_those_in_use(monkeypatch):
     data = page(*[record("LogFileEventConsumer", Name=f"n{i}", Text="t" * 20) for i in range(9)], listed=0) + page(EVENT, EVIL, BOUND)
-    for name, most in (("MAX_RECORDS", 4), ("MAX_HELD", 50)):
+    for name, most in (("MAX_RECORDS", 4), ("MAX_HELD", 50), ("MAX_READ", 20_000)):
         with monkeypatch.context() as patch:
             patch.setattr(wmirepo, name, most)
             found = wmirepo.read(io.BytesIO(data), len(data), [("MAPPING1.MAP", mapped([0, 1]))])
@@ -194,6 +196,27 @@ def test_freed_records_do_not_push_out_those_in_use(monkeypatch):
         patch.setattr(wmirepo, "MAX_PAGES", 1)
         found = wmirepo.read(io.BytesIO(data), len(data), [("MAPPING1.MAP", mapped([0, 1]))])
     assert not found.whole and "what is after its first" in found.notes[0] and not any(t.live for t in found.things)
+
+
+def test_what_cannot_be_read_counts_too(monkeypatch):
+    bad = record("LogFileEventConsumer", own="Other", Name="n")
+    data = page(*[bad] * 9)
+    monkeypatch.setattr(wmirepo, "MAX_READ", 3 * len(bad))
+    found = wmirepo.read(io.BytesIO(data), len(data), [("MAPPING1.MAP", mapped([0]))])
+    assert sum("another class" in n for n in found.notes) == 3 and sum("after more of them" in n for n in found.notes) == 6
+
+
+def test_many_of_one_name_leave_none_out_and_a_consumer_is_given_once_with_all_its_events(tmp_path, monkeypatch):
+    """The commit security review of d600d079: after ten consumers of a name, the eleventh was left out without a word."""
+    many = [record("LogFileEventConsumer", Name="same", Text=f"t{i}") for i in range(12)]
+    events = [record("__EventFilter", Name=f"e{i}", Query=f"Q{i}") for i in range(7)]
+    rows, _ = rows_of(tmp_path, monkeypatch, page(*many) + page(EVIL, *events, *[bound("CommandLineEventConsumer", "evil", f"e{i}") for i in range(8)]))
+    assert [r["label"] for r in rows] == ["same"] * 12 + ["evil"]
+    assert rows[-1]["schedule"] == "at a WMI event: Q0 or Q1 or Q2 or Q3 or Q4"
+    assert "2 more events start it" in rows[-1]["note"] and "1 of its filters are not in the repository" in rows[-1]["note"]
+    assert "more than one" not in rows[-1]["note"] and "in the folder" not in rows[-1]["note"]
+    (row,), _ = rows_of(tmp_path / "b", monkeypatch, page(EVENT, record("CommandLineEventConsumer", Name="evil", WorkingDirectory="C:\\w"), BOUND))
+    assert "in the folder 'C:\\\\w'" in row["note"]
 
 
 def test_many_pages_and_a_page_that_is_no_table():
@@ -215,6 +238,6 @@ def test_the_copies_of_a_repository_and_their_number(tmp_path, monkeypatch):
         rows, result = rows_of(tmp_path / "b", monkeypatch, data, more=more)
     assert len(rows) == 1 and any("more than 1 WMI repositories" in n for n in result.notes)
     with monkeypatch.context() as patch:
-        patch.setattr(winpersist, "MAX_PLACE_ROWS", 1)
+        patch.setattr(winpersist, "MAX_SERVICE_ROWS", 1)
         rows, result = rows_of(tmp_path / "c", monkeypatch, page(EVENT, EVIL, BOUND, record("LogFileEventConsumer", Name="idle")))
     assert len(rows) == 1 and any("more than 1 subscriptions" in n for n in result.notes)
