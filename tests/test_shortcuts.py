@@ -466,6 +466,22 @@ def test_blocks_where_windows_comes_to_count_and_the_others_are_kept(flag, hidde
     assert link.target_path == "C:\\hidden.exe" and any('environment path "C:\\shown.exe"' in p for p in link.problems)
 
 
+@pytest.mark.parametrize("filler, said", [
+    (struct.pack("<II", 8, 0xA0000009) * 64, "more than 64 extra data blocks"),             # the target is after as many as are read
+    (struct.pack("<II", 8, 0xA0000009) + struct.pack("<II", 8, 0xA0000001), "environment variable block at offset"),
+    (struct.pack("<II", 8, 0xA0000009) + struct.pack("<II", 9000, 0xA0000001), "runs past the end of the file")])
+def test_blocks_in_an_overlong_text_that_are_not_all_read_are_said(filler, said):
+    """The security review's case: a target after many blocks was passed by with no word."""
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(filler + _hidden_target("C:\\hidden.exe"), b""), 0x40 | 0x80))
+    note, = [p for p in link.problems if "the target and the computer's name can be others than shown" in p]
+    assert said in note
+
+
+def test_the_rest_of_an_ordinary_long_text_is_no_damage():
+    link = shortcuts.parse_lnk(_lnk_with(_wstring("an icon " * 50), 0x40 | 0x80))
+    assert link.problems == [_over_limit("icon", 400)]
+
+
 def test_a_file_that_ends_in_its_overlong_text_is_read_where_windows_reads_it():
     raw = _lnk_with(_hiding(_hidden_target("C:\\hidden.exe"), b""), 0x40 | 0x80, b"")
     link = shortcuts.parse_lnk(raw[:-2])            # the text's last character is missing

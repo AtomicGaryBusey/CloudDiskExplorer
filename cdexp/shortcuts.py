@@ -354,22 +354,23 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> tuple[int 
     return end, None if seen_end == end else seen_end
 
 
-def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> None:
-    """The extra data blocks from `at`: the TrackerDataBlock and the EnvironmentVariableDataBlock are decoded."""
-    for _ in range(MAX_EXTRA_BLOCKS):
+def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> int:
+    """The extra data blocks from `at`: the TrackerDataBlock and the EnvironmentVariableDataBlock are decoded.
+    Returns how many blocks there were."""
+    for count in range(MAX_EXTRA_BLOCKS):
         if at + 4 > len(data):
             link.problems.append("the file ends before the end mark of its extra data: a block may be missing (the "
                                  "tracker's machine_id and droid_mac)")
-            return
+            return count
         size = struct.unpack_from("<I", data, at)[0]
         if size < 4:   # the terminal block
             rest = bytes(data[at + 4:]) if whole else b""
             if rest.strip(b"\0"):
                 link.problems.append(f"{len(rest)} byte(s) after its end mark (offset {at}), not read")
-            return
+            return count
         if size < 8 or at + size > len(data):
             link.problems.append(f"an extra data block at offset {at} runs past the end of the file")
-            return
+            return count
         signature = struct.unpack_from("<I", data, at + 4)[0]
         if size < {TRACKER_SIGNATURE: 0x60, ENVIRONMENT_SIGNATURE: 0x314}.get(signature, 0):
             what = "tracker (machine_id, droid_mac)" if signature == TRACKER_SIGNATURE else "environment variable"
@@ -387,6 +388,7 @@ def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> Non
             link.problems.append(f"an extra data block at offset {at} of no known kind (0x{signature:08X})")
         at += size
     link.problems.append(f"more than {MAX_EXTRA_BLOCKS} extra data blocks; the rest were not read")
+    return MAX_EXTRA_BLOCKS
 
 
 def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
@@ -428,7 +430,12 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
         _extra_data(data, at, link, whole)
     if windows_at is not None:      # blocks there count before the others, and what else is there is no fault: it is the rest of a text
         hidden = Shortcut()
-        _extra_data(data, windows_at, hidden, whole)
+        count = _extra_data(data, windows_at, hidden, whole)
+        unread = [p for p in hidden.problems if "after its end mark" not in p]
+        if count and unread:
+            link.problems.append(f"Windows reads on from inside the overlong text, where {count} blocks of extra data were read, not all of them "
+                                 f"whole: the target and the computer's name can be others than shown ({'; '.join(unread[:3])}"
+                                 + (f"; and {len(unread) - 3} more)" if len(unread) > 3 else ")"))
         blocks = {name: value for name in ("environment_path", "machine_id", "droid_volume", "droid_file", "droid_mac")
                   if (value := getattr(hidden, name)) is not None and value != getattr(link, name)}
         if blocks:
