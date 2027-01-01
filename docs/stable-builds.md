@@ -206,7 +206,7 @@ Commit `8e81765123acb91b5f7b2064bd84496daa3180ec`. Every whole run was at this c
 | macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run` | 11,081 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 194 passed each; both installs | 65 min |
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,095 passed, 174 skipped, 0 failed | 15 reports, all met | 1,018 of 1,018 | four Pythons: 192 each; both installs | 157 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,117 passed, 0 failed | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 194 each; both installs | 66 min |
-| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | running when the build was named | | | | |
+| Windows 11 ARM64 (the Surface laptop; ended after the build was named) | 2 | `tools/ci.py run` | 11,100 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 1,018 of 1,018 | four Pythons: 193 each; both installs | 147 min |
 | Linux x64, Azure VM | 2 | `tools/ci.py run` | asked for when the build was named | | | | |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
