@@ -236,6 +236,42 @@ def test_the_copy_of_the_boot_sector_is_found():
     assert mftmirror.backup_boot(io.BytesIO(bytes(data)), len(data)) is None
 
 
+def _freed(data: bytearray, record: int, raised: int, in_use: bool = False) -> None:
+    """The MFT record as Windows leaves it when it deletes the file: not in use, its sequence `raised`."""
+    at = MFT + record * 1024
+    assert data[at:at + 4] == b"FILE"
+    sequence, flags = struct.unpack_from("<H", data, at + 16)[0], struct.unpack_from("<H", data, at + 22)[0]
+    struct.pack_into("<H", data, at + 16, sequence + raised)
+    struct.pack_into("<H", data, at + 22, flags | 1 if in_use else flags & ~1)
+
+
+def test_what_was_deleted_with_its_folder_is_listed_in_it(whole, tmp_path):
+    """Windows raises a record's sequence by one as it frees it, and the folder was then taken for another: all it had held was an
+    orphan (670 files of a Windows 7 image, 590 of them with their folder's record still there)."""
+    held = {p: r for p, r in whole["paths"].items() if r["parent_path"] == whole["folder"] and not r["deleted"]}
+    assert held
+    once = bytearray(_image())
+    _freed(once, whole["record"], 1)
+    live, here = sorted({r["ref"] for r in held.values()})[0], {r["ref"] for r in held.values()}
+    for ref in here - {live}:
+        _freed(once, ref, 1)
+    _, idx, _ = _built(BadDisk(bytes(once)), tmp_path)
+    got = _paths(idx)
+    assert got[whole["folder"]]["deleted"] == 1
+    for path, row in held.items():
+        if row["ref"] != live:
+            assert got[path]["deleted"] == 1 and got[path]["parent_path"] == whole["folder"], path
+    # one still in use says that its folder was not deleted with it: what it names is not that folder
+    assert all(r["path"].startswith("/$Orphan/") for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (live,)))
+    # the record in use again, with the next number, is another's folder; freed a second time too
+    for raised, in_use in ((1, True), (2, False)):
+        again = bytearray(once)
+        _freed(again, whole["record"], raised - 1, in_use)
+        (tmp_path / f"{raised}").mkdir()
+        _, idx, _ = _built(BadDisk(bytes(again)), tmp_path / f"{raised}")
+        assert all(r["path"].startswith("/$Orphan/") for ref in here for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (ref,)))
+
+
 def test_an_index_that_left_out_what_lay_beside_damage_is_built_again(whole, tmp_path):
     at = MFT + whole["record"] * 1024
     _, idx, _ = _built(BadDisk(_image(), range(at, at + 512)), tmp_path)

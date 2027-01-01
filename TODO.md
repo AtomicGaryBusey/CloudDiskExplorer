@@ -375,6 +375,18 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 Found at the same time by reading public sample files beside another reader's numbers: shell items shown as `<UNKNOWN>` with no note
 (folders on an FTP server, folders in a ZIP on Windows XP, class 0x39, some items of the Control Panel).
 
+## Found by comparing with The Sleuth Kit on published test images (2027-01-01)
+
+- [x] NTFS: a file deleted together with its folder was listed as orphaned at the top.
+- [ ] Two file systems that are both valid in one partition (NTFS with ext2 or UFS behind it: DFTT 10): cdexp opens the first and says
+  nothing of the other. Say it in `info` and `check-disk`, then open it as a volume of its own.
+- [ ] FAT: an entry with the volume-label attribute that holds data, or is not in the root, is not listed, live or deleted
+  (`index._children`, `fatdeleted`, `fatcheck`, `fatdirent`). The attribute is a bit that anybody can set: list the file, and say so
+  (DFTT 9).
+- [ ] `timeline`: the streams of NTFS files, deleted names of ext, the real mode and owner.
+- [ ] The DFTT images with their published answers as tests: fetched, not committed (GPL). Compare `fls` and `icat` with our readers where
+  The Sleuth Kit is installed, as `mactime` is now.
+
 ## Test files written to the internal disk (2027-01-01)
 
 One whole run writes about 141 GB, a quarter of it by tests/test_spaces.py. On this Mac the lanes now put their temporary files on an

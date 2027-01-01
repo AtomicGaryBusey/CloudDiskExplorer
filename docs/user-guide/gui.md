@@ -466,7 +466,7 @@ For performance figures, see the [research log](../research-log.md).
 Paths and names show as the file system stores them, with one exception. A crafted entry can hold a `/` or NUL inside a name.
 It shows as `\x2f` or `\x00`, so it cannot pose as a path into another folder.
 
-NTFS orphans are entries whose parent no longer exists. They are in `/$Orphan`, together with entries whose path would be
+NTFS orphans are entries whose parent is not known: its record is in use again, or is lost. They are in `/$Orphan`, together with entries whose path would be
 longer than 32,767 characters.
 
 ### A disk that changes while it is open

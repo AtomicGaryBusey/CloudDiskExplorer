@@ -649,7 +649,7 @@ Paths always use `/`.
 | `PATH:STREAM` | An alternate data stream (NTFS, ReFS, UDF) or an extended attribute (HFS+, APFS) |
 | `PATH::$REPARSE_POINT` | NTFS, `cat` only: the raw contents of an attribute |
 | `\xNN`, `\uNNNN` | A character as hex digits, as cdexp prints names with characters that do not print |
-| `/$Orphan/...` | NTFS entries whose folder no longer exists |
+| `/$Orphan/...` | NTFS entries whose folder is not known: its record is in use again, or is lost. A file that was deleted together with its folder keeps its path |
 
 ```sh
 cdexp stat web01 @0

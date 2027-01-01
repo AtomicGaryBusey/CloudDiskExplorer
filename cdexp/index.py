@@ -171,9 +171,9 @@ MAX_LOG_DELETED = 100_000            # files deleted within the metadata log lis
 FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 # NTFS volumes with damaged MFT records: 1: what is left around one is listed, with its note, and the entries of a lost
 # folder are kept together. 2: the build's warnings are among the index's problems. 3: a deleted file says when another
-# deleted one claims its clusters. 4: that one by its record's number, and where not all was compared. Indexes that
-# counted no deleted and no damaged record stay as they are
-NTFS_READER = "4"
+# deleted one claims its clusters. 4: that one by its record's number, and where not all was compared. 5: what was deleted
+# with its folder is listed in it. Indexes that counted no deleted and no damaged record stay as they are
+NTFS_READER = "5"
 MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
 MOST_DECODED = 4                     # times that many are looked at: with the sparse ones, and those of no cluster
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
@@ -1608,6 +1608,17 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         lost_folders[path] = parent, parent_seq
         return path
 
+    def folder_of(segment: int, parent: int | None, parent_seq: int | None) -> bool:
+        """Whether the record `parent` is still the folder that `segment` names. Windows raises a record's sequence by one as
+        it frees it, so a deleted folder's is one more than what was deleted with it says (after 65,535 comes 1). One in use
+        with that number is another's: what names the one before it stays an orphan."""
+        record = records.get(parent)
+        if record is None or not record[2]:
+            return False
+        sequence, in_use, _ = record
+        return sequence == parent_seq or (not in_use and not records[segment][1] and parent_seq
+                                          and sequence == (parent_seq + 1 if parent_seq < 0xFFFF else 1))
+
     def resolve(segment: int) -> str:
         chain = []
         on_chain = set()  # a list alone makes the cycle check quadratic in the depth
@@ -1619,8 +1630,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
             chain.append(current)
             on_chain.add(current)
             parent, parent_seq, _ = primary[current]
-            parent_record = records.get(parent)
-            if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
+            if not folder_of(current, parent, parent_seq):
                 paths[current] = _join(orphanage(parent, parent_seq), primary[current][2])  # deleted, reused or lost
                 chain.pop()
                 break
@@ -1638,8 +1648,7 @@ def _build_ntfs(volume: Volume, disk, index: Index, log) -> dict:
         if segment == 5:
             continue
         sequence, in_use, is_dir = records[segment]
-        parent_record = records.get(parent)
-        if parent_record is None or parent_record[0] != parent_seq or not parent_record[2]:
+        if not folder_of(segment, parent, parent_seq):
             parent_path = orphanage(parent, parent_seq)
             orphans += parent_path != "/"
         else:

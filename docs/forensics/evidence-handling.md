@@ -83,8 +83,9 @@ Cloud Disk Explorer opens each output file with exclusive creation. Thus, it nev
 - **Deleted entries** are MFT records whose in-use flag is clear. Their names and metadata are complete. But
   other data can be in the place of their contents. Thus, the contents that you get from a deleted file can be
   incorrect. `ls` shows these entries with an `x` flag. `cp` skips them unless you use `--deleted`.
-- **Orphans** are entries whose parent folder record was deleted or used again. Cloud Disk Explorer finds them with the
-  sequence number of the parent, and lists them in `/$Orphan`.
+- **Orphans** are entries whose parent folder record was used again or is lost. Cloud Disk Explorer finds them with the
+  sequence number of the parent, and lists them in `/$Orphan`. Windows increases that number by one when it deletes a
+  folder. Thus, the files that were deleted together with a folder are listed in that folder, also as deleted.
 - **Shared paths:** a deleted file and its live replacement, or two orphans, can have the same path. Commands then use
   the live entry and print a note that lists the others. To select only one entry, use `@N` (its MFT segment or inode
   number). Exports give entries with the same path a ` (deleted, ref N)` suffix. The manifest maps each path to its

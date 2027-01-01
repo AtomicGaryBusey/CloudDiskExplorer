@@ -74,7 +74,7 @@ system.
 ## Deleted files, and files with the same path
 
 - An `x` flag shows a deleted NTFS entry.
-- `/$Orphan` lists the entries whose parent folder does not exist now.
+- `/$Orphan` lists the entries whose parent folder is not known: its record is in use again, or is lost.
 - More than one entry can have the same path, for example a deleted file and the file that replaced it. The commands
   then use the live entry, and a note lists the others.
 - `@N` selects one entry by its MFT segment or inode number: `cdexp stat web01 "@115912"`. The quotation marks are for
