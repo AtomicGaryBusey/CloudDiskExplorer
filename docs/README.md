@@ -121,7 +121,7 @@ pages below.
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Development setup, code style, tests, commit messages, and security-sensitive areas |
 | [testing.md](testing.md) | Running the tests, what each test covers, fixtures and their generators, independent checks (libmirage, hdiutil), and the cloud integration checks |
 | [../SECURITY.md](../SECURITY.md) | Threat model and how to report a vulnerability |
-| [release-notes/index.md](release-notes/index.md) | What is new and what changed in each version, for users: [0.1.1](release-notes/0.1.1.md), [0.1.0](release-notes/0.1.0.md) |
+| [release-notes/index.md](release-notes/index.md) | What is new and what changed in each version, for users: [0.1.2](release-notes/0.1.2.md), [0.1.1](release-notes/0.1.1.md), [0.1.0](release-notes/0.1.0.md) |
 | [../CHANGELOG.md](../CHANGELOG.md) | Changes by version |
 | [../frontend/README.md](../frontend/README.md) | Building and developing the GUI frontend |
 

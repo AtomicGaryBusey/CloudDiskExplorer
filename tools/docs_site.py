@@ -65,6 +65,7 @@ PAGES = [
     ("docs/user-guide/how-it-reads.md", "how-it-reads", "Reference", "How cdexp reads a disk"),
     ("docs/user-guide/how-we-tested.md", "how-we-tested", "Reference", "How we tested the readers"),
     ("docs/release-notes/index.md", "release-notes/index", "Reference > Release notes", "All releases"),
+    ("docs/release-notes/0.1.2.md", "release-notes/0.1.2", "Reference > Release notes", "0.1.2"),
     ("docs/release-notes/0.1.1.md", "release-notes/0.1.1", "Reference > Release notes", "0.1.1"),
     ("docs/release-notes/0.1.0.md", "release-notes/0.1.0", "Reference > Release notes", "0.1.0"),
 ]
