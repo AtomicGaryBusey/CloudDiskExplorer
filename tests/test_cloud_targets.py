@@ -194,7 +194,7 @@ def test_the_windows_target_takes_each_kind_of_account_and_an_older_installation
     assert not _matches("windows", "/users/ann/ntuser.dat", False)
 
 
-def test_what_a_target_looked_for_and_did_not_find_is_said():
+def test_what_a_target_looked_for_and_did_not_find_is_said(monkeypatch):
     entry = {"path": "/Windows/System32/config/SAM", "id": 1}
     said = targets.unmatched(["windows", "azure-windows"], [(entry, ""), ({"path": "/$Extend/$UsnJrnl", "id": 2}, "$J")], True)
     count, azure = len(targets.TARGETS["windows"]["patterns"]), len(targets.TARGETS["azure-windows"]["patterns"])
@@ -202,3 +202,5 @@ def test_what_a_target_looked_for_and_did_not_find_is_said():
     assert "config/SAM*" not in said[0] and "$UsnJrnl:$J" not in said[0] and "$UsnJrnl:$Max" in said[0]
     assert said[1] == f"azure-windows: {azure} of its {azure} patterns"
     assert ops.collect_unmatched(SimpleNamespace(case_insensitive=True), [], []) == ""
+    monkeypatch.setitem(targets.TARGETS, "small", {"description": "", "patterns": ["/Windows/System32/config/SAM*"]})
+    assert ops.collect_unmatched(SimpleNamespace(case_insensitive=True), ["small"], [(entry, "")]) == ""       # all of it was there

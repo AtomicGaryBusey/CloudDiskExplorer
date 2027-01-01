@@ -248,25 +248,32 @@ def _freed(data: bytearray, record: int, raised: int, in_use: bool = False) -> N
 def test_what_was_deleted_with_its_folder_is_listed_in_it(whole, tmp_path):
     """Windows raises a record's sequence by one as it frees it, and the folder was then taken for another: all it had held was an
     orphan (670 files of a Windows 7 image, 590 of them with their folder's record still there)."""
-    held = {p: r for p, r in whole["paths"].items() if r["parent_path"] == whole["folder"] and not r["deleted"]}
-    assert held
+    # the folder with the most different files: the one of `whole` has one file, under hundreds of names
+    within: dict = {}
+    for r in whole["paths"].values():
+        if r["parent_path"] and r["parent_path"] != "/" and not r["parent_path"].startswith("/$") and r["kind"] == "file" and not r["deleted"]:
+            within.setdefault(r["parent_path"], set()).add(r["ref"])
+    folder = max(within, key=lambda path: len(within[path]))
+    record = whole["paths"][folder]["ref"]
+    held = {p: r for p, r in whole["paths"].items() if r["parent_path"] == folder and r["kind"] == "file" and not r["deleted"]}
+    assert len(within[folder]) > 2
     once = bytearray(_image())
-    _freed(once, whole["record"], 1)
+    _freed(once, record, 1)
     live, here = sorted({r["ref"] for r in held.values()})[0], {r["ref"] for r in held.values()}
     for ref in here - {live}:
         _freed(once, ref, 1)
     _, idx, _ = _built(BadDisk(bytes(once)), tmp_path)
     got = _paths(idx)
-    assert got[whole["folder"]]["deleted"] == 1
+    assert got[folder]["deleted"] == 1
     for path, row in held.items():
         if row["ref"] != live:
-            assert got[path]["deleted"] == 1 and got[path]["parent_path"] == whole["folder"], path
+            assert got[path]["deleted"] == 1 and got[path]["parent_path"] == folder, path
     # one still in use says that its folder was not deleted with it: what it names is not that folder
     assert all(r["path"].startswith("/$Orphan/") for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (live,)))
     # the record in use again, with the next number, is another's folder; freed a second time too
     for raised, in_use in ((1, True), (2, False)):
         again = bytearray(once)
-        _freed(again, whole["record"], raised - 1, in_use)
+        _freed(again, record, raised - 1, in_use)
         (tmp_path / f"{raised}").mkdir()
         _, idx, _ = _built(BadDisk(bytes(again)), tmp_path / f"{raised}")
         assert all(r["path"].startswith("/$Orphan/") for ref in here for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (ref,)))
