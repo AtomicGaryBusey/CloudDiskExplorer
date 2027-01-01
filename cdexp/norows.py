@@ -186,9 +186,21 @@ def reasons_for(session, looked: list[Looked]) -> list[tuple[str, str]]:
     return reasons + of_folders(session, None if everywhere else places)
 
 
-def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None) -> tuple[list[str], str] | None:
+NOT_USUAL = "not read, as that is not the usual place"
+_INSTALLATION = re.compile(r"(?i)^(.*)/(?:(?:windows|winnt)/(?:system32|appcompat|serviceprofiles)|users|documents and settings)/")
+
+
+def installation(path: str) -> str:
+    """The folder that holds the Windows, or the copy of one, which a hive or a cache file is of: "" for the root of the volume."""
+    found = _INSTALLATION.match(path)
+    return found.group(1) if found else path.rpartition("/")[0]
+
+
+def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None, ends: tuple = (),
+              then: str = "Give a path to read them") -> tuple[list[str], str] | None:
     """(the live paths of the kind that an analysis does not look at, the words for them), where no path was given: its usual
-    places (paths, or the pattern of its files from the root) below another folder, such as Windows.old or a copy of a disk's files, and what `wide` has at the root beside the usual."""
+    places (paths, or the pattern of its files from the root) below another folder, such as Windows.old or a copy of a disk's files, and what `wide` has at the root beside the usual. A pattern with more than one open end would take a time that grows with the
+    square of a path's length, on paths that the disk's writer chose: `ends` has the ends of the files' names instead."""
     if getattr(opts, "path", None):
         return None
     db, found = session.index.db, []
@@ -198,7 +210,7 @@ def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None) -
             raise ValueError("the pattern must be from the root")
         below = re.compile("(?i)/.+" + usual.pattern[len(begins):] if wide is None else "(?i)(?:/.+)?" + wide.pattern[len(begins):])
         found = [r["path"] for r in db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 ORDER BY path")
-                 if below.match(r["path"]) and not usual.match(r["path"])]
+                 if (not ends or r["path"].lower().endswith(ends)) and below.match(r["path"]) and not usual.match(r["path"])]
     else:
         tails = [path.lower() for path in usual]
         for tail in tails:
@@ -209,8 +221,8 @@ def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None) -
         return None
     places = found if len(found) <= 3 else list(dict.fromkeys(path.rpartition("/")[0] or "/" for path in found))
     shown = ", ".join(cli._printable(path) for path in places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
-    return found, (f"{what} are also at {shown}: not read, as that is not the usual place (an older installation in Windows.old, another Windows folder, or a copy). "
-                   f"Give a path to read them")
+    return found, (f"{what} are also at {shown}: {NOT_USUAL} (an older installation in Windows.old, another Windows folder, or a copy). "
+                   f"{then}")
 
 
 def explained(session, result, looked: Callable[[], list[Looked]], said: Iterable = (), beside: Callable = lambda: None):

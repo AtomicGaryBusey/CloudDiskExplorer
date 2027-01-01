@@ -742,6 +742,9 @@ a note says where, and that they were not read. Give that path to read them:
 cdexp prefetch web01 /Windows.old/Windows/Prefetch
 ```
 
+`clock-changes` has the same note, but takes no path: use `evtx` for those logs. `execution` and `launched` read the registry of every
+Windows on the volume. When there is more than one, a note names them, and `launched` adds their runs together.
+
 ### Timestamps
 
 cdexp shows times in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `-` means none, `?` out of range.

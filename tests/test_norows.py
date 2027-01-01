@@ -533,7 +533,7 @@ def test_the_system_views_say_that_a_linux_in_a_folder_is_not_read(tmp_path, mon
         made.writestr("auto/etc/passwd", "root:x:0:0::/root:/bin/sh\n")
     said = str(run(capsys, view, str(archive)))
     assert "only for Linux and macOS" in said and "Linux in /auto" in said
-    assert '"not_read": "' in str(run(capsys, view, str(archive), "--json"))
+    assert '"system_in_folder": "' in str(run(capsys, view, str(archive), "--json"))
 
 
 def test_no_number_of_made_up_folders_hides_a_system(tmp_path, monkeypatch):
@@ -570,11 +570,11 @@ def test_an_older_installation_that_is_not_read_is_said(tmp_path, monkeypatch, k
 
 
 def test_where_the_usual_places_are_not(tmp_path, monkeypatch):
-    from cdexp.analyses.records import EVTX_USUAL, EVTX_WIDE
+    from cdexp.analyses.records import EVTX_ENDS, EVTX_USUAL, EVTX_WIDE
 
     paths = ["/Windows/System32/config/SysEvent.Evt", "/Windows.old/Windows/System32/config/SYSTEM", "/WINNT/system32/config/AppEvent.Evt"]
     session = _session(tmp_path, monkeypatch, dict.fromkeys(paths, b"x"))
-    assert norows.elsewhere(session, types.SimpleNamespace(), "event logs", EVTX_USUAL, EVTX_WIDE)[0] == ["/WINNT/system32/config/AppEvent.Evt"]
+    assert norows.elsewhere(session, types.SimpleNamespace(), "event logs", EVTX_USUAL, EVTX_WIDE, EVTX_ENDS)[0] == ["/WINNT/system32/config/AppEvent.Evt"]
     many = [f"/c/{n}/Windows/System32/winevt/Logs/{m}.evtx" for n in range(5) for m in range(3)]
     found, said = norows.elsewhere(_session(tmp_path, monkeypatch, dict.fromkeys(many, b"x")), types.SimpleNamespace(), "event logs", EVTX_USUAL)
     assert len(found) == 15 and "/c/2/Windows/System32/winevt/Logs and 2 more: not read" in said
@@ -586,3 +586,55 @@ def test_what_is_elsewhere_is_a_note_beside_rows(tmp_path, monkeypatch):
         result = types.SimpleNamespace(rows=iter(rows), notes=[], summary={})
         assert list(norows.explained(session, result, lambda: [Looked("n")], beside=lambda: (["/p/q"], "there")).rows) == rows
         assert result.notes == notes and result.summary["elsewhere"] == 1
+
+
+def _bcf(path):
+    return b"\xfe\xff\xee\xff\x11\x22\x00\x00" + bytes(12) + len(path).to_bytes(4, "little") + path.encode("utf-16-le") + b"\x00\x00"
+
+
+def test_runs_of_two_installations_are_said_to_be(tmp_path, monkeypatch):
+    """The audit of 2027-01-01: execution lists, and launched adds up, what two installations recorded, with no word of it."""
+    here, old = "/Windows/AppCompat/Programs/RecentFileCache.bcf", "/Windows.old/Windows/AppCompat/Programs/RecentFileCache.bcf"
+    one, two = _bcf("c:\\a\\one.exe"), _bcf("c:\\a\\two.exe")
+    for kind, words in (("execution", "the rows are of 2 Windows installations"), ("launched", "are added together here: /, /Windows.old")):
+        result, rows = _result(_session(tmp_path, monkeypatch, {here: one, old: two}), kind)
+        assert len(rows) == 2 and result.summary["installations"] == ["/", "/Windows.old"]
+        assert any(words in n for n in result.notes), result.notes
+        result, rows = _result(_session(tmp_path, monkeypatch, {here: one}), kind)
+        assert len(rows) == 1 and "installations" not in result.summary
+
+
+def test_launched_says_what_its_sources_did_not_read(tmp_path, monkeypatch):
+    contents = {"/Windows/AppCompat/Programs/RecentFileCache.bcf": _bcf("c:\\a\\one.exe"), "/Windows/Prefetch/A.EXE-1.pf": b"x",
+                "/Windows.old/Windows/Prefetch/B.EXE-2.pf": b"x", "/Windows.old" + READS["jumplists"]: b"x", READS["jumplists"]: b"x"}
+    result, _ = _result(_session(tmp_path, monkeypatch, contents), "launched")
+    told = [n.split(":")[0] for n in result.notes if norows.NOT_USUAL in n]
+    assert "prefetch" in told and ("jumplists" in told or any("jumplists" in n and "Windows.old" in n for n in result.notes)), result.notes
+
+
+def test_clock_changes_says_which_logs_it_leaves(tmp_path, monkeypatch):
+    log = "/Windows.old/Windows/System32/winevt/Logs/System.evtx"
+    result, _ = _result(_session(tmp_path, monkeypatch, {log: b"x", "/Windows/System32/winevt/Logs/System.evtx": b"x"}), "clock-changes")
+    assert result.summary["elsewhere"] == 1 and any(log in n and "`evtx` reads them" in n for n in result.notes)
+
+
+@pytest.mark.parametrize("path,folder", [
+    ("/Windows/System32/config/SYSTEM", ""), ("/Users/a/NTUSER.DAT", ""), ("/Windows.old/Users/a/NTUSER.DAT", "/Windows.old"),
+    ("/Users/bob/case/Windows/System32/config/SYSTEM", "/Users/bob/case"), ("/C/Windows/appcompat/Programs/Amcache.hve", "/C"),
+    ("/hives/Amcache.hve", "/hives")])
+def test_the_installation_a_file_is_of(path, folder):
+    assert norows.installation(path) == folder
+
+
+def test_a_deep_made_up_path_costs_no_more_than_its_length(tmp_path, monkeypatch):
+    """A pattern with two open ends took a time that grows with the square of the length."""
+    import time
+
+    from cdexp.analyses import records, winexec
+
+    deep = {f"/x{'/windows/system32/config' * 1200}/{n}.txt": b"" for n in range(40)} | {f"/x{'/windows/prefetch' * 1700}/{n}.txt": b"" for n in range(40)}
+    session = _session(tmp_path, monkeypatch, deep)
+    began = time.process_time()
+    assert norows.elsewhere(session, None, "x", records.EVTX_USUAL, records.EVTX_WIDE, records.EVTX_ENDS) is None
+    assert norows.elsewhere(session, None, "x", winexec.PREFETCH_FILES, ends=(".pf",)) is None
+    assert time.process_time() - began < 1

@@ -14,6 +14,8 @@ from cdexp.analyses import winruns
 
 UTC = datetime.timezone.utc
 
+NO_ENTRIES = types.SimpleNamespace(execute=lambda *_: [])       # a stand-in index's, for norows.elsewhere
+
 
 def _rec(n, provider, event_id, data):
     return evtx.Record(record=n, time_created=datetime.datetime(2015, 3, 23, 19, 8, 15, tzinfo=UTC),
@@ -33,7 +35,7 @@ def test_changes_their_jump_and_who_made_them(monkeypatch):
                 _rec(4, "Microsoft-Windows-Security-Auditing", 4616,
                      {"PreviousTime": "2015-03-25T10:34:25Z", "NewTime": "2015-03-22T14:33:53Z",
                       "ProcessName": "C:\\Windows\\System32\\oobe\\msoobe.exe", "SubjectUserName": "PC$"})]}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -63,7 +65,7 @@ def test_logons_and_shutdowns_inside_a_jumps_window_are_flagged(monkeypatch):
                 event(6, "Microsoft-Windows-Security-Auditing", 4624, at(13)),
                 event(7, "Some-Other-Provider", 4624, at(10, 5))]          # the ID alone is not the event
     logs = {"/Windows/System32/winevt/Logs/System.evtx": system, "/Windows/System32/winevt/Logs/Security.evtx": security}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -93,7 +95,7 @@ def test_a_logon_with_two_records_is_one_event_in_a_jumps_window(monkeypatch):
     logs = {"/Windows/System32/winevt/Logs/System.evtx": [
                 _rec(1, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(12), "NewTime": at(9)})],
             "/Windows/System32/winevt/Logs/Security.evtx": security}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -118,7 +120,7 @@ def test_windows_are_found_by_bisection_and_the_cap_is_said(monkeypatch):
                           data={}, chunk=0) for i in range(50_000)]
     logs = {"/Windows/System32/winevt/Logs/System.evtx": jumps,
             "/Windows/System32/winevt/Logs/Security.evtx": logons}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     monkeypatch.setattr(ops, "MAX_WINDOW_EVENTS", 40_000)
@@ -239,7 +241,7 @@ def test_a_forward_jump_over_times_already_written_was_a_slow_clock_set_right(mo
               _rec(7, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(29, 19, 58), "NewTime": at(30, 0, 58)}),
               _rec(8, "Microsoft-Windows-Kernel-General", 1, {"OldTime": at(30, 3), "NewTime": at(30, 4)})]
     logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -266,7 +268,7 @@ def test_slow_clock_claims_only_what_the_log_shows(monkeypatch):
 
     def run(records):
         logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
-        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
         monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
         monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
         result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -313,7 +315,7 @@ def _changes(monkeypatch, **named):
                                  {"OldTime": at if at is None else _hour(at), "NewTime": to if to is None else _hour(to)}
                                  if kind == "set" else {}), time_created=None if at is None else _hour(at))
         for n, kind, at, to in records] for name, records in named.items()}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -429,7 +431,7 @@ def test_logged_again_is_counted_exactly_for_every_set_back(monkeypatch):
 
     def run(records):
         logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
-        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
         monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
         monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
         return ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -480,7 +482,7 @@ def test_a_set_back_logged_only_in_security_explains_a_later_forward_jumps_recor
     def run(system, security):
         logs = {"/Windows/System32/winevt/Logs/System.evtx": system,
                 "/Windows/System32/winevt/Logs/Security.evtx": security}
-        index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+        index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
         monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
         monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
         result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -518,7 +520,7 @@ def test_one_change_from_both_logs_is_one_row_and_the_windows_are_given(monkeypa
                 _rec(7, "Microsoft-Windows-Security-Auditing", 4616,
                      {"PreviousTime": "2021-04-29T19:58:40Z", "NewTime": "2021-04-30T00:58:42Z",
                       "ProcessName": "C:\\Windows\\System32\\VBoxService.exe", "SubjectUserName": "SYSTEM"})]}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -555,7 +557,7 @@ def test_a_session_that_ran_fast_and_was_set_right_with_no_change_logged(monkeyp
                     {"OldTime": at(10, 6), "NewTime": at(9, 50)}),       # explains the next step
               event(7, "Service Control Manager", 7036, at(9, 51))]
     logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -665,7 +667,7 @@ def test_many_set_backs_to_one_time_are_not_looked_through_again_for_every_step(
         records.append(event(n + 1, "EventLog", 6005, at(0)))
         n += 2
     logs = {"/Windows/System32/winevt/Logs/System.evtx": records}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     # A count, not a time: 64 candidates a step is under two million lines; all 3,000 of them are tens of millions.
@@ -839,7 +841,7 @@ def test_one_change_logged_twice_is_one_verdict_naming_both_logs(monkeypatch):
                 event(6, "Microsoft-Windows-Eventlog", 4608, at(11, 30)),
                 event(7, "Microsoft-Windows-Security-Auditing", 4616, at(10),
                       {"PreviousTime": at(15), "NewTime": at(10)})]}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -867,7 +869,7 @@ def test_a_pair_whose_kept_record_has_no_start_still_gives_its_verdict(monkeypat
             "/Windows/System32/winevt/Logs/Security.evtx": [
                 event(7, "Microsoft-Windows-Security-Auditing", 4616, at(10),
                       {"PreviousTime": at(15), "NewTime": at(10)})]}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -895,7 +897,7 @@ def test_a_pair_where_only_the_twin_is_large_keeps_its_verdict(monkeypatch):
                 event(3, "Microsoft-Windows-Kernel-General", 1, under, {"OldTime": at(15), "NewTime": under})],
             "/Windows/System32/winevt/Logs/Security.evtx": [
                 event(7, "Microsoft-Windows-Security-Auditing", 4616, over, {"PreviousTime": at(15), "NewTime": over})]}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -922,7 +924,7 @@ def test_a_step_at_a_boot_beside_a_logged_change_says_what_it_most_likely_is(mon
         event(3, "EventLog", 6005, at(9, 0, 1)),                       # the next boot, the clock five hours slow
         event(4, "Microsoft-Windows-Kernel-General", 1, at(14, 0, 8),
               {"OldTime": at(9, 0, 6), "NewTime": at(14, 0, 8)})]}      # set forward 5 s after the boot
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -1135,7 +1137,7 @@ def test_a_boot_step_the_next_session_corrects_forward_is_its_slow_start(monkeyp
               event(6, "Microsoft-Windows-Kernel-General", 1, at(12, 15),   # set forward 7500 s at 10:10
                     {"OldTime": at(10, 10), "NewTime": at(12, 15)})]
     logs = {"/Windows/System32/winevt/Logs/System.evtx": system}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
     result = ops.run_clock_changes(types.SimpleNamespace(index=index), types.SimpleNamespace(), lambda m: None)
@@ -1181,7 +1183,7 @@ def test_a_slow_starts_search_is_capped(monkeypatch):
               event(6, "Microsoft-Windows-Kernel-General", 1, at(12, 15),
                     {"OldTime": at(10, 10), "NewTime": at(12, 15)})]
     logs = {"/Windows/System32/winevt/Logs/System.evtx": system, "/Windows/System32/winevt/Logs/Security.evtx": others}
-    index = types.SimpleNamespace(lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
+    index = types.SimpleNamespace(db=NO_ENTRIES, lookup=lambda p: {"path": p, "kind": "file"} if p in logs else None)
     monkeypatch.setattr(ops, "_read_capped", lambda session, row, cap: row["path"])
     monkeypatch.setattr(evtx, "read", lambda path, problems: iter(logs[path]))
 

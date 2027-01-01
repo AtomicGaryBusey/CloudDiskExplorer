@@ -440,8 +440,8 @@ def test_the_system_views_say_what_is_in_a_folder(server, tmp_path):
         server.wait_job(job["id"])
     for view in ("accounts", "network", "system", "timezone"):
         answer = server.json("GET", vol_url("z", "0", view))
-        assert answer["found"] == [] and "Linux in /auto" in answer["not_read"], view
-    assert "not_read" not in server.json("GET", vol_url("z", "0", "usb"))
+        assert answer["found"] == [] and "Linux in /auto" in answer["system_in_folder"], view
+    assert "system_in_folder" not in server.json("GET", vol_url("z", "0", "usb"))
 
 
 # -- unlocking encrypted volumes ---------------------------------------------------------------

@@ -4135,7 +4135,7 @@ def cmd_timezone(args):
     below = None if found else norows.unix_below(session.index)
     if args.json:
         print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found,
-                          **({"not_read": below} if below else {})}, indent=2))
+                          **({"system_in_folder": below} if below else {})}, indent=2))
     elif not found:
         why = (" A FAT volume (a memory card, a USB drive) records local times with no offset, so it cannot tell the "
                "zone itself." if session.volume.fs_type == "fat" else "")
@@ -4938,7 +4938,7 @@ def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, an
     below = norows.unix_below(session.index) if not found and "macOS" in what else None
     if args.json:
         print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found,
-                          **({"not_read": below} if below else {})}, indent=2, default=str))
+                          **({"system_in_folder": below} if below else {})}, indent=2, default=str))
     elif not found:
         print(f"volume {session.volume.label} ({session.volume.fs_type}): no {what} found" + (f"; {below}" if below else ""))
     for finding in found if not args.json else ():

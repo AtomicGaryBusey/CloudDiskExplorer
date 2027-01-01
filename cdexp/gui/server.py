@@ -2143,7 +2143,7 @@ class App:
             except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
             below = None if found else norows.unix_below(index)
-        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"not_read": below} if below else {})}
+        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"system_in_folder": below} if below else {})}
 
     def zone(self, name, label) -> dict:
         """A volume's zone of record and where it comes from (cdexp zone)."""
@@ -2234,7 +2234,7 @@ class App:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
                     finding[field] = scrub(finding[field])
-        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"not_read": below} if below else {})}
+        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"system_in_folder": below} if below else {})}
 
     @staticmethod
     def _clock_asked(query) -> bool:

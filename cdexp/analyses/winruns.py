@@ -248,6 +248,7 @@ def run_launched(session, opts, log) -> Result:
     notes: list = []
     left_out = Counter()
     silent: list = []           # why each source gave nothing, as no_rows takes the reasons
+    joined_from: list = []      # the Windows installations whose hives gave rows, where there is more than one
 
     def heard(name, result):
         """What a source, its rows read, says of having none, or of what it did not read."""
@@ -321,6 +322,7 @@ def run_launched(session, opts, log) -> Result:
         notes.extend(f"execution: {n}" for n in execution.notes
                      if ("not found" in n or "not read" in n) and not n.startswith("0 rows: "))
         heard("execution", execution)
+        joined_from[:] = (getattr(execution, "summary", None) or {}).get("installations") or []
     except SystemExit as exc:
         notes.append(f"the registry's execution evidence not read: {exc}")
         silent.append(("not read", notes[-1]))
@@ -343,6 +345,7 @@ def run_launched(session, opts, log) -> Result:
             if row["file_created"] and (got["prefetch_first"] is None or row["file_created"] < got["prefetch_first"]):
                 got["prefetch_first"], got["first_modified"] = row["file_created"], row.get("file_modified")
         heard("prefetch", listed)
+        notes.extend("prefetch: " + n.removeprefix("0 rows: ") for n in getattr(listed, "notes", None) or () if norows.NOT_USUAL in n)
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
@@ -382,6 +385,7 @@ def run_launched(session, opts, log) -> Result:
             if row.get("user"):
                 got["users"].add(row["user"])
         heard("jumplists", listed)
+        notes.extend("jumplists: " + n.removeprefix("0 rows: ") for n in getattr(listed, "notes", None) or () if norows.NOT_USUAL in n)
     except SystemExit as exc:
         notes.append(f"jump lists not read: {exc}")
         silent.append(("not read", notes[-1]))
@@ -498,6 +502,12 @@ def run_launched(session, opts, log) -> Result:
                 f"last_run is the time of the run"
                 + (f". {long} of them by more than {PREFETCH_WRITTEN_WITHIN} s, which that delay does not explain"
                    if long else "") + ". Each such row's note says what is known of it")
+        if joined_from:
+            result.summary["installations"] = joined_from
+            result.notes.append(f"the runs of {len(joined_from)} Windows installations or copies of one are added together here: "
+                                + ", ".join(cli._printable(place) for place in joined_from[:5])
+                                + (f" and {len(joined_from) - 5} more" if len(joined_from) > 5 else "")
+                                + "; the rows of `execution` are one for each, and their artifact says which")
         joined = sorted(r["program"] for r in made if (r.get("folders") or 0) > 1)
         result.summary["joined_folders"] = joined[:MAX_RAN_NOT_INSTALLED]
         if joined:
@@ -1090,6 +1100,10 @@ def _last_session(starts: dict, stops: dict, resets: dict, unplaced: list) -> di
                                             and not (twin and twin[0] == path and (twin[1] or 0) > record))), None)
     return {"boot": _ns_text(boot), "clock_set": _ns_text(after[1]) if after else None,
             "shutdown_logged": _ns_text(stop[1]) if stop else None, "clock_set_elsewhere": elsewhere, "log": path}
+
+
+CLOCK_LOGS = re.compile(r"(?i)^/windows/system32/winevt/logs/(?:system|security)\.evtx$")
+CLOCK_LOG_NAMES = ("/system.evtx", "/security.evtx")
 
 
 def run_clock_changes(session, opts, log) -> Result:
@@ -1868,6 +1882,11 @@ def run_clock_changes(session, opts, log) -> Result:
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")
+        other = None if opts is None else norows.elsewhere(session, None, "System and Security event logs", CLOCK_LOGS, ends=CLOCK_LOG_NAMES,
+                                                           then="`evtx` reads them where a path is given")
+        if other:
+            result.summary["elsewhere"] = len(other[0])
+            result.notes.append(other[1])
         result.notes.extend(problems)
 
     result = _simple_result("clock-changes", CLOCK_COLUMNS, rows)

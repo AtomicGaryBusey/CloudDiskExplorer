@@ -453,8 +453,8 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
-| `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where |
-| `systems-in-folders` | what a command looks for at the root of a volume, and that is there in the folder of a system (a collection's zip), is `not read` with its path, and not `not found`; `not_read` of `accounts`, `network`, `system` and `timezone` |
+| `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`, or of a `clock-changes` job: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where. Also `installations` in the summary of `execution` and `launched`: the folders of the Windows installations that gave rows, where there are more than one |
+| `systems-in-folders` | what a command looks for at the root of a volume, and that is there in the folder of a system (a collection's zip), is `not read` with its path, and not `not found`; `system_in_folder` of `accounts`, `network`, `system` and `timezone` |
 | `phone-places` | `browser-history` reads the browsers of Android and says who used them (`user`: `Android user N`, or `mobile` on iOS), and counts the databases at unknown places in `other_places`; `tcc` reads the `TCC.db` of iOS; `biome` has `device` and `other_devices` |
 | `fscrypt-said` | An entry of ext4 or F2FS that fscrypt encrypts has that in `entry_note`, its contents' hashes have it in their notes, ext4 names are the ones that Linux shows without the key, and `find` has the filter `encrypted` (NTFS and ReFS too) |
 | `left-out-no-time` | `left_out_no_time` in the summary of an `evtx`, `browser-history`, `text-logs` or `journal` job: how many rows a filter by time left out because their time is not known |
@@ -1392,7 +1392,7 @@ With `?clock_corrected=1`, each finding also has `clock_times` (`fields`, `time`
 and `clock_notes`. This works on `accounts`, `network`, `system`, and `usb`, on NTFS only (else `400`). The first call reads the
 event logs and can take a minute.
 
-When `found` is empty and the files of a Linux or macOS system are in a folder of the volume, as in a collection's zip, `not_read` is a
+When `found` is empty and the files of a Linux or macOS system are in a folder of the volume, as in a collection's zip, `system_in_folder` is a
 text that says where. The same is so for `network`, `system`, and `timezone` (feature `systems-in-folders`).
 
 #### Windows accounts

@@ -353,14 +353,14 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
   not Windows.old's, nor those elsewhere, and do not say so.
 - [x] (2027-01-01: said, and not read) `evtx`, `prefetch`, `srum` and `search-index` read one Windows folder, while the hives of an older
   installation are read: say what was left out, or read it.
-- [ ] The same for `clock-changes`, and for the rows of `execution` and `launched`.
+- [x] (2027-01-01) The same for `clock-changes`, and for the rows of `execution` and `launched`.
 - [ ] `lnk` and the Desktop that OneDrive moved (`OneDrive/Desktop`): it says that the Desktops were read.
 - [ ] Windows Search's index of each account (`SID.edb`, `SID.db`).
 - [ ] SYSTEM's own hive (`System32/config/DEFAULT`) in `system`, `usb`, `execution` and the certificate stores; the policy stores of
   an account and the stores of a service.
 - [ ] `browser-history`: Chromium databases of makers that are not known are passed by without a word.
 - [ ] The journal rule `script-in-temp`: `Windows/SystemTemp`, SYSTEM's own Temp, XP's.
-- [ ] `launched` and `execution` add the runs of two installations together, with no word of which.
+- [x] (2027-01-01: said) `launched` and `execution` add the runs of two installations together, with no word of which.
 - [ ] What starts by itself on Windows, for one account and for all: Run keys, services and drivers, Startup folders, Winlogon,
   Image File Execution Options, AppInit, Active Setup, WMI, COM, LSA packages, PowerShell profiles. Today only scheduled tasks.
 - [ ] `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay
