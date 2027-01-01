@@ -195,3 +195,11 @@ def test_a_volume_with_none_says_what_was_looked_for(tmp_path, monkeypatch):
 def test_a_deleted_program_beside_one_of_the_same_name_has_its_own_row(tmp_path):
     path = "/Users/ann/.local/share/claude/versions/2.1.9"
     assert [r["state"] for r in _find(tmp_path, [path], deleted=[path])[1]] == ["there", "deleted"]
+
+
+def test_sizes_and_times_past_what_sqlite_holds(tmp_path, monkeypatch):
+    """The security review of 2027-01-01: two files of 2^63 - 1 bytes ended the analysis, and so hid every row."""
+    most = 2**63 - 1
+    rows, _ = _run(tmp_path, monkeypatch, {"/Users/ann/.claude/projects/-x/1.jsonl": (most, 2**70, 2**70), "/Users/ann/.claude/projects/-x/2.jsonl": (most, -2**70, 5),
+                                           "/Users/ann/.codex/a": (2**32 + 3, WHEN, WHEN)})
+    assert [r["size"] for r in rows] == [2 * most, 2 * most, 2**32 + 3]

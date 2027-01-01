@@ -99,13 +99,15 @@ class Finder:
         """Files, their size and times, of the entries that a condition names: those that are there, and the deleted ones."""
         out = {"files": 0, "deleted_files": 0, "size": 0, "first": None, "last": None}
         seen = 0
-        for deleted, count, files, size, first, last in self.index.db.execute(
-                "SELECT deleted, COUNT(*), SUM(kind != 'dir'), SUM(CASE WHEN kind = 'file' THEN size END), "
+        # sizes are evidence: SQLite ends a sum past 2^63 with an error, so their halves are added apart
+        for deleted, count, files, high, low, first, last in self.index.db.execute(
+                "SELECT deleted, COUNT(*), SUM(kind != 'dir'), SUM(CASE WHEN kind = 'file' THEN size >> 32 END), "
+                "SUM(CASE WHEN kind = 'file' THEN size & 4294967295 END), "
                 "MIN(CASE WHEN kind != 'dir' THEN COALESCE(btime, mtime) END), MAX(CASE WHEN kind != 'dir' THEN mtime END) "
                 f"FROM (SELECT deleted, kind, size, btime, mtime FROM entries WHERE {where} LIMIT ?) GROUP BY deleted", [*asked, max(self.left, 0) + 1]):
             seen += count
             out["deleted_files" if deleted else "files"] = files or 0
-            out["size"] += 0 if deleted else size or 0
+            out["size"] += 0 if deleted else ((high or 0) << 32) + (low or 0)
             out["first"] = min((t for t in (out["first"], first) if t is not None), default=None)
             out["last"] = max((t for t in (out["last"], last) if t is not None), default=None)
         out["whole"] = seen <= self.left
