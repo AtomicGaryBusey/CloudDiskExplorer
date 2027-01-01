@@ -1580,6 +1580,16 @@ def test_a_record_with_the_next_number_further_on_is_an_earlier_uses():
     assert any("1 could not be decoded (what they need was written over)" in p for p in problems)
 
 
+def test_a_record_goes_on_from_one_that_the_chunks_header_cuts_short():
+    """A damaged header can say that the records end inside one: the next begins where that one ends, not where the header says."""
+    log, starts = _numbered(9)
+    data = bytearray(log.bytes())
+    struct.pack_into("<I", data, 4096 + 48, starts[6] + 8)
+    records, _ = _read(bytes(data))
+    assert [r.record for r in records] == list(range(1, 10)) and not any(r.left for r in records)
+    assert all("the chunk's header may be behind" in r.recovered for r in records[7:])
+
+
 def test_a_live_record_the_chunk_header_does_not_count_is_lost_with_a_word():
     """One that could not be decoded was counted with what an earlier use left, "written over", as no loss."""
     log, starts = _numbered(9)
