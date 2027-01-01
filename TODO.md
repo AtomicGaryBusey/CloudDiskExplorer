@@ -314,8 +314,10 @@ The owner: "I do want carving available in the GUI."
 
 ## EROFS, found by the comparison with Linux (2026-12-30)
 
-- [ ] Two files of 52 MB, which Linux reads, are refused as "more than LZ4 can give": the limit may be too strict.
-- [ ] Two images in which files are refused over fragment offsets past the packed inode, or a packed inode that has a fragment itself.
+- [x] Two files of 52 MB, which Linux reads, are refused as "more than LZ4 can give" (read since 070655e3: they share their blocks with other
+  files, which the inode's own count leaves out. Since 2026-12-31 that count refuses no file on any volume: Linux does not look at it).
+- [x] Two images in which files are refused over fragment offsets past the packed inode, or a packed inode that has a fragment itself. (Closed
+  2026-12-31, no fault here: both images are damaged, as fsck.erofs says too. Linux gives only zeros for the nine files, and cdexp says why it does not.)
 - [ ] Six random images on which the comparison ran out of time, three of them also alone in a VM. Not known why.
 
 ## macOS: what only a Mac can show (2026-12-30)

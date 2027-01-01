@@ -59,7 +59,6 @@ MAX_CHUNKS = 8_000_000              # chunks of chunk-based files mapped for a l
 MAX_CLUSTERS = 8_000_000            # logical clusters of one compressed file, all held at once: 32 GB of blocks of 4 KiB
 MAX_PREFIXES, MAX_PREFIX = 128, 256 # long prefixes that an attribute can name (7 bits), and bytes of one: its namespace and
                                     # up to 255 more, as in Linux
-MAX_RATIO = 256                     # logical clusters per compressed block: LZ4's own limit is near 255 to 1
 
 
 class ErofsError(Exception):
@@ -283,15 +282,8 @@ class ErofsFS:
         lbits = self.sb["block_bits"] + (cluster_bits & 7)      # logical clusters of a block or more
         lsize = 1 << lbits
         total = -(-size // lsize)
-        # LZ4 cannot give more than about 255 times its input; LZMA and DEFLATE can, so their bound is looser. A file
-        # whose tail is a fragment keeps part of itself outside its blocks, and one on a volume that may share clusters
-        # between files (dedupe: the feature bit of fragments) has none of its own for what another file has too.
-        lz4_only = not algorithms
-        if total > max(ino["u"], 1) * MAX_RATIO * (bs // 512) * (1 if lz4_only else 64) and \
-                not advise & (ADVISE_FRAGMENT | ADVISE_INLINE_PCLUSTER) and \
-                not self.sb["incompat"] & INCOMPAT_FRAGMENTS:
-            raise ErofsError(f"inode {nid}: {size} bytes from {ino['u']} compressed blocks: more than "
-                             f"{'LZ4' if lz4_only else 'its compression'} can give")
+        # The inode's count of compressed blocks is not held against its size: Linux reads by the index alone, and a count that is
+        # wrong, or made so, would hide a file that can be read. What an extent can give, its decoder finds.
         # its size, its number of blocks and its flags are all what the image says: an index of zeros in a sparse image made
         # hundreds of millions of these from nothing
         if total > MAX_CLUSTERS:

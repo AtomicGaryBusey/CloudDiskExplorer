@@ -98,14 +98,36 @@ def test_a_bad_superblock_is_named_not_read(env):
     assert vol.fs_type is None and "EROFS, recognised by its superblock but not read" in vol.description
 
 
-def test_a_compressed_size_past_what_its_blocks_can_give_is_an_error():
+def test_a_files_count_of_blocks_hides_nothing():
+    """Linux reads by the index alone. A file was refused as more than LZ4 can give from so few blocks, unless the volume's
+    superblock said that files may share them."""
+    from cdexp import erofs
+
+    fs = ErofsFS(io.BytesIO(_image("dedupe")))
+    fs.sb["incompat"] &= ~erofs.INCOMPAT_FRAGMENTS
+    ino = next(fs.inode(e.ref) for e in fs.entries() if e.path == "/third")
+    assert ino["size"] > max(ino["u"], 1) * 4096 * 255
+    assert hashlib.sha256(fs.read_all({**ino, "u": 0})).hexdigest() == DEDUPE["/third"]
+
+
+def test_an_extent_that_gives_less_than_its_length_is_an_error(monkeypatch):
+    """With the count of blocks held against nothing, this is what tells a size that the contents do not reach."""
+    fs = ErofsFS(io.BytesIO(_image("lz4hc")))
+    ino = next(fs.inode(e.ref) for e in fs.entries() if e.path == "/docs/big.bin")
+    whole = fs._decompress
+    monkeypatch.setattr(fs, "_decompress", lambda *args: whole(*args)[:-1])
+    with pytest.raises(ErofsError, match="an extent at 0 gives [0-9]+ bytes, not"):
+        fs.read_all(ino)
+
+
+def test_a_compressed_size_past_what_is_read_is_an_error():
     data = bytearray(_image("lz4hc"))
     fs = ErofsFS(io.BytesIO(bytes(data)))
     big = next(e for e in fs.entries() if e.path == "/docs/big.bin")
     at = fs.inode(big.ref)["at"]
     struct.pack_into("<Q", data, at + 8, 1 << 39)                                  # an extended inode's size
     fs = ErofsFS(io.BytesIO(bytes(data)))
-    with pytest.raises(ErofsError, match="more than LZ4 can give"):
+    with pytest.raises(ErofsError, match="clusters, more than this reads"):
         fs.open(fs.entry(big.ref)).read(10)
 
 
