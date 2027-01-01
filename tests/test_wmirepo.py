@@ -162,9 +162,10 @@ def test_a_script_longer_than_a_page_is_read_by_the_numbers_of_its_pages(tmp_pat
     data = long[:size] + page(EVENT, bound("ActiveScriptEventConsumer", "long")) + long[2 * size:] + long[size:2 * size]
     found = wmirepo.read(io.BytesIO(data), len(data), [("MAPPING1.MAP", mapped([1, 0, 3, 2]))])
     assert [t.values["ScriptText"] for t in found.things if t.name == "long"] == [text] and found.whole
-    for maps in ([("MAPPING1.MAP", mapped([1, 0, 3]))], [("MAPPING1.MAP", mapped([1, 0, 3, wmirepo.NOT_MAPPED]))], [("MAPPING1.MAP", mapped([1, 0, 3, 9]))]):
+    for pages, why in (([1, 0, 3], "the rest of it are not known"), ([1, 0, 3, wmirepo.NOT_MAPPED], "the file ends"), ([1, 0, 3, 9], "the file ends")):
+        maps = [("MAPPING1.MAP", mapped(pages))]
         found = wmirepo.read(io.BytesIO(data), len(data), maps)
-        assert not found.whole and "ActiveScriptEventConsumer at byte 32" in found.notes[0] and len(found.things) == 2
+        assert not found.whole and "ActiveScriptEventConsumer at byte 32" in found.notes[0] and why in found.notes[0] and len(found.things) == 2
 
 
 def test_without_a_mapping_file_the_records_are_listed_and_said_to_be_perhaps_out_of_use(tmp_path, monkeypatch):
