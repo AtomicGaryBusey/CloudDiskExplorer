@@ -749,7 +749,7 @@ request these modes explicitly.)
 
 | File | Format |
 |---|---|
-| `source.json` | `{"url": URL without query, "size": int, "etag": str, "last_modified": str, "blob_type": str}`. Written once. |
+| `source.json` | `{"url": URL without query (of a disk held in memory only, the start of its SHA-256), "size": int, "etag": str, "last_modified": str, "blob_type": str}`. Written once. |
 | `chunks.bin` | A sparse file the size of the disk. Page `n` is stored at offset `n × 65536`. Only downloaded pages are written. |
 | `pages-65536.map` | Two bitmaps, one after the other: the pages held, then those of them stored as zeros; and a last byte, 1 once any older cache in the folder has been adopted. One bit per page, least significant bit first within each byte: page `n` is bit `n & 7` of byte `n >> 3`. A bit is set only after the page's data is written. Every process that has the disk open maps this one file into memory, and writes pages under a lock on it. A page held that reads as zeros, or short, and is not marked as zeros is read from the source again. |
 | `pages-65536.bitmap` | The map to 2026-12-22, rewritten whole by each process: adopted once, its pages of zeros read again. |

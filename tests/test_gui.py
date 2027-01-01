@@ -841,6 +841,10 @@ def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, r
     assert server.wait_job(job["id"])["status"] == "done"
     assert server.json("GET", vol_url("mem", "0", "ls", path="/"))
     assert not cli.load_keys("mem")
+    out_dir = env / "out77"
+    job = server.json("POST", vol_url("mem", "0", "export"), {"paths": ["/"], "output": str(out_dir)}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    assert (out_dir / "cdexp-manifest.csv").is_file() and not _files_holding(out_dir, "folder77", "SECRET")
 
     # A saved disk unlocked with save=false: usable now, no key file, locked again after a restart.
     result = server.json("POST", vol_url("saved1", "0", "unlock"), {"passphrase": LUKS_PASSPHRASE, "save": False})
@@ -859,8 +863,12 @@ def test_transient_disk_and_unsaved_keys_are_never_written(server, luks_image, r
     assert "gone" not in {d["name"] for d in server.json("GET", "/api/disks")}
 
     assert not _files_holding(env / "config", "SECRET", "folder77", LUKS_PASSPHRASE)   # not even the path
-    # The cache names its source by host and path, as for a saved disk (redact()); never the query.
-    assert not _files_holding(env / "cache", "sig=SECRET", LUKS_PASSPHRASE)
+    # Nor in the cache, which names a saved disk by its host and path: a path can be the secret itself.
+    assert not _files_holding(env / "cache", "sig=SECRET", "folder77", LUKS_PASSPHRASE)
+    named = [json.loads(p.read_text(encoding="utf-8"))["url"] for p in (env / "cache").glob("*/source.json")]
+    digest = hashlib.sha256(url.partition("?")[0].encode()).hexdigest()[:12]
+    assert any(digest in one and "held in memory only" in one for one in named), named
+    assert "held in memory only" in (env / "cache" / "unopened-requests.jsonl").read_text(encoding="utf-8")
     _no_secret(server, LUKS_PASSPHRASE)      # the description shows host and path, as for a saved disk; never the query
     out = capsys.readouterr()
     assert not any(s in out.out + out.err for s in ("SECRET", LUKS_PASSPHRASE))

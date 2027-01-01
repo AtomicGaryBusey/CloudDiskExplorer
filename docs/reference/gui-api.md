@@ -1058,6 +1058,8 @@ disk lasts until the server stops or you remove it. Use this for a URL from a pa
 - The URL is removed from every response and log while it is open. For a disk from a URL, the description is
   `URL (its host and path are not shown)`. A local path is shown.
   Downloaded data is cached as for any disk.
+- The cache and the manifest of an export name the URL by the start of its SHA-256, made without the query. So you can compare
+  them with the URL. In versions 0.1.0 and 0.1.1 they contain its host and path, but not the query.
 
 ### GET /api/disks/{disk}
 

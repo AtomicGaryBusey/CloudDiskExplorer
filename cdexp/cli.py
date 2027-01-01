@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
-from .blob import RemoteError, kept_by_all_sources, redact, scrub, sources_noted
+from .blob import RemoteError, kept_by_all_sources, recorded, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
@@ -2595,6 +2595,8 @@ def _describe(value: str, hide_paths: bool = False) -> str:
     if value.startswith("snapshot:"):
         which, sep, child = value.partition("#")
         return which + (f"#{again(child)}" if sep else "")
+    if value.startswith("raw:"):
+        return f"raw:{again(value[4:])}"
     if value.startswith("parents:"):   # folders, then the child: each URL redacted
         folders, sep, child = value[len("parents:"):].partition("#")
         return "parents:" + "+".join(again(f) for f in folders.split("+")) + (f"#{again(child)}" if sep else "")
@@ -2605,7 +2607,7 @@ def _describe(value: str, hide_paths: bool = False) -> str:
         return value
     if hide_paths:
         return "URL (its host and path are not shown)"
-    return redact(value)
+    return recorded(value)
 
 
 def cmd_limits(args):

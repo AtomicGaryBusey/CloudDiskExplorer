@@ -457,6 +457,8 @@ def scrub(text: str) -> str:
 def where(url: str) -> str:
     """A URL as error messages name it: scheme, host and file name only. Some services put the credential in the
     path (a share link's token), and the person reading the message knows which source it is."""
+    if _unwritten(url):
+        return recorded(url)
     parts = urlsplit(url)
     host = parts.netloc.rpartition("@")[2]
     segments = [s for s in parts.path.split("/") if s]
@@ -483,6 +485,28 @@ def redact(url: str) -> str:
     """Drop the query string (the SAS token) and any user:password@ from a URL for display and logs."""
     parts = urlsplit(url)
     return f"{parts.scheme}://{parts.netloc.rpartition('@')[2]}{parts.path}"
+
+
+_UNWRITTEN: set[str] = set()     # digests of the URLs that no file may hold, for as long as the process runs
+
+
+def _digest(url: str) -> str:
+    return hashlib.sha256(redact(url).encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def never_written(url: str) -> None:
+    """Keep this URL's host and path out of every file from here on (recorded): a disk held in memory only, whose path can be the secret."""
+    _UNWRITTEN.add(_digest(url))
+
+
+def _unwritten(url: str) -> bool:
+    return bool(_UNWRITTEN) and _digest(url) in _UNWRITTEN
+
+
+def recorded(url: str) -> str:
+    """A URL as a file may hold it: redact()'s, or for one that is never_written its digest's beginning, which tells two such disks apart and
+    lets somebody who has the URL compare it."""
+    return f"URL (held in memory only; SHA-256 of it without its query begins {_digest(url)[:12]})" if _unwritten(url) else redact(url)
 
 
 # Query parameters that grant access rather than choose what is read: an Azure SAS (and its response-header
@@ -1248,7 +1272,7 @@ class RemoteDisk(io.RawIOBase):
             if cache_dir is not None:
                 Path(cache_dir).mkdir(parents=True, exist_ok=True)
                 with open(Path(cache_dir) / "unopened-requests.jsonl", "a", encoding="utf-8") as log:
-                    log.writelines(json.dumps({**json.loads(line), "url": redact(url)}) + "\n"
+                    log.writelines(json.dumps({**json.loads(line), "url": recorded(url)}) + "\n"
                                    for line in self._pending_log)
             raise
         self.size = _reported_size(head, redact(url))
@@ -1304,7 +1328,7 @@ class RemoteDisk(io.RawIOBase):
             meta = directory / "source.json"
             if not meta.exists():
                 meta.write_text(json.dumps({
-                    "url": redact(url), "size": self.size, "etag": self.etag,
+                    "url": recorded(url), "size": self.size, "etag": self.etag,
                     "last_modified": self.last_modified, "blob_type": self.blob_type,
                     "version": self.version, "reads_reused": self.reuse,
                 }, indent=2), encoding="utf-8")
