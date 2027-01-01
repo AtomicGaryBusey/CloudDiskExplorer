@@ -309,7 +309,7 @@ The owner: "I do want carving available in the GUI."
 
 ## Journal filters missing from the GUI's dialog (documentation review, 2026-12-30)
 
-- [ ] The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
+- [x] (done 2026-12-31) The Change journal dialog has no `--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles` and `--lifecycle-reason`. The API
   takes them all, so only the dialog is missing.
 
 ## EROFS, found by the comparison with Linux (2026-12-30)

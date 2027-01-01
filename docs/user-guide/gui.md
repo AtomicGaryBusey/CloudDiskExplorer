@@ -777,7 +777,7 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | Check volume… (NTFS, ReFS, FAT, exFAT, UDF, XFS, Btrfs): options to export bad clusters, slack and unowned clusters with hashes, to check RAM slack (NTFS), and to check every integrity stream (ReFS) | `check-volume` with `--extract-bad`, `--extract-slack`, `--extract-unowned`, `--ram-slack`, `--integrity` | text, JSON |
 | Check archive… (archives: every member against its CRC-32 or checksums; zip local headers) | `check-archive --all` | text, JSON, CSV |
 | Check timestamps… (NTFS, APFS, FAT, exFAT) | `check-times`, with `--only`, `--history` and `--also` | text, JSON |
-| Change journal… (NTFS, ReFS) | `journal`, with `--reason`, `--since`, `--until`, `--name`, `--ref`, `--rules` and `--summary`. Its other filters (`--under`, `--exclude`, `--keep-unresolved`, `--closes-only`, `--lifecycles`, `--lifecycle-reason`) are on the command line and in the API | CSV, JSON, bodyfile (text and JSON with `--summary`) |
+| Change journal… (NTFS, ReFS) | `journal`, with `--reason`, `--since`, `--until`, `--name`, `--ref`, `--under`, `--keep-unresolved`, `--exclude`, `--closes-only`, `--lifecycles`, `--lifecycle-reason`, `--rules default` and `--summary`. A rules file of your own is for the command line only | CSV, JSON, bodyfile (text and JSON with `--summary`) |
 | $LogFile… (NTFS) | `logfile`, with `--record` | CSV, JSON, bodyfile |
 | Deduplication… (NTFS): every stream in the Data Deduplication chunk store; deleted and rewritten files' contents rebuilt, and with a folder written out | `dedup`, with `--extract` | CSV, JSON |
 | Metadata log… (ReFS) | `mlog` | CSV, JSON, bodyfile |

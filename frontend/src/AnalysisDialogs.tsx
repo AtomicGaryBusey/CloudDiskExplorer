@@ -365,9 +365,13 @@ export function AnalysisDialog({
   const [until, setUntil] = useState("");
   const [name, setName] = useState("");
   const [ref, setRef] = useState("");
-  const [rules, setRules] = useState<"none" | "default" | "file">("none");
-  const [rulesFile, setRulesFile] = useState("");
-  const [summary, setSummary] = useState(false);
+  const [rules, setRules] = useState<"none" | "default">("none");
+  const [journalRows, setJournalRows] = useState<"records" | "files" | "totals">("records");
+  const [closesOnly, setClosesOnly] = useState(false);
+  const [lifecycleReasons, setLifecycleReasons] = useState<string[]>([]);
+  const [journalUnder, setJournalUnder] = useState("");
+  const [keepUnresolved, setKeepUnresolved] = useState(false);
+  const [journalExclude, setJournalExclude] = useState("");
   // logfile
   const [record, setRecord] = useState("");
   const [offsets, setOffsets] = useState("");
@@ -481,8 +485,12 @@ export function AnalysisDialog({
     setName("");
     setRef("");
     setRules("none");
-    setRulesFile("");
-    setSummary(false);
+    setJournalRows("records");
+    setClosesOnly(false);
+    setLifecycleReasons([]);
+    setJournalUnder("");
+    setKeepUnresolved(false);
+    setJournalExclude("");
     setRecord("");
     setAll(false);
     setDeleted(request.kind === "timeline");
@@ -660,16 +668,19 @@ export function AnalysisDialog({
         if (since.trim()) b.since = since.trim();
         if (until.trim()) b.until = until.trim();
         if (name.trim()) b.name = name.trim();
-        if (ref.trim()) {
-          if (!/^\d+$/.test(ref.trim())) return "The MFT segment must be a whole number.";
-          b.ref = Number(ref.trim());
-        }
+        if (ref.trim()) b.ref = ref.trim();      // the server says what a segment looks like
         if (rules === "default") b.rules = "default";
-        if (rules === "file") {
-          if (!rulesFile.trim()) return "Enter the path of the rules file.";
-          b.rules = rulesFile.trim();
+        if (journalUnder.trim()) {
+          b.under = journalUnder.trim();
+          if (keepUnresolved) b.keep_unresolved = true;
         }
-        if (summary) b.summary = true;
+        if (lines(journalExclude).length) b.exclude = lines(journalExclude);
+        if (closesOnly) b.closes_only = true;
+        if (journalRows === "totals") b.summary = true;
+        if (journalRows === "files") {
+          b.lifecycles = true;
+          if (lifecycleReasons.length) b.lifecycle_reason = lifecycleReasons;
+        }
         return b;
       }
       case "index-slack":
@@ -926,8 +937,8 @@ export function AnalysisDialog({
   const submit = async () => {
     let b = body();
     if (typeof b === "string") return setError(b);
-    // not with the journal's summary, which has no time of each record to correct
-    if (clockCorrected && CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && !(kind === "journal" && summary))
+    // of the journal, only with its records: totals and one row per file have no time of each record to correct
+    if (clockCorrected && CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && !(kind === "journal" && journalRows !== "records"))
       b = { ...b, clock_corrected: true };
     setBusy(true);
     setError(null);
@@ -1132,27 +1143,47 @@ export function AnalysisDialog({
                     <Field label="Name (--name)" hint="Wildcards * and ?; any case" style={{ flex: 2 }}>
                       <Input className="mono" value={name} onChange={(_, d) => setName(d.value)} />
                     </Field>
-                    <Field label="MFT segment (--ref)" hint="The file, or files in it" style={{ flex: 1 }}>
+                    <Field label="MFT segment (--ref)" hint="The file, or files in it; SEGMENT-SEQUENCE: that file alone" style={{ flex: 1 }}>
                       <Input className="mono" value={ref} onChange={(_, d) => setRef(d.value)} />
                     </Field>
                   </div>
+                  <Field label="In this folder (--under)" hint="A path on the volume. Empty: every folder.">
+                    <Input className="mono" value={journalUnder} placeholder="/Users" onChange={(_, d) => setJournalUnder(d.value)} />
+                  </Field>
+                  {journalUnder.trim() && (
+                    <Checkbox checked={keepUnresolved} onChange={(_, d) => setKeepUnresolved(!!d.checked)}
+                              label="Also files whose folder is not known (--keep-unresolved)" />
+                  )}
+                  <Field label="Leave out (--exclude)" hint="Path patterns, one on each line; wildcards * and ?">
+                    <Textarea className="mono" rows={2} value={journalExclude} onChange={(_, d) => setJournalExclude(d.value)} />
+                  </Field>
                   <Field label="Rules (--rules)">
                     <RadioGroup value={rules} onChange={(_, d) => setRules(d.value as typeof rules)} layout="horizontal">
                       <Radio value="none" label="None" />
                       <Radio value="default" label="Built-in set" />
-                      <Radio value="file" label="Rules file (ntfstool format)" />
                     </RadioGroup>
                   </Field>
-                  {rules === "file" && (
-                    <Field label="Rules file on this computer">
-                      <Input className="mono" value={rulesFile} onChange={(_, d) => setRulesFile(d.value)} />
+                  <Field label="Rows">
+                    <RadioGroup value={journalRows} onChange={(_, d) => setJournalRows(d.value as typeof journalRows)}>
+                      <Radio value="records" label="Each record" />
+                      <Radio value="files" label="One for each file: its history (--lifecycles)" />
+                      <Radio value="totals" label="Totals only (--summary)" />
+                    </RadioGroup>
+                  </Field>
+                  {journalRows === "files" && (
+                    <Field label="Only files that had one of these reasons (--lifecycle-reason)" hint="None: every file. Each file's whole history is kept.">
+                      <Dropdown multiselect placeholder="Any reason" selectedOptions={lifecycleReasons} value={lifecycleReasons.join(", ")}
+                                onOptionSelect={(_, d) => setLifecycleReasons(d.selectedOptions)}>
+                        {REASONS.map((r) => (
+                          <Option key={r} value={r}>
+                            {r}
+                          </Option>
+                        ))}
+                      </Dropdown>
                     </Field>
                   )}
-                  <Checkbox
-                    checked={summary}
-                    onChange={(_, d) => setSummary(!!d.checked)}
-                    label="Totals instead of records (--summary)"
-                  />
+                  <Checkbox checked={closesOnly} onChange={(_, d) => setClosesOnly(!!d.checked)}
+                            label="One record for each change, not one for each step of it (--closes-only)" />
                 </>
               )}
 
@@ -1929,7 +1960,7 @@ export function AnalysisDialog({
               )}
 
               {CLOCK_KINDS.includes(kind) && request.fsType === "ntfs" && (
-                <Checkbox checked={clockCorrected} disabled={kind === "journal" && summary}
+                <Checkbox checked={clockCorrected} disabled={kind === "journal" && journalRows !== "records"}
                           onChange={(_, d) => setClockCorrected(!!d.checked)}
                           label="Correct times by the logged clock changes (--clock-corrected): an inference, given in time_corrected and clock_note columns; the recorded times stay as they are" />
               )}

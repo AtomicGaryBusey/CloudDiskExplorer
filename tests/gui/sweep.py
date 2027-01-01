@@ -1980,6 +1980,35 @@ class Sweep:
         self.container_roots(page)      # before the next, which leaves a results tab in front, with no Analyze menu
         self.clock_times(page)
         self.log_address(page)
+        self.journal_filters(page)
+
+    def journal_filters(self, page):
+        """Change journal's form sends every filter that the server takes: one row for each file, in a folder, with its reasons."""
+        self.open_volume(page, "ntfs-claims")        # not opened in this step yet: the middle of an open disk's row is a volume's
+        self.open_analyze(page)
+        page.get_by_role("menuitem", name="Change journal…").first.click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_label("In this folder (--under)").fill("/")
+        dialog.get_by_role("checkbox", name="--keep-unresolved").check()
+        dialog.get_by_label("Leave out (--exclude)").fill("*.tmp\n\n*.log")
+        dialog.get_by_label("MFT segment (--ref)").fill("40-1")
+        dialog.get_by_role("radio", name="--lifecycles").check()
+        dialog.get_by_role("checkbox", name="--closes-only").check()
+        dialog.get_by_role("combobox", name="--lifecycle-reason").click()
+        page.get_by_role("menuitemcheckbox", name="FILE_CREATE").click()      # Fluent's role in a list of several choices
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(300)
+        self.shot(page, "journal-filters-dialog")
+        self.record("artifact-forms", "one row for each file has no time of each record to correct",
+                    dialog.get_by_role("checkbox", name="--clock-corrected").is_disabled())
+        with page.expect_request(re.compile("/analysis/journal$")) as sent:
+            dialog.get_by_role("button", name="Run").first.click()
+        body, status = sent.value.post_data_json, sent.value.response().status
+        self.record("artifact-forms", "Change journal sends its filters, and the server takes them", status == 202 and body == {
+            "ref": "40-1", "under": "/", "keep_unresolved": True, "exclude": ["*.tmp", "*.log"], "closes_only": True,
+            "lifecycles": True, "lifecycle_reason": ["FILE_CREATE"]}, f"{status}: {body}")
+        page.wait_for_timeout(1500)
+        self.shot(page, "journal-filters-results")
 
     def carve_dialog(self, page):
         """Carve pictures says what it costs, or that PhotoRec is not installed, before it starts; then it runs."""
