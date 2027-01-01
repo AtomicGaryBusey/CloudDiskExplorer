@@ -255,12 +255,38 @@ SSH_LISTS = ("kexalgorithms", "hostkeyalgorithms", "pubkeyacceptedalgorithms", "
              "macs", "casignaturealgorithms", "hostbasedacceptedalgorithms")
 
 
+SSH_FOLDERS = ("/etc/ssh", "/private/etc/ssh", "/ProgramData/ssh", "/Windows.old/ProgramData/ssh")       # Linux, macOS, Windows
+SYSTEM_PROFILES = ("/Windows/System32/config/systemprofile", "/Windows.old/Windows/System32/config/systemprofile")
+
+
+def _any_case(inv: Inventory, folder: str) -> list:
+    """What is in a folder that Windows or macOS has, whatever the case of its name on this volume."""
+    row = next((r for r in inv.reader.index.lookup_all(folder, case_insensitive=True) if r["kind"] == "dir" and not r["deleted"]), None)
+    return inv.reader.children(row["path"]) if row is not None else []
+
+
+def _other_homes(inv: Inventory) -> list[tuple[str, str]]:
+    """(home folder, user) of a macOS or Windows system: Users, Windows.old's too, and the accounts of the system itself."""
+    homes = [("/private/var/root", "root"), *((folder, "SYSTEM") for folder in SYSTEM_PROFILES)]
+    for folder in ("/Users", "/Windows.old/Users", "/Documents and Settings"):
+        homes += [(row["path"], row["name"]) for row in _any_case(inv, folder) if row["kind"] == "dir"]
+    return homes
+
+
 def ssh(inv: Inventory, homes: list) -> None:
     from .linuxpersist import key_line
 
-    for row in inv.reader.children("/etc/ssh"):
+    def authorized(row, user: str) -> None:
+        for number, line in enumerate((inv.reader.text(row) or "").splitlines(), 1):
+            found = key_line(line.strip()) if line.strip() and not line.startswith("#") else None
+            if found:
+                _ssh_public(inv, f"{row['path']}:{number}", f"{found[1]} {found[2]}", "ssh-authorized-key", user)
+
+    for row in (row for folder in SSH_FOLDERS for row in _any_case(inv, folder)):
         name = row["path"].rsplit("/", 1)[-1]
-        if row["kind"] == "file" and name.startswith("ssh_host_") and name.endswith("_key.pub"):
+        if row["kind"] == "file" and name.lower() == "administrators_authorized_keys":
+            authorized(row, "every administrator")         # Windows' sshd reads it in place of an administrator's own
+        elif row["kind"] == "file" and name.startswith("ssh_host_") and name.endswith("_key.pub"):
             _ssh_public(inv, row["path"], (inv.reader.text(row) or "").strip(), "ssh-host-key")
         elif row["kind"] == "file" and name in ("sshd_config", "ssh_config"):
             _ssh_config(inv, row["path"], inv.reader.text(row) or "")
@@ -268,19 +294,15 @@ def ssh(inv: Inventory, homes: list) -> None:
             for inner in inv.reader.children(row["path"]):
                 if inner["kind"] == "file" and inner["path"].endswith(".conf"):
                     _ssh_config(inv, inner["path"], inv.reader.text(inner) or "")
-    for home, user in homes:
-        for row in inv.reader.children(f"{home}/.ssh"):
+    for home, user in dict([*_other_homes(inv), *homes]).items():
+        for row in inv.reader.children(f"{home}/.ssh") or _any_case(inv, f"{home}/.ssh"):
             name = row["path"].rsplit("/", 1)[-1]
             if row["kind"] != "file":
                 continue
             if name.endswith(".pub"):
                 _ssh_public(inv, row["path"], (inv.reader.text(row) or "").strip(), "ssh-user-key", user)
             elif name in ("authorized_keys", "authorized_keys2"):
-                for number, line in enumerate((inv.reader.text(row) or "").splitlines(), 1):
-                    found = key_line(line.strip()) if line.strip() and not line.startswith("#") else None
-                    if found:
-                        _ssh_public(inv, f"{row['path']}:{number}", f"{found[1]} {found[2]}", "ssh-authorized-key",
-                                    user)
+                authorized(row, user)
             elif name in ("config",):
                 _ssh_config(inv, row["path"], inv.reader.text(row) or "")
 

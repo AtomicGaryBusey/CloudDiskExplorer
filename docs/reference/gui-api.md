@@ -452,7 +452,7 @@ A flag says that this server has something that the first API did not have. Read
 
 | Flag | What it adds |
 | --- | --- |
-| `system-user-programs` | the programs installed for one account alone are read too: `user` and `hive` of a program and `programs_not_read` in `system`; `uninstall_entry` and the summary's `programs_not_read` in a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
+| `system-user-programs` | the programs installed for one account alone are read too: `user`, `hive` and `profile` of a program, `programs_not_read`, `programs_hives_not_read`, `programs_accounts_left_out`, and `not_compared` of `programs_against` in `system`; `programs_not_read`, `programs_accounts_left_out` and `ran_installed_by_account` in the summary of a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
 | `hashset-not-hashed` | the `summary` of a `hashset` job counts the files that it did not hash: `not_read`, `cut_short`, `never_read`, `over_max_size` |
 | `export-known-bad-compared` | an export says how much of the volume was looked up in a known-bad set: `known_bad_compared` of the job, and of a `hashset` job's `summary` |
 | `export-known-bad` | an export names the files that a hash-set job matched to a known-bad set: `known_bad` of the job, and the manifest's notes |

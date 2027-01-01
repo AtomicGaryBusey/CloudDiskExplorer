@@ -2033,6 +2033,9 @@ cdexp tasks web01 -o tasks.csv
 
 #### What tasks shows
 
+Each registry file is compared with the task files of its own installation, also in `Windows.old`. The `.job` files of Windows XP,
+Server 2003, and the `at` command are not read: a note names them.
+
 For each task: its path, author, registration date, user, run level, triggers, and the programs that it runs. From the
 registry: when it last ran and the result.
 
@@ -2231,6 +2234,9 @@ With `--files`, the column `on_volume` says:
 ### persistence
 
 Shows what starts by itself on a macOS or Linux system, and who can log in without a password.
+
+**It does not read what starts by itself on Windows** (Run keys, services, Startup folders, WMI), and its result says so. Use
+[`tasks`](#tasks) for the scheduled tasks, and [`reg`](#reg) for a registry key.
 
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
@@ -2750,7 +2756,8 @@ cdexp crypto-inventory web01 -o crypto.csv
 On a Linux, macOS, or Windows system:
 
 - Certificates, and the type of each private key file. **The key is never printed.**
-- SSH host keys, user keys, authorized keys, and the algorithms in the SSH settings.
+- SSH host keys, user keys, authorized keys, and the algorithms in the SSH settings. On Windows also those in `ProgramData\ssh`, where
+  `administrators_authorized_keys` lets in every administrator.
 - The TLS settings of nginx and Apache.
 - The encryption of each volume of the disk, from its header: LUKS, BitLocker, FileVault, or ZFS. No key is necessary, but a locked ZFS dataset must be unlocked first.
 - The certificate stores of Windows, for the machine and each user. A certificate in `Disallowed` is one that Windows
@@ -3689,7 +3696,9 @@ cdexp ps-history [-v LABEL] [--format csv|json] [-o FILE] DISK [PATH ...]
 cdexp ps-history web01 -o history.csv
 ```
 
-`PATH` names history files or folders. Without it, cdexp reads the history of every user, also deleted files.
+`PATH` names history files or folders. Without it, cdexp reads the history in every profile, also deleted files: each user, the
+system account (`SYSTEM`), the service accounts, and an older installation (`Windows.old`). `user` is empty for a history in another
+place, as any name can stand in the path of a copy.
 
 #### What ps-history shows
 

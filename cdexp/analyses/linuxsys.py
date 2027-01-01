@@ -287,6 +287,20 @@ def run_persistence(session, opts, log) -> Result:
             return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows), lambda: [
                 Looked("jobs, units, scripts and keys a Linux system starts or lets in by", trouble=linux_notes.troubles())])
 
+    # Windows: said to be not read. Until 2027-01-01 it was "none found", beside a Run key and a Startup file
+    windows = next((folder for folder in ("/Windows/System32/config", "/WINNT/System32/config")
+                    if any(not r["deleted"] and r["kind"] == "dir" for r in index.lookup_all(folder, case_insensitive=True))), None)
+    not_windows = ("what starts by itself on Windows is not read by this command (Run keys, services, Startup folders, WMI and more): that it "
+                   "lists none says nothing of them. `tasks` has the scheduled tasks, `reg` reads a key, and `lnk` the shortcuts of a Startup folder "
+                   "that it is given")
+    if windows and not mac_root:
+        result = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda result: iter(()))
+        result.summary.update(system="windows", rows=0)
+        norows.no_rows(result, [("not read", not_windows)])
+        return result
+    if windows:
+        notes.append(f"a Windows is here too ({windows}): {not_windows}")
+
     def read(row, limit) -> bytes:
         if (row["size"] or 0) > limit:
             raise ValueError(f"{row['size']} bytes, larger than {limit}")

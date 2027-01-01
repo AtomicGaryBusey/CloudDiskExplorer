@@ -105,6 +105,44 @@ def test_the_tasks_command(tmp_path, monkeypatch):
     assert "task is gone" in rows["\\Removed"]["note"] and rows["\\Removed"]["xml_file"] is None
 
 
+def _tasks_of(tmp_path, monkeypatch, contents):
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_tasks(session, types.SimpleNamespace(), lambda m: None)
+    return list(result.rows), result
+
+
+def test_each_installations_tasks_are_compared_with_its_own_files(tmp_path, monkeypatch):
+    """Our audit of 2027-01-01: the registry of Windows.old was compared with today's task files, so its tasks were called changed,
+    or without a file, and were given today's command."""
+    today = {path: _xml("New", author="today") for path in FILES}
+    old = {"/Windows.old" + path: data for path, data in FILES.items()}
+    rows, _ = _tasks_of(tmp_path, monkeypatch, {
+        **today, **old, "/Windows/System32/config/SOFTWARE": _software(), "/Windows.old/Windows/System32/config/SOFTWARE": _software()})
+    (tmp_path / "alone").mkdir()
+    alone, _ = _tasks_of(tmp_path / "alone", monkeypatch, {**FILES, "/Windows/System32/config/SOFTWARE": _software()})
+    of_old = [{**r, "software_hive": None} for r in rows if r["software_hive"].startswith("/Windows.old")]
+    assert of_old == [{**r, "software_hive": None} for r in alone]
+    assert {r["author"] for r in rows if r["software_hive"].startswith("/Windows/") and r["xml_file"]} == {"today"}
+
+
+def test_task_files_with_no_registry_beside_them_still_have_rows(tmp_path, monkeypatch):
+    rows, result = _tasks_of(tmp_path, monkeypatch, {"/Windows.old" + path: data for path, data in FILES.items()})
+    assert len(rows) == len(FILES) and {r["software_hive"] for r in rows} == {None}
+    none, result = _tasks_of(tmp_path / "x", monkeypatch, {"/a.txt": b"x"}) if (tmp_path / "x").mkdir() is None else None
+    assert none == [] and "no /Windows/System32/Tasks folder" in result.notes
+
+
+def test_job_files_are_said_to_be_not_read(tmp_path, monkeypatch):
+    """Our audit of 2027-01-01: At1.job of an `at` command on Windows XP had no row and no word."""
+    rows, result = _tasks_of(tmp_path, monkeypatch, {"/WINDOWS/Tasks/At1.job": b"x", "/WINDOWS/Tasks/SA.DAT": b"x",
+                                                     "/WINDOWS/system32/config/software": hw.hive(hw.Key("SOFTWARE"))})
+    assert rows == [] and result.summary["no_rows"] == "not read"
+    note, = (n for n in result.notes if ".job file(s) are not read" in n and not n.startswith("0 rows"))
+    assert note.startswith("1 .job file(s)") and "/WINDOWS/Tasks/At1.job" in note
+
+
 def _tree(change=lambda tree: None):
     """(the hive's bytes, the Tree's first keys A, B and C, each with an Id)."""
     root = hw.Key("SOFTWARE")

@@ -635,7 +635,7 @@ def run_ps_history(session, opts, log) -> Result:
                 commands += 1
                 programs += kind == "program"
                 with_runs += seen is not None
-                yield {"history": path, "user": shortcuts_user(path), "deleted": bool(row["deleted"]),
+                yield {"history": path, "user": pshistory.account(path), "deleted": bool(row["deleted"]),
                        "history_modified": _ns_text(row["mtime"]), "line": line, "command": command,
                        "first_word": kind, "program": program,
                        "prefetch_executables": seen[0] if seen else None,
@@ -656,8 +656,6 @@ def run_ps_history(session, opts, log) -> Result:
             result.notes.append(prefetch_note)
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
-
-    from ..shortcuts import user_of as shortcuts_user
 
     return norows.explained(session, _simple_result("ps-history", PS_HISTORY_COLUMNS, rows), lambda: [
         Looked("PowerShell history files", len(found), problems, missing=missing, places=opts.path or None)])

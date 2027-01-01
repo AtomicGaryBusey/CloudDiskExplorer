@@ -187,16 +187,20 @@ def run_tasks(session, opts, log) -> Result:
     from .. import registry, schedtasks, timezone
 
     index = session.index
-    notes, xml_files, hives = [], {}, []
+    notes, hives, read, jobs = [], [], [0], []
 
-    def rows(result):
-        folder = index.lookup_all(schedtasks.TASKS_FOLDER, case_insensitive=True)
-        if folder and folder[0]["kind"] == "dir":
-            root = folder[0]["path"]
+    def live_folder(path):
+        return next((r for r in index.lookup_all(path, case_insensitive=True) if r["kind"] == "dir" and not r["deleted"]), None)
+
+    def files_of(windows: str) -> dict | None:
+        """The task files of one installation, by their task's name; None where it has no Tasks folder."""
+        folder, xml_files = live_folder(windows + schedtasks.TASKS_UNDER), {}
+        if folder is not None:
+            root = folder["path"]
             for row in index.walk(root):
                 if row["kind"] != "file" or row["deleted"]:
                     continue
-                if len(xml_files) >= schedtasks.MAX_TASKS:
+                if read[0] >= schedtasks.MAX_TASKS:
                     notes.append(f"more than {schedtasks.MAX_TASKS} task files: the rest are not read")
                     break
                 try:
@@ -206,14 +210,35 @@ def run_tasks(session, opts, log) -> Result:
                     continue
                 name = "\\" + row["path"][len(root):].strip("/").replace("/", "\\")
                 xml_files[name.lower()] = (name, raw)
-        else:
-            notes.append(f"no {schedtasks.TASKS_FOLDER} folder")
+                read[0] += 1
+        return xml_files if folder is not None else None
+
+    def rows(result):
         hives.extend(timezone.config_hives(index, "software")[0])
-        log(f"reading {len(xml_files)} task file(s) and {len(hives)} SOFTWARE hive(s)")
+        # each hive with the task files of its own installation: those of Windows.old were compared with today's until 2027-01-01,
+        # and called changed or without a file
+        pairs = [(row["path"].rsplit("/", 3)[0], row) for row in hives]
+        known = {windows.lower() for windows, _ in pairs}
+        pairs += [(windows, None) for windows in schedtasks.WINDOWS_FOLDERS
+                  if windows.lower() not in known and live_folder(windows + schedtasks.TASKS_UNDER) is not None]
+        if not pairs:
+            notes.append(f"no {schedtasks.TASKS_FOLDER} folder")
+        for windows in dict.fromkeys([*(w for w, _ in pairs), *schedtasks.WINDOWS_FOLDERS]):
+            if (folder := live_folder(windows + schedtasks.JOBS_UNDER)) is not None:
+                jobs.extend(r["path"] for r in index.walk(folder["path"]) if r["kind"] == "file" and r["name"].lower().endswith(".job")
+                            and r["path"] not in jobs)
+        if jobs:
+            notes.append(f"{len(jobs)} .job file(s) are not read: tasks of Task Scheduler 1.0 (Windows XP, Server 2003, and `at` jobs), which have no "
+                         f"row here: {', '.join(cli._printable(p) for p in jobs[:10])}{' and more' if len(jobs) > 10 else ''}")
+        log(f"reading the task files and {len(hives)} SOFTWARE hive(s)")
         counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}
         compared = [0]
-        for hive_row in hives or [None]:
+        for windows, hive_row in pairs:
             tasks, tree = {}, {}
+            xml_files = files_of(windows)
+            if xml_files is None:
+                notes.append(f"no {cli._printable(windows)}/System32/Tasks folder")
+                xml_files = {}
             if hive_row is not None:
                 try:
                     hive, _ = timezone.load_hive(session.volume, session.disk, index, hive_row)[:2]
@@ -249,8 +274,9 @@ def run_tasks(session, opts, log) -> Result:
                              ("last_run", "stored", "tree_written"), "the Task Scheduler", _ops.REGISTRY_ELSEWHERE,
                              "registration_date and the triggers' times are the task's own text, as its author gave them")
     return norows.explained(session, result, lambda: [
-        Looked(f"task files in {schedtasks.TASKS_FOLDER} and SOFTWARE hives", len(xml_files) + len(hives),
-               norows.trouble_of(notes), places=[schedtasks.TASKS_FOLDER, *timezone.CONFIG_FOLDERS])])
+        Looked(f"task files in {schedtasks.TASKS_FOLDER} and SOFTWARE hives", read[0] + len(hives),
+               norows.trouble_of(notes), places=[*(w + part for w in schedtasks.WINDOWS_FOLDERS for part in (
+                   schedtasks.TASKS_UNDER, schedtasks.JOBS_UNDER)), *timezone.CONFIG_FOLDERS])])
 
 
 def run_srum(session, opts, log) -> Result:

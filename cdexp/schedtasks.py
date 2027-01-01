@@ -25,6 +25,9 @@ from . import registry
 from .bounded import Capped
 
 TASKS_FOLDER = "/Windows/System32/Tasks"
+TASKS_UNDER = "/system32/tasks"                 # of a Windows folder, as its SOFTWARE hive is under /system32/config
+JOBS_UNDER = "/tasks"                           # *.job, Task Scheduler 1.0's: Windows XP, Server 2003, and `at`
+WINDOWS_FOLDERS = ("/Windows", "/WINNT", "/Windows.old/Windows", "/Windows.old/WINNT")
 TASK_CACHE = "Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache"
 NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
 MAX_XML = 1 << 20

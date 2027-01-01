@@ -216,6 +216,30 @@ def test_cli_and_gui_registration():
     assert analysis.Analyses._options("persistence", {"all": True}).all is True
 
 
+def _persistence_of(tmp_path, monkeypatch, contents, fs_type="ntfs"):
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=True, disk=None,
+                                    volume=types.SimpleNamespace(fs_type=fs_type, label="0"))
+    result = ops.run_persistence(session, types.SimpleNamespace(), lambda m: None)
+    return list(result.rows), result
+
+
+@pytest.mark.parametrize("folder", ["/Windows/System32/config", "/WINNT/system32/config"])
+def test_a_windows_is_said_to_be_not_read_and_not_to_hold_none(tmp_path, monkeypatch, folder):
+    """Our audit of 2027-01-01: on a Windows with a program in Startup the answer was "launchd jobs, ...: none found"."""
+    rows, result = _persistence_of(tmp_path, monkeypatch, {
+        f"{folder}/SOFTWARE": b"x", "/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp/evil.exe": b"MZ"})
+    assert rows == [] and result.summary["no_rows"] == "not read" and result.summary["system"] == "windows"
+    assert "what starts by itself on Windows is not read by this command" in result.notes[0]
+    assert not any("none found" in n or "launchd" in n for n in result.notes)
+
+
+def test_a_windows_beside_a_mac_is_said_too(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {
+        "/Library/LaunchDaemons/org.cdexp.test.daemon.plist": XML_DAEMON, "/Windows/System32/config/SOFTWARE": b"x"}, "hfs+")
+    assert [r["kind"] for r in rows] == ["launch daemon"] and any(n.startswith("a Windows is here too") for n in result.notes)
+
+
 def _mac_scheduled(tmp_path, monkeypatch, extra, overrides=None, modes=None):
     import datetime
 

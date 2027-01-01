@@ -47,6 +47,23 @@ def test_only_psreadline_history_files_match():
     assert not pshistory.HISTORY.match(base + "sub/ConsoleHost_history.txt")
 
 
+def test_the_history_of_every_profile_is_read_and_says_whose_it_is(tmp_path, monkeypatch):
+    """Our audit of 2027-01-01: with SYSTEM's history on the volume (a shell started as SYSTEM) the answer was "none found"."""
+    import types
+
+    from cdexp import ops
+    from test_shortcuts import _session
+
+    end = "/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+    of = {"/Users/ann": "ann", "/Windows/System32/config/systemprofile": "SYSTEM", "/Windows/SysWOW64/config/systemprofile": "SYSTEM",
+          "/Windows/ServiceProfiles/NetworkService": "NetworkService", "/Windows.old/Users/bob": "bob",
+          "/Users/bob/Documents/Users/ann": None, "/Profiles/kim": None}            # a copy, or a profile on another path: whose is not known
+    session = _session(tmp_path, monkeypatch, {folder + end: f"whoami {n}\n".encode() for n, folder in enumerate(of)})
+    result = ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None)
+    rows = list(result.rows)
+    assert {r["history"].removesuffix(end): r["user"] for r in rows} == of and len(rows) == len(of)
+
+
 def test_the_analysis_sets_a_programs_run_times_beside_its_lines(tmp_path, monkeypatch):
     """The MCP server's eval round r1205: PSReadLine's history has no times, and an agent lined its lines up with
     Prefetch by hand. Each command gets the program it would start and that program's Prefetch runs: candidates,

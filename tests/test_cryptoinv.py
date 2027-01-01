@@ -118,6 +118,30 @@ def test_every_item_is_found_and_classed_by_the_table(tmp_path, monkeypatch, con
                    "3des-cbc": "broken now"}
 
 
+def test_ssh_keys_of_windows_and_macos(tmp_path, monkeypatch):
+    """Our audit of 2027-01-01: the guide promised them on each system, and only Linux' folders were looked in."""
+    key = f"ssh-rsa {_ssh_rsa(2048)} a comment\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/Users/ann/.ssh/authorized_keys": b"# mine\n" + key, "/Users/ann/.ssh/id_rsa.pub": key,
+        "/PROGRAMDATA/ssh/administrators_authorized_keys": key, "/PROGRAMDATA/ssh/ssh_host_rsa_key.pub": key,
+        "/PROGRAMDATA/ssh/sshd_config": b"Ciphers aes256-ctr\n", "/Windows/System32/config/systemprofile/.ssh/authorized_keys": key,
+        "/Windows.old/Users/bob/.ssh/authorized_keys": key, "/private/var/root/.ssh/authorized_keys": key,
+        "/home/kim/.ssh/authorized_keys": key}))
+    found = {(r["kind"], r["source"], r["detail"]) for r in rows if r["kind"].startswith("ssh-") and "key" in r["kind"]}
+    assert {f[:2] for f in found} == {
+        ("ssh-authorized-key", "/Users/ann/.ssh/authorized_keys:2"), ("ssh-user-key", "/Users/ann/.ssh/id_rsa.pub"),
+        ("ssh-authorized-key", "/PROGRAMDATA/ssh/administrators_authorized_keys:1"), ("ssh-host-key", "/PROGRAMDATA/ssh/ssh_host_rsa_key.pub"),
+        ("ssh-authorized-key", "/Windows/System32/config/systemprofile/.ssh/authorized_keys:1"),
+        ("ssh-authorized-key", "/Windows.old/Users/bob/.ssh/authorized_keys:1"),
+        ("ssh-authorized-key", "/private/var/root/.ssh/authorized_keys:1"), ("ssh-authorized-key", "/home/kim/.ssh/authorized_keys:1")}
+    said = {source: note or "" for _, source, note in found}
+    for source, user in (("/Users/ann/.ssh/authorized_keys:2", "ann"), ("/home/kim/.ssh/authorized_keys:1", "kim"),
+                         ("/PROGRAMDATA/ssh/administrators_authorized_keys:1", "every administrator"),
+                         ("/Windows/System32/config/systemprofile/.ssh/authorized_keys:1", "SYSTEM")):
+        assert f"user {user}" in said[source]
+    assert any(r["source"].startswith("/PROGRAMDATA/ssh/sshd_config") for r in rows)
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"

@@ -11,7 +11,12 @@ from __future__ import annotations
 
 import re
 
-HISTORY = re.compile(r"(?i)^/users/[^/]+/appdata/roaming/microsoft/windows/powershell/psreadline/[^/]+_history\.txt$")
+# in whatever profile: a user's, SYSTEM's (System32 and SysWOW64, config\\systemprofile), a service account's, an older installation's
+HISTORY = re.compile(r"(?i)^/(?:.*/)?appdata/roaming/microsoft/windows/powershell/psreadline/[^/]+_history\.txt$")
+ACCOUNTS = (
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:users|documents and settings)/([^/]+)/appdata/"), None),
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/(?:system32|syswow64)/config/systemprofile/"), "SYSTEM"),
+    (re.compile(r"(?i)^(?:/windows\.old)?/(?:windows|winnt)/serviceprofiles/([^/]+)/"), None))
 MAX_HISTORY = 32 << 20          # PSReadLine keeps 4096 commands by default; a file past this is not read
 MAX_COMMANDS = 200_000
 MAX_COMMAND = 16_384            # characters of one command given (a pasted script can be long); the rest is counted
@@ -24,6 +29,15 @@ BUILT_IN = {"cd", "ls", "dir", "cat", "echo", "cls", "clear", "pwd", "rm", "del"
             "set", "sl", "gci", "gc", "ni", "md", "mkdir", "rd", "rmdir", "ren", "history", "h", "man", "help", "iex",
             "iwr", "irm", "curl", "wget", "ps", "kill", "sleep", "sort", "where", "select", "foreach", "ft", "fl",
             "gm", "measure", "tee", "diff", "compare", "start", "saps", "sajb", "ii", "popd", "pushd", "exit", "%", "?"}
+
+
+def account(path: str) -> str | None:
+    """Whose history a path is: the profile folder's name, or SYSTEM. None where the folder is not where Windows keeps a profile:
+    a copy, in which any name can stand."""
+    for pattern, name in ACCOUNTS:
+        if found := pattern.match(path):
+            return name or found[1]
+    return None
 
 
 def commands(text: str) -> tuple[list[tuple[int, str]], int]:
