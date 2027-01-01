@@ -145,6 +145,82 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20270101: a45bdc3a (named 2027-01-01, tag object `134934a8`)
+
+The fifty-third named build, named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20261231b`:
+
+- **Fixed, can affect results:** a shortcut (`.lnk`, and in jump lists) with a text of more than 260 characters could show another command or target than the one that Windows runs. Both are shown now, and
+  which one runs. Releases up to 0.1.1 have this fault: **read such shortcuts again.**
+- **Fixed, can affect results:** registry log entries that are older than the hive no longer put older contents back. Newer entries after a gap in the logs are told of, and `reg --apply-unordered-logs` shows them;
+  `reg --without-logs` shows the hive alone.
+- **Fixed, can affect results:** a compressed EROFS file is read whatever its record says of its number of blocks.
+- **Fixed, can affect results:** an ext4 volume with `bigalloc` that lost its superblock is opened by a copy of it.
+- **Security:** the host and path of a disk that is held in memory only are written to no file, and no manifest or report has the signature of a link. Releases up to 0.1.1 could write them.
+- New: `linuxaudit` lists the events of the Linux audit log; it never gives text that was typed at a terminal. `cache` lists the cache's folders of local images and deletes those of no more use.
+- The GUI keeps its marks of known-bad files after a restart, and has those that `cdexp hashset` found. Its viewer lets one choose a text's encoding, and UTF-16 with no byte order mark is told as text.
+- `containers` follows the `imports` of containerd's settings. A connection to the GUI server carries more than one request.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- \* **Can affect results:** on Windows, `persistence` says "none found" of what it does not read, also for a system in a folder, as in a collection's zip. `tasks` compares the tasks of `Windows.old` with
+  today's files. `ps-history` and `crypto-inventory` pass by the files of some accounts.
+- \* **Can affect results:** `system` and `launched` do not list programs that are installed for one account only.
+- \* **Can affect results:** forwarded events that give their time as text have no time, so `--after` and `--before` miss them. Some older records in the free space of an event log are passed by with no word of it,
+  as are records of the change journal after zeros inside a page.
+- \* **Can affect results:** the end of a compressed EROFS file that is kept beside the file's index can be given in the wrong order.
+- \* Blocks of a shadow copy's lists that overlap are not refused.
+- **Can affect results:** a file that is encrypted on ext4 (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it.
+- **Can affect results:** NTFS files that were deleted together with their folder are under `/$Orphan`, without the path that they had.
+- **Can affect results:** of two file systems that are both valid in one partition, one can be opened with no word of the other.
+- **Can affect results:** a FAT file with the volume label attribute is not listed.
+- **Can affect results:** records of an event log whose time cannot be read are left out under `--after` and `--before`, and not counted.
+- `browser-history` does not know the folders of browsers on Android, nor `tcc` those of iOS, and both say "none found" there.
+- Two of the tests of carving from the GUI are skipped on Windows, as their stand-in for PhotoRec is a shell script. The window checks carve with the real PhotoRec: they passed on macOS and on Windows x64.
+- Six random EROFS images were not compared with Linux, as the comparison ran out of time.
+- **Can affect results:** no file or folder that iCloud itself emptied has been tested.
+- The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.
+- The GUI's details of a file that is refused do not say so until one opens it. `stat` says that its contents cannot be read.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. What it and the engineering review found in these commits was corrected before this commit, except what is listed above.
+
+Commit `a45bdc3a47f5e829203ef87f53178240f25424ce`. Every whole run was at this commit.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run` | 11,020 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons: 194 passed each; both installs | 79 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,035 passed, 173 skipped, 0 failed | 15 reports, all met | 1,016 of 1,016 | four Pythons: 192 each; both installs | 150 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,056 passed, 152 skipped, 0 failed | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons: 194 each; both installs | 67 min |
+| Linux x64, Azure VM | 2 | `tools/ci.py run` | 11,053 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 1,016 of 1,016 | four Pythons; both installs | about 2 h |
+| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | running when the build was named | | | | |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `f8430028` (`mcp-stable-20270101`), whose suite passed against it on macOS (13,101 passed), Windows x64 (13,063 passed) and Linux ARM64 (13,092 passed).
+
 ### stable-20261231b: 0e294f17 (named 2026-12-31, tag object `72c85239`)
 
 The fifty-second named build, named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20261231`:
