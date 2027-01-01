@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
-from .blob import RemoteError, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
+from .blob import RemoteError, as_opened_now, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
                    resolve_key, unlock, volumes, volumes_at, volumes_for)
@@ -652,7 +652,7 @@ def _band_opener(source: str):
             if getattr(exc, "status", None) == 404:
                 return None
             raise
-    return remote
+    return as_opened_now(remote)
 
 
 def _inner_segments(source: str) -> list[str]:
@@ -1435,7 +1435,7 @@ def _extent_opener(descriptor: str):
             if not S_ISREG(mode):
                 raise ContainerError(f"the extent {plain!r}: not a regular file")
         return open_source(path, cache_dir=CACHE)
-    return open_extent
+    return as_opened_now(open_extent)
 
 
 def _raw_backing_opener(source: str):

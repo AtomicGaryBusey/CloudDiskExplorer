@@ -516,6 +516,18 @@ def in_memory_only(urls):
         _MEMORY_ONLY.reset(token)
 
 
+def as_opened_now(opener):
+    """`opener`, which a disk keeps and calls after its opening has ended (a sparse bundle's bands, each when it is first read): what it
+    opens then is kept out of files as what is opened now is (in_memory_only)."""
+    if not _MEMORY_ONLY.get():
+        return opener
+
+    def hidden(url, *args, **kwargs):
+        never_written(url)
+        return opener(url, *args, **kwargs)
+    return hidden
+
+
 def _unwritten(url: str) -> bool:
     return bool(_UNWRITTEN) and _digest(url) in _UNWRITTEN
 

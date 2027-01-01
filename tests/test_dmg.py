@@ -444,6 +444,27 @@ def test_sparse_bundle_over_https_reads_missing_bands_as_zeros(sparse_dir, env):
         server.server_close()
 
 
+def test_a_bundles_bands_read_after_its_opening_are_kept_out_of_files_too(sparse_dir, env):  # noqa: F811
+    """The commit security review: a band is opened when it is first read, after open_any has returned. For a disk held in
+    memory only (blob.never_written) its URL, in the same secret folder, went into the cache's source.json then."""
+    from cdexp import blob
+
+    folder = sparse_dir.resolve()
+    handler = type("Handler", (_FolderHandler,), {"root": folder})
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/bundle-apfs.sparsebundle/Info.plist?sv=test&sig=SECRET"
+        blob.never_written(url)
+        assert _whole(cli.open_any(url)) == SPARSE["images"]["bundle-apfs.sparsebundle"]["raw_sha256"]
+        written = [p.read_text(encoding="utf-8") for p in cli.CACHE.rglob("*.json*")]
+        assert sum("held in memory only" in text for text in written) > 2
+        assert not any("sparsebundle" in text or "bands" in text for text in written)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 # -- Encrypted images --------------------------------------------------------------------------------------------
 #
 # tests/fixtures/dmg-encrypted.tar.xz (make-dmg-encrypted.sh, hdiutil create -encryption, test-only password): an

@@ -580,6 +580,33 @@ def test_a_stream_windows_only_says_is_there_is_no_disk(tmp_path, monkeypatch):
         cli.resolve_source("x.vhd:1")
 
 
+def test_another_copys_name_in_check_times_has_no_signature(monkeypatch):
+    """The commit security review: the name of an --also copy labels its findings in the report, and only one that began
+    with http had its query taken out."""
+    import types
+
+    from cdexp import history, journal
+    from cdexp.analyses import checks
+
+    given = []
+
+    def gather(disk, label, keys, others, log):
+        given.extend(name for name, *_ in others)
+        raise ValueError("far enough")
+
+    monkeypatch.setattr(journal, "look_for", lambda session: None)
+    monkeypatch.setattr(history, "gather", gather)
+    monkeypatch.setattr(cli, "open_any", lambda source, keys=None: object())
+    monkeypatch.setattr(cli, "load_keys", lambda name: {})
+    monkeypatch.setattr(cli, "resolve_source", lambda name: name)
+    session = types.SimpleNamespace(disk=None, keys={}, volume=types.SimpleNamespace(label="0"))
+    sources = ["parts:https://h/a.001?sig=SECRET", "inner:https://h/b.zip?sig=SECRET#2", "https://h/c.vhd?sig=SECRET", "web01"]
+    opts = types.SimpleNamespace(history=True, also=sources, also_pairs=[(source, "0") for source in sources])
+    with pytest.raises(SystemExit, match="far enough"):
+        checks._check_times(session, opts, print, None, None, None, None, None, (), None, [])
+    assert given == ["parts:https://h/a.001", "inner:https://h/b.zip#2", "https://h/c.vhd", "web01"]
+
+
 def test_an_also_item_is_split_at_the_longest_source_it_names(tmp_path, monkeypatch):
     """The engineering review's D-718 (2026-12-15): check-times --also SOURCE[:VOLUME] was split at the last colon, so
     a Windows path (C:\\img.vhd), a saved name or a volume label with a colon was cut in the wrong place. The longest

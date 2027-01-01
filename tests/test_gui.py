@@ -1274,7 +1274,7 @@ def test_what_is_opened_with_a_transient_disk_is_written_to_no_file_either(serve
     import rangehttp
 
     data, half = fat_image.read_bytes(), 1 << 20
-    places = {"/folder77/d.001": data[:half], "/folder77/d.002": data[half:], "/folder88/r.img": data,
+    places = {"/folder77/d.001": data[:half], "/folder77/d.002": data[half:], "/folder88/moved.img": data,
               "/folder88/saved.img": data}
     for name, content in places.items():
         (env / "served" / name[1:]).parent.mkdir(parents=True, exist_ok=True)
@@ -1285,7 +1285,7 @@ def test_what_is_opened_with_a_transient_disk_is_written_to_no_file_either(serve
             path = self.path.partition("?")[0]
             if path == "/folder66/r.img":
                 self.send_response(302)
-                self.send_header("Location", "/folder88/r.img?sig=SECRET")
+                self.send_header("Location", "/folder88/moved.img?sig=SECRET")
             elif path in places:
                 self.path_on_disk = env / "served" / path[1:]
                 return how()
@@ -1313,7 +1313,7 @@ def test_what_is_opened_with_a_transient_disk_is_written_to_no_file_either(serve
             assert server.json("GET", vol_url(name, label, "ls", path="/"))
         logs = "".join(p.read_text(encoding="utf-8") for p in (env / "cache").rglob("*.json*"))
         assert "redirected_to" in logs and logs.count("held in memory only") > 3
-        assert not _files_holding(env / "cache", *places, "folder66", "folder77", "folder88", "SECRET")
+        assert not _files_holding(env / "cache", *places, "moved.img", "d.002", "folder66", "folder77", "folder88", "SECRET")
 
         # A saved disk in the same folder, opened after them, still has its place recorded
         server.json("POST", "/api/disks", {"name": "kept", "url": f"{base}/folder88/saved.img?sig=SECRET"}, expect=201)
