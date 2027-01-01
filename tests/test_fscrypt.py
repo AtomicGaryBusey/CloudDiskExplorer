@@ -4,14 +4,17 @@ ext4 volume on Linux 6.8 and listed it there without the key: a folder of one bl
 from __future__ import annotations
 
 import argparse
+import base64
 import gzip
+import io
 import json
 import lzma
 import pathlib
 
 import pytest
+from dissect.extfs import extfs
 
-from cdexp import cli, files, fscrypt
+from cdexp import cli, extfix, files, fscrypt
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 LINUX = json.loads((FIXTURES / "fscrypt-ext4.json").read_text())["without_key"]
@@ -116,6 +119,21 @@ def test_the_hash_of_a_name_in_its_folder(version, hashes):
     plain = [fscrypt.ext_hash(name.encode(), version + 3, bytes(range(1, 17))) for name in names]
     assert plain[:3] == hashes[:3] and plain[3] != hashes[3]            # unsigned characters: of ASCII, the same
     assert fscrypt.ext_hash(b"a", 6, bytes(16)) is None                 # SipHash, which needs the key: kept beside the name
+
+
+def test_a_folder_with_an_index_has_its_own_hash_version():
+    """Its index's first block says it (dx_root_info), and Linux hashes its names by that, not by what the superblock has for new folders."""
+    extfix.patch()
+    image = bytearray(lzma.open(FIXTURES / "fscrypt-ext4.img.xz").read())
+
+    def names(folder):
+        return {node.filename for node in extfs.ExtFS(io.BytesIO(image)).get(folder).iterdir()} - {".", ".."}
+    (block, _), *_ = extfs.ExtFS(io.BytesIO(image)).get("many").dataruns()
+    assert image[block * 4096 + 0x1C] == 1 and names("many") == {p[5:] for p in LINUX if p.startswith("many/")}
+    image[block * 4096 + 0x1C] = 2
+    stored = [base64.urlsafe_b64decode(p[5:] + "=" * (-len(p[5:]) % 4))[8:] for p in LINUX if p.startswith("many/")]
+    seed = extfs.ExtFS(io.BytesIO(image)).sb.s_hash_seed
+    assert names("many") == {fscrypt.nokey_name(name, *fscrypt.ext_hash(name, 5, seed)) for name in stored}
 
 
 def test_names_of_all_lengths():
