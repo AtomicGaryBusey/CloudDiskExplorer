@@ -575,7 +575,10 @@ matched to a known-bad hash set?**, and names the set. **Cancel** downloads noth
 
 - To turn the question off, use *Ask before downloading a file a hash-set job matched to a known-bad set* in
   [Settings](#settings). It is on in a fresh install. The files keep the mark when the question is off.
-- The marks last while the GUI runs. After you start the GUI again, it asks only after the analysis has run again.
+- The marks of a saved disk stay after you close the GUI, in the folder `known-bad` of the configuration folder. This folder
+  contains the paths of the files and their SHA-256. To remove the marks of a disk, remove the disk, and add it again.
+- If Cloud Disk Explorer cannot read the marks of a disk, it asks about each file of that disk, and tells you why.
+- The marks of a disk that is not saved, such as an image in an image, last while the GUI runs.
 - An export does not ask. It copies these files too, and names them in its last message and in the `notes` of the manifest.
 - The view of raw bytes and the analyses do not ask. An analysis such as **Search file contents** can show a
   part of the file.

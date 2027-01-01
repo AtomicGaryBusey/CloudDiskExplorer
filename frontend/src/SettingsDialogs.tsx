@@ -21,11 +21,15 @@ export function KnownBadDialog({ entry, message, onAnswer }: { entry: KnownBadFi
     <Dialog open onOpenChange={(_, d) => !d.open && onAnswer(false)} modalType="alert">
       <DialogSurface style={{ maxWidth: 560 }}>
         <DialogBody>
-          <DialogTitle>{entry.toView ? "Show" : "Download"} a file matched to a known-bad hash set?</DialogTitle>
+          <DialogTitle>{entry.toView ? "Show" : "Download"} a file {entry.unknown ? "that may be in" : "matched to"} a known-bad hash set?</DialogTitle>
           <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <span>
-              <b>{printable(entry.name)}</b> has the hash of a file in a known-bad hash set: {printable(message)}.
-            </span>
+            {entry.unknown ? (
+              <span>{printable(message)}.</span>
+            ) : (
+              <span>
+                <b>{printable(entry.name)}</b> has the hash of a file in a known-bad hash set: {printable(message)}.
+              </span>
+            )}
             <span>
               Its contents may be contraband or malicious.{" "}
               {entry.toView

@@ -499,3 +499,174 @@ def test_the_engineering_reviews_d1002_three_cases(tmp_path):
     assert ops.seconds_with_fraction(-1_250_000_000) == "-1.25"
     assert ops.seconds_with_fraction(-2_000_000_000) == -2
     assert ops.seconds_with_fraction(1_500_000_000) == "1.5" and ops.seconds_with_fraction(3_000_000_000) == 3
+
+
+def test_the_marks_of_a_saved_disk_outlast_the_server(volume, tmp_path, server, capsysbinary, monkeypatch):  # noqa: F811
+    """After a restart the GUI showed such a file with no question, until the hash sets were run again."""
+    from cdexp import knownbad
+    from cdexp.gui.server import App
+
+    image, contents = volume
+    sha256 = hashlib.sha256(contents["owned.txt"]).hexdigest()
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(sha256 + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    build = server.app._known_bad_compared["kb", "0"][0]
+    sets = "bad (known-bad, by sha256: owned.txt)"
+
+    def restarted():
+        app = App()
+        return app, app.known_bad("kb", "0", "/owned.txt")
+
+    later, said = restarted()
+    assert said == sets and later.known_bad_contents("kb", "0", sha256) == sets and later.known_bad("kb", "0", "/ea.txt") is None
+    assert later.known_bad_compared("kb", "0", build) == "live" and later.known_bad_compared("kb", "0", "another") == "no"
+    assert App().mark_known_bad("kb", "0", [{"path": "/owned.txt"}]) == [{"path": "/owned.txt", "known_bad": sets}]
+    assert App().known_bad_contents("kb", "0", sha256) == sets and App().known_bad_compared("kb", "0", build) == "live"
+    with pytest.raises(Exception, match="confirm to see it"):
+        App().refuse_known_bad_copy("kb", "carved.jpg", sha256, False)
+    # what it adds is beside what was kept, and so is what another server kept since
+    other = App()
+    assert other.note_known_bad("kb", "1", [{"path": "/b\udcff", "verdict": "known-bad", "sets": "s", "sha256": "0" * 64}], "all", "b") is None
+    assert later.note_known_bad("kb", "0", [{"path": "/c", "verdict": "known-bad", "sets": "s", "sha256": "1" * 64}], "part", build) is None
+    assert restarted()[1] == sets and App().known_bad("kb", "1", "/b\udcff") == "s" == App().known_bad("kb", "0", "/c")
+    assert App().known_bad_compared("kb", "0", build) == "live"
+    kept, = (cli.CONFIG / "known-bad").glob("*.json")
+    assert str(image) not in kept.read_text(encoding="utf-8")
+    # one that cannot be written is told, and the marks hold while this server runs
+    with monkeypatch.context() as patch:
+        patch.setattr(knownbad, "keep", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        assert "No space left on device" in later.note_known_bad("kb", "0", [], "all", build)
+    # a damaged file is not taken for none: each file is asked about, and the file is not written over
+    whole = kept.read_text(encoding="utf-8")
+    for damaged in ("", "{", "[]", "{}", whole.replace('"sets": ["', '"sets": [1, "'), whole.replace(': 0}', ': 9}'), whole.replace('"live"', '"most"')):
+        assert damaged != whole
+        kept.write_text(damaged, encoding="utf-8")
+        app, said = restarted()
+        assert said is None
+        for asked in (lambda sure: app.refuse_known_bad("kb", "0", "/ea.txt", sure), lambda sure: app.refuse_known_bad_copy("kb", "c.jpg", "9" * 64, sure)):
+            with pytest.raises(Exception, match="is not known: .*the file is damaged") as refused:
+                asked(False)
+            assert refused.value.code == "known_bad" and refused.value.extra == {"marks_unread": True}
+            asked(True)
+        assert "not saved (the file is damaged)" in app.note_known_bad("kb", "0", [], "all", build)
+        assert kept.read_text(encoding="utf-8") == damaged
+    app.forget_known_bad("kb")
+    assert app.refuse_known_bad("kb", "0", "/ea.txt", False) is None and not kept.exists()
+    kept.write_text(whole, encoding="utf-8")
+    # one that cannot be read for a moment is read later
+    app = App()
+    with monkeypatch.context() as patch:
+        patch.setattr(knownbad.private, "load", lambda path: (_ for _ in ()).throw(PermissionError(13, "in use")))
+        with pytest.raises(Exception, match="in use"):
+            app.refuse_known_bad("kb", "0", "/ea.txt", False)
+    assert app.refuse_known_bad("kb", "0", "/ea.txt", False) is None and app.known_bad("kb", "0", "/owned.txt") == sets
+    # the name given to another disk while no server ran, and the disk removed and added again
+    cli.main(["add", "kb", str(tmp_path / "other.img")])
+    assert restarted()[1] is None
+    cli.main(["add", "kb", str(image)])
+    assert restarted()[1] == sets
+    # a new access link for the same blob
+    cli.main(["add", "web", "https://example.org/disk.vhd?sig=one"])
+    App().note_known_bad("web", "0", [{"path": "/c", "verdict": "known-bad", "sets": "s", "sha256": "1" * 64}], "all", "b")
+    cli.main(["add", "web", "https://example.org/disk.vhd?sig=two"])
+    assert App().known_bad("web", "0", "/c") == "s"
+    app = App()
+    at = app.times_forgotten("web")
+    app.add_disk({"name": "web", "url": "https://example.org/disk.vhd?sig=three"})
+    assert app.known_bad("web", "0", "/c") == "s" and app.times_forgotten("web") == at and App().known_bad("web", "0", "/c") == "s"
+    app.add_disk({"name": "web", "url": "https://example.org/other.vhd?sig=three"})
+    assert app.known_bad("web", "0", "/c") is None and app.times_forgotten("web") == at + 1
+    # a link in a file that is away: not taken for another disk
+    link = tmp_path / "link"
+    link.write_text("https://example.org/disk.vhd?sig=four")
+    cli.main(["add", "web", f"@{link}"])
+    assert App().known_bad("web", "0", "/c") == "s"
+    link.rename(tmp_path / "away")
+    app = App()
+    with pytest.raises(Exception, match="cannot be told now"):
+        app.refuse_known_bad("web", "0", "/d", False)
+    # what a job finds meanwhile is said to be not saved, holds, and is joined with what was kept once that can be read
+    assert "not saved" in app.note_known_bad("web", "0", [{"path": "/d", "verdict": "known-bad", "sets": "t", "sha256": "2" * 64}], "part", "b")
+    (tmp_path / "away").rename(link)
+    for one in (app, App()):
+        assert (one.known_bad("web", "0", "/c"), one.known_bad("web", "0", "/d"), one.known_bad_contents("web", "0", "2" * 64)) == ("s", "t", "t")
+        assert one.known_bad_compared("web", "0", "b") == "all" and one.refuse_known_bad("web", "0", "/e", False) is None
+    cli.main(["remove", "web"])
+    cli.main(["remove", "kb"])
+    assert not kept.exists()
+    # a disk that is open in memory only is written nowhere
+    app = App()
+    app.library.transient["inner"] = str(image)
+    app.note_known_bad("inner", "0", [{"path": "/c", "verdict": "known-bad", "sha256": "1" * 64}], "all", "b")
+    assert app.known_bad("inner", "0", "/c") and not list((cli.CONFIG / "known-bad").glob("*.json"))
+
+
+def test_a_job_says_when_the_marks_could_not_be_saved(volume, tmp_path, server, capsysbinary, monkeypatch):  # noqa: F811
+    from cdexp import knownbad
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
+    server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
+    job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    with monkeypatch.context() as patch:
+        patch.setattr(knownbad, "keep", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        job = server.json("POST", vol_url("kb", "0", "analysis/hashset"), {"sets": ["bad"]}, expect=202)["job"]
+        done = server.wait_job(job["id"])
+    assert done["status"] == "done" and "the known-bad marks were not saved (No space left on device)" in done["message"]
+
+
+def test_two_servers_that_keep_marks_at_once_lose_none(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from cdexp import knownbad
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["add", "kb", str(tmp_path / "a.img")])
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda n: knownbad.keep("kb", str(n), knownbad.Marks("b", "all", {f"/{n}": "s"}, {}), knownbad.evidence("kb")), range(40)))
+    assert set(knownbad.recall("kb")) == {str(n) for n in range(40)}
+
+
+def test_marks_of_another_index_build_say_nothing_of_how_much_was_looked_up():
+    from cdexp.knownbad import Marks, joined
+
+    before = Marks("one", "all", {"/a": "s"}, {"1": "s"})
+    assert joined(before, Marks("two", "part", {"/b": "t"}, {})) == Marks("two", "part", {"/a": "s", "/b": "t"}, {"1": "s"})
+    assert joined(before, Marks("one", "part", {}, {})) == before
+
+
+def test_marks_are_not_kept_for_another_disk_that_got_the_name_while_the_gui_ran(tmp_path, monkeypatch):
+    """`cdexp add` in a terminal: what the GUI held of the earlier disk was then written as the new one's."""
+    from cdexp import knownbad
+    from cdexp.gui.server import App
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    row = {"path": "/a", "verdict": "known-bad", "sets": "s", "sha256": "1" * 64}
+    cli.main(["add", "kb", str(tmp_path / "one.img")])
+    app = App()
+    app.note_known_bad("kb", "0", [row], "all", "b")
+    first = knownbad.evidence("kb")
+    at = app.times_forgotten("kb")
+    cli.main(["add", "kb", str(tmp_path / "two.img")])
+    assert app.known_bad("kb", "0", "/a") is None and app.mark_known_bad("kb", "0", [{"path": "/a"}]) == [{"path": "/a"}]
+    # a job that began on the first disk, and one of the second
+    assert app.note_known_bad("kb", "0", [row], "all", "b", at) is None and app.known_bad("kb", "0", "/a") is None
+    assert app.note_known_bad("kb", "0", [{**row, "path": "/z"}], "all", "b", app.times_forgotten("kb")) is None
+    assert knownbad.recall("kb")["0"].files == {"/z": "s"}
+    with pytest.raises(knownbad.Unread, match="given to another one"):
+        knownbad.keep("kb", "0", knownbad.Marks("b", "all", {"/a": "s"}, {}), first)
+    # a job that is the first to ask, and the name given away while it ran
+    app = App()
+    at = app.times_forgotten("kb")
+    cli.main(["remove", "kb"])
+    cli.main(["add", "kb", str(tmp_path / "three.img")])
+    assert app.note_known_bad("kb", "0", [row], "all", "b", at) is None and app.known_bad("kb", "0", "/a") is None and knownbad.recall("kb") == {}

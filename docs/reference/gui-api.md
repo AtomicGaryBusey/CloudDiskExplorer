@@ -329,7 +329,7 @@ A background task: an index build, an export, or an analysis.
 | `cut_short` | array | Up to 100 copies that are not whole, because their archive is cut short |
 | `not_whole` | array | Up to 100 copies that are not the whole files, each with why |
 | `known_bad` | array | Up to 100 copies that a finished `hashset` job matched to a known-bad set. The export does not ask first |
-| `known_bad_compared` | string | How much of the volume was looked up: `no`, `part`, `live` (live files only), or `all`. **`no` means that an empty `known_bad` says nothing.** A new index or a server restart sets it back to `no`. Alternate data streams are never looked up |
+| `known_bad_compared` | string | How much of the volume was looked up: `no`, `part`, `live` (live files only), or `all`. **`no` means that an empty `known_bad` says nothing.** A new index sets it back to `no`, and for a disk that is not saved, a server restart too (feature `known-bad-kept`). Alternate data streams are never looked up |
 
 ## Endpoints
 
@@ -846,6 +846,7 @@ A flag says that this server has something that the first API did not have. Read
 | `nonzero-not-stored` | `nonzero-map`'s `bytes_not_stored` |
 | `case-status` | `GET /api/case` |
 | `result-provenance` | `GET /api/jobs/{id}/result/provenance`, and a result download's `sha256` in the examination record |
+| `known-bad-kept` | the matches of a saved disk, and `known_bad_compared`, stay after a restart of the server |
 | `known-bad-confirm` | a file a hash-set job matched to a known-bad set is marked `known_bad` in `ls` and `find`, and its download needs `confirm_known_bad` while the setting is on; `GET` and `POST /api/settings` |
 | `dedup-in-delete-log` | `dedup`'s `status` value `in delete log`, which was `deleted`: the log lists files rewritten as well as deleted |
 | `download-hashes` | every download's line in the examination record, a file's and a byte range's too, has `sent`: the `sha256` and `size` of the bytes sent and `complete` |
@@ -1697,10 +1698,10 @@ Response `201`: `{"ticket": "TICKET", "expires_in": 60}`. A ticket is good for 6
 | 400 | `is_directory` | A folder: use export |
 | 400 | `bad_ref` | `ref` is not a whole number |
 | 409 | `not_indexed` | The volume has no index |
-| 409 | `known_bad` | The file matched a known-bad set, and you did not confirm. `sets` names the sets. A download with the token needs `confirm_known_bad=1` |
+| 409 | `known_bad` | The file matched a known-bad set, and you did not confirm. `sets` names the sets. With `marks_unread` in place of `sets`, the marks kept for the disk could not be read, and each of its files is asked about. A download with the token needs `confirm_known_bad=1` |
 
-Also the common volume errors. In `ls` and `find`, such files have `known_bad`, with the sets. The server forgets the matches when
-it stops.
+Also the common volume errors. In `ls` and `find`, such files have `known_bad`, with the sets. The server keeps the
+matches of a saved disk until the disk is removed, and those of another disk until it stops.
 
 ### GET /api/settings
 

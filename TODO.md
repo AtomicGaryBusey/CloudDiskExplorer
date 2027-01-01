@@ -393,7 +393,8 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
   names them in its message and in the manifest.
 - [x] After a restart of the GUI the marks are gone, and an export had no word of it (the MCP server's wish of 2026-12-30). Each export job now says how
   much of the volume was looked up in a known-bad set since the server started (`known_bad_compared`).
-- [ ] Keep the marks over a restart of the GUI.
+- [x] Keep the marks over a restart of the GUI (2026-12-31, for saved disks: cdexp/knownbad.py).
+- [ ] `cdexp hashset` on the command line leaves no marks for the GUI.
 
 ## Platform test coverage
 
@@ -567,7 +568,8 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
 - [x] (done 2026-12-29) XFS: a volume whose superblock (sector 0) is lost opens by the copy in the next allocation group. A volume of one group keeps none.
 - [x] (done 2026-12-29) ext2, ext3 and ext4: a volume that lost its superblock did not open, and one that lost the first block of its group descriptors
   listed nothing. Both are read by their copies.
-- [ ] ext4 with bigalloc, or groups of another length than mke2fs's own: the superblock's copy is not looked for. A volume of one block group has none.
+- [x] (done 2026-12-31) ext4 with bigalloc: the superblock's copy is looked for.
+- [ ] ext with groups of another length than mke2fs's own (`-g`): only where it is a power of two that another volume has too. A volume of one block group has none.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
 - [x] (done 2026-12-31: `reg --without-logs`, API `without_logs`) Registry: `reg` cannot show a hive without its logs, to compare the two: an option for it.

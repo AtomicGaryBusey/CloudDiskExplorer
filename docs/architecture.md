@@ -704,6 +704,8 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 ├── gcp/                         0700
 │   └── VM.json                  0600  the reader VM's number, token and certificate, and this computer's key for it
 ├── placements.json              0600  where each saved disk lives (Explorer tree)
+├── known-bad/                   0700
+│   └── <sha256(name)[:32]>.json 0600  the disk's files that matched a known-bad hash set (knownbad.py)
 ├── azure-accounts.json          0600  subscription and tenant names
 ├── sas/                         0700
 │   └── NAME                     0600  one SAS URL

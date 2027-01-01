@@ -90,6 +90,10 @@ def record(name: str, placement: dict) -> dict:
 
 
 def forget(name: str) -> None:
+    """What is kept of a saved disk that is given up: its placement, and its files' known-bad marks."""
+    from . import knownbad
+
+    knownbad.forget(name)
     if name in _load("placements.json"):
         with private.changing(_file("placements.json")) as placements:
             placements.pop(name, None)

@@ -49,7 +49,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import (__version__, account, applesparse, bulkhash, cli, desktopini, files, neverread, optional, parallels,
+from .. import (__version__, account, applesparse, bulkhash, cli, desktopini, files, knownbad, neverread, optional, parallels,
                 private, zoneofrecord)
 from ..index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again
 from .export import collect_targets, export
@@ -62,7 +62,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["known-bad-kept", "cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -88,7 +88,6 @@ MAX_RAW_JSON = 64 << 10    # bytes one GET /bytes returns as JSON; larger reads 
 MAX_UNREAD_RANGES = 1000   # unread ranges one GET /unread lists (all are counted)
 MAX_UNREAD_ASKED = 256          # ranges asked of GET .../unread in one request (`ranges`)
 MAX_HIVE = 512 << 20       # a registry hive read for /registry (a SYSTEM hive is tens of MB)
-COMPARED = ("no", "part", "live", "all")     # how much of a volume was looked up in a known-bad hash set, least first
 HIVE_CACHE = 4             # parsed hives kept for /registry, most recently used last
 MAX_TRANSIENT = 32         # images open through open-inner at once
 MAX_NESTING = 4            # open-inner on an image open-inner opened, at most this deep
@@ -217,40 +216,103 @@ class App:
         # {disk: how often its name was given up}
         self._known_bad_compared: dict[tuple[str, str], tuple] = {}
         self._forgotten: dict[str, int] = {}
+        # {disk: what its name stood for (knownbad.evidence) when its marks of an earlier run were read}
+        self._recalled: dict[str, str | None] = {}
+        self._marks_unread: dict[str, str] = {}     # {disk: why its kept marks could not be read}: each file is asked about
+        self._marks = threading.Lock()              # held around those files, and never taken under self.lock
 
     # -- known-bad files ------------------------------------------------------------------------
 
     def times_forgotten(self, name: str) -> int:
+        self._recall(name)          # so that what the name stands for now is known when the job has ended
         with self.lock:
             return self._forgotten.get(name, 0)
 
+    def _recall(self, name: str) -> None:
+        """The marks that an earlier run of the GUI kept for this disk, taken in once; and again where its name stands for another disk
+        since (`cdexp add`, or a cloud disk closed and opened): what is held is then not that one's."""
+        if name in self._recalled:
+            try:
+                if knownbad.evidence(name) == self._recalled.get(name):
+                    return
+            except knownbad.Unread:         # not told now: as before
+                return
+            self.forget_known_bad(name, removed=False)
+        with self._marks:
+            if name in self._recalled:
+                return
+            source = None
+            try:
+                source = knownbad.evidence(name)
+                kept = knownbad.recall(name)
+            except knownbad.Unread as exc:
+                self._marks_unread[name] = str(exc)
+                if exc.lasting:
+                    self._recalled[name] = source
+                return
+            self._marks_unread.pop(name, None)
+            late = {}           # found by a job of this run while the kept ones could not be read
+            with self.lock:
+                for label in {label for disk, label in self._known_bad_compared if disk == name}:
+                    late[label] = self._marks_of(name, label)
+                for label in {*kept, *late}:
+                    marks = knownbad.joined(kept.get(label), late[label]) if label in late else kept[label]
+                    self._known_bad[name, label], self._known_bad_contents[name, label] = marks.files, marks.contents
+                    self._known_bad_compared[name, label] = (marks.build, marks.compared)
+                self._recalled[name] = source
+            for label, marks in late.items():
+                try:
+                    knownbad.keep(name, label, marks, source)
+                except (OSError, knownbad.Unread):      # (its job has said that they were not saved)
+                    pass
+
+    def _marks_of(self, name: str, label: str) -> knownbad.Marks:
+        """A copy of what is held of a volume. Under self.lock."""
+        build, most = self._known_bad_compared.get((name, label), (None, "no"))
+        return knownbad.Marks(build, most, dict(self._known_bad.get((name, label), {})), dict(self._known_bad_contents.get((name, label), {})))
+
     def known_bad_compared(self, name: str, label: str, build: str | None) -> str:
-        """How much of the volume hash-set jobs looked up in a known-bad set since the server started: the most that one job
-        did. `build`: the index it is asked for. A job that read another one says nothing of it: the disk can have changed."""
+        """How much of the volume hash-set jobs looked up in a known-bad set: the most that one job did. `build`: the index it is asked for. A job that read another one says nothing of it: the disk can have changed."""
+        self._recall(name)
         with self.lock:
             read, compared = self._known_bad_compared.get((name, label), (None, "no"))
             return compared if build and read == build else "no"
 
     def note_known_bad(self, name: str, label: str, rows, compared: str = "no", build: str | None = None,
-                       at: int | None = None) -> None:
+                       at: int | None = None) -> str | None:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
         live one at the same path are both asked about: the cautious reading). `at`: times_forgotten when the job started. If the
-        name was given up since, the rows are another disk's, and nothing is noted."""
+        name was given up since, the rows are another disk's, and nothing is noted. Returns what to tell where they could not be kept."""
         rows = [r for r in rows if r.get("verdict") == "known-bad" and r.get("path")]
         found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows}
         contents = {r["sha256"]: str(r.get("sets") or "a known-bad hash set") for r in rows if r.get("sha256")}
-        with self.lock:
-            if at is not None and at != self._forgotten.get(name, 0):
-                return
-            if found:
-                self._known_bad.setdefault((name, label), {}).update(found)
-                self._known_bad_contents.setdefault((name, label), {}).update(contents)
-            read, before = self._known_bad_compared.get((name, label), (None, "no"))
-            self._known_bad_compared[name, label] = (build, max(before if read == build else "no", compared, key=COMPARED.index))
+        self._recall(name)
+        with self._marks:
+            with self.lock:
+                if at is not None and at != self._forgotten.get(name, 0):
+                    return None
+                if found:
+                    self._known_bad.setdefault((name, label), {}).update(found)
+                    self._known_bad_contents.setdefault((name, label), {}).update(contents)
+                read, before = self._known_bad_compared.get((name, label), (None, "no"))
+                most = max(before if read == build else "no", compared, key=knownbad.COMPARED.index)
+                self._known_bad_compared[name, label] = (build, most)
+                marks = self._marks_of(name, label)
+            if marks.files or most != "no":
+                try:
+                    if name not in self._recalled:
+                        raise knownbad.Unread(self._marks_unread.get(name, "the disk was removed"), lasting=False)
+                    knownbad.keep(name, label, marks, self._recalled[name])
+                except (OSError, knownbad.Unread) as exc:
+                    return (f"the known-bad marks were not saved ({getattr(exc, 'strerror', None) or exc}): after a restart of the GUI it "
+                            f"does not ask before such a file is shown or downloaded, until the hash sets are run again")
+        return None
 
     def known_bad_contents(self, name: str, label: str, sha256: str) -> str | None:
         """The sets, if a copy with this SHA-256 has the contents of a file that a hash-set job matched. Not by the path: a deleted and a
         live file can have the same one, and the name of a disk can be given to another image (the commit's security review, 2026-12-30)."""
+        if name not in self._recalled:          # (asked for each file of an export, which looks at what the name stands for before)
+            self._recall(name)
         with self.lock:
             return self._known_bad_contents.get((name, label), {}).get(sha256)
 
@@ -259,26 +321,35 @@ class App:
         disk the matched file is in (a whole disk can be carved, and a copy of the file can be anywhere on it)."""
         from . import settings
 
+        self._recall(name)
         with self.lock:
             sets = next((held[sha256] for (disk, _), held in self._known_bad_contents.items() if disk == name and sha256 in held), None)
+        if not sets:
+            self._refuse_unknown(name, copy, confirmed)
         if sets and not confirmed and settings.load()["confirm_known_bad"]:
             raise ApiError(409, f"{copy} has the contents of a file that matched a known-bad hash set ({sets}); confirm to see it "
                                 f"(confirm_known_bad)", "known_bad", sets=sets)
 
-    def forget_known_bad(self, name: str) -> None:
-        """The disk of this name was removed, or is another one now."""
-        with self.lock:
-            self._forgotten[name] = self._forgotten.get(name, 0) + 1
-            for held in (self._known_bad, self._known_bad_contents, self._known_bad_compared):
-                for key in [key for key in held if key[0] == name]:
-                    del held[key]
+    def forget_known_bad(self, name: str, removed: bool = True) -> None:
+        """The disk of this name was removed, or is another one now: what is kept of the earlier one is then not read for it."""
+        with self._marks:
+            with self.lock:
+                self._forgotten[name] = self._forgotten.get(name, 0) + 1
+                for held in (self._known_bad, self._known_bad_contents, self._known_bad_compared):
+                    for key in [key for key in held if key[0] == name]:
+                        del held[key]
+            if removed:
+                knownbad.forget(name)
+            self._recalled.pop(name, None)          # (what is kept now is read when it is next asked for)
 
     def known_bad(self, name: str, label: str, path: str) -> str | None:
+        self._recall(name)
         with self.lock:
             return self._known_bad.get((name, label), {}).get(str(path))
 
     def mark_known_bad(self, name: str, label: str, rows: list) -> list:
         """ls and find rows with `known_bad` (the sets that matched) where a hash-set job matched the file."""
+        self._recall(name)
         with self.lock:
             held = self._known_bad.get((name, label))
         if held:
@@ -287,11 +358,22 @@ class App:
                     row["known_bad"] = held[row["path"]]
         return rows
 
+    def _refuse_unknown(self, name: str, what: str, confirmed: bool) -> None:
+        """409 known_bad for any file of a disk whose kept marks could not be read: whether it is one of them is not known."""
+        from . import settings
+
+        why = self._marks_unread.get(name)
+        if why and not confirmed and settings.load()["confirm_known_bad"]:
+            raise ApiError(409, f"whether {what} matched a known-bad hash set is not known: the marks kept for this disk could not be read "
+                                f"({why}). To mark its files again, remove the disk, add it, and run the hash sets", "known_bad", marks_unread=True)
+
     def refuse_known_bad(self, name: str, label: str, path: str, confirmed: bool) -> None:
         """409 known_bad for a file matched to a known-bad set, unless confirmed or the setting is off."""
         from . import settings
 
         sets = self.known_bad(name, label, path)
+        if not sets:
+            self._refuse_unknown(name, path, confirmed)
         if sets and not confirmed and settings.load()["confirm_known_bad"]:
             raise ApiError(409, f"{path} matched a known-bad hash set ({sets}); confirm to download it "
                                 f"(confirm_known_bad)", "known_bad", sets=sets)
@@ -714,14 +796,23 @@ class App:
         if name in self.library.transient:
             raise ApiError(409, f"{name!r} is open as a transient disk; remove it first", "name_taken")
         try:
+            before = self._evidence(name)
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
             raise ApiError(400, scrub(f"cannot save disk: {exc}"), "bad_url") from None
         except SystemExit as exc:   # a name opened through a cloud command: closed there first
             raise ApiError(409, scrub(exc), "cloud_opened") from None
         self.library.forget(name)  # a replaced URL takes effect on the next request
-        self.forget_known_bad(name)
+        if before is None or before != self._evidence(name):        # (a new access link for the same evidence takes no mark away)
+            self.forget_known_bad(name, removed=False)
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
+
+    @staticmethod
+    def _evidence(name: str) -> str | None:
+        try:
+            return knownbad.evidence(name)
+        except knownbad.Unread:
+            return None
 
     def _add_transient(self, name: str, url: str) -> dict:
         """A disk held in memory only (POST /api/disks with transient): its URL is never written anywhere, and it is

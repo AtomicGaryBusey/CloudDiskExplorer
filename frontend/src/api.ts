@@ -1025,6 +1025,8 @@ export const cacheApi = {
 export interface KnownBadFile {
   name: string;
   toView?: boolean;
+  /** The disk's kept marks could not be read, so each of its files is asked about. */
+  unknown?: boolean;
 }
 
 /** What asks the examiner whether to download or show a file matched to a known-bad set (the app's dialog). */
@@ -1091,7 +1093,7 @@ async function viewOnceAsked(file: { name: string }, fetchView: (confirm: boolea
     return await fetchView(false);
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "known_bad" || !askKnownBad) throw e;
-    if (!(await askKnownBad({ name: file.name, toView: true }, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
+    if (!(await askKnownBad({ name: file.name, toView: true, unknown: e.detail.marks_unread === true }, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
     return await fetchView(true);
   }
 }
@@ -1138,7 +1140,7 @@ export async function startDownload(disk: string, volume: string, entry: Entry, 
     ticket = await api.downloadTicket(disk, volume, entry, stream, variant);
   } catch (e) {
     if (!(e instanceof ApiError) || e.code !== "known_bad" || !askKnownBad) throw e;
-    if (!(await askKnownBad(entry, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return false;
+    if (!(await askKnownBad({ name: entry.name, unknown: e.detail.marks_unread === true }, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return false;
     ticket = await api.downloadTicket(disk, volume, entry, stream, variant, true);
   }
   const suffix = variant === "slack" ? ".slack" : variant === "record-slack" ? ".record-slack" : variant === "raw" ? ".raw" : "";
