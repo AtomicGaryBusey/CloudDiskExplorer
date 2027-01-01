@@ -297,6 +297,23 @@ def test_a_key_with_a_time_of_the_future_keeps_no_entry_out():
     assert report.applied == 3 and report.sequence == (12, 12) and not report.warnings
 
 
+@pytest.mark.parametrize("later, shown", [(-1, "the hive's"), (0, "the log's"), (1, "the log's")])
+def test_contents_of_the_hive_and_of_an_entry_that_follows_it_by_the_time_of_their_key(later, shown):
+    """An entry that follows the hive, a gap, and an older entry after it. With an earlier time of the key the hive's contents stay. With
+    the same time nothing tells which is newer: the entry follows the hive's number, and is applied, as Windows does it."""
+    def made(time, text):
+        root = hw.Key("ROOT", 1)
+        root.key("K", time).value("N", hw.REG_SZ, text)
+        return hw.hive(root, 11, 10)
+    primary = made(10**17, "the hive's")
+    size = len(primary) - 4096
+    entry, old = _pages(primary, made(10**17 + later, "the log's ")), _pages(primary, made(10**17 - 5, "much older"))
+    hive, report = registry.open_hive(primary, [hw.new_log(10, [entry], size), hw.new_log(15, [old], size)])
+    key, = hive.root().subkeys()
+    assert [v.value.strip("\0 ") for v in key.values()] == [shown]
+    assert report.applied == (later >= 0) and ("as older than the hive" in " ".join(report.warnings)) == (later < 0)
+
+
 def _pages(old: bytes, new: bytes) -> list[tuple[int, bytes]]:
     """The pages of two hives of one size that differ, as the second has them."""
     return [(at - 4096, new[at:at + 512]) for at in range(4096, len(new), 512) if old[at:at + 512] != new[at:at + 512]]
