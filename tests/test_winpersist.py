@@ -384,6 +384,14 @@ def test_a_service_after_too_many_values_is_still_named(tmp_path, monkeypatch):
     assert any("more notes on its values, not listed" in n for n in result.notes)
 
 
+def test_what_values_hold_counts_as_well_as_their_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 4_000)
+    services = {f"s{i:02}": {"Type": 16, "Start": 2, "ImagePath": "C:\\" + "y" * 700} for i in range(9)}
+    rows, _ = _run(tmp_path, monkeypatch, {SYSTEM: _system(services)})
+    assert len(rows) == 9 and 2 <= sum(r["program"] is not None for r in rows) <= 3
+    assert all("were not read" in r["note"] or "not all of its values" in r["note"] for r in rows if r["program"] is None)
+
+
 def test_one_system_that_cannot_be_read_is_said_beside_the_others(tmp_path, monkeypatch):
     def fails(*_):
         raise RecursionError("crafted")

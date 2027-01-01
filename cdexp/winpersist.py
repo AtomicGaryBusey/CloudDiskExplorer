@@ -461,12 +461,13 @@ class Finder:
 
     def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list) -> bool:
         """One service or driver. False: there is no room for more rows."""
-        if left[0] <= 0:            # a name is more than nothing, where the keys before it had too much in them
-            return self.add(room, kind="service", scope="machine", label=sub.name, path=path, registry_key=at, key_written=registry.key_written_ns(sub),
-                            note="its values were not read: those of the keys before it are more than cdexp reads")
         values = self._values(sub, left, path)
+        unread = len(values) < sub.value_entries()
         kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
         if not isinstance(kind, int) and not isinstance(image, str):
+            if unread:                      # a name is more than nothing
+                return self.add(room, kind="service", scope="machine", label=sub.name, path=path, registry_key=at,
+                                key_written=registry.key_written_ns(sub), note="its values were not read, or not all: whether it is a service is not known")
             return True                     # no service: what programs keep here beside them
         kind = kind if isinstance(kind, int) else 0
         said, start = start, start if isinstance(start, int) else None      # a crafted one can be a list
@@ -491,6 +492,8 @@ class Finder:
         else:
             target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
         note = [] if start in STARTS else [f"its Start is {said!r:.200}"]
+        if unread:
+            note.append("not all of its values were read: what it starts can be another program")
         if not whole:
             note.append("its subkeys were not all read: that it starts on a trigger, or runs a library, can be missing here")
         shown = values.get("DisplayName")
