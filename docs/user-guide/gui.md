@@ -66,7 +66,7 @@ reload the tab. But a new tab or window needs the link again.
 
 ## Layout
 
-<!-- screenshot: the full window with a disk expanded in the Explorer, a folder tab open, a file selected in the grid, the Properties pane and an Activities entry -->
+![The whole window: the Explorer with the disk laptop-07 open, the files of a Documents folder, the properties of the selected file, and the Activities](../screenshots/57-window.png)
 
 | Area | What it shows |
 |---|---|
@@ -231,7 +231,7 @@ The buttons at the top of the Explorer do these functions:
 
 ### File grid
 
-<!-- screenshot: the file grid with a deleted entry (struck through) and the search banner -->
+![A search for *.xlsx: a banner gives the number of results, and the names of two deleted files are struck through](../screenshots/58-search-deleted.png)
 
 The columns are **Name**, **Size**, **Modified (UTC)**, **Created (UTC)**, **Kind** and **Deleted**. Search results also
 have a **Path** column. To sort, click the heading of a column. To change the width of a column, drag the edge of its
@@ -359,7 +359,7 @@ true for an exFAT time that was recorded without an offset.
 
 ## Adding a disk
 
-<!-- screenshot: the Add disk dialog -->
+![The Add disk dialog, with a display name and the path of a local image](../screenshots/59-add-disk.png)
 
 1. Click **Add disk** (the `+` in the activity bar or the Explorer header).
 2. Type a **Display name**. It can have up to 100 characters, without `/`, `\` or control characters.
@@ -434,10 +434,11 @@ To build the index, do one of these:
 - Click **Build index** in the disk overview.
 - Choose **Build index** from the `...` menu of the volume in the Explorer.
 
-<!-- screenshot: the "Build index" state of a volume tab, with a progress bar -->
+![A volume tab while its index is built: a progress bar in the tab, and the same build in Activities with its Cancel button](../screenshots/60-building-the-index.png)
 
 The progress shows in the tab and in Activities. When the build finishes, the tab loads the folder. If the build fails, the
-tab shows the error and a **Try again** button. You cannot cancel an index build from the GUI.
+tab shows the error and a **Try again** button. To stop a build, click **Cancel**
+(the square) beside it in Activities.
 
 To build an index again, choose **Rebuild index** from the `...` menu of the volume. Only one build runs at a time for each
 volume.
@@ -585,7 +586,7 @@ matched to a known-bad hash set?**, and names the set. **Cancel** downloads noth
 
 ## Exporting files
 
-<!-- screenshot: the Export dialog -->
+![The Export dialog for two files: the output folder, and the options for deleted files and alternate data streams](../screenshots/61-export.png)
 
 Export copies files to a folder on your computer. It uses the same hashes, safe file names and `cdexp-manifest.csv` as
 `cdexp cp` (see [cli.md](cli.md#the-manifest)). The `command` column of the manifest is `gui`.
@@ -621,7 +622,7 @@ A stream that a search found (`NAME:STREAM`) is exported on its own as `NAME[STR
 
 ## Encrypted volumes
 
-<!-- screenshot: the Unlock dialog for a BitLocker volume, with Azure Key Vault selected -->
+![The Unlock dialog of a BitLocker volume, with Azure Key Vault selected: boxes for the snapshot and the name of the key vault](../screenshots/62-unlock-key-vault.png)
 
 These volumes can be locked: a BitLocker volume, a LUKS volume, and a ZFS dataset with native encryption. A locked volume
 shows a lock icon, and "BitLocker, locked", "LUKS, locked" or "ZFS, locked" instead of a file system.

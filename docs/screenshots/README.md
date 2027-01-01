@@ -61,3 +61,9 @@ GUI milestones, captured with headless Chrome against real Azure test disks (dem
 | `54-refs-rebuilt-deleted-file.png` | A deleted file on the ReFS 1.2 test volume (Server 2012 R2) in the grid, struck through, with **Properties**: its data was rebuilt from the slack of its truncated data attribute, which the pane says (`cdexp stat` shows the same `data` line) |
 | `55-collect-cloud-targets.png` | **Collect…** on a Windows volume (demo disk `app01-os`): the AWS and Google Cloud sets ticked by default beside `windows` and `azure-windows`, since an image does not always say which cloud it came from |
 | `56-collect-cloud-dry-run.png` | The dry run: an SSM Run Command script and its output, the SSM Agent and EC2Launch logs and configuration, AWS CLI configuration and the Compute Engine agent's configuration; the user's own notes are left out (`cdexp collect --dry-run`) |
+| `57-window.png` | The whole window: the Explorer, a folder tab, the properties of a file, and Activities. This and the next five show a made-up disk (`laptop-07`, user `alice`), written by ntfs-3g for these pictures |
+| `58-search-deleted.png` | A search of the whole volume for `*.xlsx`: the search banner, and two deleted files struck through |
+| `59-add-disk.png` | The Add disk dialog, with a local image |
+| `60-building-the-index.png` | A volume tab while its index is built, read through a local web server that was made slow |
+| `61-export.png` | The Export dialog for two files |
+| `62-unlock-key-vault.png` | The Unlock dialog with Azure Key Vault selected. The volume has only the marks of BitLocker, and no data |
