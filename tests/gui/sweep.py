@@ -2956,7 +2956,10 @@ class Sweep:
         held = page.get_by_test_id("cache-folders")
         held.get_by_text("missing").first.wait_for(timeout=20000)
         self.record("known_bad", "Settings tells the cache's folders by their state, and offers no deletion of those in use",
-                    held.get_by_text("present").count() == 1 and held.get_by_role("button").count() == 1)
+                    held.get_by_text("present").count() == 1
+                    # (another step's image that changed while it was open has a folder too, which can be deleted)
+                    and {b.get_attribute("aria-label").rpartition(" ")[2] for b in held.get_by_role("button").all()}
+                    == {"missing"} | {s for s in ("changed", "old") if held.get_by_text(s, exact=True).count()})
         held.get_by_role("button", name="Delete the folders that are missing").click()
         question = page.get_by_role("alertdialog")
         warned = question.get_by_text("a drive that is not connected now").count() == 1
