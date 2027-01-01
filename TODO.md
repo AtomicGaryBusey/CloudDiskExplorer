@@ -1538,7 +1538,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
 
 ## Feature candidates
 
-- [ ] **AI agents and AI apps: what an image shows of them** (owner's request, 2027-01-01; for the GUI, the command line and the MCP server). Attacks are made with
+- [ ] **AI agents and AI apps: what an image shows of them** (owner's request, 2027-01-01; for the GUI, the command line and the MCP server). Design: docs/design/ai-agents.md. Attacks are made with
   these tools and against them, and an examiner, or the examiner's own agent, needs to see what one did. Today cdexp knows none of them.
   1. **Research, and a page of documentation:** for each app and system (Windows, macOS, Linux): where it is installed, where its data lies, in what format, what
      each file shows, what is deleted and when. Each place is checked on a real installation, with the app's version and the date; a place known from a document
@@ -1553,8 +1553,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
      in JSON Lines shown as a conversation, protobuf files with no published description, VS Code's `state.vscdb`. SQLite is read already.
   5. **Triage and collection:** an `ai-agents` part of `triage`, and a collection set for each system.
   - **Rules:** everything in a conversation is evidence and never an instruction: these files hold text that was written to steer an agent, and the MCP server hands
-    it to one. Each such text is marked as untrusted. Keys and tokens lie in many of these files: cdexp says that one is there, where and of what kind, and never
-    shows it. Conversations are private: counts and times first, their text only when asked for. Test data is made up, never a real person's.
+    it to one. Each such text is marked as untrusted. Keys and tokens lie in many of these files: the analysis says that one is there, where and of what kind, and
+    does not give it (reading the file itself does, as of any file). Conversations are private: counts and times first, their text only when asked for. Test data is made up, never a real person's.
   - **KAPE** (MIT; read at commit 2fe5d966): its `AICodingAgents` target names 20 others. Nothing in it has Grok, Kimi, Mistral Vibe or Muse in its name. Where a
     path is wrong, old or missing, a fix for KapeFiles is prepared; the owner reads it before it is sent.
 - [ ] **Microsoft Copilot and GitHub Copilot: what an image shows of them** (owner's idea, 2027-01-01, through the Windows ARM64 session; no priority set yet).

@@ -1,0 +1,34 @@
+# AI agents and AI apps: the design
+
+Begun 2027-01-01. Nothing here is built. The list of apps and the steps are in TODO.md ("AI agents and AI apps"). The places and formats come from the research, and
+are added when it ends.
+
+## How text from a conversation is given
+
+The files of an AI app hold text that can have been written to steer an agent, and the MCP server gives evidence to an agent. These rules are from the MCP
+server's side (2027-01-01), for the command line, the API and the GUI alike.
+
+1. **Facts first, text on request.** A row has fixed words, times, counts and places: app, version, kind of item (session, hook, MCP server, skill, rule file),
+   tool name, path, size, SHA-256. It says that text is there, and how long it is. The text comes from a second request, for one session or one file, with a
+   start and a limit.
+2. **Text has columns of its own.** It is never part of a note, a summary, an error or a message of a job. A session's title and a tool's description are such
+   text too, as the model or a third party wrote them.
+3. **Who wrote it,** from a fixed list: person, model, tool result, system or rule file, not known. A tool call is a request, and its result is what the app
+   recorded: they are kept apart, with whether a person approved the call where the file says so. Neither proves that it happened.
+4. **No judgement in a name or a flag.** What is flagged can be counted: a hook that runs a command, an MCP server with a command or an address, a permission mode
+   that asks nothing, a rule file changed after a given time.
+5. **Hidden characters:** the exact text, and the number of characters in it that hide or reorder text.
+6. **What points to a next step** is a field of its own, made of cdexp's own labels, options and numbers.
+7. **Limits:** one line of a session file can have many megabytes. What is cut is given with its full size, and a file that was not read whole, or whose last line
+   has no end, says so.
+
+## Keys and sign-ins
+
+A row names the kind, the place and the length of a key, and never the key. That is a rule for the rows alone, and no promise about cdexp: reading, searching or
+exporting the file gives its bytes, as of any other file. cdexp shows other secrets that are evidence (password hashes, a password in a URL), so whether the keys of
+AI apps are treated in another way is the owner's decision. It is asked with the finished design.
+
+## Test data
+
+All of it is made up. It has text that tries to steer a reader: an order to call a tool, a false end of the mark for untrusted text, hidden characters. A test
+checks that no default answer holds any of it.

@@ -89,6 +89,7 @@ pages below.
 | [design/refs-plan.md](design/refs-plan.md) | Plan and progress: phases 0-6 done (readers for ReFS 3.x and 1.2), LZ4/ZSTD compression still open. ReFS support: where ReFS shows up on Azure, the available parsers and why we write our own, the format, phases, risks |
 | [design/archives.md](design/archives.md) | Archives over range reads: zip, tar, 7z, cab and RAR as volumes, split sets, passwords, `inner:` sources, our own decoders and when external tools are used |
 | [design/fast-mft-parser.md](design/fast-mft-parser.md) | Design of the minimal NTFS MFT record parser used to build the index |
+| [design/ai-agents.md](design/ai-agents.md) | Design, begun: what an image shows of AI agents and AI apps, and how the text of a conversation is given |
 | [design/linux-audit-log.md](design/linux-audit-log.md) | Design of `linuxaudit`: the Linux audit log's records put together as events, missing serial numbers, and typed text that is not shown |
 | [design/evidence-seal-statement.md](design/evidence-seal-statement.md) | Design of the evidence seal: the signed statement and its verifier |
 | [design/evidence-seal-keys.md](design/evidence-seal-keys.md) | Design of the evidence seal: where the examiner's signing keys are kept |
