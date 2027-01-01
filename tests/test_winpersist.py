@@ -166,6 +166,18 @@ def test_services_and_drivers(tmp_path, monkeypatch):
     assert next(r for r in rows if r["label"] == "off")["disabled"] == "disabled (Start is 4)"
 
 
+def test_a_driver_s_path_begins_in_windows_own_folder(tmp_path, monkeypatch):
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"d": {"Type": 1, "Start": 1, "ImagePath": "Vendor\\d.sys"}}),
+                                           "/Windows/Vendor/d.sys": b"MZ"})
+    assert (_one(rows, "driver")["target"], _one(rows, "driver")["target_state"]) == ("C:\\Windows\\Vendor\\d.sys", "there")
+
+
+def test_all_lists_the_startup_folder_s_own_settings_too(tmp_path, monkeypatch):
+    path = "/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp/desktop.ini"
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), path: b"x"}, every=True)
+    assert [r["path"] for r in rows] == [path] and not any("desktop.ini" in n for n in result.notes)
+
+
 def test_a_shorter_program_before_a_space_is_what_windows_starts(tmp_path, monkeypatch):
     contents = {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program.exe": b"MZ", "/Program Files/Web One/web.exe": b"MZ"}
     rows, _ = _run(tmp_path, monkeypatch, contents)
