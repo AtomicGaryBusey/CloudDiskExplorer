@@ -431,18 +431,3 @@ publishers' servers. Where a fixture holds part of one (rm#3's UDF descriptors, 
   to a log of their own with `Write-EventLog`, as its test file records.
 - The screenshots in `docs/screenshots` were captured with [Puppeteer](https://pptr.dev) and headless
   Google Chrome.
-
-## Independence and trademarks
-
-Cloud Disk Explorer is an independent open-source project. It is **not affiliated with, endorsed by,
-sponsored by or supported by Microsoft, Amazon or Google**. It uses their public APIs, SDKs, command-line
-tools and documentation only as any of their customers may, to read disks in cloud accounts that its user
-is authorized to access: the Azure CLI and Azure Storage REST API, the AWS SDK for Python (Boto3), the
-Amazon EBS direct APIs and AWS CLI sign-in, and the Google Cloud CLI and Compute Engine. It is likewise
-independent of Fox-IT, whose dissect libraries it runs on, and of every other project it credits.
-
-Microsoft, Azure, Windows, BitLocker and Fluent are trademarks of the Microsoft group of companies.
-Amazon Web Services, AWS and Amazon EBS are trademarks of Amazon.com, Inc. or its affiliates. Google
-Cloud and Compute Engine are trademarks of Google LLC. Other names belong to their owners.
-
-The same statement is shown by `cdexp about` and in the GUI's **About** box (`cdexp/about.py`).

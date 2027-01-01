@@ -317,7 +317,8 @@ def test_the_readme_is_a_short_front_page_and_links_to_the_credits_and_the_upstr
     front = (docs / "index.md").read_text(encoding="utf-8")
     assert len(front.splitlines()) < 100 and "Code it runs on" not in front
     assert "](/reference/credits)" in front and "](/reference/upstream-issues)" in front
-    assert "Independence and trademarks" in (docs / "reference" / "credits.md").read_text(encoding="utf-8")
+    assert "\n## Independence and trademarks\n" in front
+    assert "Code it runs on" in (docs / "reference" / "credits.md").read_text(encoding="utf-8")
     assert (docs / "reference" / "upstream-issues.md").read_text(encoding="utf-8").count("\n| [") > 30
     assert len((ROOT / "README.md").read_text(encoding="utf-8").splitlines()) < 120
 

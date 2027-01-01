@@ -1,4 +1,4 @@
-"""The independence statement: one text, in `cdexp about`, the GUI's About box (/api/info) and CREDITS.md."""
+"""The independence statement: one text, in `cdexp about`, the GUI's About box (/api/info) and the README."""
 
 import io
 from contextlib import redirect_stdout
@@ -35,9 +35,10 @@ def test_the_about_box_names_the_exact_build(server, monkeypatch):
     assert about.as_json()["version"] == "0.1.1.dev0+gabc12345.dirty"
 
 
-def test_the_credits_carry_the_statement():
-    credits = " ".join((Path(__file__).parent.parent / "CREDITS.md").read_text(encoding="utf-8").split())
-    plain = credits.replace("**", "")
+def test_the_readme_carries_the_statement():
+    """On the repository's landing page, not in a file it links to (the owner, 2027-01-01)."""
+    readme = " ".join((Path(__file__).parent.parent / "README.md").read_text(encoding="utf-8").split())
+    plain = readme.replace("**", "")
     assert " ".join(about.INDEPENDENCE.split()) in plain
     assert " ".join(about.TRADEMARKS.split()) in plain
 
