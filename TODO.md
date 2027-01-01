@@ -273,15 +273,14 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ## From the engineering review of 2027-01-01
 
-Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again.
+Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again, on one with
+only a new empty folder in it, and on one that could not be removed whole (it was called deleted).
 
 - [ ] Registry logs (`registry._moves`): followed entries that put one key back are still applied when they also add a deleted key that is newer than the
   key it is in. It needs a clock that was set back in between, or a hive made for it. The warning that newer entries exist is given.
 - [ ] Registry notes: "entry 13, which do not follow"; two notes that say nearly the same of one hive; and "older than the hive" is said of all entries, where
   only the last run of them was compared. Tell the MCP server's session before these words change.
-- [ ] `cache --clear`: a file (no folder) whose name begins like a folder left by a stopped deletion stays, and nothing says so.
 - [ ] Known-bad marks that another process writes during an export are seen at the next request only.
-- [ ] `cache --clear`: a folder in which only a new empty folder was made is not taken as in use again: the times of files alone are compared.
 - [ ] An address that is held in memory only (`blob.never_written`) is known again by its host, port and path. The same address written in another way (`:0443`,
   a dot at the host's end, `%6d` for `m`, `x/../`) is not known again, so its host and path are recorded. Nothing in cdexp is known to write it so.
 

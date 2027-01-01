@@ -5701,13 +5701,14 @@ def cmd_cache(args):
     rows = cachefolders.survey(CACHE)
     counts = {state: [row for row in rows if row["state"] == state] for state in cachefolders.STATES}
     chosen = [row for row in rows if row["state"] in (args.clear or ())]
-    gone, left = cachefolders.clear(CACHE, chosen) if args.yes and chosen else ([], [])
     if args.yes and not args.clear:
         raise SystemExit("--yes is for --clear: name the state whose folders are to be deleted")
+    gone, left = cachefolders.clear(CACHE, chosen) if args.yes else ([], [])
+    half = cachefolders.leftovers(CACHE) if args.yes else []
     if args.format == "json":
         print(json.dumps({"cache": str(CACHE), "folders": rows, "deleted": [row["folder"] for row in gone],
-                          "left": [row["folder"] for row in left]}, indent=1))
-        return 1 if left else 0
+                          "left": [row["folder"] for row in left], "leftovers": half}, indent=1))
+        return 1 if left or half else 0
     _out(f"{len(rows)} folders of local images in {CACHE}, {_size(sum(row['bytes'] for row in rows))}")
     for state, held in counts.items():
         if held:
@@ -5720,7 +5721,10 @@ def cmd_cache(args):
     if args.yes:
         log(f"deleted {len(gone)} folder{'s' * (len(gone) != 1)}, {_size(sum(row['bytes'] for row in gone))}"
             + (f"; {len(left)} left: written to within the last hour, changed since they were listed, or in use" if left else ""))
-        return 1 if left else 0
+        if half:
+            log(f"not removed, in {CACHE}: {', '.join(_printable(name) for name in half[:5])}{', ...' * (len(half) > 5)}: named like "
+                "a folder that is being deleted, but it could not be removed whole, or it is no folder")
+        return 1 if left or half else 0
     if args.clear:
         log(f"nothing was deleted: add --yes to delete {len(chosen)} folder{'s' * (len(chosen) != 1)}")
     return 0

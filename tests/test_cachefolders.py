@@ -112,6 +112,56 @@ def test_a_folder_with_an_open_file_is_left_whole_on_windows(images, capsys, mon
     assert [row["state"] for row in cachefolders.survey(images / "cache")].count("missing") == 0
 
 
+def test_a_folder_with_only_a_new_empty_folder_in_it_is_in_use(images):
+    _age(images / "cache")
+    row = next(row for row in cachefolders.survey(images / "cache") if row["state"] == "missing")
+    folder = images / "cache" / row["folder"]
+    (folder / "new").mkdir()
+    os.utime(folder, (1, 1))                                    # the new folder's own time is enough
+    assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
+    os.utime(folder / "new", (1, 1))
+    os.utime(folder)                                            # and so is that of the folder itself: a name in it came or went
+    assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
+
+
+def test_what_could_not_be_removed_is_said_and_is_not_called_deleted(images, capsys, monkeypatch):
+    from cdexp import winpath
+
+    _age(images / "cache")
+    cache = images / "cache"
+    (cache / "deleting-local-file").write_text("not ours")
+    with monkeypatch.context() as patch:
+        patch.setattr(winpath, "remove_tree", lambda path: [f"{path}: refused"])
+        done = _asked(capsys, "--clear", "missing", "--yes")
+    folder, = done["left"]
+    assert done["deleted"] == [] and done["status"] == 1 and done["leftovers"] == sorted(["deleting-local-file", f"deleting-{folder}"])
+    done = _asked(capsys, "--clear", "missing", "--yes")        # no folder of that state now: what was left is still tried again
+    assert (done["deleted"], done["left"], done["leftovers"], done["status"]) == ([], [], ["deleting-local-file"], 1)
+    assert not (cache / f"deleting-{folder}").exists() and (cache / "deleting-local-file").read_text() == "not ours"
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["cache", "--clear", "missing", "--yes"])
+    assert stop.value.code == 1
+    said = capsys.readouterr().err
+    assert "not removed, in " in said and "deleting-local-file" in said
+    (cache / "deleting-local-file").unlink()
+    assert _asked(capsys, "--clear", "missing", "--yes")["status"] == 0
+    assert _asked(capsys)["leftovers"] == []
+
+
+def test_a_link_named_like_a_folder_being_deleted_is_not_followed(images, tmp_path):
+    other = tmp_path / "other folder"
+    other.mkdir()
+    (other / "keep.txt").write_text("x")
+    try:
+        (images / "cache" / "deleting-local-link").symlink_to(other, target_is_directory=True)
+    except OSError:
+        pytest.skip("no links here")
+    mode = other.stat().st_mode
+    cachefolders.clear(images / "cache", [])
+    assert (other / "keep.txt").exists() and other.stat().st_mode == mode
+    assert cachefolders.leftovers(images / "cache") == ["deleting-local-link"]
+
+
 def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):
     for row in _asked(capsys)["folders"]:
         (images / "cache" / row["folder"] / cachefolders.RECORD).unlink()

@@ -73,7 +73,9 @@ function CacheFolders({ notify }: { notify: (text: string, kind: "error" | "info
       setFound((was) => was && { ...was, states: done.states });
       setAsked(null);
       notify(`Deleted ${foldersOf(done.deleted)}, ${formatBytes(done.deleted_bytes)}`
-        + (done.left ? `. Not deleted: ${foldersOf(done.left)} in use, or written to in the last hour` : ""), "info");
+        + (done.left ? `. Not deleted: ${foldersOf(done.left)} in use, written to in the last hour, or not removable` : "")
+        + (done.leftovers ? `. In the cache, what begins with deleting-local- could not be removed: ${done.leftovers}` : ""),
+      done.leftovers ? "error" : "info");
     });
   const there = found?.states.filter((one) => one.folders) ?? [];
   return (

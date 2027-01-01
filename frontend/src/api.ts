@@ -1019,7 +1019,7 @@ export interface CacheState {
 export const cacheApi = {
   get: async () => (await call<{ cache: string; states: CacheState[] }>("GET", "/api/cache")).data,
   clear: async (state: string) =>
-    (await call<{ deleted: number; deleted_bytes: number; left: number; states: CacheState[] }>("POST", "/api/cache/clear", { state })).data,
+    (await call<{ deleted: number; deleted_bytes: number; left: number; leftovers: number; states: CacheState[] }>("POST", "/api/cache/clear", { state })).data,
 };
 
 /** A file matched to a known-bad set, and whether it is asked for to be shown here, not to be downloaded. */

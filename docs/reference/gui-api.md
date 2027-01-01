@@ -1730,8 +1730,9 @@ The folders that the cache keeps for local images, as [`cdexp cache`](../user-gu
 their `bytes`, and `can_be_cleared`. It changes nothing.
 
 `POST /api/cache/clear` with `{"state": "missing"}` deletes the folders of one state: `missing`, `changed`, or `old`. The response
-has `deleted`, `deleted_bytes`, the new `states`, and `left`: the number of folders that are in use or were written to in the last
-hour. Another state gives `400 bad_request`. With a case open, the deletion is recorded.
+has `deleted`, `deleted_bytes`, the new `states`, and `left`: the number of folders that are in use, were written to in the last
+hour, or could not be removed whole. `leftovers` is the number of names in the cache that begin with `deleting-local-` and could not
+be removed. Another state gives `400 bad_request`. With a case open, the deletion is recorded.
 
 ### GET /api/disks/{disk}/volumes/{label}/view
 

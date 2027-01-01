@@ -3560,6 +3560,7 @@ class Handler(BaseHTTPRequestHandler):
                 rows = [row for row in cachefolders.survey(cli.CACHE) if row["state"] == state]
                 gone, left = cachefolders.clear(cli.CACHE, rows)
                 return self._json(200, {"deleted": len(gone), "deleted_bytes": sum(row["bytes"] for row in gone), "left": len(left),
+                                        "leftovers": len(cachefolders.leftovers(cli.CACHE)),
                                         "states": cachefolders.totals(cachefolders.survey(cli.CACHE))})
             case ("GET", "settings"):
                 from . import settings

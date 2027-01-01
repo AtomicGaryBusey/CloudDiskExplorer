@@ -85,9 +85,11 @@ def _outdated(folder: Path) -> bool:
 
 
 def _measure(folder: str | Path) -> tuple[int, float]:
-    """(the bytes of its files, when the last was written)."""
+    """(the bytes of its files, when it was last written to: a file of it, or the list of names of a folder, so that a new empty folder counts)."""
     size, last = 0, 0.0
     for inside, _, names in os.walk(folder):
+        with contextlib.suppress(OSError):
+            last = max(last, os.lstat(inside).st_mtime)
         for name in names:
             with contextlib.suppress(OSError):
                 held = os.lstat(os.path.join(inside, name))
@@ -116,16 +118,26 @@ def totals(rows: list[dict]) -> list[dict]:
             for state, meaning in STATES.items()]
 
 
+def _half_deleted(root: Path) -> list[Path]:
+    return sorted(Path(root).glob(f"{GOING}{PREFIX}*"))
+
+
+def leftovers(root: Path) -> list[str]:
+    """The names under `root` that are like those of folders being deleted. After clear(): what it could not remove, or what is no folder."""
+    return [path.name for path in _half_deleted(root)]
+
+
 def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[dict], list[dict]]:
     """Delete these folders of a survey; (deleted, left). Each is looked at again first: an image can be back since, or the
     folder in use. One written to within RECENT is left. A folder takes another name before it is deleted: Windows refuses that while a file in it is open, so that none
-    is deleted in part."""
+    is deleted in part. One that could not be removed whole counts as left, and leftovers() has its new name."""
     from .winpath import remove_tree
 
     now = time.time() if now is None else now
     gone, left = [], []
-    for cut_short in Path(root).glob(f"{GOING}{PREFIX}*"):           # by a cdexp that was stopped in the middle
-        remove_tree(cut_short)
+    for cut_short in _half_deleted(root):       # by a cdexp that was stopped in the middle. cdexp makes no such file or link: it stays
+        if cut_short.is_dir() and not cut_short.is_symlink():
+            remove_tree(cut_short)
     for row in rows:
         folder = Path(root) / row["folder"]
         again = _state(folder)[0] if folder.is_dir() and not folder.is_symlink() else None
@@ -138,6 +150,5 @@ def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[
         except OSError:
             left.append(row)
             continue
-        remove_tree(going)
-        gone.append(row)
+        (left if remove_tree(going) else gone).append(row)
     return gone, left

@@ -1582,6 +1582,7 @@ def test_the_caches_folders_are_listed_and_cleared_when_asked(server, env):
     gone.mkdir(parents=True)
     (gone / "image.json").write_text(json.dumps({"source": "/gone.img", "files": [["/gone.img", 1, 1]]}), encoding="utf-8")
     os.utime(gone / "image.json", (1, 1))
+    os.utime(gone, (1, 1))
     found = server.json("GET", "/api/cache")
     assert found["cache"] == str(cli.CACHE)
     missing, = [one for one in found["states"] if one["state"] == "missing"]
@@ -1592,6 +1593,6 @@ def test_the_caches_folders_are_listed_and_cleared_when_asked(server, env):
     folder = env / "cache-case"
     case.open_case(cli.CONFIG, folder, "cache", None)
     done = server.json("POST", "/api/cache/clear", {"state": "missing"})
-    assert (done["deleted"], done["left"]) == (1, 0) and done["deleted_bytes"] == missing["bytes"] and not gone.exists()
+    assert (done["deleted"], done["left"], done["leftovers"]) == (1, 0, 0) and done["deleted_bytes"] == missing["bytes"] and not gone.exists()
     assert all(one["folders"] == 0 for one in done["states"] if one["state"] == "missing")
     assert "POST cache clear" in (folder / case.RECORD).read_text(encoding="utf-8")

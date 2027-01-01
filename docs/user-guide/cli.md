@@ -795,6 +795,11 @@ An index holds the names and times of the evidence. If the image is gone, the in
 look at the list before you use `--yes`.
 
 cdexp does not delete a folder that was written to in the last hour. If one is left, the exit status is 1.
+
+Before cdexp deletes a folder, it puts `deleting-` before its name. If a part of the folder cannot be removed, cdexp gives that name,
+and the exit status is 1. The next `--clear` with `--yes` tries again. A file or a link with such a name is not from cdexp: it stays,
+and cdexp gives its name. In JSON, `leftovers` has these names.
+
 The command does not list or delete the folders of remote disks. Each of these holds the record of what was asked of the source.
 
 ### limits
