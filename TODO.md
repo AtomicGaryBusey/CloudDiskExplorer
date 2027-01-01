@@ -299,8 +299,8 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
 - [ ] fscrypt, what is left: `ext-deleted` and the journal's folder copies give the encrypted names as raw bytes; the GUI's viewer says of neither
   fscrypt nor EFS that the bytes it shows are encrypted (the details do); an export ends at the file's size, and the last block's encrypted
   bytes past it are needed to decrypt the end.
-- [ ] `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
-  streams of other devices (`remote`) and does not count them.
+- [x] (2027-01-01) `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
+  streams of other devices (`remote`) and does not count them. Tested with made-up files at the real places: no phone image is to hand here.
 - [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
 
 From the engineering review of the commits of January 1. The first two were run here on made-up data; the others are as reported, not yet run:

@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `phone-places` | `browser-history` reads the browsers of Android and says who used them (`user`: `Android user N`, or `mobile` on iOS), and counts the databases at unknown places in `other_places`; `tcc` reads the `TCC.db` of iOS; `biome` has `device` and `other_devices` |
 | `fscrypt-said` | An entry of ext4 or F2FS that fscrypt encrypts has that in `entry_note`, its contents' hashes have it in their notes, ext4 names are the ones that Linux shows without the key, and `find` has the filter `encrypted` (NTFS and ReFS too) |
 | `left-out-no-time` | `left_out_no_time` in the summary of an `evtx`, `browser-history`, `text-logs` or `journal` job: how many rows a filter by time left out because their time is not known |
 | `system-user-programs` | the programs installed for one account alone are read too: `user`, `hive` and `profile` of a program, `programs_not_read`, `programs_hives_not_read`, `programs_accounts_left_out`, and `not_compared` of `programs_against` in `system`; `programs_not_read`, `programs_accounts_left_out` and `ran_installed_by_account` in the summary of a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
@@ -2221,6 +2222,9 @@ The first four are `null` with `search_urls`.
 With `after` or `before`, the summary has `left_out_no_time` when that is not 0: the events that fit the other filters and have no time
 known in UTC. They are not among the rows, and a note says so (feature `left-out-no-time`).
 
+`other_places` in the summary, when that is not 0: SQLite databases named `History` or `History.db` at places that are no browser's known
+here. They are not read unless `path` names them (feature `phone-places`).
+
 **What to know about the times and the searches:**
 
 - **Internet Explorer 4 to 9:** a weekly `MSHist01` file has only local times. `time` is then changed to UTC with the time zone of
@@ -2413,9 +2417,9 @@ Its notes name each database and table that could not be read, and each log that
 
 **Options:** `streams` (list of stream names, any case; none: every stream)
 
-**Rows:** One row per Biome record: `stream`, `owner`, `time`, `end`, `app`, `event`, `detail`, `state`, `written`, `crc_ok`, `record`, `segment`, `tombstone`, `fields`
+**Rows:** One row per Biome record: `stream`, `owner`, `time`, `end`, `app`, `event`, `detail`, `state`, `written`, `crc_ok`, `record`, `segment`, `tombstone`, `device` (the other device of the account that the record is of, or `null`; feature `phone-places`), `fields`
 
-- The summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (feature `biome`)
+- The summary counts `segments`, `streams`, `records`, `deleted`, `cleared` and `crc_failed` (feature `biome`), and `other_devices` when that is not 0: the records with a `device`
 
 **Formats:** `csv`, `json`
 

@@ -118,9 +118,13 @@ def test_decoding_without_a_schema_is_bounded():
 
 def test_where_a_segment_belongs():
     user = "/Users/anone.moose/Library/Biome/streams/restricted/App.InFocus/local/814213532519704"
-    assert biome.place(user) == ("App.InFocus", "anone.moose", "restricted", False)
+    assert biome.place(user) == ("App.InFocus", "anone.moose", "restricted", False, None)
     machine = "/private/var/db/biome/streams/restricted/_DKEvent.App.InFocus/local/tombstone/814216448539834"
-    assert biome.place(machine) == ("_DKEvent.App.InFocus", "system", "restricted", True)
+    assert biome.place(machine) == ("_DKEvent.App.InFocus", "system", "restricted", True, None)
+    other = "/Users/x/Library/Biome/streams/restricted/App.InFocus/remote/0A-1B/"
+    assert biome.place(other + "814") == ("App.InFocus", "x", "restricted", False, "0A-1B")
+    assert biome.place(other + "tombstone/814") == ("App.InFocus", "x", "restricted", True, "0A-1B")
+    assert biome.place(other.removesuffix("0A-1B/") + "814") is biome.place(other + "a/b/c") is None
     assert biome.place("/Users/x/Library/Biome/streams/restricted/App.InFocus/lock") is None
     assert biome.place("/Users/x/Documents/notes.txt") is None
 
@@ -142,8 +146,21 @@ def test_the_biome_command(tmp_path, monkeypatch):
     assert by["App.InFocus"]["owner"] == "anone.moose" and by["App.InFocus"]["time"] == "2026-10-20T18:25:32.5197040Z"
     assert by["_DKEvent.App.InFocus"]["owner"] == "system" and by["App.MenuItem"]["state"] == "deleted"
     assert by["App.MenuItem"]["crc_ok"] is False and by["App.InFocus"]["written"] == "2026-10-20T18:25:32.5197040Z"
+    assert {r["device"] for r in rows} == {None} and not any("other devices" in n for n in result.notes)
     only = ops.run_biome(session, types.SimpleNamespace(streams=["app.menuitem"]), lambda m: None)
     assert [r["stream"] for r in only.rows] == ["App.MenuItem"]
+
+
+def test_records_of_another_device_are_given_and_said_to_be(tmp_path, monkeypatch):
+    """They were passed by, with no count. The place as research on Biome has it; the stream is made up."""
+    streams = "/Users/anone.moose/Library/Biome/streams/restricted/App.InFocus/"
+    contents = {streams + "local/1": segb2([(IN_FOCUS, 1, WRITTEN)]), streams + "remote/0A-1B/2": segb2([(IN_FOCUS, 1, WRITTEN)] * 2)}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs4"))
+    result = ops.run_biome(session, types.SimpleNamespace(streams=None), lambda m: None)
+    assert sorted((r["segment"], r["device"]) for r in result.rows) == [(streams + "local/1", None)] + [(streams + "remote/0A-1B/2", "0A-1B")] * 2
+    assert result.summary["other_devices"] == 2 and any(n.startswith("2 record(s) are of other devices") for n in result.notes)
 
 
 def test_cli_and_gui_registration():

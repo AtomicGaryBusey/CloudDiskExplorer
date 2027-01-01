@@ -136,6 +136,17 @@ def test_the_tcc_command(tmp_path, monkeypatch):
     assert "".join(result.renderers["csv"](rows[:1], {})).startswith("database,scope,user,table,service,what,")
 
 
+@pytest.mark.parametrize("path", tcc.IOS_DB)
+def test_an_ios_database_is_found(tmp_path, monkeypatch, path):
+    """The answer was "none found". The place as iOS has it; the database is made up, with macOS's columns."""
+    contents = {path: _database([("kTCCServiceCamera", "com.example.cam", 0, 2, 2, None, None, "UNUSED", T, T)])}
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    session = types.SimpleNamespace(index=_index(tmp_path, contents), case_insensitive=False, disk=None,
+                                    volume=types.SimpleNamespace(fs_type="apfs", label="1:apfs1"))
+    row, = ops.run_tcc(session, types.SimpleNamespace(), lambda m: None).rows
+    assert (row["client"], row["scope"], row["user"], row["access"]) == ("com.example.cam", "user", "mobile", "allowed")
+
+
 def test_a_damaged_database_is_noted_not_fatal(tmp_path, monkeypatch):
     contents = {tcc.SYSTEM_DB: b"SQLite format 3\x00" + b"\xff" * 200}
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))

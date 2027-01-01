@@ -98,6 +98,14 @@ CHROMIUM_VENDORS = [("/microsoft/edge", "Edge"), ("/microsoft edge", "Edge"), ("
                     ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi")]
 NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat", "index.dat")
 USER = re.compile(r"^/(?:users|documents and settings|home)/([^/]+)/", re.IGNORECASE)
+# Android keeps an app's data in /data/data/PACKAGE (account 0) and /data/user/N/PACKAGE, or without /data on an image of that volume
+# alone. A Chromium browser's profiles are in its app_chrome, app_sbrowser (Samsung), app_opera or the like
+ANDROID = re.compile(r"/([a-z]\w*(?:\.\w+)+)/app_\w+/(?:[^/]+/){0,2}history$")
+ANDROID_BROWSERS = {"com.android.chrome": "Chrome", "com.chrome.beta": "Chrome", "com.chrome.dev": "Chrome", "com.chrome.canary": "Chrome",
+                    "com.sec.android.app.sbrowser": "Samsung Internet", "com.sec.android.app.sbrowser.beta": "Samsung Internet",
+                    "com.microsoft.emmx": "Edge", "com.brave.browser": "Brave", "com.opera.browser": "Opera", "com.vivaldi.browser": "Vivaldi"}
+ANDROID_USER = re.compile(r"^(?:/data)?/(?:user(?:_de)?/(\d+)|data)/[a-z]\w*(?:\.\w+)+/", re.IGNORECASE)
+IOS_USER = re.compile(r"^(?:/private/var)?/mobile/(?:library|containers)/", re.IGNORECASE)
 
 
 @dataclass
@@ -135,7 +143,10 @@ def browser_of(path: str) -> str | None:
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
     if name == "history":
-        return next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
+        known = next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
+        if known is None and (app := ANDROID.search(lower)):        # an app that is not listed here is read too, by its package's name
+            return ANDROID_BROWSERS.get(app[1], f"Chromium-based ({app[1]})")
+        return known
     if name == "places.sqlite":
         return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
                 else "Firefox")
@@ -215,10 +226,15 @@ def tor_said(tor: dict) -> str:
 
 
 def user_of(path: str) -> str | None:
-    """The user folder a path is under (Users/NAME, Documents and Settings/NAME, home/NAME), or root's."""
+    """The user folder a path is under (Users/NAME, Documents and Settings/NAME, home/NAME), or root's. On a phone: "Android user N"
+    (0 is the owner; a work profile or a second person has another number), or iOS's one account, "mobile"."""
     found = USER.match(path)
     if found:
         return found.group(1)
+    if found := ANDROID_USER.match(path):
+        return f"Android user {int(found[1] or 0)}"
+    if IOS_USER.match(path):
+        return "mobile"
     return "root" if path.lower().startswith("/root/") else None
 
 

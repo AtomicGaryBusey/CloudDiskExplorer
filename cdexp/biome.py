@@ -236,20 +236,22 @@ KNOWN = {"App.InFocus": _in_focus, "_DKEvent.App.InFocus": _dk_in_focus, "App.We
          "_DKEvent.Safari.History": _safari_history, "App.MenuItem": _menu_item}
 
 
-def place(path: str) -> tuple[str, str, str, bool] | None:
-    """(stream, owner: "system" or the user's folder name, the streams root, in a tombstone) of a segment file's path,
-    or None where it is not one: ROOT/(restricted|public)/STREAM/local/[tombstone/]FILE."""
+def place(path: str) -> tuple[str, str, str, bool, str | None] | None:
+    """(stream, owner: "system" or the user's folder name, the streams root, in a tombstone, the other device it is of) of a segment
+    file's path, or None where it is not one: ROOT/(restricted|public)/STREAM/local/[tombstone/]FILE, or remote/DEVICE/ for
+    local/: what another device of the same account sent."""
     for root in ROOTS:
         at = path.find(root)
         if at < 0:
             continue
         parts = path[at + len(root):].split("/")
-        if len(parts) not in (4, 5) or parts[2] != "local" or (len(parts) == 5 and parts[3] != "tombstone"):
+        device = parts.pop(3) if len(parts) > 4 and parts[2] == "remote" else None
+        if len(parts) not in (4, 5) or parts[2] != ("local" if device is None else "remote") or (len(parts) == 5 and parts[3] != "tombstone"):
             return None
         head = path[:at].removeprefix("/System/Volumes/Data")   # a merged view's second copy (D-420)
         owner = "system" if root.startswith("/private") else \
             (head.split("/")[2] if head.startswith("/Users/") and head.count("/") == 2 else head or "?")
-        return parts[1], owner, parts[0], len(parts) == 5
+        return parts[1], owner, parts[0], len(parts) == 5, device
     return None
 
 

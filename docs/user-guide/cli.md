@@ -2430,6 +2430,9 @@ macOS removed show as `deleted`. For these streams, the data has names:
 
 In `App.WebUsage`, `left` is inferred. Apple does not document these records. The names of the web states come from tests.
 
+**Some records are of another device.** Devices of one account send streams to each other. A row with a `device` tells what
+was done on that other device and not on this one. This was tested on made-up streams only.
+
 ### tcc
 
 Shows the macOS privacy permissions: which apps were allowed or denied things such as Full Disk Access, screen
@@ -2459,6 +2462,8 @@ One row for each permission, and for each permission that expired:
 | `reason` | For example, the user answered a question, or a management profile set it |
 | `requirement` | The signature that the permission was given to. An app that only has the same name does not match it |
 | `last_modified` | When it last changed (UTC) |
+
+The `TCC.db` of an iOS device (`/private/var/mobile/Library/TCC`) is read too. This was tested on a made-up file only.
 
 Apple does not document the names of the reasons.
 
@@ -3439,6 +3444,14 @@ addresses, and for downloads the saved path, size, and state.
 Only live history files are read. A note counts deleted ones. Entries that were deleted from the history of Chrome,
 Firefox, or Safari are not recovered here; try [`sqlite`](#sqlite). Rows with `same_as` are copies of one visit (Internet
 Explorer): do not count them, or use `--visits-once`.
+
+**Phones.** The browsers of Android (Chrome, Samsung Internet, Edge, Brave, Opera, Vivaldi, and other apps that keep a
+history as Chromium does) and of iOS (Safari, Chrome) are read. `user` is then `Android user 0` (the owner), another
+number (a work profile or a second person), or `mobile`. This was tested on made-up files at the real places. The data
+of most phones is [encrypted](#encrypted-folders-of-ext4-and-f2fs-fscrypt), and must be decrypted first.
+
+A database with the name `History` or `History.db` at a place that cdexp does not know is not read, and a note gives the
+number of them. To read one, give its path.
 
 #### One row for each search
 

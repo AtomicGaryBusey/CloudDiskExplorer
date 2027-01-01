@@ -332,7 +332,7 @@ def run_biome(session, opts, log) -> Result:
     def rows(result):
         counts: Counter = Counter()
         streams = set()
-        for (stream, owner, _scope, tombstone), row in found:
+        for (stream, owner, _scope, tombstone, device), row in found:
             told: list = []
             try:
                 if (row["size"] or 0) > biome.MAX_SEGMENT:
@@ -342,10 +342,12 @@ def run_biome(session, opts, log) -> Result:
                     streams.add((owner, stream))
                     counts["records"] += 1
                     counts["deleted"] += e["state"] == "deleted"
+                    if device is not None:
+                        counts["other_devices"] += 1
                     cleared = e["fields"] is None and (e["detail"] or "").endswith("cleared: zeros)")
                     counts["cleared"] += cleared
                     counts["crc_failed"] += not e["crc_ok"] and not cleared
-                    yield {**e, "stream": stream, "owner": owner, "segment": row["path"], "tombstone": tombstone,
+                    yield {**e, "stream": stream, "owner": owner, "segment": row["path"], "tombstone": tombstone, "device": device,
                            "time": _ns_text(e["time"]), "end": _ns_text(e["end"]),
                            "written": _ns_text(e["written"])}
             except Exception as exc:
@@ -357,6 +359,9 @@ def run_biome(session, opts, log) -> Result:
                             "against what a macOS 27 VM did); every record's protobuf is in fields, decoded without a "
                             "schema (field: value; a double there is often a Cocoa time, seconds from 2001, and some "
                             "streams keep Unix seconds); written is when Biome wrote the record")
+        if counts["other_devices"]:
+            result.notes.append(f"{counts['other_devices']} record(s) are of other devices of the same account, in the streams' remote folders: what "
+                                f"they tell was done there and not on this one. `device` has the other device's identifier")
         if not found:
             result.notes.append("no Biome segments found (macOS 14 and later keep them in ~/Library/Biome/streams and "
                                 "/private/var/db/biome/streams: open the Data volume, or macOS as it boots)")
@@ -842,6 +847,8 @@ def run_tcc(session, opts, log) -> Result:
         """(scope, user) of a database by where it is."""
         if path in (tcc.SYSTEM_DB, "/System/Volumes/Data" + tcc.SYSTEM_DB):
             return "system", None
+        if path in tcc.IOS_DB:
+            return "user", "mobile"
         container = tcc.container_of(path.removeprefix("/System/Volumes/Data"))
         if container is not None:
             meta = live(path[:path.index(container) + len(container)] + "/.com.apple.containermanagerd.metadata.plist")
@@ -892,7 +899,7 @@ def run_tcc(session, opts, log) -> Result:
         if not found:
             result.notes.append("no TCC.db found (macOS keeps them in /Library/Application Support/com.apple.TCC and "
                                 "each user's Library, or a tccd container on macOS 27: open the Data volume, or "
-                                "macOS as it boots)")
+                                "macOS as it boots; iOS keeps one in /private/var/mobile/Library/TCC)")
         result.notes.extend(notes)
 
     return norows.explained(session, _simple_result("tcc", TCC_COLUMNS, rows), lambda: [

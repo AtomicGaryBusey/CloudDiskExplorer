@@ -313,6 +313,45 @@ def test_the_command_finds_every_profile(tmp_path, monkeypatch):
     assert csv.splitlines()[0] == ",".join(ops.BROWSER_COLUMNS) and "cdexp forensics" in csv
 
 
+PHONE = {"/data/data/com.android.chrome/app_chrome/Default/History": ("Chrome", "Android user 0"),
+         "/data/user/10/com.android.chrome/app_chrome/Profile 1/History": ("Chrome", "Android user 10"),
+         "/data/com.sec.android.app.sbrowser/app_sbrowser/Default/History": ("Samsung Internet", "Android user 0"),     # the volume alone
+         "/data/data/com.opera.browser/app_opera/History": ("Opera", "Android user 0"),
+         "/data/data/org.example.web/app_chromium/Default/History": ("Chromium-based (org.example.web)", "Android user 0"),
+         "/private/var/mobile/Library/Safari/History.db": ("Safari", "mobile"),
+         "/private/var/mobile/Containers/Data/Application/0A/Library/Application Support/Google/Chrome/Default/History": ("Chrome", "mobile")}
+
+
+def test_browsers_on_phones_are_found(tmp_path, monkeypatch):
+    """The answer was "none found" for every Android browser. Places as Android and iOS have them; the databases are made up."""
+    make_chrome(tmp_path / "History")
+    make_safari(tmp_path / "History.db")
+    session = _session(tmp_path, monkeypatch, {path: (tmp_path / path.rsplit("/", 1)[1]).read_bytes() for path in PHONE})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert {(r["database"], r["browser"], r["user"]) for r in result.rows} == {(path, *who) for path, who in PHONE.items()}
+    assert "other_places" not in result.summary
+
+
+@pytest.mark.parametrize("path", ["/srv/data/com.example.x/app_chrome/History", "/home/bob/data/com.example.x/app_chrome/History"])
+def test_android_accounts_are_only_told_where_android_keeps_them(path):
+    assert browsers.user_of(path) == ("bob" if "bob" in path else None)
+
+
+def test_history_databases_at_places_not_known_are_told_of(tmp_path, monkeypatch):
+    make_chrome(tmp_path / "History")
+    data = (tmp_path / "History").read_bytes()
+    contents = {"/opt/kiosk/profile/History": data, "/usr/share/doc/pkg/HISTORY": b"1.0 first release\n" * 40, CHROME: data}
+    session = _session(tmp_path, monkeypatch, contents)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row, length=None: iter([contents[row["path"]][:length]]))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert {r["database"] for r in result.rows} == {CHROME} and result.summary["other_places"] == 1
+    assert [n for n in result.notes if "/opt/kiosk/profile/History" in n and "with the path given" in n]
+    monkeypatch.setattr("cdexp.analyses.records.MAX_ELSEWHERE", 1)
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    list(result.rows)
+    assert any(n.startswith("1 more file(s) named History or History.db") for n in result.notes)
+
+
 def test_events_without_a_time_that_a_filter_leaves_out_are_counted(tmp_path, monkeypatch):
     make_chrome(tmp_path / "History")
     with contextlib.closing(sqlite3.connect(tmp_path / "History")) as con:

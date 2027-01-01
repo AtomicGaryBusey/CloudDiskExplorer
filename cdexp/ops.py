@@ -455,7 +455,7 @@ QUARANTINE_COLUMNS = ["kind", "user", "path", "quarantined", "agent", "flags", "
 
 
 BIOME_COLUMNS = ["stream", "owner", "time", "end", "app", "event", "detail", "state", "written", "crc_ok", "record",
-                 "segment", "tombstone", "fields"]
+                 "segment", "tombstone", "device", "fields"]
 
 
 XFS_DELETED_COLUMNS = ["inode", "names", "deleted", "modified", "accessed", "created", "blocks", "size_up_to",

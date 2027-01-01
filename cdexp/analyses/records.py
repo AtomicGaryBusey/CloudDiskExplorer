@@ -917,6 +917,25 @@ def _microseconds(ns) -> str | None:
     return text[:-4] + "Z" if text.endswith("Z") else text
 
 
+MAX_ELSEWHERE = 200         # files named History whose first bytes are read, to tell a database from a text
+
+
+def _databases(session, rows) -> tuple[list[str], int]:
+    """The paths of those of these files that are SQLite databases, and how many were not looked at: too many, or not read."""
+    from .. import files
+
+    found, unasked = [], max(0, len(rows) - MAX_ELSEWHERE)
+    for row in rows[:MAX_ELSEWHERE]:
+        try:
+            start = b"".join(files.stream(session.volume, session.disk, row, length=16))[:16]
+        except Exception:       # noqa: BLE001 - counted: a note is all that comes of it
+            unasked += 1
+            continue
+        if start == b"SQLite format 3\0":
+            found.append(row["path"])
+    return found, unasked
+
+
 def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
@@ -927,6 +946,7 @@ def run_browser_history(session, opts, log) -> Result:
     kinds = set(opts.kinds or browsers.KINDS)
     after, before = cli._when(opts.after), cli._when(opts.before)
     found, missing, deleted, other_index = {}, [], 0, 0
+    elsewhere: list = []        # files named as a history is, at places that are no browser's known here
 
     def candidate(row) -> bool:
         return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES} and \
@@ -952,6 +972,8 @@ def run_browser_history(session, opts, log) -> Result:
                                     "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat')"):
             if browsers.browser_of(row["path"]) is None:
                 other_index += row["name"].lower() == "index.dat" and not row["deleted"]
+                if row["name"].lower() in ("history", "history.db") and not row["deleted"] and (row["size"] or 0) >= 512:
+                    elsewhere.append(row)
                 continue
             if row["deleted"]:
                 deleted += 1
@@ -1342,6 +1364,13 @@ def run_browser_history(session, opts, log) -> Result:
                 result.notes.append(f"more than {browsers.MAX_TOR} Tor Browser folders: the rest not looked at")
         if deleted:
             result.notes.append(f"{deleted} deleted history database(s) in the index not read")
+        unknown, unasked = _databases(session, elsewhere)
+        if unknown:
+            result.summary["other_places"] = len(unknown)
+            result.notes.append(f"{len(unknown)} SQLite database(s) named History or History.db are at places that are no browser's known here, so "
+                                f"they are not read (e.g. {cli._printable(unknown[0])}): with the path given, they are")
+        if unasked:
+            result.notes.append(f"{unasked} more file(s) named History or History.db at such places were not looked at")
         if other_index:
             result.notes.append(f"{other_index} other index.dat file(s) not read: Internet Explorer's cache "
                                 f"(Content.IE5), cookies and the like, which are not history")

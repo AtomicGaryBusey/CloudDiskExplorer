@@ -32,6 +32,7 @@ from . import plists
 
 SYSTEM_DB = "/Library/Application Support/com.apple.TCC/TCC.db"
 SUFFIX = "/Library/Application Support/com.apple.TCC/TCC.db"
+IOS_DB = ("/private/var/mobile/Library/TCC/TCC.db", "/mobile/Library/TCC/TCC.db")      # the second: on the Data volume alone
 CONTAINERS = "/private/var/containers/Data/ProtectedSystem/"
 MAX_DATABASE = 64 << 20
 
@@ -210,7 +211,7 @@ def requirement(blob) -> str | None:
 # -- databases ------------------------------------------------------------------------------------
 
 def is_tcc_db(path: str) -> bool:
-    return path.endswith(SUFFIX)
+    return path.endswith(SUFFIX) or path in IOS_DB
 
 
 def container_of(path: str) -> str | None:
