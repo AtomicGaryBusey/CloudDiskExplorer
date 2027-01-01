@@ -173,7 +173,7 @@ The fifty-second named build, named on my own judgment under the owner's standin
 - \* **Can affect results:** a shortcut (`.lnk`, and in jump lists) whose description, relative path or working folder is longer than 260 characters can show another command than the
   one that Windows runs. The note says that the text is too long, not what runs. Found after the build was named.
 - \* **Can affect results:** where the logs of a registry hive have a gap and newer entries after it, those newest changes are left out with an ordinary note. Found after the build was named.
-- Carving from the GUI was tried with the real PhotoRec on macOS, not on Windows. Two of its tests are skipped there, as their stand-in for PhotoRec is a shell script.
+- Two of the tests of carving from the GUI are skipped on Windows, as their stand-in for PhotoRec is a shell script. The window checks carve with the real PhotoRec: they passed on macOS and on Windows x64.
 - Six random EROFS images were not compared with Linux, as the comparison ran out of time.
 - **Can affect results:** no file or folder that iCloud itself emptied has been tested.
 - The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.

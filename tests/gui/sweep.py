@@ -2065,12 +2065,18 @@ class Sweep:
                         and dialog.get_by_text("The whole volume").count() == 0)
             run.click()
             done = page.get_by_text(re.compile(r"file\(s\) carved by PhotoRec"))
+            refused = page.get_by_text(re.compile(r"^\s*carve: "))      # the job's own error, such as a staging folder that is not private
             try:
-                done.first.wait_for(timeout=120000)
+                done.or_(refused).first.wait_for(timeout=120000)
             except Exception:
                 pass                                         # recorded as the failure below
             self.shot(page, "carve-results")
-            self.record("artifact-forms", "a carve of the free space runs from its dialog to its results", done.count() > 0)
+            self.record("artifact-forms", "a carve of the free space runs from its dialog to its results", done.count() > 0,
+                        "" if done.count() else refused.first.inner_text()[:400] if refused.count() else "no result and no error in two minutes")
+            if not done.count():                             # no row to look at: what follows needs one
+                page.unroute(re.compile(r"/api/jobs/\d+/result\?"), rows)
+                page.unroute(re.compile(r"/api/jobs/\d+/carved\?"), carved)
+                return
             page.get_by_role("button", name="View f0000001.png").first.click()
             question = page.get_by_role("alertdialog")
             try:
