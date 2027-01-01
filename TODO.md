@@ -297,6 +297,25 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
   streams of other devices (`remote`) and does not count them.
 - [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
 
+## Guide pages: export with cdexp, then use another tool (the owner's request, 2027-01-01)
+
+Two pages in docs/user-guide. Both tools are separate programs that the examiner installs: cdexp contains no part of them and starts neither.
+Every command on a page is run first, with cdexp and with the tool, and the page names the versions.
+
+- [ ] **Windows event logs with Hayabusa** (Yamato Security; RPL-1.5): collect the logs with the `windows` target, then judge them with Hayabusa's
+  Sigma rules. The page says what each tool gives: Hayabusa does not read a disk image, and cdexp has no detection rules. It says also that
+  the records that only cdexp recovers are not in the `.evtx` files that it exports, so Hayabusa does not see them.
+  Test: logs with known events, exported from an image, give the same hits as the original files.
+- [ ] **Phones with ALEAPP (Android) and iLEAPP (iOS)** (MIT): export the files, then run the tool on the folder. What the page needs first:
+  - collection targets `android` and `ios`, chosen by what is on the volume. Today `collect` takes the macOS set for an iPhone and the Linux set for
+    an Android ext4 volume, and the result looks complete;
+  - the warning for encrypted ext4 files (above), as such files are of no use to the tool;
+  - words on what an export must keep (the folders, and the `-wal` and `-shm` files), on names that Windows does not allow, on iTunes
+    backups, which iLEAPP reads and cdexp does not resolve, and on running the tool in a virtual machine with no network.
+  Test: the tool's results from an export are the same as from the original archive, for a public Android and a public iOS image.
+
+A new page needs its row in docs/README.md, its place in tools/docs_site.py, and a credit in CREDITS.md. Tell the Docs session.
+
 ## Windows: one account, the whole machine, and older installations (audit, 2027-01-01)
 
 The owner: an app can be installed for all users or for one, and coverage of both is "a broader pattern we need to fix for Windows
