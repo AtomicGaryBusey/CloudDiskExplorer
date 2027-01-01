@@ -40,18 +40,19 @@ def _windows_path(path: str | None) -> tuple[str | None, str] | None:
     return None
 
 
-def _own_folder(path: str, user: str | None) -> bool:
-    """Whether a folder (from its volume's root, lower case) is one that a single program can own: PROGRAM_FOLDER, and for a
-    program installed for one account also a folder in that account's own AppData, where many such installers put it (Discord, Slack)."""
+def _own_folder(path: str, profile: str | None = None, one_account: bool = False) -> bool:
+    """Whether a folder (from its volume's root, lower case) is one that a single program can own: PROGRAM_FOLDER. For a program
+    installed for one account (`one_account`) only one in that account's own `profile`, as the account itself writes the entry and
+    could claim any folder with it; there also a folder in its AppData, where many such installers put it (Discord, Slack)."""
+    if not one_account:
+        return bool(PROGRAM_FOLDER.fullmatch(path))
+    if not profile or not path.startswith(profile + "\\"):
+        return False
     if PROGRAM_FOLDER.fullmatch(path):
         return True
-    if not user:
-        return False
-    for base in (f"\\users\\{user.lower()}\\appdata\\local\\", f"\\users\\{user.lower()}\\appdata\\roaming\\",
-                 f"\\documents and settings\\{user.lower()}\\local settings\\application data\\",
-                 f"\\documents and settings\\{user.lower()}\\application data\\"):
-        if path.startswith(base):
-            first, _, deeper = path[len(base):].partition("\\")
+    for base in ("\\appdata\\local\\", "\\appdata\\roaming\\", "\\local settings\\application data\\", "\\application data\\"):
+        if path.startswith(profile + base):
+            first, _, deeper = path[len(profile + base):].partition("\\")
             # a folder that many programs share is none's; of a maker's folder, one below it can be
             return bool(first) and first not in ("temp", "packages") and bool(
                 deeper or first not in ("microsoft", "google", "programs", "apps", "npm", "virtualstore"))
@@ -59,7 +60,7 @@ def _own_folder(path: str, user: str | None) -> bool:
 
 
 @functools.lru_cache(maxsize=16_384)
-def _command_folders(command: str | None, icon: str | None, user: str | None = None) -> tuple:
+def _command_folders(command: str | None, icon: str | None, profile: str | None = None, one_account: bool = False) -> tuple:
     """The folders of the files an Uninstall entry's UninstallString and DisplayIcon name, as (drive, path), each one a
     program can own (PROGRAM_FOLDER): an entry with no InstallLocation, as most are on Windows XP, still says where
     its program is by where its uninstaller is. PROGRA~1 and PROGRA~2 are read as Program Files and Program Files
@@ -73,10 +74,8 @@ def _command_folders(command: str | None, icon: str | None, user: str | None = N
             drive, path = place
             path = re.sub(r"^\\progra~([12])(?=\\)", lambda m: "\\program files" + (" (x86)" if m[1] == "2" else ""), path)
             folder = path.rpartition("\\")[0]
-            # one account's entry: only in its own profile. A web app that Edge made there names Edge's setup.exe as its uninstaller
-            if user and not folder.startswith((f"\\users\\{user.lower()}\\", f"\\documents and settings\\{user.lower()}\\")):
-                continue
-            if _own_folder(folder, user) and (drive, folder) not in folders:
+            # one account's: a web app that Edge made for it names Edge's own setup.exe as its uninstaller
+            if _own_folder(folder, profile, one_account) and (drive, folder) not in folders:
                 folders.append((drive, folder))
     return tuple(folders)
 
@@ -94,13 +93,14 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
     runs = [p for p in (_windows_path(x) for x in paths) if p]
     held, unchecked = [], False
     for program in programs:
+        whose = program.get("profile"), bool(program.get("user"))
         if program.get("install_location"):
             place = _windows_path(program["install_location"])
             # no drive letter, or not a folder one program can own: claims nothing
-            places = () if place is None or place[0] is None or not _own_folder(place[1], program.get("user")) else (place,)
+            places = () if place is None or place[0] is None or not _own_folder(place[1], *whose) else (place,)
             shown = f"InstallLocation {program['install_location']}"
         else:
-            places, shown = _command_folders(program.get("uninstall_command"), program.get("display_icon"), program.get("user")), None
+            places, shown = _command_folders(program.get("uninstall_command"), program.get("display_icon"), *whose), None
         hits = [(place, drive) for place in places for drive, path in runs
                 if path.startswith(place[1] + "\\") and (drive is None or drive == place[0])]
         if hits:
@@ -134,9 +134,12 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
         word = re.match(r"[a-z]+", (program.get("name") or "").lower())
         if not word or len(word.group(0)) < 4 or word.group(0) != stem:
             continue
+        whose = program.get("profile"), bool(program.get("user"))
+        if whose[1] and not (whose[0] and any(path.startswith(whose[0] + "\\") for _, path in runs)):
+            continue            # one account's entry names only what ran from that account's profile
         if program.get("install_location"):
             place = _windows_path(program["install_location"])
-            if place is None or place[0] is None or not _own_folder(place[1], program.get("user")) or runs and not any(
+            if place is None or place[0] is None or not _own_folder(place[1], *whose) or runs and not any(
                     path.startswith(place[1] + "\\") and (drive is None or drive == place[0]) for drive, path in runs):
                 continue
         matched.append(program)
@@ -329,15 +332,18 @@ def run_launched(session, opts, log) -> Result:
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
-    unread = []
+    unread, accounts_left_out, by_account = [], False, []
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
 
         systems = winsys.find_system(session.volume, session.disk, session.index)
         uninstall = [p for finding in systems for p in finding.get("programs") or []]
+        accounts_left_out = any(finding.get("programs_accounts_left_out") for finding in systems)
+        if accounts_left_out:
+            notes.append("more NTUSER.DAT files than are read: a program installed for one of those accounts alone is counted in ran_not_installed")
         if unread := sorted({user for finding in systems for user in finding.get("programs_not_read") or ()}):
-            notes.append(f"the NTUSER.DAT of {len(unread)} account(s) could not be read for the programs installed for one account alone "
+            notes.append(f"the NTUSER.DAT of {len(unread)} account(s) could not be read, or not in full, for the programs installed for one account alone "
                          f"({cli._printable(', '.join(unread[:5]))}): such a program is counted in ran_not_installed")
     except Exception as exc:     # not Windows, or a hive not read: said, the column left empty
         uninstall = []
@@ -377,6 +383,7 @@ def run_launched(session, opts, log) -> Result:
 
     def rows():
         made, after = [], []
+        for_all = [p for p in uninstall if not p.get("user")]
         for got in programs.values():
             ran = bool(got["sources"] & {"prefetch", "userassist", "bam"})
             last, came = None, None
@@ -391,6 +398,8 @@ def run_launched(session, opts, log) -> Result:
                     after.append(gap)
                     why = _prefetch_made_after(last, got["prefetch_first"], got["first_modified"], clock_changes)
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
+            if ran and entry and _uninstall_of(got["paths"], got["program"], for_all)[0] is None:
+                by_account.append(got["program"])
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
                          "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
@@ -440,6 +449,14 @@ def run_launched(session, opts, log) -> Result:
             loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
             result.summary["programs_not_read"] = unread        # accounts whose own programs can be in that list
+            result.summary["programs_accounts_left_out"] = accounts_left_out
+            # the account, and what ran as it, can write such an entry: it takes a program out of ran_not_installed, never out of sight
+            result.summary["ran_installed_by_account"] = sorted(by_account)[:MAX_RAN_NOT_INSTALLED]
+            if by_account:
+                result.notes.append(
+                    f"{len(by_account)} program(s) ran and match only an Uninstall key of one account (summary.ran_installed_by_account"
+                    + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(by_account) > MAX_RAN_NOT_INSTALLED else "")
+                    + "), not in ran_not_installed: that account, and any program that ran as it, can write such a key, so it is no proof of an installer")
             if loose:
                 result.notes.append(
                     f"{len(loose)} program(s) ran with no Uninstall key matching them (summary.ran_not_installed"

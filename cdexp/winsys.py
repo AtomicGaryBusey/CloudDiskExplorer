@@ -24,6 +24,7 @@ the decoder was checked on real XP, 7 and 10 hives (docs/research-log.md).
 from __future__ import annotations
 
 import ipaddress
+import re
 import struct
 
 from . import registry, timezone
@@ -55,6 +56,7 @@ UNINSTALL = ("Microsoft\\Windows\\CurrentVersion\\Uninstall",
              "WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall")
 USER_UNINSTALL = tuple(f"Software\\{base}" for base in UNINSTALL)     # in an account's NTUSER.DAT: installed for it alone
 MAX_PROGRAMS = 10_000
+MAX_ACCOUNT_PROGRAMS = 500      # of one NTUSER.DAT, each its own: no account's entries can push another's out of the list
 
 
 class WinsysError(Exception):
@@ -438,10 +440,11 @@ def _shutdown(system) -> dict:
     return found
 
 
-def _programs(software, bases=UNINSTALL, user=None, hive=None, room=None) -> tuple[list[dict], list[str], int]:
+def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, room=None, cut=None) -> tuple[list[dict], list[str], int]:
     """The installed programs in the Uninstall keys: (programs, notes, subkeys with no DisplayName). Such a subkey (an
     update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out. `user` and `hive`: the
-    account whose NTUSER.DAT this is, and its path; None for SOFTWARE, whose programs are for all accounts."""
+    account whose NTUSER.DAT this is, and its path; None for SOFTWARE, whose programs are for all accounts. `profile`:
+    _profile_of's answer. `cut`: a list that gets an item when there are more programs than `room`."""
     programs, notes, unnamed_total = [], [], 0
     room = MAX_PROGRAMS if room is None else room
     of = f"{hive}: " if hive else ""
@@ -460,7 +463,9 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, room=None) -> tup
                 unnamed += 1
                 continue
             if len(programs) >= room:
-                notes.append(f"{of}more than {MAX_PROGRAMS} installed programs: only the first {MAX_PROGRAMS} are listed")
+                notes.append(f"{of}more than {room} installed programs: only the first {room} are listed")
+                if cut is not None:
+                    cut.append(base)
                 return programs, notes, unnamed_total + unnamed
             date = values.get("InstallDate")
             programs.append({"name": name, "version": _text(values, "DisplayVersion"),
@@ -470,7 +475,7 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, room=None) -> tup
                              "uninstall_command": _text(values, "UninstallString"),
                              "display_icon": _text(values, "DisplayIcon"),
                              "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
-                             "wow64": "WOW6432Node" in base, "user": user, "hive": hive})
+                             "wow64": "WOW6432Node" in base, "user": user, "hive": hive, "profile": profile})
         if unnamed:
             notes.append(f"{of}{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
         unnamed_total += unnamed
@@ -669,6 +674,22 @@ def summary(software, system=None) -> dict:
 PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_location", "written")
 
 
+def not_comparable(now: dict, then: dict) -> dict:
+    """{NTUSER.DAT's path, lower case: why} of the accounts whose programs two find_system findings cannot compare: a hive not
+    read, or not in full, on either side would make each of its programs look added or removed."""
+    out = {}
+    for side, finding in (("here", now), ("there", then)):
+        for path in finding.get("programs_hives_not_read") or ():
+            out.setdefault(path.lower(), f"not read, or not in full, {side}")
+    for side, finding, other in (("here", now, then), ("there", then, now)):
+        if finding.get("programs_accounts_left_out"):       # more hives than are read: one with no program here may be one of them
+            held = {(p.get("hive") or "").lower() for p in finding.get("programs") or ()}
+            for p in other.get("programs") or ():
+                if p.get("hive") and p["hive"].lower() not in held:
+                    out.setdefault(p["hive"].lower(), f"perhaps one of the accounts left out {side}")
+    return out
+
+
 def compare_programs(now: list[dict], then: list[dict]) -> dict:
     """The installed programs of one volume against another's (a shadow copy, an earlier image): matched by their
     Uninstall key's path, and the NTUSER.DAT it is in for one account's: the entry's own name in the registry (the MCP server's eval round r1205: programs installed
@@ -852,24 +873,32 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
     return found
 
 
+def _profile_of(path: str) -> str | None:
+    """The profile folder, as Windows' paths name it in lower case (\\users\\ann), of an NTUSER.DAT that is where Windows keeps an
+    account's: in Users or Documents and Settings at the volume's root, or in Windows.old. None for a hive anywhere else: a copy
+    that anyone can make in a folder named for another account, whose programs are listed but say nothing of that account."""
+    got = re.fullmatch(r"(?:/windows\.old)?/(users|documents and settings)/([^/]+)/ntuser\.dat", path.lower())
+    return f"\\{got[1]}\\{got[2]}" if got else None
+
+
 def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
-    """(for each NTUSER.DAT: (the profile folder's name, what its Uninstall keys give, its path), whether more were left out).
-    What they give is _programs' answer, or why the hive was not read."""
+    """(for each NTUSER.DAT: (the profile folder's name, (what its Uninstall keys give, whether that is all), its path), whether more
+    were left out). What they give is _programs' answer, or why the hive was not read."""
     from . import execution
 
     hives, more = execution.user_hives(index)
-    found, room = [], MAX_PROGRAMS
+    found = []
     for row in hives:
         parts = row["path"].rsplit("/", 2)
         user = parts[-2] if len(parts) == 3 and parts[-2] else row["path"]
         try:
             hive, _, _ = timezone.load_hive(volume, disk, index, row)
-            programs, notes, unnamed = _programs(hive, USER_UNINSTALL, user, row["path"], room)
-            registry.add_lookup_notes(notes, hive)
-            room -= len(programs)
-            found.append((user, (programs, notes, unnamed), row["path"]))
+            cut: list = []
+            got = _programs(hive, USER_UNINSTALL, user, row["path"], _profile_of(row["path"]), MAX_ACCOUNT_PROGRAMS, cut)
+            registry.add_lookup_notes(got[1], hive)
+            found.append((user, (row["path"], got, not cut), row["path"]))
         except Exception as exc:
-            found.append((user, _hive_error(row["path"], exc), row["path"]))
+            found.append((user, (row["path"], _hive_error(row["path"], exc), False), row["path"]))
     return found, more
 
 
@@ -877,11 +906,13 @@ def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
     """Put the programs installed for one account into a finding's list, after those for all. Until 2027-01-01 only SOFTWARE's
     were listed, and nothing said so: an app that installs itself for one account was missing, and `launched` called it run with
     no Uninstall key."""
-    finding["programs_not_read"] = []
-    own = 0
-    for user, got in its:
-        if isinstance(got, str):
+    finding.update(programs_not_read=[], programs_hives_not_read=[], programs_accounts_left_out=more)
+    own = elsewhere = 0
+    for user, (path, got, whole) in its:
+        if not whole:
             finding["programs_not_read"].append(user)
+            finding["programs_hives_not_read"].append(path)
+        if isinstance(got, str):
             finding["notes"].append(f"the programs installed for the account of {user} alone are missing: {got}")
             continue
         programs, notes, unnamed = got
@@ -889,6 +920,10 @@ def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
         finding["programs_unnamed"] += unnamed
         finding["notes"] += notes
         own += len(programs)
+        elsewhere += sum(1 for p in programs if p["profile"] is None)
+    if elsewhere:
+        finding["notes"].append(f"{elsewhere} of the programs are in an NTUSER.DAT that is not where Windows keeps an account's (hive): a copy, or a "
+                                "profile on another path; user is only the name of the folder it is in")
     if not its:
         finding["notes"].append("no NTUSER.DAT of this installation was found: programs installed for one account alone are not here")
     elif own:

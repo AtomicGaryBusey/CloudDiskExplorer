@@ -521,13 +521,53 @@ def test_an_accounts_programs_go_to_its_own_installation(monkeypatch):
     assert any(n.startswith("no NTUSER.DAT of this installation was found") for n in alone["notes"])
 
 
-def test_the_cap_on_programs_counts_all_accounts_together(monkeypatch):
-    monkeypatch.setattr(winsys, "MAX_PROGRAMS", 3)
+def test_no_accounts_programs_push_out_anothers(monkeypatch):
+    """The commit security review of c806b67f: one cap for all accounts let the first fill it."""
+    monkeypatch.setattr(winsys, "MAX_ACCOUNT_PROGRAMS", 2)
     found, = _windows(monkeypatch, {
         "/Windows/System32/config/SOFTWARE": _xp_software(),
-        "/Users/ann/NTUSER.DAT": _account(("A", "1", None), ("B", "2", None)), "/Users/bob/NTUSER.DAT": _account(("A", "3", None), ("B", "4", None))})
-    assert sum(1 for p in found["programs"] if p["user"]) == 3
-    assert any(n.startswith("/Users/bob/NTUSER.DAT: more than 3 installed programs") for n in found["notes"])
+        "/Users/ann/NTUSER.DAT": _account(("A", "1", None), ("B", "2", None), ("C", "3", None)),
+        "/Users/bob/NTUSER.DAT": _account(("A", "4", None), ("B", "5", None))})
+    assert [p["name"] for p in found["programs"] if p["user"]] == ["1", "2", "4", "5"]
+    assert any(n.startswith("/Users/ann/NTUSER.DAT: more than 2 installed programs: only the first 2") for n in found["notes"])
+    assert (found["programs_not_read"], found["programs_hives_not_read"]) == (["ann"], ["/Users/ann/NTUSER.DAT"])
+    assert found["programs_accounts_left_out"] is False
+
+
+def test_an_account_not_read_on_one_side_is_not_compared(monkeypatch):
+    """The commit security review of c806b67f: a hive that could not be read on one side made its programs look added or removed."""
+    from cdexp import cli, timezone
+
+    base = {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Users/bob/NTUSER.DAT": _account(("B", "Bob's", None))}
+    whole = {**base, "/Users/ann/NTUSER.DAT": _account(("A", "Ann's", None))}
+    broken = {**base, "/Users/ann/NTUSER.DAT": timezone.TimezoneError("not a hive")}
+    for here, there, side in ((whole, broken, "there"), (broken, whole, "here")):
+        now, then = _windows(monkeypatch, here), _windows(monkeypatch, there)
+        cli.programs_against(now, then, "1@vss1")
+        against = now[0]["programs_against"]
+        assert against["added"] == against["removed"] == against["changed"] == []
+        assert against["not_compared"] == [{"hive": "/users/ann/ntuser.dat", "why": f"not read, or not in full, {side}"}]
+        assert "NOT COMPARED: the programs of /users/ann/ntuser.dat" in "\n".join(cli.programs_against_lines(against))
+    # accounts left out there: one with no program there can be one of them; without that it is an addition
+    now, then = _windows(monkeypatch, whole), _windows(monkeypatch, base)
+    cli.programs_against(now, then, "1@vss1")
+    assert [p["name"] for p in now[0]["programs_against"]["added"]] == ["Ann's"] and now[0]["programs_against"]["not_compared"] == []
+    then[0]["programs_accounts_left_out"] = True
+    cli.programs_against(now, then, "1@vss1")
+    assert now[0]["programs_against"]["added"] == [] and "left out there" in now[0]["programs_against"]["not_compared"][0]["why"]
+
+
+def test_a_hive_outside_a_profile_speaks_for_no_account(monkeypatch):
+    """The commit security review of c806b67f: an NTUSER.DAT put into a folder called ann, anywhere, was taken as ann's."""
+    found, = _windows(monkeypatch, {
+        "/Windows/System32/config/SOFTWARE": _xp_software(), "/Users/ann/NTUSER.DAT": _account(("A", "Real", None)),
+        "/Users/bob/Documents/ann/NTUSER.DAT": _account(("A", "Planted", None))})
+    assert {p["name"]: (p["user"], p["profile"]) for p in found["programs"] if p["user"]} == {
+        "Real": ("ann", "\\users\\ann"), "Planted": ("ann", None)}
+    assert any(n.startswith("1 of the programs are in an NTUSER.DAT that is not where Windows keeps an account's") for n in found["notes"])
+    for path, profile in (("/Documents and Settings/Ann/NTUSER.DAT", "\\documents and settings\\ann"), ("/Windows.old/Users/ann/ntuser.dat",
+                          "\\users\\ann"), ("/Users/NTUSER.DAT", None), ("/x/Users/ann/NTUSER.DAT", None), ("/Users/a/b/NTUSER.DAT", None)):
+        assert winsys._profile_of(path) == profile, path
 
 
 def test_damaged_and_missing_values_do_not_raise():

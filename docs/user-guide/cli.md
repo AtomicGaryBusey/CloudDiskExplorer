@@ -1615,7 +1615,7 @@ UTC.
 - Profiles have no load times on Windows XP.
 - **Programs are those installed for all accounts, and those installed for one account alone.** The second kind is in the registry file
   of the account (`NTUSER.DAT`), and its row names the account. The account itself can write there.
-- If such a file cannot be read, a note names the account, as its programs are missing.
+- If such a file cannot be read, a note names the account, as its programs are missing. `--against` does not compare that account.
 - Programs from the Microsoft Store write no such entry, and are not in the list.
 - Programs without a display name, mostly updates, are only counted.
 - On a virtual disk inside another source, `guest clock` compares the last shutdown with the file time on the host. **It is

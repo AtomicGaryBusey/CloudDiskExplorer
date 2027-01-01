@@ -4884,6 +4884,8 @@ def programs_against_lines(against: dict) -> list[str]:
         program = dup["program"]
         lines.append(f"  NOT MATCHED ({dup['side']}, its key held more than once) {_printable(program['name'])}  key "
                      f"{_printable(program['key'])}")
+    for left in against.get("not_compared") or ():
+        lines.append(f"  NOT COMPARED: the programs of {_printable(left['hive'])} ({left['why']})")
     return lines
 
 
@@ -5015,8 +5017,10 @@ def programs_against(found: list, theirs: list, label: str) -> None:
         if then is None:
             finding["programs_against"] = {"volume": label, "error": "no SOFTWARE hive at this path there"}
             continue
-        finding["programs_against"] = {"volume": label, **winsys.compare_programs(finding["programs"],
-                                                                                    then["programs"])}
+        skipped = winsys.not_comparable(finding, then)
+        now, before = ([p for p in side["programs"] if (p.get("hive") or "").lower() not in skipped] for side in (finding, then))
+        finding["programs_against"] = {"volume": label, **winsys.compare_programs(now, before),
+                                       "not_compared": [{"hive": hive, "why": why} for hive, why in sorted(skipped.items())]}
 
 
 def cmd_system(args):

@@ -883,8 +883,16 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     # installed for one account alone is in ran_not_installed (the MCP server, 2027-01-01)
     from cdexp.gui import server
 
+    assert keyed.summary["programs_accounts_left_out"] is False and keyed.summary["ran_installed_by_account"] == []
     assert keyed.summary["programs_not_read"] == ["ann", "kim"] and "system-user-programs" in server.FEATURES
     assert any("the NTUSER.DAT of 2 account(s) could not be read" in n and "(ann, kim)" in n for n in keyed.notes)
+    # a program that only an account's own key claims leaves ran_not_installed, and is named apart
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"programs_accounts_left_out": True, "programs": [
+        {"name": "Eraser", "install_location": None, "user": "u", "profile": "\\program files"}]}])
+    own = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
+    list(own.rows)
+    assert own.summary["ran_installed_by_account"] == ["Eraser.exe"] and "Eraser.exe" not in own.summary["ran_not_installed"]
+    assert own.summary["programs_accounts_left_out"] and any("match only an Uninstall key of one account" in n for n in own.notes)
 
 
 def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
@@ -983,8 +991,9 @@ def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
 
 def test_a_program_installed_for_one_account_claims_only_that_accounts_folders():
     """The owner, 2027-01-01: such a program counted as run with no Uninstall key."""
-    def owner(path, place, user="ann", command=None):
-        return ops._uninstall_of([path], "zz.exe", [{"name": "App", "install_location": place, "uninstall_command": command, "user": user}])
+    def owner(path, place, user="ann", command=None, name="zz.exe", profile="\\users\\"):
+        return ops._uninstall_of([path], name, [{"name": "App", "install_location": place, "uninstall_command": command, "user": user,
+                                                 "profile": user and profile and profile + user}])
 
     local = "C:\\Users\\Ann\\AppData\\Local\\"
     entry, how = owner(local + "Discord\\app-1.0\\zz.exe", local + "Discord")
@@ -1000,7 +1009,18 @@ def test_a_program_installed_for_one_account_claims_only_that_accounts_folders()
     assert owner(edge + "zz.exe", None, command=f'"{edge}90.0\\Installer\\setup.exe" --uninstall') == (None, None)
     assert owner(edge + "zz.exe", None, user=None, command=f'"{edge}setup.exe" --uninstall')[0] == "App"
     xp = "C:\\Documents and Settings\\ann\\Local Settings\\Application Data\\"
-    assert owner(xp + "App\\zz.exe", xp + "App")[0] == "App (for ann alone)"
+    assert owner(xp + "App\\zz.exe", xp + "App", profile="\\documents and settings\\")[0] == "App (for ann alone)"
+    # the account writes the entry itself: it claims nothing outside its own profile, by folder or by name (the commit security
+    # review of c806b67f), and nothing at all where the hive is not in a profile
+    for outside in ("C:\\Program Files\\Tool", "C:\\Tools\\x", "C:\\Users\\bob\\AppData\\Local\\Programs\\x"):
+        assert owner(outside + "\\zz.exe", outside) == (None, None), outside
+        assert owner(outside + "\\zz.exe", outside, user=None)[0] == "App", outside
+    named = {"user": "ann", "profile": "\\users\\ann", "name": "Agentx", "install_location": None}
+    assert ops._uninstall_of(["C:\\Windows\\Temp\\agentx.exe"], "agentx.exe", [named]) == (None, None)
+    assert ops._uninstall_of([], "agentx.exe", [named]) == (None, None)
+    assert ops._uninstall_of([local + "x\\agentx.exe"], "agentx.exe", [named])[0] == "Agentx (for ann alone)"
+    assert ops._uninstall_of([local + "x\\agentx.exe"], "agentx.exe", [{**named, "profile": None}]) == (None, None)
+    assert owner(local + "Discord\\zz.exe", local + "Discord", profile=None) == (None, None)
 
 def test_prefetch_says_whether_the_program_was_on_this_volume_and_where(tmp_path, monkeypatch):
     """The MCP server's round r1212: a filter on \\VOLUME{...} matched nothing across files (the GUID's first half, the
