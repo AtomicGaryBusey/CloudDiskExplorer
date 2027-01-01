@@ -145,6 +145,73 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20270101c: 4cd64861 (named 2027-01-01, tag object `6a285b8f`)
+
+The fifty-fifth named build. Named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20270101b`:
+
+- **New, can affect results:** `persistence` reads what starts by itself on Windows: Run keys, services and drivers, the Startup folders, WMI event subscriptions, COM classes of accounts, the commands that
+  open programs, and the scripts of Group Policy, for the machine and for each account.
+- **Fixed, can affect results:** files that ext4 and F2FS encrypt (fscrypt, Android) and files that Windows encrypts (EFS) are said to be encrypted, where they are exported, hashed or viewed.
+- **Fixed, can affect results:** rows that are left out under `--after` and `--before` as their time cannot be read are counted, in `evtx`, `browser-history`, `text-logs` and `journal`.
+- **Fixed, can affect results:** `evtx` says that a record follows on from the last ones only where it begins at their end. `crypto-inventory` gives SSH keys to the account whose folder they are in.
+- **Fixed, can affect results:** NTFS files that were deleted together with their folder keep their path.
+- **Fixed, can affect results:** every command that looks at the root says when a system is in a folder, and nine commands for Windows say what they do not read of another installation.
+- `system` and `launched` list Microsoft Store packages, and mark the programs that Windows leaves out of its own list. `lnk` reads a Desktop that OneDrive keeps. `browser-history` reads Chromium profiles
+  of any maker, and those of phones. `search-index` and `mail` read the search index that an account has in its own profile. SYSTEM's own registry hive is read.
+- The `windows` collection target takes each kind of account, Windows XP and an older installation, and says what was not there.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- `persistence` on Windows does not read Office add-ins, browser extensions, Winsock providers, credential providers or extensions of Explorer.
+- A compressed EROFS file of repeated blocks can have a note that its index is missing, where its bytes are right.
+- **Can affect results:** of two file systems that are both valid in one partition, one can be opened with no word of the other.
+- **Can affect results:** a FAT file with the volume label attribute is not listed.
+- Two of the tests of carving from the GUI are skipped on Windows, as their stand-in for PhotoRec is a shell script. The window checks carve with the real PhotoRec: they passed on macOS and on Windows x64.
+- Six random EROFS images were not compared with Linux, as the comparison ran out of time.
+- **Can affect results:** no file or folder that iCloud itself emptied has been tested.
+- The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.
+- The GUI's details of a file that is refused do not say so until one opens it. `stat` says that its contents cannot be read.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. What it and the engineering review found in these commits was corrected before this commit, except what is listed above.
+
+Commit `4cd648610b5b14c1784b28fbb254c40677b5ae6f`. Every whole run was at this commit.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run` | 11,400 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 1,020 of 1,020 | four Pythons: 194 passed each; both installs | 72 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,414 passed, 174 skipped, 0 failed | 15 reports, all met | 1,020 of 1,020 | four Pythons: 192 each; both installs | 161 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,436 passed, 152 skipped, 0 failed | | | | 68 min |
+| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 11,419 passed, 161 skipped, 0 failed | | 1,020 of 1,020 | four Pythons: 193 each | 148 min |
+| Linux x64, Azure VM | 2 | `tools/ci.py run` | asked for when the build was named | | | | |
+
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `d65a6548` (`mcp-stable-20270101c`), whose suite passed against it on macOS (13,375 passed), Windows x64 (13,337 passed), Windows ARM64 (13,366 passed) and Linux ARM64 (13,366 passed).
+
 ### stable-20270101b: 8e817651 (named 2027-01-01, tag object `cd8068f2`)
 
 The fifty-fourth named build, and the commit of release 0.1.2. Named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20270101`:
