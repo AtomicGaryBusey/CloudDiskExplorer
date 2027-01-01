@@ -2321,7 +2321,7 @@ It reads each Windows on the volume: the one at the root, an older one (`Windows
 | PowerShell profiles | Yes | Yes |
 | Group Policy scripts: at boot, at shutdown, at sign-in and at sign-out | Yes | Yes |
 | COM classes that the account registered for itself | | Yes |
-| The command that opens a program (`exefile` and others), and Settings (`ms-settings`) | Yes | Yes |
+| The command that opens a program (`exefile` and others), and Settings (`ms-settings`): also of the verb that the type names, and the COM class that Windows asks before the command (`DelegateExecute`, `DropTarget`) | Yes | Yes |
 | WMI event subscriptions: a command or a script that an event of Windows starts | Yes | |
 | `AutoRun` of the command prompt | Yes | Yes |
 | Logon script, screen saver, and the `Load` and `Run` values | | Yes |

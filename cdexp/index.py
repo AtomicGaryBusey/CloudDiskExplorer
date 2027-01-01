@@ -494,16 +494,17 @@ class Index:
         ).fetchone()
 
     def lookup_all(self, path: str, case_insensitive: bool = False):
-        """All entries at a path (several can share one). NTFS and FAT match names case-insensitively."""
+        """All entries at a path (several can share one), those not deleted first. NTFS and FAT match names case-insensitively: a deleted
+        one of the exact spelling does not hide the one that is there in another."""
         path = "/" + path.strip("/") if path.strip("/") else "/"
         if any("\ud800" <= c <= "\udfff" for c in path):
             return []  # not storable, so never stored: such names are kept as \uXXXX text (names.py)
         rows = self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
-        if not rows and case_insensitive:
+        if case_insensitive and all(r["deleted"] for r in rows):
             rows = self.db.execute("SELECT * FROM entries WHERE path = ? COLLATE NOCASE ORDER BY deleted, ref",
                                    (path,)).fetchall()
-        if not rows and case_insensitive and not path.isascii():
-            rows = self._lookup_folded(path)
+            if not path.isascii() and all(r["deleted"] for r in rows):
+                rows = self._lookup_folded(path) or rows
         return rows
 
     def _lookup_folded(self, path: str):

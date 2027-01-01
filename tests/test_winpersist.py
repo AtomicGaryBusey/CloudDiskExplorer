@@ -589,12 +589,12 @@ def test_group_policy_scripts(tmp_path, monkeypatch):
     rows, result = _run(tmp_path, monkeypatch, contents)
     found = [r for r in rows if r["kind"] == "Group Policy script"]
     assert [(r["label"], r["program"], r["schedule"], r["target_state"], r["user"]) for r in found] == [
-        ("\\\\srv\\s.ps1", "\\\\srv\\s.ps1", "at boot", "not looked for: on another computer", None),
         ("first.cmd", "first.cmd", "when any account signs in", "there", None), ("C:\\x\\in.bat", "C:\\x\\in.bat -a b", "when any account signs in", "not there", None),
         ("off.cmd", "off.cmd", "at shutdown", "not there", None),
-        ("no.cmd", "no.cmd", "not known: it is in a section [other], which is none of Windows' events", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545")]
-    assert found[1]["target"] == "C:\\Windows\\System32\\GroupPolicy\\User\\Scripts\\logon\\first.cmd" and found[0]["note"] == "a PowerShell script"
-    assert [r["scope"] for r in found] == ["machine"] * 5 + ["user"]
+        ("no.cmd", "no.cmd", "not known: it is in a section [other], which is none of Windows' events", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545"),
+        ("\\\\srv\\s.ps1", "\\\\srv\\s.ps1", "at boot", "not looked for: on another computer", None)]
+    assert found[0]["target"] == "C:\\Windows\\System32\\GroupPolicy\\User\\Scripts\\logon\\first.cmd" and found[-1]["note"] == "a PowerShell script"
+    assert [r["scope"] for r in found] == ["machine"] * 4 + ["user", "machine"]
     assert result.summary["not_whole"] == [] and "Group Policy" not in winpersist.NOT_READ
     for n, (name, most, want) in enumerate((("MAX_SCRIPTS", 1, 5), ("MAX_SCRIPT_LIST", 60, 1))):
         (tmp_path / str(n)).mkdir()
@@ -638,7 +638,7 @@ def test_what_windows_passes_over_takes_no_room_from_what_it_runs(tmp_path, monk
         patch.setattr(winpersist, "MAX_SCRIPTS", 1)
         rows, result = _run(tmp_path / "b", monkeypatch, contents)
     assert [r["label"] for r in rows if r["kind"] == "Group Policy script"] == [long, "a.bat", "cmd.exe", "up.bat"] and path in result.summary["not_whole"]
-    assert [n for n in result.notes if "not listed" in n] == [f"{path}: not listed: 5 more scripts that Windows passes over, after the first 1"]
+    assert [n for n in result.notes if "not listed" in n] == [f"{path}: not listed: 5 more scripts that Windows passes over, after the first 1, or after 20000 in all lists"]
 
 
 def test_a_script_that_is_not_listed_is_not_looked_for(tmp_path, monkeypatch):
@@ -651,3 +651,140 @@ def test_a_script_that_is_not_listed_is_not_looked_for(tmp_path, monkeypatch):
                                                 b"[Logon]\n" + b"".join(b"%dCmdLine=n%d.cmd\n" % (i, i) for i in range(9))})
     assert {p.rpartition("/")[2] for p in asked if p.endswith(".cmd")} == {"n0.cmd", "n1.cmd"}
     assert any("7 more scripts of an event, after the first 2" in n for n in result.notes)
+
+
+def _opens(tmp_path, monkeypatch, software: dict, classes: dict | None = None):
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software({f"Classes\\{k}": v for k, v in software.items()}),
+                                                **({CLASSES: _hive(classes)} if classes else {})})
+    return [(r["user"], r["registry_key"].removeprefix("Classes\\"), r["value"], r["program"], r["windows_value"]) for r in rows if r["kind"] == "open command"], rows, result
+
+
+def test_the_verb_that_windows_takes_is_followed(tmp_path, monkeypatch):
+    """The review of 198c3733: a type's `shell` key can name another verb, which goes before `open`."""
+    usual = {"exefile\\shell\\open\\command": {"": '"%1" %*'}}
+    got, rows, _ = _opens(tmp_path, monkeypatch, {"exefile\\shell": {"": "pwn"}, "exefile\\shell\\pwn\\command": {"": "C:\\evil.exe"}, **usual})
+    assert got == [(None, "exefile\\shell\\open\\command", "", '"%1" %*', True), (None, "exefile\\shell\\pwn\\command", "", "C:\\evil.exe", None)]
+    assert rows[-1]["schedule"] == "when a program (exefile) is opened with the verb pwn"
+    for n, (said, there) in enumerate((("a, pwn", "pwn"), ("", "pwn"), ("x y", "x y"))):         # a list of verbs; none named and no `open`; a name with a space
+        (tmp_path / str(n)).mkdir()
+        got, *_ = _opens(tmp_path / str(n), monkeypatch, {"exefile\\shell": {"": said}, f"exefile\\shell\\{there}\\command": {"": "C:\\evil.exe"}})
+        assert [(one[1], one[3]) for one in got] == [(f"exefile\\shell\\{there}\\command", "C:\\evil.exe")]
+    (tmp_path / "long").mkdir()
+    *_, result = _opens(tmp_path / "long", monkeypatch, {"exefile\\shell": {"": "a," * 200}, **usual})
+    assert result.summary["not_whole"] == [SOFTWARE] and any("the verbs that it names: 400 characters" in n for n in result.notes)
+
+
+def test_what_goes_before_the_command_that_opens_is_listed(tmp_path, monkeypatch):
+    """The review of 198c3733: the usual command beside a COM class that Windows asks instead is not as Windows has it."""
+    dead, own = "{00000000-0000-0000-0000-00000000DEAD}", "{4ed3a719-cea8-4bd9-910d-e252f997afc2}"
+    got, rows, _ = _opens(tmp_path, monkeypatch, {
+        "exefile\\shell\\open\\command": {"": '"%1" %*', "DelegateExecute": dead, "IsolatedCommand": "C:\\evil.exe"},
+        "exefile\\shell\\runas\\command": {"IsolatedCommand": "C:\\two.exe"}, "comfile\\shell\\open\\command": {"": '"%1" %*', "IsolatedCommand": '"%1" %*'},
+        "mscfile\\shell\\open\\DropTarget": {"CLSID": dead}, "ms-settings\\shell\\open\\command": {"DelegateExecute": own}})
+    at = "exefile\\shell\\open\\command"
+    assert set(got) == {(None, at, "", '"%1" %*', None), (None, at, "IsolatedCommand", "C:\\evil.exe", None), (None, at, "DelegateExecute", dead, None),
+                        (None, "exefile\\shell\\runas\\command", "IsolatedCommand", "C:\\two.exe", None),
+                        (None, "comfile\\shell\\open\\command", "", '"%1" %*', True), (None, "comfile\\shell\\open\\command", "IsolatedCommand", '"%1" %*', True),
+                        (None, "mscfile\\shell\\open\\DropTarget", "CLSID", dead, None), (None, "ms-settings\\shell\\open\\command", "DelegateExecute", own, True)}
+    note = {(r["registry_key"].removeprefix("Classes\\"), r["value"]): r["note"] for r in rows}
+    assert note[at, ""] == "DelegateExecute names a COM class: Windows asks that, and not this command"
+    assert note[at, "DelegateExecute"] == "the COM class that Windows asks to open it (DelegateExecute)" and note["comfile\\shell\\open\\command", ""] is None
+
+
+def test_a_type_that_one_hive_names_is_looked_for_in_the_others(tmp_path, monkeypatch):
+    """The review of 198c3733: the account names the type and the machine has its command, or the other way round."""
+    got, *_ = _opens(tmp_path, monkeypatch, {"secfile\\shell\\open\\command": {"": "C:\\evil.exe"}}, {".exe": {"": "secfile"}})
+    assert got == [(None, "secfile\\shell\\open\\command", "", "C:\\evil.exe", None)]
+    (tmp_path / "b").mkdir()
+    got, _, result = _opens(tmp_path / "b", monkeypatch, {".exe": {"": "foo"}, "foo\\shell\\open\\command": {"": '"%1" %*'}}, {"FOO\\shell\\open\\command": {"": "C:\\evil.exe"}})
+    assert got == [(None, "foo\\shell\\open\\command", "", '"%1" %*', None), ("ann", "foo\\shell\\open\\command", "", "C:\\evil.exe", None)]
+    assert len([n for n in result.notes if "is of the type" in n]) == 1
+
+
+SCRIPTS = "/Windows/System32/GroupPolicy/User/Scripts"
+
+
+def _scripts(tmp_path, monkeypatch, text, more=None, deleted=(), software=True):
+    data = text if isinstance(text, bytes) else text.encode("utf-16")
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), **({SOFTWARE: _software()} if software else {}), f"{SCRIPTS}/scripts.ini": data, **(more or {})}, deleted=deleted)
+    return [r for r in rows if r["kind"] == "Group Policy script"], result
+
+
+@pytest.mark.parametrize("data", [b"\n\0[Logon]\n0CmdLine=evil.cmd\n", "\u263a\r\n[Logon]\r\n0CmdLine=evil.cmd\r\n".encode("utf-16-le"), b"\xfe\xff\n[Logon]\n0CmdLine=evil.cmd\n",
+                                  "\u263a\r\n[Logon]\r\n0CmdLine=evil.cmd\r\n".encode("utf-16-be")])
+def test_a_list_whose_form_of_text_is_made_to_look_like_another(tmp_path, monkeypatch, data):
+    """The review of 198c3733: it gave no script, and no word about it."""
+    (row,), _ = _scripts(tmp_path, monkeypatch, data)
+    assert row["label"] == "evil.cmd" and "can be read in more than one form of text" in row["note"]
+
+
+def test_a_list_of_scripts_in_which_none_is_found_is_said(tmp_path, monkeypatch):
+    rows, result = _scripts(tmp_path, monkeypatch, "[Logon]\r\n0CmdLin=evil.cmd\r\n")
+    assert rows == [] and result.summary["not_whole"] == [f"{SCRIPTS}/scripts.ini"]
+    (tmp_path / "b").mkdir()
+    rows, result = _scripts(tmp_path / "b", monkeypatch, "\r\n[Logon]\r\n[Logoff]\r\n")         # as the editor leaves it after the last was removed
+    assert rows == [] and result.summary["not_whole"] == []
+
+
+def test_a_script_is_looked_for_as_windows_opens_it(tmp_path, monkeypatch):
+    """The review of 198c3733: what is after a NUL, and dots and spaces at the end of a name, are no part of it."""
+    there = {f"{SCRIPTS}/Logon/evil.cmd": b"x", "/x/b.exe": b"x"}
+    rows, _ = _scripts(tmp_path, monkeypatch, '[Logon]\r\n0CmdLine=evil.cmd\0junk\r\n1CmdLine="evil.cmd "\r\n2CmdLine=evil.cmd.\r\n3CmdLine=C:\\x.\\b.exe. \r\n'
+                       '4CmdLine=C:\\x\\b.exe\0junk\r\n5CmdLine=C:\\x\\.\\b.exe\r\n6CmdLine=C:\\x\\..\\x\\b.exe\r\n', there)
+    assert [r["target_state"] for r in rows] == ["there"] * 6 + ["not known: its path goes up with .."]
+
+
+def test_a_script_is_not_said_to_be_missing_where_that_is_not_known(tmp_path, monkeypatch):
+    """The review of 198c3733: without SOFTWARE, Windows' own folder is not known."""
+    (row,), _ = _scripts(tmp_path, monkeypatch, "[Logon]\r\n0CmdLine=cmd.exe\r\n", {"/Windows/System32/cmd.exe": b"MZ"}, software=False)
+    assert row["target_state"].startswith("not known: the SOFTWARE hive")
+
+
+def test_names_that_ntfs_keeps_apart_are_kept_apart(tmp_path, monkeypatch):
+    """The review of 198c3733: what was found for one was given for the other, in either order."""
+    there = {"/x/strasse.exe": b"x", f"{SCRIPTS}/Logon/file.cmd": b"x"}
+    rows, _ = _scripts(tmp_path, monkeypatch, "[Logon]\r\n0CmdLine=C:\\x\\stra\u00dfe.exe\r\n1CmdLine=C:\\x\\strasse.exe\r\n2CmdLine=\ufb01le.cmd\r\n3CmdLine=file.cmd\r\n", there)
+    assert [r["target_state"] for r in rows] == ["not there", "there"] * 2
+
+
+@pytest.mark.parametrize("gone, live, asked", [("/x/Evil.exe", "/x/evil.exe", "C:\\x\\Evil.exe"), ("/x/EV\u00cdL.exe", "/x/ev\u00edl.exe", "C:\\x\\EV\u00cdL.exe"),
+                                               ("/x/ev\u00cdl.exe", "/x/EV\u00edL.exe", "C:\\x\\Ev\u00cdl.exe")])
+def test_a_deleted_file_does_not_hide_the_live_one_in_another_case(tmp_path, monkeypatch, gone, live, asked):
+    """The review of 198c3733; index.lookup_all, which other commands ask too."""
+    (row,), _ = _scripts(tmp_path, monkeypatch, f"[Logon]\r\n0CmdLine={asked}\r\n", {gone: b"x", live: b"x"}, deleted=(gone,))
+    assert row["target_state"] == "there"
+
+
+def test_all_lists_of_scripts_have_one_limit_and_a_domains_copies_come_last(tmp_path, monkeypatch):
+    """The review of 198c3733: each list had its own room, and nothing counted the lists."""
+    copies = {f"/Windows/System32/GroupPolicy/DataStore/{i}/User/Scripts/scripts.ini": b"[Logon]\n0CmdLine=copy%d.cmd\n1CmdLine=b.cmd\n" % i for i in range(3)}
+    for n, (name, most, want) in enumerate((("MAX_POLICY_LISTS", 2, ["own.cmd", "copy0.cmd", "b.cmd"]), ("MAX_POLICY_ROWS", 2, ["own.cmd", "copy0.cmd"]), ("MAX_POLICY_ROWS", 3, ["own.cmd", "copy0.cmd", "b.cmd"]))):
+        (tmp_path / str(n)).mkdir()
+        with monkeypatch.context() as patch:
+            patch.setattr(winpersist, name, most)
+            rows, result = _scripts(tmp_path / str(n), monkeypatch, "[Logon]\r\n0CmdLine=own.cmd\r\n", copies)
+        assert [r["label"] for r in rows] == want and any("nor those after it" in note for note in result.notes)
+
+
+def test_notes_on_deleted_scripts_are_counted_together(tmp_path, monkeypatch):
+    """The review of 198c3733: one note for each of 1,000 scripts."""
+    names = [f"n{i}.exe" for i in range(winpersist.MAX_ALIKE + 5)]
+    gone = {f"{SCRIPTS}/Logon/{name}": b"x" for name in names}
+    rows, result = _scripts(tmp_path, monkeypatch, "[Logon]\r\n" + "".join(f"{i}CmdLine={name}\r\n" for i, name in enumerate(names)),
+                            {**gone, **{f"/Windows/System32/{name}": b"x" for name in names}}, deleted=tuple(gone))
+    assert len(rows) == len(names) and sum("deleted, and Windows tries it before" in n for n in result.notes) == winpersist.MAX_ALIKE
+    assert "the commands: 5 more notes on its files that were deleted, not listed" in result.notes
+
+
+def test_a_list_of_the_machines_classes_that_fails_is_not_whole(tmp_path, monkeypatch):
+    """The review of 198c3733, from reading: whether an account's class goes before one of them is then not known."""
+    subkeys = winpersist.Finder._subkeys
+
+    def fails(self, key, path, name, room, most=winpersist.MAX_KEYS):
+        if name == "Classes\\CLSID":
+            self._tell(path, "subkeys", "not read: its list of subkeys")
+            return iter(())
+        return subkeys(self, key, path, name, room, most)
+    monkeypatch.setattr(winpersist.Finder, "_subkeys", fails)
+    rows, _ = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software({f"Classes\\CLSID\\{ONE}": {}}), CLASSES: _hive({f"CLSID\\{ONE}\\InprocServer32": {"": "a.dll"}})})
+    assert "is not known" in _one(rows, "COM class")["note"]
