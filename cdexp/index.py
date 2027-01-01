@@ -157,7 +157,8 @@ F2FS_READER = "4"
 REISERFS_READER = "2"
 # EROFS volumes indexed by this version of erofs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): times before
 # 1970, and link targets that are not UTF-8. 2: an inode of zeros is said, not taken for something empty
-EROFS_READER = "2"
+# 3: a packed inode whose end lies beside its index, not rotated: a folder or a link's target could be read from it
+EROFS_READER = "3"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"

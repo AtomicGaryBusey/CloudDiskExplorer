@@ -419,6 +419,21 @@ def test_the_end_of_a_file_stored_as_it_is_short_of_its_block_is_read_from_its_p
     assert {e.path: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"} == INTERLACED
 
 
+# made of two files by mkfs.erofs 1.9.4: -b 512 -z lz4 -E ztailpacking,fragments. Linux 7.0 gives these same bytes; fsck.erofs 1.9.4 does not
+INLINE_TAIL = {"/first.txt": "ba55de05bcc6bc5c2014ae04cfba1e41007dc5542f61725a3e0c5a257bc0f1c6",
+               "/last.bin": "9002f98a2417e613c338ad0cb17ad863988d34e016fb4df0951a9924fa8eeb14"}
+
+
+def test_an_end_kept_beside_the_index_as_it_is_is_not_rotated():
+    """The packed inode's end crosses a block boundary and lies beside its index, not in a block. It was read as a block's
+    bytes are, rotated: wrong bytes at the end of a file, and no word of it."""
+    fs = ErofsFS(io.BytesIO(_image("inline-tail")))
+    packed = fs._packed()
+    *_, (start, length, how, _, held, _) = fs._extents(packed)
+    assert how == "plain" and held == length and start // 512 < (start + length - 1) // 512 and start + length == packed["size"]
+    assert {e.path: hashlib.sha256(fs.open(e).read()).hexdigest() for e in fs.entries() if e.kind == "file"} == INLINE_TAIL
+
+
 @pytest.mark.parametrize("held", [4096, 8192])
 @pytest.mark.parametrize("at", [0, 1, 1596, 4095])
 def test_an_interlaced_extent_of_each_length(held, at):

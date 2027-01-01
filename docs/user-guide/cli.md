@@ -293,13 +293,21 @@ Checksums are checked only for what is read; [`check-volume --integrity`](#on-bt
 
 #### Compressed EROFS files
 
-**Some versions of `mkfs.erofs` write compressed files wrongly, and cdexp cannot tell.** Nothing in the image marks such a file, the
-tool's own `fsck.erofs` can find no fault, and other readers give wrong bytes too. **Thus, a hash that differs from the hash of the
-original file does not prove that somebody changed the file.**
+**Versions 1.7.1, 1.8.10, and 1.9.4 of `mkfs.erofs` write some compressed files wrongly, and cdexp cannot tell.** Nothing in the
+image marks such a file, the tool's own `fsck.erofs` can find no fault, and Linux gives wrong bytes too. **Thus, a hash that differs
+from the hash of the original file does not prove that somebody changed the file.**
 
-In a test on small random images, version 1.7.1 wrote 868 of 20,952 files wrongly (4.1 %). Version 1.8.10 wrote 336 of 126,434
-wrongly (0.27 %), all in images made with `ztailpacking`. cdexp gave the correct bytes of each file that `fsck.erofs` did. Real
-images can have more such files, or fewer.
+We made small random images with each version and read them with Linux 7.0. The table counts the images in which `fsck.erofs` found
+no fault:
+
+| `mkfs.erofs` | Files | Linux gives wrong bytes | Linux cannot read |
+|---|---|---|---|
+| 1.7.1 | 2,154 | 166 | 6 |
+| 1.8.10 | 5,913 | 5 | 0 |
+| 1.9.4 | 5,913 | 3 | 0 |
+| Development version of 2026-12-29 | 5,913 | 0 | 0 |
+
+cdexp gave the correct bytes of each file that Linux did. Real images can have more such files, or fewer.
 
 #### Encrypted volumes
 

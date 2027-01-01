@@ -321,6 +321,8 @@ class ErofsFS:
                 # ztailpacking: the tail's compressed bytes follow the index pack (or entry) of the lcluster holding
                 # the file's last byte, which Linux loads first, before looking back to the tail's head
                 last = clusters[min((size - 1) >> lbits, len(clusters) - 1)]
+                if how == "interlaced":      # bytes kept beside the index are as they are: only a block's are rotated
+                    how = "plain"
                 out.append((start, end - start, how, last[4], idata_size, alg))
             elif tail and advise & ADVISE_FRAGMENT:               # the tail is a fragment of the packed inode
                 out.append((start, end - start, "fragment", fragment_off, end - start, None))
