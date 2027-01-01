@@ -1417,6 +1417,22 @@ def test_names_in_names_are_counted_before_they_are_put_together():
     assert 100_000 < sum(spent) < 130_000 and max(spent) < 26_000       # stopped at once, not at the end
 
 
+@pytest.mark.parametrize("element", ["Data", "ComplexData"])
+@pytest.mark.parametrize("kind, value", [(made.STRING, "n" * 2000), (0x80 | made.UINT32, bytes(4 * 2000))])
+def test_a_name_of_many_values_is_counted_part_by_part(element, kind, value):
+    """The commit security review of 258dd2a3: a Name of thousands of uses of one long value was put together, and then counted."""
+    log, made_of = made.Log(), []
+    log.add([("EventData", [], [(element, [("Name", [made.sub(4, kind)] * 1000)], ["1"])])],
+            [(kind, value.encode("utf-16-le") if isinstance(value, str) else value)])
+    given = evtx._value
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(evtx, "_value", lambda v: (made_of.append(v) if isinstance(v, (str, list)) else None) or given(v))
+        patched.setattr(binxml, "MAX_TEXT", 200_000)
+        records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0] and "ValueError" in problems[0]
+    assert 3 < len(made_of) < 120           # of 1,000
+
+
 @pytest.mark.parametrize("code, said", [
     ("0xc000005e", "no logon server could be reached"), ("0xc0000133", "the clock here and the domain controller's are too far apart"),
     ("0xc000018a", "the computer has no trust secret for the domain"), ("0xc000018c", "the trust between the domains failed"),

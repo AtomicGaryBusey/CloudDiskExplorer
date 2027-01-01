@@ -511,14 +511,18 @@ def _after_failed(reader, chunk: bytes, checked: int) -> bool:
     return True
 
 
+def _length(value) -> int:
+    """How much text a value is, for what a record's may be together."""
+    return len(value) + sum(len(v) for v in value if isinstance(v, str)) if isinstance(value, list) else \
+        len(value) if isinstance(value, str) else 0
+
+
 class _Names(dict):
     """An event's values by name. A name used again gets _1, _2 and so on, passing over a name already taken: an
     event's own "a_1" beside two values named "a" would otherwise replace one of them."""
 
     def put(self, name: str, value) -> None:
-        size = len(value) + sum(len(v) for v in value if isinstance(v, str)) if isinstance(value, list) else \
-            len(value) if isinstance(value, str) else 0
-        self.text += len(name) + size
+        self.text += len(name) + _length(value)
         if self.text > 10_000:
             self.count()
         if name in self:
@@ -564,8 +568,8 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
         for part in node:
             _collect(part, [], path, out, group)
     elif isinstance(node, binxml.BxmlTag):
-        if path and node.name == "ComplexData" and (named := _own_name(node, values)):
-            out.named(len(named) + (len(group[0]) + 1 if group else 0))
+        if path and node.name == "ComplexData" and (named := _own_name(node, values, out)):
+            out.named(len(group[0]) if group else 0)
             group = (f"{group[0]}_{named}" if group else named, len(path) + 1)
         for text, pieces in itertools.groupby(node.children, lambda child: isinstance(child, str)):
             for child in ["".join(pieces)] if text else pieces:     # a text with an entity in it is in pieces
@@ -579,7 +583,7 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
         out.put("Event", node)              # text straight under the root element
     else:
         tag = path[-1]
-        name = _own_name(tag, values) if tag.name == "Data" else None
+        name = _own_name(tag, values, out) if tag.name == "Data" else None
         if not name:
             out.named(sum(len(t.name) for t in path))
             name = "_".join(t.name for t in path[group[1] if group else 1:]) or ("" if group else tag.name)
@@ -588,10 +592,15 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
         out.put(f"{group[0]}_{name}" if group and name else group[0] if group else name, node)
 
 
-def _own_name(tag, values: list) -> str | None:
-    """What the Name attribute of an element says, or None without one."""
-    parts = [v for v in _attribute(tag.attributes["Name"], values) if v is not None] if "Name" in tag.attributes else []
-    return "".join(str(_value(v)) for v in parts) if parts else None
+def _own_name(tag, values: list, out: _Names) -> str | None:
+    """What the Name attribute of an element says, or None without one. Each part is counted before they are put together: a name can be
+    thousands of uses of one long value (the commit security review of 258dd2a3)."""
+    parts = []
+    for value in _attribute(tag.attributes["Name"], values) if "Name" in tag.attributes else ():
+        if value is not None:
+            out.named(_length(value) * (22 if isinstance(value, list) else 1) + 1)      # (a number of 64 bits, a comma and a space)
+            parts.append(str(_value(value)))
+    return "".join(parts) if parts else None
 
 
 def _attribute(parts: list, values: list) -> list:
