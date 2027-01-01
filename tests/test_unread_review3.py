@@ -1,6 +1,7 @@
 """The third adversarial review (2026-11-12) of the unread-folder flags and diff-root: each case here was a false
 absence, a 500, or a response a client could not read, proved by a script before it was fixed."""
 
+import contextlib
 import http.client
 import json
 
@@ -110,8 +111,8 @@ def test_a_note_of_long_names_still_fits_a_header(server, fat_image, monkeypatch
     deep = "/" + "/".join("漢" * 85 for _ in range(30))
     _meta(server, label, unreadable_dirs="3",
           unreadable_paths=json.dumps({f"{deep}/{n}": "ValueError: a bad directory entry" for n in "abc"}))
-    connection = http.client.HTTPConnection("127.0.0.1", server.app.port)
-    connection.request("GET", vol_url("t", label, "find", pattern="big.bin"), headers={"X-Cdexp-Token": server.app.token})
-    response = connection.getresponse()         # LineTooLong before: the rows and the flag were lost
-    assert response.status == 200 and response.getheader("X-Cdexp-Unread") == "1"
-    assert len(response.getheader("X-Cdexp-Note")) < 20_000 and json.loads(response.read())
+    with contextlib.closing(http.client.HTTPConnection("127.0.0.1", server.app.port)) as connection:        # (the server keeps it open)
+        connection.request("GET", vol_url("t", label, "find", pattern="big.bin"), headers={"X-Cdexp-Token": server.app.token})
+        response = connection.getresponse()     # LineTooLong before: the rows and the flag were lost
+        assert response.status == 200 and response.getheader("X-Cdexp-Unread") == "1"
+        assert len(response.getheader("X-Cdexp-Note")) < 20_000 and json.loads(response.read())
