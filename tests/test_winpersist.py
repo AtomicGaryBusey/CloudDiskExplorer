@@ -126,7 +126,7 @@ def test_programs_started_in_place_of_others(tmp_path, monkeypatch):
     assert [(r["kind"], r["label"], r["program"], r["schedule"]) for r in rows] == [
         ("AppInit DLL", "AppInit_DLLs", "one.dll", "in each program that has windows"), ("AppInit DLL", "AppInit_DLLs", "two.dll", "in each program that has windows"),
         ("Active Setup", "{1}", "/UserInstall", "once for each account, when it signs in"),
-        ("image file debugger", "sethc.exe", "cmd.exe", "in place of sethc.exe"), ("image file debugger", "note.exe", "C:\\d.exe", "in place of note.exe"),
+        ("image file debugger", "note.exe", "C:\\d.exe", "in place of note.exe"), ("image file debugger", "sethc.exe", "cmd.exe", "in place of sethc.exe"),
         ("silent exit monitor", "calc.exe", "C:\\m.exe", "when calc.exe ends")]
     assert rows[0]["disabled"] == "disabled (LoadAppInit_DLLs is 0)" and rows[2]["disabled"] == "disabled (IsInstalled is 0)"
     assert (rows[2]["target"], rows[2]["target_state"]) == (None, None)            # an option, and no program
@@ -263,3 +263,78 @@ def test_values_that_share_one_large_cell_are_not_all_kept(tmp_path, monkeypatch
     monkeypatch.setattr(winpersist, "MAX_HIVE_VALUES", 4_000)
     rows, result = _run(tmp_path, monkeypatch, {ANN: _hive({f"Software\\{CV}\\Run": {str(i): "C:\\" + "y" * 400 for i in range(20)}})})
     assert 0 < len(rows) < 6 and any("value(s) not read" in n for n in result.notes)
+
+
+LINUX, MAC = "/etc/crontab", "/Library/LaunchDaemons/x.plist"
+
+
+def _volume(**more):
+    from test_persistence import XML_DAEMON
+
+    return {SOFTWARE: _software({f"{CV}\\Run": {"A": "a.exe"}}), LINUX: b"* * * * * root /evil\n", MAC: XML_DAEMON, **more}
+
+
+@pytest.mark.parametrize("left_out, system", [
+    ((), "windows and linux and macos"), ((MAC,), "windows and linux"), ((LINUX,), "windows and macos"), ((SOFTWARE,), "linux and macos"),
+    ((MAC, LINUX), "windows"), ((SOFTWARE, MAC), "linux"), ((SOFTWARE, LINUX), None)])
+def test_no_system_s_files_take_another_s_rows_away(tmp_path, monkeypatch, left_out, system):
+    """The commit security review of 2027-01-01: an /etc/crontab beside C:\\Windows ended the search at Linux."""
+    contents = {path: data for path, data in _volume().items() if path not in left_out}
+    rows, result = _run(tmp_path, monkeypatch, contents)
+    of = {SOFTWARE: "Run key", LINUX: "cron job", MAC: "launch daemon"}
+    assert [r["kind"] for r in rows] == [of[path] for path in (SOFTWARE, LINUX, MAC) if path in contents]
+    assert result.summary.get("system") == system and result.summary.get("rows", 1) == len(rows) and "no_rows" not in result.summary
+
+
+def test_a_service_whose_start_is_a_list_takes_no_other_row_away(tmp_path, monkeypatch):
+    """The same review: a list is no key of a dict, and the error ended the analysis."""
+    odd = {"Type": 16, "Start": ["2"], "ImagePath": "C:\\odd.exe"}
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": {"A": "a.exe"}}), SYSTEM: _system({"a": odd, "b": SERVICES["web"]})})
+    assert [(r["label"], r["schedule"], r["note"]) for r in rows if r["kind"] == "service"] == [
+        ("a", "not known", "its Start is ['2']"), ("b", "at boot", None)]
+    assert _one(rows, "Run key")
+
+
+def test_a_part_that_fails_is_said_and_the_rest_is_read(tmp_path, monkeypatch):
+    real = winpersist.Finder._usual
+
+    def fails(place, text, here):
+        if text == "bad":
+            raise RecursionError("crafted")
+        return real(place, text, here)
+    monkeypatch.setattr(winpersist.Finder, "_usual", staticmethod(fails))
+    target = winpersist.Finder.target
+
+    def no_target(self, command, *args, **more):
+        if command == "bad.sys":
+            raise RecursionError("crafted")
+        return target(self, command, *args, **more)
+    monkeypatch.setattr(winpersist.Finder, "target", no_target)
+    bad = {"Type": 1, "Start": 1, "ImagePath": "bad.sys"}
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{CV}\\Run": {"A": "bad"}, f"{CV}\\RunOnce": {"B": "b.exe"}}), SYSTEM: _system({"a": bad, "b": SERVICES["web"]})})
+    assert {r["label"] for r in rows} == {"B", "b"}
+    assert any(n.startswith(f"{SOFTWARE}: {CV}\\Run: not read: ") and "crafted" in n for n in result.notes)
+    assert any(n.startswith(f"{SYSTEM}: ControlSet001\\Services\\a: not read: ") for n in result.notes)
+
+
+def test_subkeys_are_counted_at_each_level_below_a_place(tmp_path, monkeypatch):
+    """The same review: the lists were built whole, before any limit."""
+    monkeypatch.setattr(winpersist, "MAX_KEYS", 7)
+    ifeo = f"{NT}\\Image File Execution Options"
+    keys = {f"{ifeo}\\p{i}.exe\\{j}": {"Debugger": "C:\\d.exe"} for i in range(4) for j in range(4)}
+    services = {f"s{i}": {**SERVICES["web"]} for i in range(9)}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software({**keys, f"{CV}\\Run": {"A": "a.exe"}}), SYSTEM: _system(services)})
+    assert sum(r["kind"] == "image file debugger" for r in rows) == 5            # two programs, and five of their keys
+    assert sum(r["kind"] == "service" for r in rows) == 7 and _one(rows, "Run key")
+    assert sum("more than 7 subkeys; the rest is not listed" in n for n in result.notes) >= 2
+
+
+def test_values_that_are_not_read_count_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_HIVE_VALUES", 2_000)
+    read = []
+    real = winpersist.registry.values
+    monkeypatch.setattr(winpersist.registry, "values", lambda key, *a, **k: read.append(key.name) or real(key, *a, **k))
+    services = {f"s{i}": {f"v{n}": "x" * 1_500 for n in range(10)} for i in range(20)}
+    _, result = _run(tmp_path, monkeypatch, {SYSTEM: _system(services)})
+    assert sum(name.startswith("s") for name in read) < 5 and any("more than cdexp reads of one" in n for n in result.notes)

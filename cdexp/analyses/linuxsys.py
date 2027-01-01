@@ -269,82 +269,97 @@ def _windows_persistence(session, every: bool, others: list, log) -> Result:
         Looked("programs that Windows starts by itself", trouble=told.troubles(), aside=on_request + disabled)])
 
 
-def _both(windows: Result, mac: Result) -> Result:
-    """The rows of the Windows and of the Mac that share a volume, as one result."""
-    of_windows, of_mac = list(windows.rows), list(mac.rows)
-    result = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda result: iter(of_windows + of_mac))
-    result.summary.update({**mac.summary, **windows.summary, "system": "windows and macos", "rows": len(of_windows) + len(of_mac),
-                           "kinds": dict(sorted(Counter(row["kind"] for row in of_windows + of_mac).items()))})
-    if of_windows or of_mac:
-        result.summary.pop("no_rows", None)
-    else:
-        result.summary["no_rows"] = min((r.summary["no_rows"] for r in (windows, mac)), key=norows.NO_ROWS.index)
-    result.notes.extend([*(f"Windows: {n}" for n in windows.notes), *(f"macOS: {n}" for n in mac.notes)])
-    return result
+def _joined(results: list) -> Result:
+    """The rows of each system on a volume, as one result. `results`: (the system's name, its Result)."""
+    found = [(name, result, list(result.rows)) for name, result in results]
+    every = [row for _, _, rows in found for row in rows]
+    joined = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda _: iter(every))
+    for _, result, _ in reversed(found):
+        joined.summary.update(result.summary)
+    joined.summary.update(system=" and ".join(name.lower() for name, _, _ in found), rows=len(every),
+                          kinds=dict(sorted(Counter(row["kind"] for row in every).items())))
+    joined.summary.pop("no_rows", None)
+    if not every:
+        joined.summary["no_rows"] = min((result.summary["no_rows"] for _, result, _ in found), key=norows.NO_ROWS.index)
+    joined.notes.extend(f"{name}: {note}" for name, result, _ in found for note in result.notes)
+    return joined
 
 
-def run_persistence(session, opts, log, windows_read: bool = False) -> Result:
+def run_persistence(session, opts, log) -> Result:
+    """What starts by itself: on Windows (winpersist.py), on Linux (linuxpersist.py), and on macOS (_mac_persistence).
+
+    Each system that has files here is read. One that is found must not end the search: a folder that anybody can make would
+    take the other systems' rows away (the commit security review of 2027-01-01)."""
+    from .. import execution, linuxpersist
+
+    index, every = session.index, bool(getattr(opts, "all", False))
+
+    # a live folder, never a deleted one: a deleted /System/Library on a Linux root switched its rows off (the
+    # adversarial review of 2026-11-12)
+    mac_root = any(not row["deleted"] for path in ("/Library/LaunchDaemons", "/System/Library", "/private/var/db")
+                   for row in index.lookup_all(path, case_insensitive=session.case_insensitive))
+    below = norows.systems_below(index, mac_root)
+    others = [b for b in below if b[0] != "Windows"]
+    results = []
+    # Windows, at the root or in a folder (Windows.old, a collection's zip). Until 2027-01-01 nothing was read there
+    if len(others) < len(below) or execution.user_hives(index)[0] or any(
+            not row["deleted"] and row["kind"] == "dir" for folder in ("/Windows/System32/config", "/WINNT/System32/config")
+            for row in index.lookup_all(folder, case_insensitive=True)):
+        results.append(("Windows", _windows_persistence(session, every, others, log)))
+    told = bool(results)            # that `others` are not read: once is enough
+    # A Linux root: what it starts by itself, and who may log in without a password (the MCP server's round r1110c, item 3:
+    # persistence was macOS only, and said nothing on Linux). A Mac's /etc is a link, and none of these files are in it
+    found, notes, is_linux = linuxpersist.find(session.volume, session.disk, index, every)
+    if is_linux:
+        results.append(("Linux", _linux_persistence(session, every, found, notes)))
+    if not results or mac_root or index.db.execute("SELECT 1 FROM entries WHERE deleted = 0 AND name COLLATE NOCASE = 'LaunchAgents' AND "
+                                                   "path LIKE '/Users/%/Library/LaunchAgents' LIMIT 1").fetchone():
+        results.append(("macOS", _mac_persistence(session, every, mac_root, [] if told else others, log)))
+    return results[0][1] if len(results) == 1 else _joined(results)
+
+
+def _linux_persistence(session, every: bool, found: list, linux_notes) -> Result:
+    def linux_rows(result):
+        kinds: Counter = Counter()
+        for row in found:
+            kinds[row["kind"]] += 1
+            yield {**{c: None for c in PERSISTENCE_COLUMNS},
+                   **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
+        # `kinds` has each kind as the rows spell it ("cron job"): the summary's own keys are names
+        # (cron_job), and a client that filtered rows by a key matched none (the MCP server's round r1112)
+        result.summary.update(system="linux", rows=len(found), kinds=dict(sorted(kinds.items())),
+                              **{k.replace(" ", "_").replace(".", "_"): v for k, v in sorted(kinds.items())})
+        result.notes.append(
+            "a Linux root: what it starts by itself and who may log in without a password. One row per cron "
+            "job, cron script, systemd unit, init script, upstart job, rc.local command, ld.so.preload "
+            "library, SSH authorized key, setuid or setgid file, program with file capabilities and web script (the web "
+            "roots' most recently changed scripts, where a web shell lands); schedule is a cron job's time fields, a unit's WantedBy, a "
+            "script's runlevels, or an authorized key's options; disabled says whether a unit or script "
+            "is enabled; created, modified and changed (the inode's change time, which a copy or touch does "
+            "not keep as modified) are the file's own times (UTC): look first at entries written at the time "
+            "of an intrusion. Persistence through accounts (a user added, a shell changed from nologin, a "
+            "sudoers or group grant) is not listed here: `accounts` reads it, beside what the passwd-, "
+            "shadow- and group- backups held before the last change to them"
+            + ("" if every else "; --all adds the packages' units in /lib/systemd/system and "
+                                "/usr/lib/systemd/system"))
+        result.notes.extend(cli._printable(n) for n in linux_notes)
+    return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows), lambda: [
+        Looked("jobs, units, scripts and keys a Linux system starts or lets in by", trouble=linux_notes.troubles())])
+
+
+def _mac_persistence(session, every: bool, mac_root: bool, below: list, log) -> Result:
     """macOS persistence (persistence.py): launchd jobs joined to launchd's overrides and to Background Task
     Management's records of them; BTM records with no plist here (login items, apps, removed jobs); overrides of
-    jobs not listed; login and logout hooks."""
-    from .. import execution, files, macsched, persistence as P, tcc
+    jobs not listed; login and logout hooks. `below`: the systems in folders of the volume, which are not read."""
+    from .. import files, macsched, persistence as P, tcc
 
     index = session.index
-    every = bool(getattr(opts, "all", False))
     notes: list = []
+
     def live(path):
         return next((r for r in index.lookup_all(path, case_insensitive=session.case_insensitive)
                      if not r["deleted"]), None)
 
-    # a live folder, never a deleted one: a deleted /System/Library on a Linux root switched its rows off (the
-    # adversarial review of 2026-11-12)
-    mac_root = any(live(p) is not None for p in ("/Library/LaunchDaemons", "/System/Library", "/private/var/db"))
-    if not mac_root:
-        # A Linux root: what it starts by itself, and who may log in without a password (linuxpersist.py; the MCP
-        # server's round r1110c, item 3: persistence was macOS only, and said nothing on Linux)
-        from .. import linuxpersist
-
-        found, linux_notes, is_linux = linuxpersist.find(session.volume, session.disk, index, every)
-        if is_linux:
-            def linux_rows(result):
-                kinds: Counter = Counter()
-                for row in found:
-                    kinds[row["kind"]] += 1
-                    yield {**{c: None for c in PERSISTENCE_COLUMNS},
-                           **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
-                # `kinds` has each kind as the rows spell it ("cron job"): the summary's own keys are names
-                # (cron_job), and a client that filtered rows by a key matched none (the MCP server's round r1112)
-                result.summary.update(system="linux", rows=len(found), kinds=dict(sorted(kinds.items())),
-                                      **{k.replace(" ", "_").replace(".", "_"): v for k, v in sorted(kinds.items())})
-                result.notes.append(
-                    "a Linux root: what it starts by itself and who may log in without a password. One row per cron "
-                    "job, cron script, systemd unit, init script, upstart job, rc.local command, ld.so.preload "
-                    "library, SSH authorized key, setuid or setgid file, program with file capabilities and web script (the web "
-                    "roots' most recently changed scripts, where a web shell lands); schedule is a cron job's time fields, a unit's WantedBy, a "
-                    "script's runlevels, or an authorized key's options; disabled says whether a unit or script "
-                    "is enabled; created, modified and changed (the inode's change time, which a copy or touch does "
-                    "not keep as modified) are the file's own times (UTC): look first at entries written at the time "
-                    "of an intrusion. Persistence through accounts (a user added, a shell changed from nologin, a "
-                    "sudoers or group grant) is not listed here: `accounts` reads it, beside what the passwd-, "
-                    "shadow- and group- backups held before the last change to them"
-                    + ("" if every else "; --all adds the packages' units in /lib/systemd/system and "
-                                        "/usr/lib/systemd/system"))
-                result.notes.extend(cli._printable(n) for n in linux_notes)
-            return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows), lambda: [
-                Looked("jobs, units, scripts and keys a Linux system starts or lets in by", trouble=linux_notes.troubles())])
-
-    # Windows, at the root or in a folder (Windows.old, a collection's zip): winpersist.py. Until 2027-01-01 nothing was read there
-    windows = next((folder for folder in ("/Windows/System32/config", "/WINNT/System32/config")
-                    if any(not r["deleted"] and r["kind"] == "dir" for r in index.lookup_all(folder, case_insensitive=True))), None)
-    below = norows.systems_below(index, mac_root)
-    if not windows_read and (windows or any(system == "Windows" for system, _ in below) or execution.user_hives(index)[0]):
-        found = _windows_persistence(session, every, [b for b in below if b[0] != "Windows"], log)
-        # both, where a Mac's files are here too: neither's folder, which anybody can make, takes the other's rows away
-        if mac_root or index.db.execute("SELECT 1 FROM entries WHERE deleted = 0 AND name COLLATE NOCASE = 'LaunchAgents' AND path LIKE "
-                                        "'/Users/%/Library/LaunchAgents' LIMIT 1").fetchone():
-            return _both(found, _ops.run_persistence(session, opts, log, windows_read=True))
-        return found
-    below = [b for b in below if b[0] != "Windows"]
     # in a folder, as in a collection's zip: nothing was looked at there, and the answer was "none found" (2027-01-01)
     not_looked = []
     if below:

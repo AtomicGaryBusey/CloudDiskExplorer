@@ -20,6 +20,8 @@ from . import execution, files, registry, shortcuts, timezone
 from .unread import Notes, failed_because
 
 MAX_HIVE_VALUES = 16 << 20      # bytes of values held from one hive: values can share one cell, so its size is no limit
+MAX_KEYS = 100_000              # subkeys looked at below one place (Windows has under 2,000 services and drivers)
+VALUE_COSTS = 64                # bytes that a value counts for at least, so that a million empty ones end too
 MAX_ACCOUNT_ROWS = 5_000        # of one account's hive, each its own: none can push another's out
 MAX_MACHINE_ROWS = 20_000       # of one SOFTWARE or SYSTEM hive (a Windows 11 laptop has about 800 services and drivers)
 MAX_FILE_ROWS = 10_000          # files of Startup folders and PowerShell profiles
@@ -278,8 +280,12 @@ class Finder:
     def _values(self, key, left: list, path: str) -> registry.Values:
         said: list = []
         unreadable: list = []
-        values = registry.values(key, said, unreadable, max_bytes=max(0, left[0]))
-        left[0] -= values.held
+        if left[0] <= 0:
+            self.notes.append(f"{path}: key {key.name[:255]!r}: not read: this hive's values are more than cdexp reads of one")
+            return registry.Values()
+        values = registry.values(key, said, unreadable, max_bytes=left[0])
+        # each value counts, one that was not read too: a key can name one cell a hundred thousand times
+        left[0] -= values.held + VALUE_COSTS * min(key.cell.ValueList.Count, registry.MAX_VALUES)
         self.notes.extend(f"{path}: {text}" for text in said[:20])
         if unreadable:
             self.notes.append(f"{path}: key {key.name[:255]!r}: not read: {len(unreadable)} value(s) ({', '.join(repr(n[:100]) for n in unreadable[:5])})")
@@ -297,12 +303,40 @@ class Finder:
             self.notes.append(f"{path}: {name}: not read, or not whole")
         return key
 
-    def _subkeys(self, key, path: str, name: str) -> list:
+    def _subkeys(self, key, path: str, name: str, room: list | None = None):
+        """A key's subkeys, one at a time. `room`: how many more to look at, shared by the keys below one place, as keys can
+        share one list of subkeys."""
+        room = [MAX_KEYS] if room is None else room
         try:
-            return list(key.subkeys())
+            for sub in key.subkeys():
+                if room[0] <= 0:
+                    self.notes.append(f"{path}: {name}: not read: more than {MAX_KEYS} subkeys; the rest is not listed")
+                    return
+                room[0] -= 1
+                yield sub
         except Exception as exc:
             self.notes.append(f"{path}: {name}: not read: its list of subkeys: {failed_because(exc)}")
-            return []
+
+    def _part(self, path: str, what: str, read, *args, **more):
+        """One part of a hive: a crafted one can fail anywhere, and must not take the other rows with it."""
+        try:
+            return read(*args, **more)
+        except Exception as exc:
+            self.notes.append(f"{path}: {what}: not read: {failed_because(exc)}")
+            return None
+
+    def _keys_of(self, top, path: str, name: str, place: Place):
+        """(key, its path, the program it is for) of each key that a place has."""
+        if not place.each:
+            yield top, name, None
+            return
+        room = [MAX_KEYS]
+        for sub in self._subkeys(top, path, name, room):
+            at = f"{name}\\{sub.name}"
+            yield sub, at, sub.name
+            if place.kind.startswith("image file"):         # with a filter, the program is one level down, for one path of it
+                for below in self._subkeys(sub, path, at, room):
+                    yield below, f"{at}\\{below.name}", sub.name
 
     def read_place(self, hive, path: str, place: Place, prefix: str, here: Windows, room: list, left: list, scope: str,
                    user: str | None = None, profile: str | None = None, wow: bool = False) -> None:
@@ -310,12 +344,7 @@ class Finder:
         top = self._open(hive, path, name)
         if top is None:
             return
-        keys = [(top, name, None)]
-        if place.each:
-            keys = [(sub, f"{name}\\{sub.name}", sub.name) for sub in self._subkeys(top, path, name)]
-            if place.kind.startswith("image file"):         # with a filter, the program is one level down, for one path of it
-                keys += [(below, f"{at}\\{below.name}", of) for sub, at, of in keys for below in self._subkeys(sub, path, at)]
-        for key, at, of in keys:
+        for key, at, of in self._keys_of(top, path, name, place):
             values = self._values(key, left, path)
             for label in [n for n in (values if place.names is None else place.names) if n in values]:
                 data = values[label]
@@ -396,56 +425,62 @@ class Finder:
     def read_services(self, hive, path: str, base: str, here: Windows, room: list, left: list) -> None:
         name = f"{base}\\Services"
         top = self._open(hive, path, name)
+        room_below = [MAX_KEYS]
         for sub in self._subkeys(top, path, name) if top is not None else ():
-            values = self._values(sub, left, path)
-            kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
-            if not isinstance(kind, int) and not isinstance(image, str):
-                continue                        # no service: what programs keep here beside them
-            kind = kind if isinstance(kind, int) else 0
             at = f"{name}\\{sub.name}"
-            below = {registry.fold(key.name): key for key in self._subkeys(sub, path, at)}
-            trigger = registry.fold("TriggerInfo") in below
-            if not self.every and (start == 4 or start == 3 and not trigger):
-                self.disabled += start == 4
-                self.on_request += start == 3
-                continue
-            driver = bool(kind & DRIVERS) and not kind & SERVICES
-            library, parameters = values.get("ServiceDll"), below.get(registry.fold("Parameters"))
-            if not isinstance(library, str) and parameters is not None:
-                library = self._values(parameters, left, path).get("ServiceDll")
-            library = library if isinstance(library, str) and library.strip("\0 ") else None
-            image = image.strip("\0 ") if isinstance(image, str) else ""
-            if not image and driver:
-                target, state = self.target(f"system32\\drivers\\{sub.name}.sys", here, ext=".sys", driver=True)
-            else:
-                target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
-            note = [] if start in STARTS else [f"its Start is {start!r}"[:200]]
-            shown = values.get("DisplayName")
-            if isinstance(shown, str) and shown.strip("\0 ") and not shown.startswith("@"):
-                note.append(f"called {shown.strip(chr(0) + ' ')[:200]!r}")
-            when = STARTS.get(start, "not known")
-            if trigger and start in (2, 3):
-                when = ("at boot, and " if start == 2 else "") + "on a trigger"
-            elif start == 2 and values.get("DelayedAutostart") == 1:
-                when = "after boot (delayed)"
-            if kind & PER_USER and start == 2:
-                when = ANY_SIGN_IN
-            runs_as = values.get("ObjectName")
-            row = {"kind": "driver" if driver else "per-user service" if kind & PER_USER else "service", "scope": "machine",
-                   "user": _cut(runs_as) if isinstance(runs_as, str) and not driver else None, "label": sub.name,
-                   "program": image or None, "library": library, "schedule": when,
-                   "disabled": "disabled (Start is 4)" if start == 4 else None, "path": path, "registry_key": at, "value": "ImagePath" if image else None,
-                   "key_written": registry.key_written_ns(sub), "target": target, "target_state": state, "note": "; ".join(note) or None}
-            whole = self.add(room, **row)
-            failure = values.get("FailureCommand")
-            if whole and isinstance(failure, str) and failure.strip("\0 "):
-                target, state = self.target(failure, here)
-                whole = self.add(room, **{**row, "kind": "service failure command", "program": failure.strip("\0 "), "library": None,
-                                          "schedule": "when the service fails", "value": "FailureCommand", "target": target,
-                                          "target_state": state, "note": None})
-            if not whole:
+            if self._part(path, at, self._service, sub, path, at, here, room, left, room_below) is False:
                 self.notes.append(f"{path}: not read: more rows than cdexp gives of one hive; the rest from {at} on is not listed")
                 return
+
+    def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list) -> bool:
+        """One service or driver. False: there is no room for more rows."""
+        values = self._values(sub, left, path)
+        kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
+        if not isinstance(kind, int) and not isinstance(image, str):
+            return True                     # no service: what programs keep here beside them
+        kind = kind if isinstance(kind, int) else 0
+        said, start = start, start if isinstance(start, int) else None      # a crafted one can be a list
+        below = {registry.fold(key.name): key for key in self._subkeys(sub, path, at, room_below)}
+        trigger = registry.fold("TriggerInfo") in below
+        if not self.every and (start == 4 or start == 3 and not trigger):
+            self.disabled += start == 4
+            self.on_request += start == 3
+            return True
+        driver = bool(kind & DRIVERS) and not kind & SERVICES
+        library, parameters = values.get("ServiceDll"), below.get(registry.fold("Parameters"))
+        if not isinstance(library, str) and parameters is not None:
+            library = self._values(parameters, left, path).get("ServiceDll")
+        library = library if isinstance(library, str) and library.strip("\0 ") else None
+        image = image.strip("\0 ") if isinstance(image, str) else ""
+        if not image and driver:
+            target, state = self.target(f"system32\\drivers\\{sub.name}.sys", here, ext=".sys", driver=True)
+        else:
+            target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
+        note = [] if start in STARTS else [f"its Start is {said!r:.200}"]
+        shown = values.get("DisplayName")
+        if isinstance(shown, str) and shown.strip("\0 ") and not shown.startswith("@"):
+            note.append(f"called {shown.strip(chr(0) + ' ')[:200]!r}")
+        when = STARTS.get(start, "not known")
+        if trigger and start in (2, 3):
+            when = ("at boot, and " if start == 2 else "") + "on a trigger"
+        elif start == 2 and values.get("DelayedAutostart") == 1:
+            when = "after boot (delayed)"
+        if kind & PER_USER and start == 2:
+            when = ANY_SIGN_IN
+        runs_as = values.get("ObjectName")
+        row = {"kind": "driver" if driver else "per-user service" if kind & PER_USER else "service", "scope": "machine",
+               "user": _cut(runs_as) if isinstance(runs_as, str) and not driver else None, "label": sub.name,
+               "program": image or None, "library": library, "schedule": when,
+               "disabled": "disabled (Start is 4)" if start == 4 else None, "path": path, "registry_key": at, "value": "ImagePath" if image else None,
+               "key_written": registry.key_written_ns(sub), "target": target, "target_state": state, "note": "; ".join(note) or None}
+        whole = self.add(room, **row)
+        failure = values.get("FailureCommand")
+        if whole and isinstance(failure, str) and failure.strip("\0 "):
+            target, state = self.target(failure, here)
+            whole = self.add(room, **{**row, "kind": "service failure command", "program": failure.strip("\0 "), "library": None,
+                                      "schedule": "when the service fails", "value": "FailureCommand", "target": target,
+                                      "target_state": state, "note": None})
+        return whole
 
     # -- hives ------------------------------------------------------------------------------------------------------------
 
@@ -474,10 +509,10 @@ class Finder:
                                ("commonprogramfiles", "CommonFilesDir")):
             if isinstance(text := values.get(name), str) and re.match(r"[A-Za-z]:\\", text):
                 here.names[variable] = text.strip("\0 ").rstrip("\\")[:MAX_TEXT]
-        self.read_approved(hive, path, "", left)
+        self._part(path, "what was turned off", self.read_approved, hive, path, "", left)
         for place in MACHINE:
             for prefix in ("", "WOW6432Node\\"):
-                self.read_place(hive, path, place, prefix, here, room, left, "machine", wow=bool(prefix))
+                self._part(path, prefix + place.key, self.read_place, hive, path, place, prefix, here, room, left, "machine", wow=bool(prefix))
         self._startup_of(hive, path, "Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Common Startup", here, None, None, left)
 
     def read_system(self, row) -> None:
@@ -497,7 +532,7 @@ class Finder:
             self.notes.append(f"{path}: the services and settings of {', '.join(others[:10])} are not listed: Windows starts with {', '.join(chosen)}")
         for base in chosen:
             for place in SYSTEM:
-                self.read_place(hive, path, place, base + "\\", here, room, left, "machine")
+                self._part(path, f"{base}\\{place.key}", self.read_place, hive, path, place, base + "\\", here, room, left, "machine")
             self.read_services(hive, path, base, here, room, left)
 
     def read_account(self, row) -> None:
@@ -511,10 +546,11 @@ class Finder:
         user = execution.hive_account(path) or path
         profile = winsys._profile_of(path[len(here.root):])
         left, room = [MAX_HIVE_VALUES], [MAX_ACCOUNT_ROWS]
-        self.read_approved(hive, path, "Software\\", left)
+        self._part(path, "what was turned off", self.read_approved, hive, path, "Software\\", left)
         for place in ACCOUNT:
-            self.read_place(hive, path, place, "", here, room, left, "user", user, profile)
-        self.read_place(hive, path, Place("Run key", "Software\\WOW6432Node\\" + RUN, SIGN_IN), "", here, room, left, "user", user, profile, True)
+            self._part(path, place.key, self.read_place, hive, path, place, "", here, room, left, "user", user, profile)
+        place = Place("Run key", "Software\\WOW6432Node\\" + RUN, SIGN_IN)
+        self._part(path, place.key, self.read_place, hive, path, place, "", here, room, left, "user", user, profile, True)
         self._startup_of(hive, path, shortcuts.SHELL_FOLDERS, "Startup", here, user, profile, left)
 
     def at(self, path: str) -> Windows:
@@ -609,14 +645,14 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     for name, read in (("software", finder.read_software), ("system", finder.read_system)):
         hives, more = timezone.config_hives(index, name)
         for row in hives:
-            read(row)
+            finder._part(row["path"], "the rest of it", read, row)
         if more:
             finder.notes.append(f"not read: more {name.upper()} hives than cdexp reads on one volume")
     hives, more = execution.user_hives(index)
     for row in hives:
-        finder.read_account(row)
+        finder._part(row["path"], "the rest of it", finder.read_account, row)
     if more:
         finder.notes.append("not read: more NTUSER.DAT files than cdexp reads on one volume")
-    finder.read_files()
+    finder._part("Startup folders and PowerShell profiles", "the rest of them", finder.read_files)
     finder.rows.sort(key=lambda row: LAST.get(row["kind"], 0))       # what is hundreds of rows, after what is few
     return finder.rows, finder.notes, finder.on_request, finder.disabled
