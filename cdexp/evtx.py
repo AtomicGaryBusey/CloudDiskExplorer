@@ -77,7 +77,7 @@ class Record:
     recovered: str | None = None    # why the file header does not account for it, if it does not
     number: int | None = None       # the record header's own number, which the file header counts (see read)
     left: bool = False              # left past the end of its chunk's records by an earlier use of the chunk
-    written: int = -1               # of one past that end: the FILETIME in its record header
+    written: int = -1               # the FILETIME in its record header; -1: not known (an .evt log's)
 
 
 @dataclass
@@ -540,10 +540,11 @@ class _Names(dict):
         self.reader.spend(nodes, text)
 
 
-def _collect(node, values: list, path: list, out: _Names) -> None:
+def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int] | None = None) -> None:
     """Every value under `node` (an element, a template's use or a value; `values` are those of the template it is in)
     into `out`: a <Data Name="x"> by its Name, any other by its path below EventData or UserData ("EventXML_Param"),
-    an attribute as ELEMENT_ATTRIBUTE."""
+    an attribute as ELEMENT_ATTRIBUTE. `group` is the <ComplexData Name="x"> it is in, by its Name, and the length of the path to
+    that: what it holds is x, and the elements in it x_NAME."""
     from . import binxml
 
     out.nodes += 1
@@ -555,13 +556,16 @@ def _collect(node, values: list, path: list, out: _Names) -> None:
         node, values = node.element, node.values
     if isinstance(node, binxml.Fragment):
         for part in node:
-            _collect(part, [], path, out)
+            _collect(part, [], path, out, group)
     elif isinstance(node, binxml.BxmlTag):
-        for text, group in itertools.groupby(node.children, lambda child: isinstance(child, str)):
-            for child in ["".join(group)] if text else group:       # a text with an entity in it is in pieces
-                _collect(child, values, [*path, node], out)
+        if path and node.name == "ComplexData" and (named := _own_name(node, values)):
+            group = (f"{group[0]}_{named}" if group else named, len(path) + 1)
+            out.text += len(group[0])
+        for text, pieces in itertools.groupby(node.children, lambda child: isinstance(child, str)):
+            for child in ["".join(pieces)] if text else pieces:     # a text with an entity in it is in pieces
+                _collect(child, values, [*path, node], out, group)
         for key, parts in node.attributes.items():
-            if (node.name, key) != ("Data", "Name"):
+            if key != "Name" or node.name not in ("Data", "ComplexData"):
                 for value in _attribute(parts, values):
                     out.nodes += 1
                     out.put(f"{node.name}_{key}", value)
@@ -569,14 +573,19 @@ def _collect(node, values: list, path: list, out: _Names) -> None:
         out.put("Event", node)              # text straight under the root element
     else:
         tag = path[-1]
-        parts = [v for v in _attribute(tag.attributes["Name"], values) if v is not None] \
-            if tag.name == "Data" and "Name" in tag.attributes else []
-        if not parts:
+        name = _own_name(tag, values) if tag.name == "Data" else None
+        if not name:
             out.text += sum(len(t.name) for t in path)
             if out.text > 10_000:
                 out.count()                 # before they are put together
-        out.put("".join(str(_value(v)) for v in parts) if parts else
-                "_".join(t.name for t in path[1:]) or tag.name, node)
+            name = "_".join(t.name for t in path[group[1] if group else 1:]) or ("" if group else tag.name)
+        out.put(f"{group[0]}_{name}" if group and name else group[0] if group else name, node)
+
+
+def _own_name(tag, values: list) -> str | None:
+    """What the Name attribute of an element says, or None without one."""
+    parts = [v for v in _attribute(tag.attributes["Name"], values) if v is not None] if "Name" in tag.attributes else []
+    return "".join(str(_value(v)) for v in parts) if parts else None
 
 
 def _attribute(parts: list, values: list) -> list:
@@ -789,7 +798,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             continue
         # an exported log (wevtutil epl) numbers its record headers from 1 and keeps the live log's EventRecordID in
         # the data (seen on Windows 11), and the file header counts the headers
-        rec.number = header_number
+        rec.number, rec.written = header_number, written
         if not read:
             left.firsts.add((rec.record, rec.time_created))
         read.add(header_number)
@@ -990,17 +999,22 @@ _STRINGS = {("dhcp", 1007): _dhcp_1007, ("tcpip", 4201): _tcpip_4201, ("w32time"
 # -- Security logons, Vista and later (Microsoft-Windows-Security-Auditing; the field names are Microsoft's schema,
 # learn.microsoft.com/windows/security/threat-protection/auditing/event-4624 and its siblings) --------------------
 
-LOGON_TYPES = {2: "interactive (at the keyboard)", 3: "network (a share, or another network service)",
+LOGON_TYPES = {0: "system (the System account alone, as when Windows starts)", 2: "interactive (at the keyboard)", 3: "network (a share, or another network service)",
                4: "batch (a scheduled task)", 5: "service", 7: "unlock", 8: "network, password sent in clear text",
                9: "new credentials (runas /netonly)", 10: "remote interactive (Remote Desktop)",
                11: "cached interactive (domain credentials cached on this machine)",
                12: "cached remote interactive", 13: "cached unlock"}
-LOGON_FAILURES = {0xC0000064: "no such user name", 0xC000006A: "wrong password",
+LOGON_FAILURES = {0xC000005E: "no logon server could be reached", 0xC0000064: "no such user name", 0xC000006A: "wrong password",
                   0xC000006D: "bad user name or authentication information", 0xC000006E: "an account restriction",
                   0xC000006F: "outside the account's logon hours", 0xC0000070: "not from this workstation",
                   0xC0000071: "the password has expired", 0xC0000072: "the account is disabled",
-                  0xC000015B: "this logon type is not granted to the account", 0xC0000193: "the account has expired",
-                  0xC0000224: "the password must be changed first", 0xC0000234: "the account is locked out"}
+                  0xC0000133: "the clock here and the domain controller's are too far apart",
+                  0xC000015B: "this logon type is not granted to the account",
+                  0xC000018A: "the computer has no trust secret for the domain",
+                  0xC000018C: "the trust between the domains failed", 0xC000018D: "the trust between the computer and its domain failed",
+                  0xC0000192: "the Netlogon service was not started", 0xC0000193: "the account has expired",
+                  0xC0000224: "the password must be changed first", 0xC0000234: "the account is locked out",
+                  0xC0000413: "an authentication firewall does not let the account sign in to this computer"}
 
 
 def _given(value) -> str | None:
@@ -1039,6 +1053,15 @@ def _logon_id(fields: dict) -> str | None:
 
 
 LOGON_EVENTS = (4624, 4625, 4634, 4647, 4648)
+
+
+def header_time(record: Record) -> int | None:
+    """The time in the record's header, ns since 1970, where it is not the one the event has: Windows writes one time in both (so in all
+    52,872 records of the logs of two Windows systems). None where they are the same, or the log has no such time."""
+    if record.written < 0:
+        return None
+    ns, own = (record.written - FILETIME_EPOCH) * 100, getattr(record.time_created, "ns", None)
+    return None if own is not None and ns == own // 100 * 100 else ns
 
 
 def logon_fields(record: Record) -> dict:

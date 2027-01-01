@@ -452,6 +452,7 @@ A flag says that this server has something that the first API did not have. Read
 
 | Flag | What it adds |
 | --- | --- |
+| `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
 | `left-out-no-time` | `left_out_no_time` in the summary of an `evtx`, `browser-history`, `text-logs` or `journal` job: how many rows a filter by time left out because their time is not known |
 | `system-user-programs` | the programs installed for one account alone are read too: `user`, `hive` and `profile` of a program, `programs_not_read`, `programs_hives_not_read`, `programs_accounts_left_out`, and `not_compared` of `programs_against` in `system`; `programs_not_read`, `programs_accounts_left_out` and `ran_installed_by_account` in the summary of a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
 | `hashset-not-hashed` | the `summary` of a `hashset` job counts the files that it did not hash: `not_read`, `cut_short`, `never_read`, `over_max_size` |
@@ -2166,12 +2167,14 @@ Windows event logs. Works on any file system.
 | `ranges` | `true`: one row for each log, not for each record. See below (feature `evtx-ranges`) |
 
 **Rows:** One row per record: `file`, `record`, `time_created`, `event_id`, `level`, `provider`, `channel`, `computer`, `user_sid`,
-`data` (JSON), `chunk`, `recovered`. `recovered` says why the header of the file does not count this record, or is `null`.
+`data` (JSON), `chunk`, `recovered`, `header_time`. `recovered` says why the header of the file does not count this record, or is `null`.
+`header_time` is the time in the header of the record, when that is not `time_created`; else `null` (feature `evtx-header-time`).
 
 The notes name damaged chunks and records. The summary has `files`, `records`, `shown`, `recovered`, `problems`, and `audit_policy`:
 for each Security log, what Windows was set to write to it (feature `evtx-audit-policy`). With `after` or `before`, it also has
 `left_out_no_time` when that is not 0: the records that fit the other filters and have no time known in UTC. They are not among the
-rows, and a note says so (feature `left-out-no-time`).
+rows, and a note says so (feature `left-out-no-time`). `header_times_other` counts the records read that have a `header_time`, and is absent
+when there are none.
 
 **With `ranges`,** the rows come from the headers of each log: `file`, `format` (`evtx` or `evt`), `oldest_record`, `oldest_written`,
 `newest_record`, `newest_written`, `chunks` (how many 64 KiB chunks the file has room for), `chunks_with_records`, `header_chunks` (the

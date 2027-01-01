@@ -3327,6 +3327,9 @@ cdexp evtx web01 --ranges
 One row for each record: file, record number, time (UTC), event ID, level, source, channel, computer, user, and the data
 of the event as JSON.
 
+Windows writes the time of an event two times: in the event, and in the header of its record. When the two are not the same,
+`header_time` gives the second one, and a note counts such records. One of the two can have been changed.
+
 **An event ID has a meaning only together with its source.** Filter with `--event` for one event.
 
 #### Before you decide that something did not happen

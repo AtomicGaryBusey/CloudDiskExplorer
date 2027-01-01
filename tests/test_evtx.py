@@ -1377,6 +1377,56 @@ def test_the_time_of_a_forwarded_event_is_text(monkeypatch, text, ns):
         assert record.time_created.microsecond == ns // 1000 % 10**6 and record.time_created.utcoffset().total_seconds() == 0
 
 
+def test_complex_data_is_given_by_its_own_name():
+    """As in Kernel-Processor-Power 26: two values named IdleState and PerfState were ComplexData and ComplexData_1, their names apart."""
+    def group(name, *content):
+        return ("ComplexData", [("Name", name)] if name else [], list(content))
+
+    log = made.Log()
+    log.add([("EventData", [], [
+        made.data("Number", "0"), group("IdleState", "01"), group("PerfState", "02"),
+        group("Disk", made.data("Size", "5"), ("Data", [], ["6"]), ("Part", [], [made.data("Size", "7")]), group("Inner", "8", made.data("Size", "9"))),
+        group(None, "10"), made.data("Size", "11")])], [])
+    (record,), problems = _read(log.bytes())
+    assert problems == []
+    assert record.data == {"Number": "0", "IdleState": "01", "PerfState": "02", "Disk_Size": "5", "Disk_Data": "6", "Disk_Size_1": "7",
+                           "Disk_Inner": "8", "Disk_Inner_Size": "9", "ComplexData": "10", "Size": "11"}
+
+
+@pytest.mark.parametrize("code, said", [
+    ("0xc000005e", "no logon server could be reached"), ("0xc0000133", "the clock here and the domain controller's are too far apart"),
+    ("0xc000018a", "the computer has no trust secret for the domain"), ("0xc000018c", "the trust between the domains failed"),
+    ("0xc000018d", "the trust between the computer and its domain failed"), ("0xc0000192", "the Netlogon service was not started"),
+    ("0xc0000413", "an authentication firewall does not let the account sign in to this computer"), ("0xc0001234", "status")])
+def test_why_a_logon_failed_in_words(code, said):
+    record = _rec("Microsoft-Windows-Security-Auditing", 4625, {"TargetUserName": "ann", "Status": code, "SubStatus": "0x0", "LogonType": 0})
+    assert evtx.decode(record) == (f"ann failed to log on; {said} ({code}); logon type 0, system (the System account alone, as when Windows starts)")
+
+
+def test_a_record_whose_header_has_another_time_says_so(tmp_path, monkeypatch):
+    """Windows writes one time in both: one changed alone, as by a tool that rewrites an event, was given with no word."""
+    log, starts = _numbered(9)
+    path, data = "/Logs/a.evtx", bytearray(log.bytes())
+
+    def run(data, **kw):
+        result = ops.run_evtx(_session(tmp_path, monkeypatch, {path: bytes(data)}), _opts(path=[path], **kw), lambda m: None)
+        rows = list(result.rows)
+        return [(r["record"], r["header_time"]) for r in rows if r["header_time"]], result.summary.get("header_times_other"), [
+            n.split(": ", 2)[2] for n in result.notes if "have another time in their header than in the event" in n]
+
+    assert run(data) == ([], None, [])
+    for n in (2, 3, 4, 5, 6, 7):
+        place = 4096 + starts[n - 1] + 16
+        struct.pack_into("<Q", data, place, struct.unpack_from("<Q", data, place)[0] + (10_000_000 if n > 2 else 1))
+    rows, count, notes = run(data)
+    assert [n for n, _ in rows] == [2, 3, 4, 5, 6, 7] and count == 6
+    assert notes == [f"{path}: 2; {path}: 3; {path}: 4; {path}: 5; {path}: 6; and 1 more"]
+    first = ops.run_evtx(_session(tmp_path, monkeypatch, {path: bytes(data)}), _opts(path=[path]), lambda m: None)
+    second = list(first.rows)[1]
+    assert second["header_time"][:-2] == second["time_created"][:-2] and second["header_time"] != second["time_created"]   # 100 ns
+    assert run(data, before="1700-01-01T00:00:00Z")[:2] == ([], 6)          # told of all that were read
+
+
 def test_older_records_are_found_where_none_begins_at_the_free_space():
     """The newest record seldom ends where an older one begins: then none of a chunk's older ones was given or counted."""
     old = bytes(_numbered(9)[0].chunks[0])

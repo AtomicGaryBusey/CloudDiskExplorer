@@ -291,8 +291,9 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
 - [x] (2027-01-01) `evtx`: a record whose time cannot be read is left out under `--after` and `--before`, and nothing counts it (`records.py`): a count in
   the summary, `left_out_no_time`, where it is above 0. The other analyses with these options too: `browser-history`, `text-logs`, `journal`
   (`unified-log` and `ext-deleted` said it already; `linuxaudit` and `systemd-journal` have a time in every row).
-- [ ] `evtx`: the fields of a `ComplexData` element are given under its own name and not the one in its `Name` attribute.
-- [ ] `evtx`: logon type 0 and some failure codes have no meaning beside them; a record's header time that is not its `TimeCreated` gets no note.
+- [x] (2027-01-01) `evtx`: the fields of a `ComplexData` element are given under its own name and not the one in its `Name` attribute.
+- [x] (2027-01-01) `evtx`: logon type 0 and some failure codes have no meaning beside them; a record's header time that is not its `TimeCreated` gets
+  no note. Not known here: which time the header of a forwarded event has (no such log to hand).
 - [ ] ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it.
 - [ ] `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
   streams of other devices (`remote`) and does not count them.

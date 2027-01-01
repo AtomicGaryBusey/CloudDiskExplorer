@@ -232,6 +232,7 @@ def run_evtx(session, opts, log) -> Result:
     log(f"reading {len(found)} event log file(s)")
     problems, dirty, counts = [], [], {"files": len(found), "records": 0, "shown": 0, "recovered": 0,
                                               "linked_logons": 0, "linked_logons_unmatched": 0}
+    other_time: list = [0]             # how many records have another time in their header, then the first of them
     no_time = [0]                      # as asked for, but for --after and --before: their time is not known
     by_event: Counter = Counter()      # (provider, event ID) -> records read
     clearings: Counter = Counter()     # (provider, 104 or 1102) -> records, uncapped by by_event's limit
@@ -285,6 +286,11 @@ def run_evtx(session, opts, log) -> Result:
                 counts["records"] += 1
                 own["records"] += 1
                 counts["recovered"] += rec.recovered is not None
+                written = evtx.header_time(rec)
+                if written is not None:
+                    other_time[0] += 1
+                    if len(other_time) <= 5:
+                        other_time.append(f"{cli._printable(path)}: {rec.record}")
                 pair = ((rec.provider or "")[:256], rec.event_id)
                 if pair in by_event or len(by_event) < _ops.MAX_EVENT_PAIRS:
                     by_event[pair] += 1
@@ -330,11 +336,17 @@ def run_evtx(session, opts, log) -> Result:
                            "data": json.dumps(rec.data, separators=(",", ":"), ensure_ascii=False),
                            "decoded": decoded, **evtx.logon_fields(rec), "linked_logon": linked,
                            "chunk": rec.chunk,
-                           "recovered": rec.recovered}
+                           "recovered": rec.recovered, "header_time": None if written is None else cli._time_full(written)}
             dirty.extend(path for t in told if t == evtx.DIRTY_NOTE)
             problems.extend(f"{cli._printable(path)}: {cli._printable(t)}" for t in told if t != evtx.DIRTY_NOTE)
         result.summary.update(counts, problems=len(problems), dirty=len(dirty), per_file=per_file)
         norows.no_time(result, no_time[0], "record(s)")
+        if other_time[0]:
+            result.summary["header_times_other"] = other_time[0]
+            result.notes.append(f"{other_time[0]} of the records read have another time in their header than in the event (header_time), where "
+                                f"Windows writes the same one in both: one of the two can have been changed, or the record came "
+                                f"from another computer or another program. Which is right is not known from the record: "
+                                f"{'; '.join(other_time[1:])}" + (f"; and {other_time[0] - 5} more" if other_time[0] > 5 else ""))
         # Event IDs mean something only with their provider (the cdexp MCP server's round 30: a Diagnosis-Scripted 104
         # was read as a log cleared, which 104 is only from the Eventlog provider)
         result.summary["events"] = [{"provider": p, "event_id": i, "records": n}
