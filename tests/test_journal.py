@@ -136,6 +136,23 @@ def test_rules_in_ntfstool_format_match_ignoring_case(env, image, tmp_path, caps
         cli.main(["journal", str(image), "--rules", str(rules)])
 
 
+def test_a_script_in_any_temporary_folder_is_an_alert():
+    """The Windows audit of 2027-01-01: the rule knew an account's Temp and Windows/Temp alone."""
+    rule, = [r for r in journal.load_rules("default") if r.id == "script-in-temp"]
+
+    def hit(path):
+        return rule.path.fullmatch(path) is not None and rule.name.fullmatch(path.rsplit("/", 1)[1]) is not None
+
+    for folder in ("Users/ann/AppData/Local/Temp", "Users/ann/AppData/Local/Temp/2", "Users/Public", "PerfLogs", "Windows/Temp", "Windows/SystemTemp",
+                   "Windows/System32/config/systemprofile/AppData/Local/Temp", "Windows/SysWOW64/config/systemprofile/AppData/Local/Temp",
+                   "Windows/ServiceProfiles/NetworkService/AppData/Local/Temp", "Documents and Settings/ann/Local Settings/Temp",
+                   "Windows.old/Users/ann/AppData/Local/Temp"):
+        assert hit(f"/{folder}/a.ps1"), folder
+        assert hit(f"/{folder}/line\nbreak.exe"), folder        # a name NTFS can hold
+        assert not hit(f"/{folder}/setup/a.ps1") and not hit(f"/{folder}/a.txt"), folder
+    assert not hit("/Windows/a.exe") and not hit("/Users/ann/AppData/Local/Templates/a.exe")
+
+
 def test_default_rules_load():
     rules = journal.load_rules("default")
     assert len(rules) == 10 and all(rule.reason[1] & 0x80000000 for rule in rules)

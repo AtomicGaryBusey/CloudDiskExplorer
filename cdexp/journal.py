@@ -447,15 +447,15 @@ def load_rules(source: str) -> list[Rule]:
         with open(source, encoding="utf-8") as fh:
             text = fh.read()
     rules = []
-    for item in json.loads(text):
+    for item in json.loads(text):       # DOTALL: NTFS can hold a name with a line break in it, which would pass by every rule
         spec = item["rule"]
         unknown = set(spec) - {"filename", "path", "reason", "attributes"}
         if unknown:
             raise ValueError(f'rule {item["id"]}: unknown key(s) {", ".join(sorted(unknown))}')
         rules.append(Rule(
             item["id"], item.get("description", ""), item.get("severity", ""),
-            re.compile(spec["filename"], re.IGNORECASE) if "filename" in spec else None,
-            re.compile(spec["path"], re.IGNORECASE) if "path" in spec else None,
+            re.compile(spec["filename"], re.IGNORECASE | re.DOTALL) if "filename" in spec else None,
+            re.compile(spec["path"], re.IGNORECASE | re.DOTALL) if "path" in spec else None,
             _flags(spec.get("reason", []), REASONS, "reason"),
             _flags(spec.get("attributes", []), ATTRIBUTES, "attribute")))
     return rules
