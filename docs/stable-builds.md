@@ -219,7 +219,9 @@ Commit `a45bdc3a47f5e829203ef87f53178240f25424ce`. Every whole run was at this c
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `f8430028` (`mcp-stable-20270101`), whose suite passed against it on macOS (13,101 passed), Windows x64 (13,063 passed) and Linux ARM64 (13,092 passed).
+The MCP server's build for it is `f8430028` (`mcp-stable-20270101`), whose suite passed against it on macOS (13,101 passed), Windows x64 (13,063 passed), Linux ARM64 and Windows ARM64 (13,092 passed on each).
+On Windows ARM64 the suite held at most 1,384 of the local ports to cdexp's server in the state that follows a closed connection. Before the server kept
+connections open, it was 3,580.
 
 ### stable-20261231b: 0e294f17 (named 2026-12-31, tag object `72c85239`)
 
