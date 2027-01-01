@@ -36,9 +36,11 @@ MAX_ITEMS = 100                 # programs of one value that holds a list
 MAX_TEXT = 4_096                # characters of one command given
 MAX_TRIES = 24                  # spaces of a command without quotes at which its program can end
 MAX_LINK = 1 << 20              # bytes of a shortcut read
+MAX_SCRIPT_LIST = 1 << 20       # bytes of one list of Group Policy scripts
+MAX_SCRIPTS = 1_000             # scripts of one list
 MAX_STORES = 20                 # WMI repositories of one volume
 
-NOT_READ = ("Group Policy scripts, Office add-ins, browser extensions, Winsock "
+NOT_READ = ("Office add-ins, browser extensions, Winsock "
             "providers, credential providers, and the Explorer's own extensions")
 
 RUN = "Microsoft\\Windows\\CurrentVersion\\Run"
@@ -143,6 +145,9 @@ PROFILE_FOLDER = re.compile(r"(?is).*/(?:(?P<user>documents|my documents)/(?:win
 ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+)/.*")
 
 
+# where Windows keeps the lists of Group Policy scripts: the computer's own policy, one for an account (by SID), and a domain's, kept here
+POLICY_LIST = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/(?:grouppolicy(?:/datastore/.*)?|grouppolicyusers/([^/]+))/(machine|user)/scripts")
+POLICY_WHEN = {"startup": "at boot", "shutdown": "at shutdown", "logon": ANY_SIGN_IN, "logoff": "when any account signs out"}
 WMI_FOLDER = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/wbem/repository(\.\d{1,3})?(?:/fs)?")
 # what Windows has itself: everything that the consumer says, its class too, and what its one filter says
 WMI_USUAL = (
@@ -772,6 +777,48 @@ class Finder:
                 self.notes.append(f"not read: more than {MAX_FILE_ROWS * 10} files: the rest of the PowerShell profiles is not listed")
                 return
 
+    def read_policy_scripts(self) -> None:
+        """scripts.ini (commands) and psscripts.ini (PowerShell) of Group Policy. A name without a folder is in the folder of its event."""
+        for row in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ('scripts.ini', 'psscripts.ini') "
+                                         "ORDER BY path"):
+            if got := POLICY_LIST.fullmatch(row["parent_path"]):
+                self._part(row["path"], "its scripts", self._scripts_of, row, self.windows.get(got[1].lower()) or Windows(got[1]), got[2])
+
+    def _scripts_of(self, row, here: Windows, sid: str | None) -> None:
+        path = row["path"]
+        if (row["size"] or 0) > MAX_SCRIPT_LIST:
+            self._tell(path, "part", f"not read: {row['size']} bytes, more than {MAX_SCRIPT_LIST}")
+            return
+        data = b"".join(files.stream(self.volume, self.disk, row))
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-16-le" if data[1:2] == b"\0" else "latin-1", "replace")
+        section, scripts = "", {}
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line[1:-1].strip().lower()
+            elif got := re.fullmatch(r"(?i)(\d{1,9})(cmdline|parameters)\s*=(.*)", line):
+                scripts.setdefault((section, int(got[1])), {})[got[2].lower()] = got[3].strip()
+        room = [MAX_SCRIPTS]
+        for (section, _), found in sorted(scripts.items()):
+            command = found.get("cmdline")
+            if not command or section not in POLICY_WHEN:
+                continue
+            if "\\" in command or "%" in command:
+                target, state = self.target(f'"{command}"', here, ext="")
+            else:
+                place = f"{row['parent_path']}/{section}/{command}"
+                target, state = self._shown(place, here), self._look(place)
+            if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
+                            p for p in (command, found.get("parameters")) if p), schedule=POLICY_WHEN[section], target=target, target_state=state,
+                            value=section, **self._times(row), note="a PowerShell script" if row["name"].lower() == "psscripts.ini" else None):
+                self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts: the rest is not listed")
+                return
+
+    @staticmethod
+    def _shown(path: str, here: Windows) -> str:
+        """A path of the volume, as Windows writes it."""
+        return f"{here.drive.upper()}:" + path[len(here.root):].replace("/", "\\")
+
     # -- WMI --------------------------------------------------------------------------------------------------------------
 
     def read_wmi(self) -> None:
@@ -889,6 +936,7 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     if more_classes:
         finder.notes.append("not read: more UsrClass.dat files than cdexp reads on one volume")
     finder._part("Startup folders and PowerShell profiles", "the rest of them", finder.read_files)
+    finder._part("Group Policy scripts", "the rest of them", finder.read_policy_scripts)
     finder._part("WMI repositories", "the rest of them", finder.read_wmi)
     for (path, kind), count in finder.alike.items():
         if count > MAX_ALIKE:

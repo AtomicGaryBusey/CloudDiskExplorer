@@ -559,3 +559,27 @@ def test_more_class_hives_than_are_read_is_said(tmp_path, monkeypatch):
         CLASSES.replace("ann", user): _hive({f"CLSID\\{ONE}\\InprocServer32": {"": "a.dll"}}) for user in ("ann", "bob")}})
     assert [r["user"] for r in rows if r["kind"] == "COM class"] == ["ann"]
     assert result.summary["more_hives"] is True and any("more UsrClass.dat files" in n for n in result.notes)
+
+
+def test_group_policy_scripts(tmp_path, monkeypatch):
+    """scripts.ini as the policy editor writes it: UTF-16, a number before each name; a bare name is in the folder of its event."""
+    policy = "/Windows/System32/GroupPolicy"
+    text = "\r\n[Logon]\r\n1CmdLine=C:\\x\\in.bat\r\n1Parameters=-a b\r\n0CmdLine=first.cmd\r\n0Parameters=\r\n[Shutdown]\r\n0CmdLine=off.cmd\r\n[Other]\r\n0CmdLine=no.cmd\r\n"
+    machine, one, domain = f"{policy}/User/Scripts/scripts.ini", "/Windows/System32/GroupPolicyUsers/S-1-5-32-545/User/Scripts/scripts.ini", \
+        f"{policy}/DataStore/0/sysvol/a.example/Policies/{{1}}/Machine/Scripts/psscripts.ini"
+    contents = {SOFTWARE: _software(), SYSTEM: _system({}), machine: text.encode("utf-16"), one: b"[Logoff]\n0CmdLine=out.cmd\n", f"{policy}/User/Scripts/Logon/first.cmd": b"x",
+                domain: "[Startup]\n0CmdLine=\\\\srv\\s.ps1\n".encode("utf-16-le"), "/Users/ann/scripts.ini": b"[Logon]\n0CmdLine=own.cmd\n"}
+    rows, result = _run(tmp_path, monkeypatch, contents)
+    found = [r for r in rows if r["kind"] == "Group Policy script"]
+    assert [(r["label"], r["program"], r["schedule"], r["target_state"], r["user"]) for r in found] == [
+        ("\\\\srv\\s.ps1", "\\\\srv\\s.ps1", "at boot", "not looked for: on another computer", None),
+        ("first.cmd", "first.cmd", "when any account signs in", "there", None), ("C:\\x\\in.bat", "C:\\x\\in.bat -a b", "when any account signs in", "not there", None),
+        ("off.cmd", "off.cmd", "at shutdown", "not there", None), ("out.cmd", "out.cmd", "when any account signs out", "not there", "S-1-5-32-545")]
+    assert found[1]["target"] == "C:\\Windows\\System32\\GroupPolicy\\User\\Scripts\\logon\\first.cmd" and found[0]["note"] == "a PowerShell script"
+    assert result.summary["not_whole"] == [] and "Group Policy" not in winpersist.NOT_READ
+    for n, (name, most, want) in enumerate((("MAX_SCRIPTS", 1, 3), ("MAX_SCRIPT_LIST", 60, 1))):
+        (tmp_path / str(n)).mkdir()
+        with monkeypatch.context() as patch:
+            patch.setattr(winpersist, name, most)
+            rows, result = _run(tmp_path / str(n), monkeypatch, contents)
+        assert sum(r["kind"] == "Group Policy script" for r in rows) == want and machine in result.summary["not_whole"]

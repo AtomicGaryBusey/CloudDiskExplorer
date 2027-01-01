@@ -2319,6 +2319,7 @@ It reads each Windows on the volume: the one at the root, an older one (`Windows
 | `AppInit_DLLs`, `AppCertDlls`, LSA packages, security providers, print monitors, time providers, `netsh` helpers | Yes | |
 | `BootExecute` and other boot programs, the safe mode shell, the programs of a remote desktop session | Yes | |
 | PowerShell profiles | Yes | Yes |
+| Group Policy scripts: at boot, at shutdown, at sign-in and at sign-out | Yes | Yes |
 | COM classes that the account registered for itself | | Yes |
 | The command that opens a program (`exefile` and others), and Settings (`ms-settings`) | Yes | Yes |
 | WMI event subscriptions: a command or a script that an event of Windows starts | Yes | |
@@ -2353,7 +2354,7 @@ for. A *consumer* is what to start. A *binding* connects the two.
 machine has a class with the same number, the class of the account goes before it. The `kind` of such a row is
 `COM class in place of the machine's`: examine these rows first.
 
-**Not read:** Group Policy scripts, Office add-ins, browser extensions, Winsock providers, credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for the scheduled tasks.
+**Not read:** Office add-ins, browser extensions, Winsock providers, credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for the scheduled tasks.
 
 #### What persistence shows on macOS
 

@@ -366,7 +366,7 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [x] (2027-01-01: `persistence`, `cdexp/wmirepo.py`) WMI event subscriptions, deleted ones too. Left: the namespace of each (`INDEX.BTR`), and
   the properties of a consumer that is not one of Windows' five classes (from its class definition).
 - [x] (2027-01-01: `persistence`) COM classes of an account (`UsrClass.dat` against SOFTWARE), and the commands that open programs.
-- [ ] What starts by itself on Windows, what is left: Group Policy scripts (`scripts.ini`), Office add-ins, browser extensions, Winsock and credential
+- [ ] What starts by itself on Windows, what is left: Office add-ins, browser extensions, Winsock and credential
   providers, Explorer's extensions. Deleted files in Startup folders. The signature of a program is not checked.
 - [x] (2027-01-01: `system_component`; the other two values are given, with no claim on what Windows does with them) `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay
   listed: a program can set the value to hide. On one Windows 11 laptop it was so for 148 of 283. Check `ParentKeyName`, `ReleaseType` and Microsoft's page.
