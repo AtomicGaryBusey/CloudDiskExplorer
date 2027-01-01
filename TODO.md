@@ -348,8 +348,10 @@ The owner: "I do want carving available in the GUI."
   is taken only when it is named could hold them. (Edge, Brave, Vivaldi, Opera and the `.DS_Store` files: in the set since 2026-12-30.)
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
 - [ ] The GUI by keyboard alone, and what its page tells VoiceOver.
-- [ ] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
-  all from one night's damage tests on small made-up images. Say how many are of files that are not there, and offer to clear those.
+- [x] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
+  all from one night's damage tests on small made-up images. Since 2026-12-31 `cdexp cache` says how many are of files that are not there, and
+  clears those when asked; a folder made before that is told only by its indexes' version.
+- [ ] The same in the GUI (Settings) and the API.
 
 ## The product's new icon (the owner's, 2026-12-30)
 

@@ -731,6 +731,7 @@ auto-delete, so a reader deleted at its time limit leaves its disk: `leftover_di
 ├── <24 hex>/track-N-OFFSET/     an optical: data track of a remote image (index files)
 ├── optical-<24 hex>/            an optical: data track of a local image (index files)
 └── local-<24 hex>/              one per local image (identity: absolute path, size, mtime)
+    ├── image.json               which files it is of (cachefolders.py; `cdexp cache`)
     └── index-<label>.sqlite
 
 A Google Cloud reader's cache is keyed by the snapshot's numeric ID (`gcp-snapshot:PROJECT/ID`), not by

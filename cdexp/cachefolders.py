@@ -1,0 +1,119 @@
+"""The folders of the cache that hold the indexes of local images: of which image each is, and whether it can still be used.
+
+A local image's folder is named by a hash of its files' paths, sizes and times, so an image that was moved, changed or deleted leaves its
+folder behind for good: one machine had 29,671 of them. Each folder says since 2026-12-31 which files it is of (RECORD). Of an older one
+only its indexes' version tells something: one of an earlier schema is never read again, as the next use of its image builds it anew."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sqlite3
+import time
+from pathlib import Path
+
+RECORD = "image.json"
+PREFIX = "local-"
+STATES = {
+    "present": "its image is there, unchanged",
+    "missing": "a file of its image is not there: deleted, moved, or on a drive that is not connected now",
+    "changed": "its image has another size or time now, so this index is not used again",
+    "old": "made by an earlier cdexp, which did not record the image; its indexes would be built again at the next use",
+    "unknown": "which image it is of is not recorded",
+}
+CLEARED = ("missing", "changed", "old")     # the states that can be cleared
+RECENT = 3600.0                             # seconds: a folder written to since is left, as a cdexp can be at work in it
+
+
+def record(folder: Path, source: str, files: list) -> None:
+    """Write into `folder` which image it is of: the source as it was named, and its files as [path, size, time in ns]. Not being
+    able to is no reason to stop."""
+    place = Path(folder) / RECORD
+    if not files or recorded(folder):
+        return
+    part = place.with_name(f"{RECORD}.{os.getpid()}.part")
+    with contextlib.suppress(OSError):
+        # (a source with an address in it can hold a secret)
+        part.write_text(json.dumps({"source": None if "://" in source else source, "files": files}), encoding="utf-8")
+        os.replace(part, place)
+
+
+def recorded(folder: Path) -> tuple[str | None, list[tuple[str, int, int]]] | None:
+    """(the source, its files) as the folder's record gives them; None where there is none that can be read."""
+    try:
+        said = json.loads((Path(folder) / RECORD).read_text(encoding="utf-8"))
+        files = [(str(path), int(size), int(when)) for path, size, when in said["files"]]
+        return said["source"] if isinstance(said["source"], str) else None, files
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def _state(folder: Path) -> tuple[str, str | None, list[str]]:
+    """(state, source, the files that are not as they were) of a local image's folder."""
+    said = recorded(folder)
+    if said is None:
+        return ("old" if _outdated(folder) else "unknown"), None, []
+    source, files = said
+    gone, other = [], []
+    for path, size, when in files:
+        try:
+            now = os.stat(path)
+        except (OSError, ValueError):
+            gone.append(path)
+            continue
+        if (now.st_size, now.st_mtime_ns) != (size, when):
+            other.append(path)
+    return ("missing", source, gone) if gone else ("changed", source, other) if other else ("present", source, [])
+
+
+def _outdated(folder: Path) -> bool:
+    """Whether the folder has indexes, and each is of an earlier schema."""
+    from .index import SCHEMA_VERSION
+
+    indexes = sorted(folder.glob("index-*.sqlite"))
+    for path in indexes:
+        try:
+            with contextlib.closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)) as db:
+                row = db.execute("SELECT value FROM meta WHERE key = 'schema'").fetchone()
+            if row is None or int(row[0]) >= int(SCHEMA_VERSION):
+                return False
+        except (sqlite3.Error, ValueError, TypeError):
+            return False
+    return bool(indexes)
+
+
+def survey(root: Path) -> list[dict]:
+    """Each local image's folder under `root`, the largest first."""
+    found = []
+    try:
+        entries = [entry for entry in os.scandir(root) if entry.name.startswith(PREFIX) and entry.is_dir(follow_symlinks=False)]
+    except FileNotFoundError:
+        return []
+    for entry in entries:
+        size, last = 0, 0.0
+        for folder, _, names in os.walk(entry.path):
+            for name in names:
+                with contextlib.suppress(OSError):
+                    held = os.lstat(os.path.join(folder, name))
+                    size, last = size + held.st_size, max(last, held.st_mtime)
+        state, source, files = _state(Path(entry.path))
+        found.append({"folder": entry.name, "state": state, "source": source, "files": files, "bytes": size, "written": last})
+    return sorted(found, key=lambda row: (-row["bytes"], row["folder"]))
+
+
+def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[dict], list[dict]]:
+    """Delete these folders of a survey; (deleted, left). Each is looked at again first: an image can be back since. One written to
+    within RECENT is left."""
+    from .winpath import remove_tree
+
+    now = time.time() if now is None else now
+    gone, left = [], []
+    for row in rows:
+        folder = Path(root) / row["folder"]
+        again = _state(folder)[0] if folder.is_dir() and not folder.is_symlink() else None
+        if again != row["state"] or again not in CLEARED or now - row["written"] < RECENT:
+            left.append(row)
+            continue
+        (left if remove_tree(folder) else gone).append(row)
+    return gone, left

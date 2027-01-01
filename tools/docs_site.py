@@ -103,7 +103,7 @@ COMMAND_GROUPS = [
                                                "fat-orphans", "udf-history", "zfs-history"]),
     ("Cloud accounts", ["azure", "locate", "place", "aws", "gcp"]),
     ("Case record", ["case", "seal"]),
-    ("Cloud Disk Explorer itself", ["gui", "doctor", "about", "limits", "validation", "reproduce"]),
+    ("Cloud Disk Explorer itself", ["gui", "doctor", "cache", "about", "limits", "validation", "reproduce"]),
 ]
 
 # The API reference's endpoints by subject: (folder, title, [(the "###" heading of the source, the page's title)]).

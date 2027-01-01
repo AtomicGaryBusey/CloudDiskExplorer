@@ -81,6 +81,7 @@ The examples are written for macOS and Linux shells. On Windows:
 | Command | What it does | Needs the index |
 |---|---|---|
 | [`doctor`](#doctor) | Check what this computer's cdexp has and lacks | no |
+| [`cache`](#cache) | List the cache's folders of local images, and delete those of no more use | no |
 | [`about`](#about) | Show the version, the licence, and Cloud Disk Explorer's independence from Microsoft, Amazon and Google | no |
 | [`add`](#add) | Save a disk source (URL, URL file, `ebs://`, `optical:`, `spaces:`, or image path) under a short name | no |
 | [`sources`](#sources) | List saved names (`--tree`: grouped by tenant, subscription, resource group, ...) | no |
@@ -753,6 +754,48 @@ cdexp doctor
 The version of Python, the necessary libraries, optional parts, helper programs (for example bsdtar, 7-Zip, PhotoRec,
 and the cloud tools), and the cache and settings folders with their free space. The exit status is 1 when a necessary
 library is missing or too old.
+
+### cache
+
+Lists the folders that the cache keeps for local images, and deletes those that are of no more use. cdexp makes such a folder for the
+indexes of each image that you open. It never deletes one by itself, and an image that was moved or changed gets a new one.
+
+```
+cdexp cache [--all] [--clear STATE ...] [--yes] [--format text|json]
+```
+
+#### Examples of cache
+
+```
+cdexp cache
+cdexp cache --clear missing
+cdexp cache --clear missing --clear old --yes
+```
+
+#### Options of cache
+
+| Option | Effect |
+|---|---|
+| `--all` | List each folder, with the files of its image |
+| `--clear STATE` | List the folders of this state: `missing`, `changed` or `old`. Can be repeated |
+| `--yes` | Delete the folders that `--clear` names. Only indexes are deleted, never an image |
+| `--format FORMAT` | `text` (default) or `json` |
+
+#### The states of a folder
+
+| State | Meaning |
+|---|---|
+| `present` | The image is there, unchanged |
+| `missing` | A file of the image is not there. It was deleted or moved, **or its drive is not connected now** |
+| `changed` | The image has another size or time now. cdexp does not use this index again |
+| `old` | An earlier cdexp made it, and did not record the image. cdexp would build its indexes again at the next use |
+| `unknown` | The folder does not say which image it is of |
+
+An index holds the names and times of the evidence. If the image is gone, the index can be all that is left of them:
+look at the list before you use `--yes`.
+
+cdexp does not delete a folder that was written to in the last hour. If one is left, the exit status is 1.
+The command does not list or delete the folders of remote disks. Each of these holds the record of what was asked of the source.
 
 ### limits
 

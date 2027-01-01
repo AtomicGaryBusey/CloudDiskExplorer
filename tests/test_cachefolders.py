@@ -1,0 +1,124 @@
+"""`cdexp cache`: of which image each of the cache's folders is, and what is deleted when it is asked for (cachefolders.py)."""
+
+import json
+import os
+import sqlite3
+import time
+import zipfile
+
+import pytest
+
+from cdexp import cachefolders, cli
+
+
+@pytest.fixture
+def images(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    for name in ("kept", "gone", "other"):
+        with zipfile.ZipFile(tmp_path / f"{name}.zip", "w") as z:
+            z.writestr("a.txt", name)
+        cli.main(["ls", str(tmp_path / f"{name}.zip"), "/"])
+    (tmp_path / "gone.zip").unlink()
+    os.utime(tmp_path / "other.zip", ns=(1, 1))
+    return tmp_path
+
+
+def _asked(capsys, *args) -> dict:
+    capsys.readouterr()
+    try:
+        status = cli.main(["cache", "--format", "json", *args]) or 0
+    except SystemExit as exc:
+        status = exc.code
+    return json.loads(capsys.readouterr().out) | {"status": status}
+
+
+def _age(root, seconds=7200):
+    for path in root.rglob("*"):
+        os.utime(path, (time.time() - seconds,) * 2)
+
+
+def test_each_folder_says_which_image_it_is_of(images, capsys):
+    rows = {os.path.basename(row["source"]): row for row in _asked(capsys)["folders"]}
+    assert {name: row["state"] for name, row in rows.items()} == {"kept.zip": "present", "gone.zip": "missing", "other.zip": "changed"}
+    assert rows["gone.zip"]["files"] == [str(images / "gone.zip")] and rows["kept.zip"]["files"] == [] and rows["kept.zip"]["bytes"] > 1000
+    cli.main(["cache"])
+    out = capsys.readouterr().out
+    assert "3 folders of local images" in out and "missing        1" in out and "gone.zip" not in out
+    cli.main(["cache", "--all"])
+    assert "gone.zip" in capsys.readouterr().out
+
+
+def test_only_what_was_named_is_deleted_and_only_with_yes(images, capsys):
+    folders = {row["state"]: images / "cache" / row["folder"] for row in _asked(capsys)["folders"]}
+    remote = images / "cache" / ("a" * 24)
+    remote.mkdir()
+    (remote / "audit.jsonl").write_text("{}\n")
+    _age(images / "cache")
+    capsys.readouterr()
+    cli.main(["cache", "--clear", "missing"])
+    said = capsys.readouterr()
+    assert "gone.zip" in said.out and "other.zip" not in said.out and "nothing was deleted" in said.err and folders["missing"].exists()
+    done = _asked(capsys, "--clear", "missing", "--yes")
+    assert (done["deleted"], done["left"], done["status"]) == ([folders["missing"].name], [], 0)
+    assert not folders["missing"].exists() and folders["changed"].exists() and folders["present"].exists() and remote.exists()
+    cli.main(["cache", "--clear", "changed", "--yes"])
+    assert "deleted 1 folders" in capsys.readouterr().err and not folders["changed"].exists()
+    for wrong in (["--yes"], ["--clear", "present"], ["--clear", "unknown"]):
+        with pytest.raises(SystemExit):
+            cli.main(["cache", *wrong])
+    assert folders["present"].exists() and (images / "kept.zip").exists()
+
+
+def test_a_folder_in_use_or_whose_image_is_back_is_left(images, capsys):
+    rows = {row["state"]: row for row in _asked(capsys)["folders"]}
+    folder = images / "cache" / rows["missing"]["folder"]
+    done = _asked(capsys, "--clear", "missing", "--yes")           # written to just now
+    assert (done["deleted"], done["left"], done["status"]) == ([], [folder.name], 1) and folder.exists()
+    _age(images / "cache")
+    row = next(row for row in cachefolders.survey(images / "cache") if row["state"] == "missing")
+    (path, size, when), = json.loads((folder / cachefolders.RECORD).read_text())["files"]
+    (images / "gone.zip").write_bytes(b"another")              # missing was asked for, and it is changed now
+    assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
+    (images / "gone.zip").write_bytes(bytes(size))
+    os.utime(path, ns=(when, when))
+    assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
+    assert cachefolders.clear(images / "cache", [rows["present"] | {"written": 0}])[0] == []
+
+
+def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):
+    for row in _asked(capsys)["folders"]:
+        (images / "cache" / row["folder"] / cachefolders.RECORD).unlink()
+    assert {row["state"] for row in _asked(capsys)["folders"]} == {"unknown"}
+    first, second, third = sorted((images / "cache").glob("local-*"))
+    for folder in (first, second):
+        with sqlite3.connect(next(folder.glob("index-*.sqlite"))) as db:
+            db.execute("UPDATE meta SET value = '20' WHERE key = 'schema'")
+        db.close()
+    (second / "index-9.sqlite").write_bytes(b"not a database")       # not known: not called old
+    (third / cachefolders.RECORD).write_text('{"files": [["/x", "y"]], "source": 1}')
+    states = {row["folder"]: row["state"] for row in _asked(capsys)["folders"]}
+    assert states == {first.name: "old", second.name: "unknown", third.name: "unknown"}
+    # the next use of the image says what it is of again, also where the record was damaged
+    for folder in (first, second, third):
+        (folder / cachefolders.RECORD).write_text("{")
+    cli.main(["ls", str(images / "kept.zip"), "/"])
+    assert "present" in {row["state"] for row in _asked(capsys)["folders"]}
+
+
+def test_every_file_of_an_image_counts_and_no_address_is_written(tmp_path):
+    parts = [tmp_path / "a", tmp_path / "b"]
+    for part in parts:
+        part.write_bytes(b"12")
+    files = [[str(part), 2, part.stat().st_mtime_ns] for part in parts]
+    folder = tmp_path / "cache" / "local-1"
+    folder.mkdir(parents=True)
+    cachefolders.record(folder, "https://host.invalid/a?sig=secret", files)
+    assert "secret" not in (folder / cachefolders.RECORD).read_text()
+    (row,) = cachefolders.survey(tmp_path / "cache")
+    assert (row["state"], row["source"], row["files"]) == ("present", None, [])
+    parts[1].unlink()
+    (row,) = cachefolders.survey(tmp_path / "cache")
+    assert (row["state"], row["files"]) == ("missing", [str(parts[1])])
+    assert cachefolders.survey(tmp_path / "none") == []
+    cachefolders.record(tmp_path / "not there", "a", files)          # no folder: no error

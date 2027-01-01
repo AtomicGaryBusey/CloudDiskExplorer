@@ -22,7 +22,7 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import account, awake, bounded, bulkhash
+from . import account, awake, bounded, bulkhash, cachefolders
 from . import desktopini, fatdeleted, files, private, sourcereads, winpath
 from .blob import RemoteError, kept_by_all_sources, redact, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
@@ -1183,25 +1183,26 @@ def joined_members(source: str) -> tuple[list[str], str] | None:
     return None
 
 
-def _local_identity(source: str) -> str:
+def _local_identity(source: str, files: list | None = None) -> str:
     """Path, size and modification time of a local image; for chain:, spaces: and optical: sources, of every
-    member (a differencing disk's contents depend on its parents too), plus what follows "#"."""
+    member (a differencing disk's contents depend on its parents too), plus what follows "#". Each file is added to
+    `files`, as [path, size, time in ns]."""
     parts, selector = [source], ""
     if source.startswith("inner:"):   # the outer source's identity, plus the file inside it
         from .inner import split_outer
 
         outer, selector = split_outer(source)
-        return f"inner:{_local_identity(outer)}#{selector}"
+        return f"inner:{_local_identity(outer, files)}#{selector}"
     if source.startswith("raw:"):       # not the identity of the disk inside the same file
-        return f"raw:{_local_identity(source[len('raw:'):])}"
+        return f"raw:{_local_identity(source[len('raw:'):], files)}"
     if source.startswith("snapshot:"):  # nor that of the image's current state
         which, _, child = source[len("snapshot:"):].partition("#")
         with contextlib.suppress(SystemExit):
             child = resolve_source(child)
-        return f"snapshot:{which}#{_local_identity(child)}"
+        return f"snapshot:{which}#{_local_identity(child, files)}"
     if source.startswith("parents:"):   # the child's identity; the parents found are added by _chain_identity
         folders, _, child = source[len("parents:"):].partition("#")
-        return f"parents:{folders}#{_local_identity(child)}"
+        return f"parents:{folders}#{_local_identity(child, files)}"
     parts, selector = joined_members(source) or (parts, selector)
     out = []
     for part in parts:
@@ -1212,17 +1213,19 @@ def _local_identity(source: str) -> str:
         if winpath.exists(part):
             stat = os.stat(part)
             out.append(f"{os.path.abspath(part)}|{stat.st_size}|{stat.st_mtime_ns}")
+            if files is not None:
+                files.append([os.path.abspath(part), stat.st_size, stat.st_mtime_ns])
         else:
             out.append(redact(part) if part.startswith(("http://", "https://")) else part)
     return "+".join(out) + (f"#{selector}" if selector else "")
 
 
-def _chain_identity(disk) -> str:
+def _chain_identity(disk, files: list | None = None) -> str:
     """The parents a differencing disk actually opened, each as _local_identity gives it: a local index built on a
     chain is not reused once a parent is replaced, wherever the parent was found (beside the child, a parents:
     folder, a VHD Set's .avhdx)."""
     # A Parallels bundle's image files: writing to one changes neither the folder's size nor its time
-    out = [_local_identity(path) for path in getattr(disk, "identity_files", None) or []
+    out = [_local_identity(path, files) for path in getattr(disk, "identity_files", None) or []
            if isinstance(path, str) and not path.startswith(("http://", "https://"))]
     # A sparse bundle's bands, the same way: a band rewritten in place changes neither the folder's size nor time
     bands = disk.band_identity() if hasattr(disk, "band_identity") else None
@@ -1232,8 +1235,8 @@ def _chain_identity(disk) -> str:
     while layer is not None and len(out) < MAX_CHAIN:
         source = getattr(layer, "source", "")
         if source:
-            out.append(_local_identity(source))
-        out += [_local_identity(path) for path in getattr(layer, "identity_files", None) or []
+            out.append(_local_identity(source, files))
+        out += [_local_identity(path, files) for path in getattr(layer, "identity_files", None) or []
                 if isinstance(path, str) and not path.startswith(("http://", "https://"))]
         layer = getattr(layer, "parent", None)
     return "".join(f"<{part}" for part in out)
@@ -1598,6 +1601,10 @@ class Session:
         path = _index_path(self.source, self.disk, self.volume.label)
         if self.disk.cache_path is None:
             path.parent.mkdir(parents=True, exist_ok=True)
+            if cachefolders.recorded(path.parent) is None:
+                files: list = []
+                _local_identity(self.source, files), _chain_identity(self.disk, files)
+                cachefolders.record(path.parent, self.source, files)
         return path
 
     @property
@@ -5636,6 +5643,36 @@ def cmd_doctor(args):
     return 1 if doctor.failed(findings) else 0
 
 
+def cmd_cache(args):
+    """The cache's folders of local images, and those of no more use deleted when asked (cachefolders.py)."""
+    rows = cachefolders.survey(CACHE)
+    counts = {state: [row for row in rows if row["state"] == state] for state in cachefolders.STATES}
+    chosen = [row for row in rows if row["state"] in (args.clear or ())]
+    gone, left = cachefolders.clear(CACHE, chosen) if args.yes and chosen else ([], [])
+    if args.yes and not args.clear:
+        raise SystemExit("--yes is for --clear: name the state whose folders are to be deleted")
+    if args.format == "json":
+        print(json.dumps({"cache": str(CACHE), "folders": rows, "deleted": [row["folder"] for row in gone],
+                          "left": [row["folder"] for row in left]}, indent=1))
+        return 1 if left else 0
+    _out(f"{len(rows)} folders of local images in {CACHE}, {_size(sum(row['bytes'] for row in rows))}")
+    for state, held in counts.items():
+        if held:
+            _out(f"  {state:8} {len(held):>7} {_size(sum(row['bytes'] for row in held)):>9}  {cachefolders.STATES[state]}")
+    shown = chosen if args.clear else rows if args.all else []
+    for row in shown:
+        when = (bounded.utc_text(int(row["written"])) if row["written"] else None) or "-"
+        of = ", ".join(row["files"][:3]) or row["source"] or "-"
+        _out(f"{row['folder']}  {row['state']:8} {_size(row['bytes']):>9}  {when}  {_printable(of)}")
+    if args.yes:
+        log(f"deleted {len(gone)} folders, {_size(sum(row['bytes'] for row in gone))}"
+            + (f"; {len(left)} left: written to within the last hour, changed since they were listed, or in use" if left else ""))
+        return 1 if left else 0
+    if args.clear:
+        log(f"nothing was deleted: add --yes to delete these {len(chosen)} folders")
+    return 0
+
+
 def cmd_installs(args):
     """macOS install history (see ops.run_installs)."""
     from . import ops
@@ -8395,6 +8432,15 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                       "nothing")
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.set_defaults(func=cmd_doctor)
+
+    p = sub.add_parser("cache", help="the cache's folders of local images: how many are of an image that is gone or changed, or were made "
+                                     "by an earlier cdexp; --clear STATE --yes deletes those")
+    p.add_argument("--all", action="store_true", help="list each folder, with its image's path")
+    p.add_argument("--clear", action="append", choices=list(cachefolders.CLEARED), metavar="STATE",
+                   help="list the folders of this state (missing, changed, old), which --yes deletes (repeatable)")
+    p.add_argument("--yes", action="store_true", help="delete the folders that --clear names: their indexes, never an image")
+    p.add_argument("--format", choices=["text", "json"], default="text")
+    p.set_defaults(func=cmd_cache)
 
     p = sub.add_parser("reproduce", help="run fixed commands on the test images and hash every output (a source "
                                          "checkout); --compare runs from other machines and name each difference")
