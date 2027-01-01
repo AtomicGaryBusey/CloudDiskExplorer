@@ -77,6 +77,7 @@ class Record:
     recovered: str | None = None    # why the file header does not account for it, if it does not
     number: int | None = None       # the record header's own number, which the file header counts (see read)
     left: bool = False              # left past the end of its chunk's records by an earlier use of the chunk
+    written: int = -1               # of one past that end: the FILETIME in its record header
 
 
 @dataclass
@@ -154,23 +155,23 @@ def _record_at(chunk: bytes, offset: int) -> tuple[int, int] | None:
 
 def _records(chunk: bytes, end: int, gaps: list):
     """(offset, size, record header number) of each whole record of a chunk, chained from its header by size. Where
-    the chain breaks before `end` (its free space), the next whole record is looked for, and the bytes passed over go
-    in `gaps`, (from, to)."""
+    the chain breaks, the next whole record is looked for, and the bytes passed over before `end` (its free space) go
+    in `gaps`, (from, to). In the free space too: the newest record seldom ends where an older one begins, and older ones were
+    lost without a word there (50 in one chunk of a public test log)."""
     offset = CHUNK_HEADER
     while offset + 28 <= len(chunk):
         found = _record_at(chunk, offset)
         if found is None:
-            if offset >= end:
-                return
             after = offset
-            while found is None:
-                after = chunk.find(RECORD_SIGNATURE, after + 1, end)
-                if after < 0:
-                    if chunk[offset:end].strip(b"\0"):
-                        gaps.append((offset, end))
-                    return
-                found = _record_at(chunk, after)
-            gaps.append((offset, after))
+            while found is None and after >= 0:
+                after = chunk.find(RECORD_SIGNATURE, after + 1)
+                found = _record_at(chunk, after) if after >= 0 else None
+            if 0 <= after < end:
+                gaps.append((offset, after))
+            elif chunk[offset:end].strip(b"\0"):
+                gaps.append((offset, end))
+            if found is None:
+                return
             offset = after
         yield offset, *found
         offset += found[0]
@@ -183,6 +184,32 @@ class FileTime(datetime.datetime):
     ns: int
 
 
+_TEXT_TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
+
+
+def _text_time(text) -> FileTime | None:
+    """The time of a forwarded event: a collector keeps the record it was sent, where the time is text
+    (2019-11-08T23:20:54.670500400Z), up to the nanosecond. None for any other text."""
+    found = _TEXT_TIME.fullmatch(text) if isinstance(text, str) else None
+    if not found:
+        return None
+    nanos = int((found[2] or "").ljust(9, "0"))
+    try:
+        when = datetime.datetime.fromisoformat(found[1]).replace(tzinfo=datetime.timezone.utc)
+    except ValueError:          # a month 13
+        return None
+    out = FileTime(when.year, when.month, when.day, when.hour, when.minute, when.second, nanos // 1000, tzinfo=datetime.timezone.utc)
+    out.ns = (when - datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)) // datetime.timedelta(seconds=1) * 10**9 + nanos
+    return out
+
+
+def _filetime(raw: int) -> datetime.datetime | None:
+    try:
+        return _FILETIME_1601 + datetime.timedelta(microseconds=raw // 10)
+    except OverflowError:
+        return None
+
+
 PAST_9999 = "past the year 9999: FILETIME "
 _FILETIME_1601 = datetime.datetime(1601, 1, 1, tzinfo=datetime.timezone.utc)
 
@@ -192,9 +219,8 @@ def _exact_filetime(stream):
     many present-day times (2 of 5 TimeCreated values in dissect's own test log, 8 of 20 in a Windows 11 one), and
     drops the 100 ns digit."""
     raw, = struct.unpack("<Q", stream.read(8))
-    try:
-        when = _FILETIME_1601 + datetime.timedelta(microseconds=raw // 10)
-    except OverflowError:
+    when = _filetime(raw)
+    if when is None:
         return f"{PAST_9999}{raw}"          # as 0x7fffffffffffffff, "never", is (Windows shows year 0828 for it)
     out = FileTime(when.year, when.month, when.day, when.hour, when.minute, when.second, when.microsecond,
                    tzinfo=datetime.timezone.utc)
@@ -617,8 +643,8 @@ class Left:
         self._log, self._own = log, None
         self.copies = self.given = self.mixed = 0
         self.guessed = 0                    # ANSI strings of the log that are not UTF-8
-        self.lost: list = []                # the record header numbers of those that could not be decoded
-        self.highest = -1                   # the log's own highest record header number
+        self.lost: list = []                # (record header number, its FILETIME) of those that could not be decoded
+        self.highest = self.latest = -1     # the log's own highest record header number, and newest FILETIME in one
         # each chunk's first record header number: a chunk's records go on only with one that starts no other
         self.starts = {struct.unpack_from("<Q", log, at + CHUNK_HEADER + 8)[0]
                        for at in range(4096, len(log) - CHUNK_HEADER - 28, CHUNK_SIZE)
@@ -627,6 +653,15 @@ class Left:
         self.firsts: set = set()            # (EventRecordID, time) of each chunk's first own record
         self.held: list = []
 
+    def own(self, number: int, written: int) -> None:
+        self.highest, self.latest = max(self.highest, number), max(self.latest, written)
+
+    def newer(self, number: int, written: int) -> bool:
+        """Whether a record is the log's newest, which its chunk's header does not count yet, and no earlier use's: by its number
+        and its time. A new log numbers from 1, and another's leftovers have higher numbers: by the number alone 52 records of
+        up to nine days before a log's first were called its newest."""
+        return number > self.highest and written > self.latest
+
     def rest(self):
         """The records held back until every chunk was read: those that are not one mixed with a chunk's first."""
         for rec in self.held:
@@ -634,7 +669,7 @@ class Left:
                 self.given -= 1
                 self.mixed += 1
                 continue
-            if rec.number > self.highest:       # no earlier use's: it is the log's newest
+            if self.newer(rec.number, rec.written):
                 rec.recovered = rec.recovered.replace(EARLIER_USE, NEWER)
             yield rec
 
@@ -653,17 +688,21 @@ class Left:
         if self.guessed:
             problems.append(f"{self.guessed} {CODE_PAGE_NOTE}: a log does not record their code page, so where the "
                             f"program that wrote one used another, its letters past plain ASCII are others")
-        newer = [n for n in self.lost if n > self.highest]
+        newer = [n for n, written in self.lost if self.newer(n, written)]
         if newer:
             problems.append(f"{len(newer)} record(s) past the end of a chunk's records, numbered after every other "
                             f"record of the log, could not be decoded: record header number {_first_of(newer)}")
         lost = len(self.lost) - len(newer)
         found = self.copies + self.given + lost + self.mixed
+        # (no time where the header's is plainly none: one of a real log said 1617)
+        times = sorted(time for n, written in self.lost if not self.newer(n, written)
+                       and (time := _filetime(written)) is not None and 2000 <= time.year < 2100)
+        when = f"; those were written {times[0]:%Y-%m-%d %H:%M:%S} to {times[-1]:%Y-%m-%d %H:%M:%S} UTC by their headers" if times else ""
         if found:
             problems.append(f"{found} {LEFT_NOTE}: {self.copies} are copies of records the log has, left out; "
                             f"{self.mixed} have the time and number of a record the log has written over another's "
                             f"data, left out; {self.given} are given, and say so in `recovered`; {lost} could "
-                            f"not be decoded (what they need was written over)")
+                            f"not be decoded (what they need was written over){when}")
 
 
 def _end(chunk: bytes) -> int:
@@ -704,6 +743,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
     reader, gaps, failed, why, read = binxml.Reader(chunk), [], [], None, set()
     newest, told, behind = None, 0, 0       # `behind`: of those failed, the ones the chunk's header does not count
     for offset, size, header_number in _records(chunk, end, gaps):
+        written, = struct.unpack_from("<Q", chunk, offset + 16)
         if offset >= end:
             if left.is_copy(offset, chunk[offset:offset + size]):
                 left.copies += 1
@@ -716,20 +756,20 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
             except Exception as exc:
                 reader.unread, reader.guessed = unread, guessed
                 if follows:                 # a record of the log's own, so its loss is said as one
-                    left.highest = max(left.highest, header_number)
+                    left.own(header_number, written)
                     failed.append(header_number)
                     why = why or type(exc).__name__
                     _after_failed(reader, chunk, checked)
                     behind += 1
                 else:
-                    left.lost.append(header_number)
+                    left.lost.append((header_number, written))
                 continue
-            rec.number, rec.left = header_number, not follows
+            rec.number, rec.left, rec.written = header_number, not follows, written
             rec.recovered = f"past the end of its chunk's records (byte {end} of it): " + (
                 "it follows on from them, so the chunk's header may be behind" if follows else
                 EARLIER_USE)
             if follows:
-                left.highest = max(left.highest, header_number)
+                left.own(header_number, written)
             left.given += rec.left
             yield rec
             continue
@@ -738,7 +778,7 @@ def chunk_records(chunk: bytes, number: int, where: str, problems: list[str], sh
                 _distrust(reader, *gap)
         told = len(gaps)
         newest = header_number
-        left.highest = max(left.highest, header_number)
+        left.own(header_number, written)
         try:
             rec = _record(reader.record(offset, size), number, reader)
         except Exception as exc:
@@ -807,6 +847,8 @@ def _record(event, chunk: int, reader) -> Record:
     when = get("TimeCreated_SystemTime")
     if when is None:
         raise ValueError("no time")         # every record has one: its System element is damaged
+    if not isinstance(when, datetime.datetime):
+        when = _text_time(when) or when
     if not isinstance(when, datetime.datetime):         # past the year 9999, or a text: Windows gives such an event
         own.put("TimeCreated_SystemTime", when)
         when = None

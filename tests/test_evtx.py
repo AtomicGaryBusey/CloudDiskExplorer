@@ -49,7 +49,7 @@ def test_an_event_time_is_its_filetime_to_the_100_ns(log):
             written[number] = (filetime - evtx.FILETIME_EPOCH) * 100
         at = data.find(b"\x2a\x2a\x00\x00", at + 4)
     records, problems = _read(data)
-    assert records and not problems
+    assert records and not evtx.read_in_part(problems)
     for r in records:
         assert r.time_created.ns == written[r.number], r.number        # by the record header's own number
         assert r.time_created.microsecond == r.time_created.ns // 1000 % 1_000_000, r.number
@@ -69,7 +69,10 @@ def _with_header(data, chunks=None, flags=None):
 
 def test_every_record_of_a_windows_log():
     records, problems = _read(DISSECT_LOG.read_bytes())
-    assert problems == []
+    # another log's records of up to nine days before, in what Windows did not clear: said, and not called this log's newest although
+    # their numbers are higher
+    assert len(problems) == 1 and problems[0].startswith(f"52 {evtx.LEFT_NOTE}: 0 are copies") and "52 could not be decoded" in problems[0]
+    assert "; those were written 2021-07-13 08:53:06 to 2021-07-22 15:49:22 UTC by their headers" in problems[0] and not evtx.read_in_part(problems)
     # Write-EventLog's entry types as levels: Information 4, Error 2, Warning 3, both audits 0
     assert [(r.record, r.event_id, r.level) for r in records] == [(1, 1, 4), (2, 2, 2), (3, 3, 3), (4, 65534, 0),
                                                                   (5, 5, 0)]
@@ -119,7 +122,7 @@ def test_the_command_reads_the_logs_folder_and_filters(tmp_path, monkeypatch):
     rows, result = run()     # the default folder: every .evtx under it, any case, nothing else
     assert len(rows) == 10 and {r["file"] for r in rows} == {f"{LOGS}/TestLogX.evtx", f"{LOGS}/Sub/Other.EVTX"}
     assert {k: v for k, v in result.summary.items() if k not in ("events", "clearings_checked", "per_file")} == {
-        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "linked_logons_unmatched": 0, "problems": 0, "dirty": 0,
+        "files": 2, "records": 10, "shown": 10, "recovered": 0, "linked_logons": 0, "linked_logons_unmatched": 0, "problems": 2, "dirty": 0,
         "audit_policy": []}
     # each file's own count (the MCP server's round r1224): which log held how many
     assert sorted((f["file"], f["records"], f["shown"]) for f in result.summary["per_file"]) == [
@@ -195,7 +198,7 @@ def test_records_the_file_header_does_not_account_for():
     assert len(records) == 10 and [r.chunk for r in records[5:]] == [1] * 5
     assert all(r.recovered is None for r in records[:5])
     assert all(r.recovered.startswith("chunk 1: past the 1 chunk(s)") for r in records[5:])
-    assert "5 record(s) the file header does not account for" in problems[-1]
+    assert any("5 record(s) the file header does not account for" in p for p in problems)
     # a dirty header that counts no chunk at all
     records, problems = _read(_with_header(data, chunks=0, flags=evtx.DIRTY))
     assert len(records) == 5 and all(r.recovered for r in records)
@@ -297,7 +300,7 @@ def test_dirty_headers_are_one_note_not_one_per_file(tmp_path, monkeypatch):
     list(result.rows)
     dirty = [n for n in result.notes if "marked dirty" in n]
     assert len(dirty) == 1 and dirty[0].startswith("7 file header(s) marked dirty") and dirty[0].endswith("and 2 more")
-    assert result.summary["dirty"] == 7 and result.summary["problems"] == 0
+    assert result.summary["dirty"] == 7 and result.summary["problems"] == 7       # what an earlier use left in each
 
 
 def test_a_drivers_packet_is_decoded():
@@ -1324,6 +1327,40 @@ def test_a_record_whose_time_is_no_filetime_is_given_with_it(monkeypatch, kind, 
     records, problems = _read(log.bytes())
     assert problems == [] and records[0].time_created is None and records[0].record == 1
     assert records[0].data == {"a": "x", "TimeCreated_SystemTime": given}
+
+
+@pytest.mark.parametrize("text, ns", [
+    ("2019-11-08T23:20:54.670500400Z", 1573255254670500400), ("2019-11-08T23:20:54Z", 1573255254 * 10**9), ("2019-11-08T23:20:54.5Z", 15732552545 * 10**8),
+    ("2019-13-08T23:20:54Z", None), ("2019-11-08T23:20:54", None), ("2019-11-08T23:20:54.1234567890Z", None)])
+def test_the_time_of_a_forwarded_event_is_text(monkeypatch, text, ns):
+    """A collector keeps an event as it was sent, its time as text: none had a time, and --after and a sort missed each."""
+    system = made._system()
+    system[2][7] = ("TimeCreated", [("SystemTime", made.sub(4, made.STRING))], [])
+    log = made.Log()
+    with monkeypatch.context() as patched:
+        patched.setattr(made, "_system", lambda: system)
+        log.add([("EventData", [], [made.data("a", "x")])], [(made.STRING, text.encode("utf-16-le"))])
+    (record,), problems = _read(log.bytes())
+    assert problems == []
+    if ns is None:
+        assert record.time_created is None and record.data == {"a": "x", "TimeCreated_SystemTime": text}
+    else:
+        assert record.time_created.ns == ns and record.data == {"a": "x"}
+        assert record.time_created.microsecond == ns // 1000 % 10**6 and record.time_created.utcoffset().total_seconds() == 0
+
+
+def test_older_records_are_found_where_none_begins_at_the_free_space():
+    """The newest record seldom ends where an older one begins: then none of a chunk's older ones was given or counted."""
+    old = bytes(_numbered(9)[0].chunks[0])
+    whole = bytearray(_numbered(1)[0].bytes(under={0: old}))
+    chunk = memoryview(whole)[4096:4096 + evtx.CHUNK_SIZE]
+    end = evtx._end(bytes(chunk))
+    places = [at for at, _, _ in evtx._records(bytes(chunk), end, []) if at >= end]
+    assert places                                       # older ones are there
+    chunk[end:end + 4] = b"\x01\x02\x03\x04"             # and now none begins where the free space does
+    gaps: list = []
+    after = [at for at, _, _ in evtx._records(bytes(chunk), end, gaps) if at >= end]
+    assert after == [at for at in places if at > end] and after and gaps == []
 
 
 def _calls(monkeypatch, owner, name):

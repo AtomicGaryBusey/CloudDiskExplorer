@@ -90,7 +90,11 @@ def parse(buf: bytes, counts: Counter, id128: bool = False, directory_low: bool 
     while off + 8 <= len(buf):
         length, major = struct.unpack_from("<IH", buf, off)
         if length == 0:
-            off = (off // 4096 + 1) * 4096  # records never span a 4 KiB USN page
+            # records never span a 4 KiB USN page, whose end is zeros after the last that fits. Zeros can come before one
+            # as well (38 records after 320 zero bytes in a Windows Server 2012 R2's): on to what is not zero in this page
+            page = (off // 4096 + 1) * 4096
+            rest = len(buf[off:page].lstrip(b"\0"))
+            off = max(off + 8, (min(page, len(buf)) - rest) & ~7) if rest else page
             continue
         if length < 0x3C or length > 4096 or off + length > len(buf) or major not in (2, 3, 4):
             off += 8

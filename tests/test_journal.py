@@ -70,6 +70,17 @@ def test_versions_2_and_3_are_read_and_4_counted():
     assert journal.flag_names(records[1].reason, journal.REASONS) == ["FILE_DELETE", "CLOSE"]
 
 
+def test_records_after_zeros_in_a_page_are_read():
+    """A Windows Server 2012 R2's journal had 38 records after 320 zero bytes in one page: passed by without a word."""
+    one = _record(2, "one.txt", 40, 5, 0x100)
+    page = (bytes(320) + one + one).ljust(4096, b"\0")
+    counts = Counter()
+    found = list(journal.parse(page + bytes(8192) + bytes(8) + one, counts))
+    assert [r.name for r in found] == ["one.txt"] * 3 and counts == {2: 3}
+    # a length of 0 with something after it ends, and is no record
+    assert list(journal.parse(b"\0\0\0\0\2\0\0\0" * 1024, Counter())) == [] and list(journal.parse(bytes(300) + b"\1", Counter())) == []
+
+
 def test_paths_of_deleted_folders_come_from_the_journal(env, image, capsys):
     rows = _csv(capsys, str(image), "--name", "g1000.txt", "--reason", "FILE_DELETE")
     # Both folders are gone from the volume; churn1 is named only by a record after these.
