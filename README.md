@@ -12,7 +12,7 @@ Use it from the command line (`cdexp`) or in your browser (`cdexp gui`).
 > [!NOTE]
 > This is version 0.1, in early development. [Known limits](docs/user-guide/cli.md#limits) tells you what it cannot do.
 >
-> These pages describe the newest code, of 31 December 2026. Version 0.1.1 is older and does not have all of it.
+> These pages describe version 0.1.2, of 1 January 2027.
 > [Which version to install](docs/user-guide/install.md#which-version-to-install) tells you more.
 
 ## Start

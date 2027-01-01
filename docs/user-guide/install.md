@@ -28,7 +28,7 @@ A cloud account is necessary only for disks in that cloud.
 
 [Release notes](../release-notes/index.md) tells you what changed in each version.
 
-**These pages describe the newest code, of 31 December 2026.** Version 0.1.1 is older. For example, it does not have
+**These pages describe version 0.1.2, of 1 January 2027.** Version 0.1.1 is older. For example, it does not have
 **Carve pictures…** in the graphical interface. To see which version you have, type `cdexp --version`.
 
 ## Optional parts

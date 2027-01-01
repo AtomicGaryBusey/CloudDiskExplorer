@@ -49,7 +49,7 @@ needs a change to the code, **weak** needs only a setting or a new name.
 | HTTP `Server` header (loopback only) | `cdexp-gui` | medium |
 | Local folders | `~/.config/clouddiskexplorer`, `~/.cache/clouddiskexplorer` | weak |
 | Process or command line | `cdexp`, `CloudDiskExplorer`, `python -m cdexp` | weak |
-| HTTP `User-Agent` | `cdexp/VERSION`, for example `cdexp/0.1.1` | weak |
+| HTTP `User-Agent` | `cdexp/VERSION`, for example `cdexp/0.1.2` | weak |
 
 ## On a computer that runs cdexp
 
@@ -147,7 +147,7 @@ version of 2026-12-21:
 
 ```http
 GET /disk.img?sv=...&sig=... HTTP/1.1
-User-Agent: cdexp/0.1.1
+User-Agent: cdexp/0.1.2
 Accept-Encoding: gzip, deflate
 Accept: */*
 Connection: keep-alive

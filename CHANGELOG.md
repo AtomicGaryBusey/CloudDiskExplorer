@@ -1,8 +1,828 @@
 # Changelog
 
-## Unreleased (0.1.2.dev0)
+## 0.1.2 (2027-01-01)
+
+### Known in this release
+
+Each of these can give a result that is wrong or not complete, with no word of it:
+
+- A file that is encrypted on ext4 (fscrypt, Android) is exported and hashed as it lies on the disk.
+- NTFS files that were deleted together with their folder are under `/$Orphan`, without the path that they had.
+- Of two file systems that are both valid in one partition, one can be opened with no word of the other.
+- A FAT file with the volume label attribute is not listed.
+- Records of an event log whose time cannot be read are left out under `--after` and `--before`, and not counted.
+- `browser-history` does not know the folders of browsers on Android, nor `tcc` those of iOS, and both say "none found" there.
+
+No folder or file that iCloud itself emptied has been examined: how cdexp tells them was tested with images that carry macOS's mark for it.
+
+docs/stable-builds.md lists what else is known of `stable-20270101`, the build that this release was made from.
 
 <!-- commits since 711788c2306045e6d7c630e5fb3201e1270dbaf1 -->
+### stable-20270101 is named: a45bdc3a (2027-01-01, a4cebb32)
+The notes of 0.1.2 also say what is known to be wrong and is not corrected
+in it.
+
+### Release notes of 0.1.2: what was corrected in the night to January 1 (2027-01-01, e0253f97)
+
+### persistence: a system in a folder is said to be not looked at (2027-01-01, fb10323d)
+A collection's zip has the files of the system in a folder (C/Windows,
+uploads/auto/etc). The command looks at the root of a volume, so it read
+nothing there and said "none found". It names the folder now, and for a
+Windows also which commands read what it does not.
+
+### EROFS: an end kept beside the index as it is is not rotated (2027-01-01, f79d186e)
+mkfs.erofs -E ztailpacking,fragments keeps the packed inode's end beside its
+index where it does not compress. It was read as the bytes of a block are,
+rotated: where it crosses a block boundary, the ends of files came out as wrong
+bytes, with no word of it. Linux reads such an end straight.
+
+Found by comparing random images with Linux 7.0. cli.md says what three
+releases of mkfs.erofs and its development version wrote wrongly themselves.
+EROFS volumes are indexed again, as a folder or a link can be read from there.
+
+### TODO: Windows places left by the audit; the guide: pictures are in the menu (2027-01-01, 52036a73)
+- TODO.md has what the audit of Windows coverage found and 0.1.2 does not
+  fix, and two ways to write less to the disk in our tests.
+- slack-and-free-space.md said that picture carving has no menu item. It
+  has one: Any volume > Carve pictures.
+
+### evtx, journal: forwarded events' times, and records passed by in silence (2027-01-01, 04720712)
+Three faults found by reading public sample files with an independent
+reader's numbers beside ours:
+
+- a forwarded event keeps its time as text: it had no time here, so a
+  sort, --after and --before missed it. Read to the nanosecond.
+- older records in a chunk's free space were found only if one began
+  exactly where that space begins; else none was given or counted. The
+  next whole one is looked for now: 78 more events in the logs of a
+  Windows 10 image, none of the others changed.
+- such a record is called the log's newest only if its time is newer too,
+  not by its number alone: a new log numbers from 1. Of those that cannot
+  be decoded, the note gives the first and last time.
+- a change journal's records after zeros inside a page were passed by.
+
+### launched, crypto-inventory: what cannot be read is said, a planted passwd (2027-01-01, 50af1666)
+The commit security reviews of 9d4b06fd and d7042abf:
+- a program whose DisplayName cannot be read, or is past the values read,
+  makes the list not whole, and so does a SOFTWARE hive that cannot be
+  read, also with no program read at all;
+- an /etc/passwd with a Windows or macOS account's folder in it no longer
+  has that account's key files compared as on Linux.
+
+### Windows: key files in any case, whose history it is, and many .job files (2027-01-01, d7042abf)
+The commit security review of 5ae080cb:
+- SSH file names on Windows and macOS are compared in any case, as those
+  systems open them; on Linux exactly;
+- ps-history names an account only for a file right under its profile: a
+  copy deeper in the profile has no user;
+- .job files are counted to a limit, in one pass.
+
+### system, launched: a damaged list of programs is never called whole (2027-01-01, 9d4b06fd)
+The commit security review of d542a7f4. The hive reader gives no subkeys
+where their list cannot be read and raises nothing, so an account with a
+damaged key counted as fully read:
+
+- registry.open_whole says whether "not there" is certain, from the
+  damage on record of each key on the way, not from a note's words;
+- SOFTWARE has the same: programs_for_all_not_whole, in the summary of
+  launched too, and its programs are then not compared;
+- tasks: .job files are also made by older programs on a later Windows
+  (two on a Windows 7 image), and the note says so.
+
+### Windows: four commands no longer say what is not so (2027-01-01, 5ae080cb)
+An audit of our Windows coverage found them, on made-up volumes:
+
+- persistence said "none found" on a Windows; it reads none of what
+  starts there, and says that now, with what to use.
+- tasks compared the registry of Windows.old with today's task files, and
+  called its tasks changed or without a file. Each registry goes with the
+  files of its own installation. .job files (Windows XP, `at`) are named
+  as not read.
+- ps-history read the users' profiles only: SYSTEM's, the service
+  accounts' and Windows.old's too. `user` is empty for a copy elsewhere.
+- crypto-inventory looked for SSH keys in Linux' folders only, where the
+  guide promised macOS and Windows: Users, ProgramData\ssh with
+  administrators_authorized_keys, Windows.old, the system accounts.
+
+### system, launched: three more ways an account's list could mislead (2027-01-01, d542a7f4)
+The commit security review of 979f3812:
+- a program that only a jump list says ran is in ran_installed_by_account
+  too, when only an account's own key matches it;
+- an account whose key or subkey list could not be read, or was not
+  looked for to the end, is in programs_not_read, and is not compared;
+- a hive under Windows.old claims no folder of today's account of the
+  same name.
+
+### tests: only a real folder is handed to the cache deletion (2027-01-01, 0a2d83cd)
+A mutant that took the check away survived, as the deletion itself also
+refuses links and files. The test looks at the first of the two guards.
+
+### system, launched: what an account writes hides and misnames nothing (2027-01-01, 979f3812)
+The commit security review of c806b67f, five findings. An account can
+write the Uninstall keys of its own NTUSER.DAT, so:
+
+- such an entry claims only folders and runs of that account's own
+  profile, by folder and by name;
+- a program that only such an entry matches is named in the summary's
+  ran_installed_by_account, with a note: it is no proof of an installer;
+- an NTUSER.DAT that is not where Windows keeps one (a copy in a folder
+  called like another account) has no `profile`, claims nothing, and is
+  said in a note;
+- each account has its own limit (500), so none pushes out another's;
+- --against does not compare an account whose hive was not read, or not
+  in full, on one side: not_compared says which and why.
+
+### launched: say which accounts' own programs were not read, and a feature (2027-01-01, 7dccb17c)
+The MCP server asked: with an older cdexp it has to warn that
+ran_not_installed also lists programs installed for one account, and a
+launched job had nothing to tell old from new. New feature
+system-user-programs; the summary has programs_not_read.
+
+### system, launched: programs installed for one account are read too (2027-01-01, c806b67f)
+On Windows a program can be installed for all accounts or for one. The
+Uninstall keys of the second kind are in the account's NTUSER.DAT, which
+was not read, and nothing said so: on a Windows 10 image 6 of 28 programs
+were missing, and `launched` listed those that ran as run with no
+Uninstall key.
+
+- `system`: each program has `user` (null: for all accounts) and `hive`;
+  a hive that cannot be read is named in a note and programs_not_read.
+- `launched`: such an entry also claims a folder in that account's own
+  AppData, said to be an inference. With no InstallLocation it claims
+  nothing outside that profile.
+- --against matches by hive and key, so that one key in two accounts is
+  two programs.
+- The notes say that Microsoft Store packages have no Uninstall key.
+
+### AI apps: the places of both ways to install on Windows (2027-01-01, b440e7c0)
+For one account and for all accounts, as the owner asked.
+
+### The window check of the cache deletion; Qwen and Bionic among the AI apps (2027-01-01, 3ef813a8)
+
+### cache --clear: a folder that was removed in part is not called deleted (2027-01-01, e8c9d1b7)
+- A folder that could not be removed whole counted as deleted, and nothing
+  said that a part of it was still there. It now counts as left, and its
+  new name ("deleting-...") is given, with exit status 1.
+- What an earlier, stopped deletion left is tried again also when no folder
+  has the named state now.
+- A file or a link with such a name is not cdexp's: it is not touched, and
+  its name is given.
+- A folder in which only a new empty folder was made is in use: the times of
+  the folders count now, not those of the files alone.
+
+The API gives `leftovers`, and the page says it.
+
+### Design of the AI agents analysis, begun: how text of a conversation is given (2027-01-01, 5f92cfa4)
+
+### Three notes of the engineering review: VSS block address, taskkill, "1 report" (2027-01-01, bfa23763)
+A next block past every possible place is a VSS error where the size of the
+disk is not known. ci.py ends a process itself when taskkill waits or refuses.
+
+### linuxaudit: of typed text only the fields that the kernel writes, in their order (2027-01-01, 221568d5)
+A quoted name took any text, a type could carry text after it, and DATA= in
+capitals was not taken for typed text. From the engineering review of
+2027-01-01. Checked against Linux 3.10, 4.18, 5.15, 6.8 and 6.17.
+
+### UPSTREAM_ISSUES: the day each issue was opened, in the State column (2027-01-01, cb18d79c)
+Read from GitHub for all 45. A test wants the date in every row.
+
+### README: the statement of independence and trademarks is on the landing page again (2027-01-01, 94c747a7)
+
+### Seven reports filed: dissect.ntfs #78, dissect.util #170 to #172, dissect.qnxfs #9 to #11 (2027-01-01, 7c62a51b)
+
+### Upstream reports: seven texts, each run against the newest code (2027-01-01, 8b4b98d0)
+Two faults are fixed on dissect.util main since, and are not reported.
+
+### UPSTREAM_ISSUES in order: by project, then by number (2027-01-01, faddcf15)
+A test keeps it so.
+
+### README: links named in plain words (2027-01-01, 06ae31ce)
+
+### UPSTREAM_ISSUES: the test image scripts for libfshfs #16 and #17 are offered (2027-01-01, 17cfcd22)
+
+### CREDITS.md and UPSTREAM_ISSUES.md, moved out of the README (2027-01-01, 5aad727f)
+The README's credits are a file of their own, every line kept. The bugs reported to other projects are a tracker of their own, with
+the state of each read from its project today. The README links to both, and each is a page of the documentation site.
+
+### Seven fixes offered to dissect, and their security review (2027-01-01, c45c1c99)
+dissect.volume #104 to #107, dissect.fat #53, dissect.extfs #62 and dissect.xfs #65, each rebased on the library's main of today and
+checked with its own tests. The fix for FAT12 tables follows after #53.
+
+### test_vssfix: a block that overlaps the end of the one before it (2027-01-01, 2c9f880a)
+
+### vss: blocks of a chain that overlap are refused (2027-01-01, 2865a141)
+A shadow copy's lists are chains of 16 KiB blocks, and each block was read once, but blocks could overlap. A made-up volume with
+headers 48 bytes apart gave about 340 times its own bytes in memory. A block that overlaps one already read is an error now, which
+the callers take as before: this volume has no shadow copies that can be read.
+
+### cache --clear: a folder written to since it was listed is left (2027-01-01, c686aba8)
+The time in the list was believed, so a folder in use again could be deleted. The keep-alive test now
+ends the server's loop before it closes the socket, which Windows reports as a fault. Found by the
+engineering review.
+
+### check-disk: no address that is held in memory only in "read without" (2027-01-01, f17e4ea2)
+For a Storage Spaces disk made of such addresses, the source that check-disk gives to read without one
+member had their host and path. Such an address is also known now with its host in capitals or with the
+usual port. Found by the engineering review.
+
+### linuxaudit: no form of a record gives the text that was typed in it (2027-01-01, 8c5a49e4)
+A record of typed text (TTY, USER_TTY) was read like the others before its text was left out. With a
+log line that is damaged or made up, text that looks like msg='...', like the names that auditd adds,
+or a type in another way of writing (UNKNOWN[01319], tty) was shown. Now only a few fields in the
+form that the kernel writes are taken, up to the first thing that is none of them, and the field
+`data` gives its length alone in every record. Found by the engineering review; in no release.
+
+### TODO: dissect.fat's rewritten reader, checked against our reports (2027-01-01, 3c3130e7)
+Loops are still followed, the exFAT folder case is gone, and FAT12 tables lose their last quarter.
+The libfshfs replies are marked as posted.
+
+### ci: a validation that gave no report is no pass, and its line says so (2027-01-01, 1cdcd1fa)
+A validation step that was ended before its first report was summed up as "0 reports, all met or
+partly met" (Windows x64, 34c25d09; the run as a whole was rightly "NOT passed"). Its line now
+says that nothing was validated. A step that ends well with no report at all does not count as
+passed any more, and a run without reports is not taken as the one to compare the next with.
+
+### TODO: Copilot artifacts as a feature item, and the libfshfs replies tested again (2027-01-01, b54846c1)
+The two specimen scripts were run again on Mac OS 27.3.1 with the newest libfshfs release: the
+same results. The replies are not posted.
+
+### TODO: the state of our upstream reports, read again (2027-01-01, d683e75b)
+Five of our issues are closed, and others have opened pull requests for many of the rest, some of
+which the list still had as not reported. The hdiutil finding has been reported.
+
+### sweep: a carve that is refused is said at once, with its message (2027-01-01, 8879bc37)
+The step waited two minutes for a result that could not come, and then failed a second time on a
+row that was not there, with no reason in its line (Windows x64, 2026-12-31: an app's entry in
+AppData's access list). It fails once now, with the carve's own message, and the steps after it
+go on. Tried with a normal folder and with one that another account can change.
+
+Also: TODO has the question of that access entry, and the record of stable-20261231b says where
+the window checks carved with the real PhotoRec.
+
+### docs: the notes of 0.1.1 say that a link's signature can be in its manifests (2026-12-31, dd536e8e)
+The same text as on the release's page, each part reproduced with the code of 0.1.1 or 0.1.0.
+
+### docs: a carve from an image inside a disk held in memory only did write the signature in 0.1.1 (2026-12-31, 78e092dc)
+The notes of 0.1.2 said that earlier versions did not write the query of such a URL. Reproduced with
+the code of 0.1.1: the source of an image opened inside the disk has the whole URL in it, and carve
+took the query only from a source that began with http. Found by the lead of the MCP server. In the code of 0.1.0, the browser's export does the same.
+
+### gui: a bundle's bands, read later, are kept out of files too, and check-times --also names no signature (2026-12-31, 92823d08)
+Two findings of the commit security review of f3a2eae7:
+
+- A sparse bundle's bands are opened when they are first read, after the opening has ended. For a
+  disk held in memory only, their URLs went into the cache then. An opener that a disk keeps now
+  remembers that its disk is one of these.
+- The name of a copy given with --also labels its findings in the report. parts:https://...?sig=
+  put its signature there; it now has the same description as everywhere else.
+
+The test of a redirect also looks for the name of the file that it leads to.
+
+### gui: what is opened with a disk held in memory only is written to no file either (2026-12-31, f3a2eae7)
+The commit security review of ca6db90b found three ways past it, all now closed:
+
+- The next segments of a split image, a disk's parent and the like have URLs that cdexp makes
+  itself. Each one that the opening of such a disk makes is now kept out of files too.
+- So is each place that a redirect from such a URL leads to (the audit log named its host and file).
+- carve, and the command line's export, took the query only from a source that began with http:
+  parts:https://...?sig= wrote its signature into each row of the manifest. Both now use the
+  description that the GUI's export uses. This one concerns saved disks as well.
+
+### gui: the host and path of a disk held in memory only are written to no file (2026-12-31, ca6db90b)
+The API's documentation said that such a URL is written to no file. Its query, which has the
+signature of an Azure or AWS link, never was. But its host and path were in the cache's
+source.json, in the log of failed opens and in an export's manifest, all readable only by the
+account that runs cdexp. With a link whose path is the secret, that was the secret.
+
+These records now name it by the start of its SHA-256, so that somebody who has the URL can
+compare it. A "raw:" source in front of such a URL showed its path in the disk's description too.
+
+Found with the owner, in a test of the approval dialogs for secrets in 1Password.
+
+### Merge: the README links to the documentation sites (2026-12-31, 39b0fc7a)
+
+### tests: the analyses that take a pattern are six with linuxaudit, and a seventh fails no count (2026-12-31, a8702a29)
+Found by the whole run on Linux ARM64.
+
+### docs: the release notes of 0.1.2, and five faults found in 0.1.1 after its release (2026-12-31, 2841e7f8)
+Each of the five was seen with the code of 0.1.1 and of 0.1.0, except the one of messages with several
+text parts, which was recorded before. So was the advice for it with 0.1.1.
+
+### tests: a target after many blocks of an unknown kind is not passed by with no word (2026-12-31, 34c25d09)
+
+### Merge: the GUI guide has its six missing pictures, and says that an index build can be cancelled (2026-12-31, dd2c367d)
+
+### tests: a shortcut's long arguments are taken whole also where Windows comes to them inside another text (2026-12-31, b1ff5117)
+
+### linuxaudit: one odd digit in a log ends no analysis, and many small fields count as the memory that they take (2026-12-31, c337c678)
+
+### tests: a shortcut's arguments of more than 260 characters are taken whole (2026-12-31, 80b41b84)
+
+### tests: seven registry hives whose logs were started again, with what Windows 11 shows of each (2026-12-31, d85dcf53)
+
+### carve: the refusal of a staging folder that others can change says where it is and what to do (2026-12-31, cfdfed6f)
+
+### linuxaudit: the events of the Linux audit log, one row each, on the command line and in the browser (2026-12-31, 01f5b480)
+Sign-ins, commands, account changes, refusals and services, with who signed in and who it ran as, and the serial numbers that are not in
+the log. Text that a person typed is never shown. Compared with ausearch on a real log of 126 events.
+
+### lnk, jumplists: the program that Windows 11 runs is told from one that it does not, where a block is hidden in an overlong text (2026-12-31, 626624b0)
+Nine more files were opened on Windows 11, which gave the program that it started. A block that only the stored lengths lead to is not
+used, and the note says so. A first block that cannot be read is said too.
+
+### registry: logs that are older than a hive they do not follow are said to be older, not its missing changes (2026-12-31, 07cfbad1)
+
+### lnk, jumplists: hidden blocks of extra data that were not all read are said (2026-12-31, 65100bea)
+
+### lnk, jumplists: a target hidden in an overlong text is shown too (2026-12-31, 8add15da)
+The blocks of extra data can name another target. They are read where Windows reads on, also where the overlong text is the last one.
+
+### lnk, jumplists: a shortcut that hides its command in an overlong text shows the one that Windows runs (2026-12-31, 2f374992)
+Windows takes 260 characters of a shortcut's description, relative path, working folder or icon, and reads the next texts from inside
+the rest. Such a file showed the command that does not run. Now it shows what Windows reads, and the note gives the other. Compared with
+Windows 11 on six files made for it; described by HarfangLab in 2025.
+
+### registry: newer log entries after a gap are warned about, and can be shown (2026-12-31, b849e09a)
+Where a hive's own log entries are applied and newer ones come after a gap, the newest changes were left out with an ordinary note.
+Now a warning names them and says that Windows 11 showed those instead, and `reg --apply-unordered-logs` shows the hive so. Where that
+option applies entries that are older than the hive, the reply says it.
+
+Found by comparing six made-up sets of a hive and two logs with Windows 11.
+
+### Merge: the documentation site's build tools have no known vulnerability again (2026-12-31, 5fdd4cb2)
+
+### Merge: the documentation site names its version "Newest code" in the menu, not "Draft" (2026-12-31, a3e48e45)
+
+### tests: the window check of the cache's folders allows for another step's changed image (2026-12-31, 2f5b5b45)
+
+### tests: a registry log entry against the hive's own contents, with an earlier, the same and a later time (2026-12-31, 65d40cb8)
+Asked for by the security review of stable-20261231b.
+
+### ci.py does not start where its tests would run another checkout's cdexp (2026-12-31, 60173378)
+In a second worktree with the first one's environment, the black-box tests ran the first one's code. Found by a new option that it did
+not know.
+
+### tests: a test closes its connection to the GUI's server, which keeps it open now (2026-12-31, 5751736d)
+
+### hashset: the known-bad files that the command finds are marked in the GUI too (2026-12-31, dbe82f7d)
+Only the GUI's own analysis marked them, so a file that `cdexp hashset` had named as known-bad was shown there with no question. A GUI
+that is already running sees the marks, and sees that `cdexp remove` took them away.
+
+### ext4: a volume with bigalloc that lost its superblock is opened by the copy of it (2026-12-31, 328b35b6)
+The copies were looked for only where groups have as many blocks as a block has bits. With bigalloc they have as many clusters, so
+the copy is 2, 4, 8 or more times as far away, and such a volume was shown as not recognised.
+
+### gui: the marks of files that matched a known-bad set stay after a restart (2026-12-31, 5661af9f)
+The GUI asks before it shows or downloads such a file, but forgot them all when it stopped, and then showed the file with no question
+until the hash sets were run again. For a saved disk they are now kept in the configuration folder, with how much of the volume was
+looked up, until the disk is removed. They are not used for another disk that is given the same name.
+Where they cannot be read, the GUI asks about each file of the disk.
+
+### erofs: a compressed file is read whatever its record says of its number of blocks (2026-12-31, 1d8e0d08)
+A file was refused ("more than LZ4 can give") where its size did not fit the count of blocks in its own record. Linux reads by the
+index alone, and a wrong count, or one made so, hid a file that can be read. The size of an index and what an extent gives are
+still checked.
+
+### gui: Settings shows the cache's folders of local images, and deletes those of no more use when asked (2026-12-31, 178253c5)
+As `cdexp cache` does: how many folders are of an image that is there, missing or changed, or were made by an earlier version. A
+deletion is asked about first, with a warning that an image on a drive that is not connected also counts as missing. The API has it
+too (GET /api/cache, POST /api/cache/clear, feature cache-folders). A folder with an open file is left whole on Windows.
+
+### containers: a containerd store that only an imported settings file names is found (2026-12-31, ea2521a1)
+`imports` in containerd's config.toml names other files, by path or by pattern, and each can set where the store is. They are followed
+by the rules in containerd's source, and so are the files in /etc/containerd/conf.d, which newer versions read by themselves. Each place
+named is looked in, as a store that was used before is still evidence. There are limits, and a list cut short is said.
+
+### cache: a new command lists the cache's folders of local images, and deletes those of no more use when asked (2026-12-31, 5edadad0)
+cdexp keeps a folder for the indexes of each local image, and never deleted one: an image that was moved, changed or deleted left its
+folder behind. Each new folder now says which files it is of. `cdexp cache` tells how many are of an image that is there, missing or
+changed, and how many an earlier cdexp made; `--clear STATE` lists them, and with `--yes` deletes them. Nothing is deleted by itself.
+
+### filetype: UTF-16 text with no byte order mark is told as text (2026-12-31, 8d465c15)
+Text whose every second byte is zero in at least half of its characters, as in Latin letters, was given no type. It is "text" now, and a
+text under a picture's extension is said to be one. Eight characters at least, with no control characters but tabs and line ends.
+
+### gui: the file viewer lets you choose a text's encoding, and tells UTF-16 that has no byte order mark (2026-12-31, 2e2fb82f)
+Text in UTF-16 with no byte order mark was shown as UTF-8 with NUL characters between the letters, or as Windows-1252. Text whose every
+second byte is zero, as in Latin letters, is now read as UTF-16, and the viewer says how it told. For any other text there is a choice of
+17 encodings. Where some bytes are not valid in the chosen one, the viewer says so.
+
+A UTF-8 file longer than the viewer's limit was shown as Windows-1252 where the limit fell inside a character. It is read as UTF-8 now.
+
+### registry: old log entries no longer put older contents back into a hive (2026-12-31, fddea847)
+Where a hive's logs held old entries that continue its number, then a gap, then newer ones, only the old ones were applied: what the
+hive had since was shown as it was before, and the newest changes were left out. Entries that bring nothing newer than the hive are
+now left out there, and the newer ones are applied by the same rule as for other logs that do not continue the hive. A note gives
+the entries and the times.
+
+### reg: --without-logs shows a registry file alone, to compare it with what its logs add (2026-12-31, d7a36bb2)
+No log is applied, and a note names those that were left out. GET .../registry has without_logs (feature registry-without-logs).
+
+### gui: a connection to the API carries more than one request (2026-12-31, a1bc5abb)
+Each request closed its connection, and a closed one keeps a port of the computer in use for minutes on Windows: a program that makes
+many requests could run out of them. After the answer to a request with the session token the connection now stays open for the next
+one (feature keep-alive), for up to 30 seconds. All others close, as before.
+
+One request never runs into the next: what has come is read by one reader, a body that no one read is read before the answer, and a
+request that says in two ways where it ends is refused. Each runs in a context of its own. A waiting connection makes room for a new
+one. An error after an answer has begun ends the connection, and does not send a second answer.
+
+### docs: say which version the pages describe (2026-12-31, ed6f19e2)
+
+### docs: a made-up example for mail (2026-12-31, b9ba0804)
+
+### tests: the Maildir test runs on Windows, whose file names have no colon (2026-12-31, 0e294f17)
+Python's mailbox puts a colon before a message's flags, and Windows refused the name before cdexp read anything. The test now uses
+Python's setting for it, an exclamation mark, on every system, and the colon too where a file name can hold one.
+
+### appledouble: a resource fork that only has the words of macOS's empty one in it is shown (2026-12-31, 79ee015c)
+Beside a file on FAT, macOS writes an empty resource fork with a fixed text, which is not shown, as the file has none. A fork with that
+text anywhere in its first 512 bytes was left out too, and nothing said so. Only the very 286 bytes that macOS writes are left out now.
+
+### gui: a carved picture that matched a known-bad set is shown only once you confirm it (2026-12-31, f8f9f118)
+The carve's results showed it without the question that the file viewer asks. It is matched by its contents, on whichever volume of
+the disk the hash-set job found them. The question also says Show, not Download, where the file is only looked at.
+
+### gui: a carved picture is shown from the carve's results (2026-12-31, dba9d014)
+Select its name in the results. GET /api/jobs/{id}/carved?row=N (feature carve-view) takes a row of the job, never a path. The file is
+read below the folder that the carve wrote to, if that is the same folder still, through no link, and only if its SHA-256 is the one
+that was recorded: a file changed since is not shown as evidence. An open case records each look.
+
+### gui: the Change journal dialog has every filter that the server takes (2026-12-31, 393a573e)
+New in the dialog: a folder (--under, with --keep-unresolved), paths to leave out (--exclude), one record for each change
+(--closes-only), one row for each file (--lifecycles, with --lifecycle-reason), and SEGMENT-SEQUENCE for one file. Its choice of a
+rules file is gone: the server always refused it, as a page may not name a file on this computer. The command line still takes one.
+
+### gui: pictures can be carved, from a volume's Analyze menu and from the disk's menu (2026-12-31, b3608435)
+The dialog says before the start whether PhotoRec is installed (and how to install it on this system), how much is copied to this
+computer first and the room for it, and offers only the free space of an ext, NTFS, FAT or exFAT volume. The server answers this with
+GET /api/disks/{disk}/carve-plan (feature carve-plan). The results say that a carved picture has no name, folder or times of its own.
+
+### tests: a log entry that writes past the end of its hive (2026-12-31, 1c554555)
+
+### tests: a list of keys that names one twice, and a key that is its own list (2026-12-31, a03d46bb)
+
+### registry: logs count as newer only where every key of the hive is found (2026-12-31, 657af58e)
+A key that a damaged list has lost can be the newest of the hive, and older logs would then roll it
+back. The command page lists again what --no-ad-hosts leaves out, and the limits of persistence.
+
+### registry: a running Windows' newest changes, which are only in its logs, are shown (2026-12-31, 01d3f49e)
+Windows 11 writes a hive into its file on its own and then starts a log again: from then on no log
+entry follows the hive's sequence number, and cdexp applied none. Entries that do not follow are now
+applied where a page of theirs has a key written after every key of the hive, with a note that gives
+both times. Logs that are older than the hive are still not applied. The fixtures are Windows 11's own.
+
+### tests: a tag closed inside <xml> does not end what is left out (2026-12-31, 5213418a)
+
+### docs: the command and API pages are written again in simple words, with a page section for each (2026-12-31, feb367de)
+The API reference has a row for every feature flag, and a test checks it.
+
+### mail: words that only the HTML form of a text has are named, and a page with no </head> is read (2026-12-31, 30f8b461)
+Mail programs show the HTML form of a message, and mail gives the plain one: a sender can put
+other words in each. An HTML message that left out </head> was given as empty.
+
+### mail: what a decoder leaves out of base64 or uuencoded text is given as it is stored (2026-12-31, 5a69bd11)
+
+### gui: the list of features cannot change while the server runs, and the API says so (2026-12-31, e692ede8)
+A client can ask for it once: the MCP server asked before nearly every call, which was most of
+its requests, each on a connection of its own.
+
+### mail: text under a wrong encoding, beyond a limit or in a report's fields is given or said (2026-12-31, 3eb943f6)
+From a second review of the mbox reader. A line below base64 text (a mailing list's) kept all of
+it from being decoded; words that a header calls base64 are given as they stand; text around
+uuencoded lines, the fields of a delivery report and what stands in the place of a deleted
+attachment are given. Parts, attachments and HTML beyond a limit are said, and text outside the
+parts has a place within the body's own. A date at the end of year 9999 cost the whole message.
+
+### mail: of a Eudora message with HTML in two pieces, the text between them is text (2026-12-31, 65adad4f)
+
+### mail: no header made to be strange costs a message, its text or a file in it (2026-12-31, 7e16fa61)
+A name or character set that cannot be read, and a transfer encoding with a stray byte, each cost
+the whole message, with a note. Words that a header only calls base64 were given as noise. A
+part that is no text and has no name was seen only in mime_parts: it is listed as an attachment,
+with its hash. 60,000 random messages in parts: each text and file of them is given.
+
+### mail: of a Eudora message, nothing of the sender's is taken for Eudora's (2026-12-31, 4c49a13c)
+From a second review of the reader. HTML is only what Eudora marks as such around the whole
+text, a mark is taken out only where it stands alone, text is decoded only where all of it has
+the look of its encoding, and a file that is still in the message is listed with its hash.
+What the headers name and what was decoded is said. Lines of many spaces no longer take time.
+
+### mail: every text part of a message is shown, and text outside its parts (2026-12-31, 603e0333)
+Of a message in an mbox, a .dbx, an .eml or a Maildir only the first text part was given, and
+nothing said that there were more. Text that goes on after an attachment was lost, as release
+0.1.1 has it too: read such a mailbox again.
+
+Text before the first part or after the last, which mail programs do not show, is given last,
+under a line that says so, with a note. A message that is itself a forwarded one lists it as an
+attachment.
+
+### mail: no name of a character set, and no line like a boundary, hides a message (2026-12-31, e686f0ac)
+Python has codecs that are no character set (idna, undefined) and raise whatever is asked: a
+message of an mbox that named one was left out, with a note. It is read now.
+
+Of a Eudora message, whether its parts are there is what the parser finds. A line of the text
+that only begins like the boundary had hidden the whole text.
+
+### tests: a Eudora message whose headers call its text UTF-16 (2026-12-31, 3bb1b8ac)
+
+### mail: no header of a Eudora message can hide its text (2026-12-31, 9131dd34)
+The headers that tell what Eudora left are put before the message's own, and none is taken away,
+so there is one reading of them. A boundary with a letter outside ASCII, a line that ends in a
+CR alone, and text already decoded that its headers still call base64 or UTF-16 each lost the
+text or the message. 30,000 random blocks of headers: the text is shown under every one.
+
+### cli.md: a compressed EROFS file can be wrong as mkfs.erofs wrote it, and cdexp cannot tell (2026-12-31, f85a273d)
+With the counts for mkfs.erofs 1.7.1 and 1.8.10, on random images that fsck.erofs calls
+clean, against the source files.
+
+### mail: Eudora's messages are judged by the parser that reads them (2026-12-31, e3fa4480)
+From the security review of the Eudora reader. A boundary written in a less usual form was not
+found, and the parts of that message were given as text; a mailbox whose first line only looks
+like Eudora's gave no message; and a message longer than is read could lose the word that says
+so. Parts that the headers do not account for are now said.
+
+Of a damaged compressed message, the note no longer lets the bytes before the damage pass for
+right: a decoder finds the damage only some way after it.
+
+### Research log: registry hives with their logs, compared with Windows itself (2026-12-31, 4e6f3f91)
+Twelve states of a hive as a power cut leaves them, and nine hives in use: cdexp gave the keys,
+times and values that Windows gave. The method is written down, with its warning: it writes to
+the system.
+
+### mail reads the mailboxes of Eudora (2026-12-31, 94825e7d)
+A mailbox of Eudora was counted and not read, and was read wrongly when it was named: a
+sentence that begins with "From " made two messages of one, a whole message was said to be cut
+short, and one whose attachment Eudora had saved apart was said to have had none.
+
+The rules are now those in Eudora's own source: a message starts only where a date follows, and
+its headers tell of parts that are no longer there. The note gives the paths of the attachments
+that the text names, and the time in Eudora's own line.
+
+Checked on made-up mailboxes: none of the research images has a real one.
+
+### mail: a packed message of several pieces is read whole, and one asked for by name always is (2026-12-31, 641967f7)
+A gzip, bzip2 or zstd file can be several such files joined, which programs read as one. Only
+the first was read, with no word of the rest. All are read now, up to one limit for the file,
+and what is damaged, cut short or not compressed is said. Work on damaged data counts too.
+
+A message that --message names is no longer held to the limit that the messages before it
+used up, so its text can be had by asking for it. The texts of the others are not kept then.
+
+### mail: Dovecot's keywords and zstd, and three faults in reading .eml files (2026-12-31, 50659ad4)
+Dovecot's own Maildir showed what was wrong or missing. A message in new can have been put
+there by a program that moved it, so the note says only that its folder has not been opened
+since. The small letters in a file name are keywords: they are named from the folder's
+dovecot-keywords, where $Forwarded is one. Messages compressed with zstd are read.
+
+From the security review of the .eml reader: a deleted folder with the path of a live mail
+file took its place, and the file was not listed; an .eml that is an mbox gave its first
+message and no word of the others; and the texts of one folder had no limit of their own.
+
+### tests: a Maildir that Dovecot itself wrote, and what doveadm says of each message (2026-12-31, e3ad489a)
+Fourteen made-up messages by Dovecot 2.3.21 (IMAP, its delivery agent, doveadm) on ext4: in
+new and in cur, in folders below the inbox, packed with gzip and with zstd, and one of a
+name with a # that Dovecot leaves alone. Folders, flags, the time received and the time in
+each file's name are compared with doveadm's own answers.
+
+### mail reads .eml files, and the .emlx files of Apple Mail (2026-12-31, b3ac96c2)
+It only counted them. Each is now a row, live or deleted: .eml by the folder that it is in, as
+Windows Live Mail keeps mail, and .emlx by its mail folder, with what Mail says of it: when it
+was received, and whether it was read, answered or marked deleted.
+
+Mail keeps the attachments of some messages in files of their own. They have no size and no
+hash in the row, as the message holds no bytes of them, and a note gives their paths.
+
+Checked on made-up files: none of the research images has a real one.
+
+### Binary data that begins with a byte order mark is seldom taken for text (2026-12-31, 517dafd3)
+Most pairs of bytes are some character of UTF-16, so a file that began FF FE and went on with
+random bytes was called text: of 64 such bytes, one time in three. Characters for private use,
+and those that are no character, now tell: one time in 25. A single one is no sign, so a short
+text with an Apple logo is text still, and so are names that change direction.
+
+An AppleDouble file with values that lie over one another says how many: two that both lay in
+a third were counted as one.
+
+Both suggested by the engineering review of bdca1860.
+
+### EROFS: the search for an index of zeros ends where a file claims to be endless (2026-12-31, 14d333ef)
+The size that the index is as long as is the image's own word, and a hole reads as zeros. It
+stops at the size from which the file's contents are refused.
+
+### tests: EROFS files with a damaged fragment that Linux gives as zeros are no longer counted as LOUD (2026-12-31, f6b034ef)
+mkfs.erofs 1.7.1 writes images whose fragments cannot be where they say. fsck.erofs calls
+them damaged, Linux 6.8 gives zeros, and cdexp refuses. The comparison counts these by
+themselves; a refusal where Linux gives any other byte is LOUD as before.
+
+### tests: an EROFS map header that says something is not one never written (2026-12-31, 1f5d2555)
+
+### EROFS: a compressed file whose whole index is zeros says that its bytes are not its own (2026-12-31, ed132f08)
+mkfs.erofs 1.7.1 can leave a compressed file's map header and index as zeros with blocks
+of 512 bytes. fsck.erofs finds nothing wrong, and what is read by such an index is the
+volume's first blocks. The bytes are given as before, and stat, cat, an export's notes, a
+hash's note and the GUI now say that they are not what the file held.
+
+Zeros alone do not decide it: a compact index of one or two clusters can truly say blocks 1
+and 2. It has to lead into the superblock, or to one block twice.
+
+### mail: a Maildir message can be asked for by the number of its file (2026-12-31, 15aa334d)
+Its identifier is long and holds the name of a file, which can have a "#" in it or end in a
+space: the API refused some such names, and a space at the end was never found. A new column,
+file_ref, gives the file's entry as @N, which can be asked for in place of the identifier, in
+one store too (N#@N).
+
+Asked for by the MCP server.
+
+### A registry hive that has all that its logs hold is not said to lack its newest changes (2026-12-31, 452225a5)
+A new hive of Windows 11, copied from a shadow copy, had log entries that do not follow its
+sequence number. cdexp applied none, and warned that the newest changes were missing.
+All that they held was in the hive already. The warning now says that, and names the entries
+that the logs do not have: whether those changes are in the hive is not known.
+
+Found by comparing cdexp with Windows' own view of its hives.
+
+### mail: folders named as a Maildir's hide no other mail, and end no run (2026-12-31, 5d6ab759)
+The security review of the Maildir reader found three things. An mbox, .pst or .dbx given by
+its path was taken for one message where its folder is named cur, new or tmp: it is now read
+as the store it is, and an mbox met there says that it holds more. A Maildir on a shadow copy
+of which nothing could be read ended the whole run. And files that failed after much was read
+did not count for the limit on what is read of a store.
+
+### A compressed EROFS file made to have an endless index fills no memory (2026-12-31, 8b4e5b70)
+A file's size, its number of blocks and its flags are the image's own words, and an image
+with a hole has room for any index: one of zeros gave an entry for each cluster, all held at
+once. A file of more than 8,000,000 clusters (32 GB in blocks of 4 KiB) is now refused with
+that reason, as files in chunks already were.
+
+### EROFS: a file whose data other files have too is read (2026-12-31, 070655e3)
+mkfs.erofs with dedupe stores what repeats once, and a file has no blocks of its own for
+what another file has too. Such a file of more than 8 MiB could be refused as "more than
+LZ4 can give", as the bound counts its own blocks. The bound is not used on a volume that
+may share clusters; there its index, 8 bytes or less for each cluster, has to be on the
+volume.
+
+Found by comparing random images with Linux 6.8. erofs-dedupe.img.gz shows it.
+
+### mail reads Maildir: the mail of Dovecot, Postfix and KMail, a file for each message (2026-12-31, 31a4aab6)
+It only counted the files. Each message is now a row, live or deleted, with what its file
+name says: when it was put there, its size, and whether it was read, answered or marked
+deleted. An inbox and the folders below it are one store. Files that gzip or bzip2 packed
+are read, and a note counts those that are packed another way, encrypted, or no message.
+
+A message can be asked for by its name, which is longer than the 64 characters that the
+GUI's API took. `user` is now given for stores in a home folder of Linux and in /var/mail.
+
+### tests: the columns of containers are recorded with the others (2026-12-31, 8e61217b)
+The list is in cdexp/containers.py, outside the modules whose lists the check reads, so a
+column renamed or taken away there would have passed.
+
+### tests: an attribute that a real XFS shutdown left half set (2026-12-31, 5ea1b2c8)
+XFS writes a large attribute's name marked as not whole, then its value, then takes the
+mark away. The recipe shuts the file system down in between on a file that is one hole,
+until the mark stays. Linux 6.8 reads the file and does not show the attribute; so does
+cdexp, which also says that it is there.
+
+### A test of the GUI server waits for the threads of requests just answered (2026-12-31, b924ab35)
+A client has its answer a moment before the thread that gave it ends. The
+test looked at once, and failed in one whole run on Linux ARM64. With each
+thread made to end 0.3 s late it failed each time, with the same words. It
+now waits up to 5 s for each, and fails if one is still there.
+
+### containers: the containers, images and volumes of Docker, Podman and containerd are listed (2026-12-31, 5c343d33)
+`cdexp containers`, and Linux > Containers in the GUI, give a row for each store, container,
+pod, image, volume, registry login and leftover, from the engines' own files: their JSON,
+Podman's SQLite and older bolt database, containerd's bolt databases (bolt.py reads them, with
+bounds). The stores are the usual ones and those that the volume's own configuration names. One
+on a volume of its own is given with --root.
+
+A variable is given by its name and whether it has a value. A command's words and a label that
+names a secret are not shown. What nothing names is a leftover, but only where every list that
+could name it was read whole.
+
+Two volumes that Docker 29.1.3, Podman 4.9.3 and containerd 2.2.1 wrote, copied while their
+containers ran, are compared with what the engines said of themselves. Not read: Kubernetes'
+own records, LXC, images in an archive.
+
+### What the engineering review of 7dfe68fe found: four small faults of AppleDouble files, text and Maildir (2026-12-31, bdca1860)
+- quarantine: the file that a "._" file is about was named wrongly in a
+  folder whose name only begins with __MACOSX, such as __MACOSX_backup.
+- AppleDouble files: values that lie over one another, or over the table of
+  the file's parts, are still given, and now a note says so. A list of
+  attributes that is cut in the middle of a name, or that goes past the end
+  of its part, is said to be cut short.
+- file types: a byte order mark with no character after it was called text.
+  UTF-32 text with its bytes in the other order was not.
+- mail: the number of files in Maildir folders, and of other mail that is
+  not read, says how many of them are deleted.
+
+### One table made to be strange hides no other in a SQLite database, and fills no memory (2026-12-31, 7c8ec825)
+browser-history, quarantine, tcc, logins, search-index and the FileZilla
+reader had two faults that someone who can change a database could use:
+
+- A table whose definition could not be read ended the list of tables. One
+  such table in a Chrome history, and no visit was given: the note said that
+  no browser history tables could be read, not why. Now a definition is
+  read only when its own table is, and where the list itself could not be
+  read whole, a note says so.
+- Each row was built with all columns that its table declares. With ten
+  thousand of them, a row of 7 bytes took 200 KB of memory. Now only the
+  columns that a reader uses are built, however many there are: no row is
+  left out for it.
+
+A definition of brackets that never close took the square of their number:
+3 s for 40,000 of them. It is refused at once, with a note.
+
+A record that says that it has more columns than SQLite takes is refused,
+with a note.
+
+### SQLite databases made to be read without end are not, and those with pages of 64 KiB are read (2026-12-31, 7dfe68fe)
+browser-history, quarantine, tcc, logins, search-index and the FileZilla reader read SQLite through dissect.database, which
+took the page numbers in a database as they came. A page that a long value runs over into, and that names itself as the next, was
+followed for ever, with the memory growing: one changed number in a browser's history kept the command from ending. The same held,
+in effect, for a tree page with the same page below it twice, forty levels deep; for many rows that share one long value; and
+for a page whose list names one cell many times. Now each page is taken once in a pass over a table, and the cells of a page
+hold no more than the page; a database that says otherwise is damaged, and the table's note says so.
+
+A value's last page is read by the value's size, as SQLite does it, so what it names as the next does not matter.
+
+A database with pages of 65,536 bytes, SQLite's largest, gave no row: its page size is written as 1, and one byte of each page
+was read.
+
+The newest copy of a page in a write-ahead log is looked up once, not in every commit for each page read.
+
+Found by the commit security review of the containers command.
+
+### mail: Maildir folders are looked for by the index of names (2026-12-30, 27313e8f)
+A join took 11 seconds on an index of 268,816 entries; this takes less than a millisecond.
+
+### The page for defenders names cdexp's User-Agent by the released version, and its test no longer asks for each new one (2026-12-30, 6498fb77)
+The test wanted the version of the code on the page, so it failed from the moment that the version
+became 0.1.2.dev0. The name before the version is what a log is searched for, and what is checked.
+
+### mail: Maildir folders are named, with their number of files, as mail that is not read (2026-12-30, ae61730a)
+Dovecot, Postfix and KMail can keep a file for each message, in the `cur` and `new` of a folder.
+`mail` does not read these, and it did not say that they were there, so its "none found" could be
+taken for a computer with no mail. They are now in the notes and in `clients_not_read`, as the
+mail of other programs is.
+
+### mail: mailbox files with no Thunderbird index are read, which were left out with no word of it (2026-12-30, c62ab182)
+With no path, `mail` read an mbox only where Thunderbird's .msf file lay beside it. The mail
+of each user on Linux (/var/mail, /var/spool/mail) and a mailbox saved as NAME.mbox (Apple
+Mail's export is NAME.mbox/mbox) were not listed, and no note said so. Those that begin as an
+mbox are read now, and one that cannot be read is named. An mbox with any other name is still
+read only by its path, which the documentation now says.
+
+Found by the review of the documentation.
+
+### The comparison with macOS leaves out what macOS adds on FAT and exFAT too (2026-12-30, 918264d5)
+macOS writes .fseventsd on a volume when it likes. The comparison left that out on APFS and
+HFS+ only, so the four FAT and exFAT cases failed in a whole run, where the computer was
+busy, and passed alone. cdexp lists that folder, and it is on the volume: a fault of the
+test, not of the reader.
+
+### The changes held back while 0.1.1 was tested: Mac files, hidden characters, exports and hash sets (2026-12-30, 59231cca)
+What a Mac keeps of a file is read. On APFS and HFS+: its flags (hidden, locked, dataless and
+others) and its owner and group. On FAT, exFAT and NTFS and in archives: the attributes in
+"._NAME" files, links kept as files, and the characters that macOS writes for those that these
+file systems refuse. `quarantine` reads the "._" files too. `find --with mac-hidden` and
+`--with mac-dataless` list files by flag. Index an APFS or HFS+ volume again to get the flags.
+
+A FAT entry's hidden, system and read-only attributes are in the index; before, they were not
+shown. Index a FAT volume again to get them.
+
+Names: a character that shows as nothing or as a blank is escaped, though Unicode calls it
+printable (U+3164 and others). Two names that differ only in it looked the same.
+
+Exports name the files that a hash-set job matched to a known-bad set, by the hash of the copy,
+and say how much of the volume was compared. A hash-set job counts the files that it did not
+hash, by the reason.
+
+File types: Mac programs, registry hives without an extension, SVG and XML, and binary files
+that begin with FF FE are named right.
+
+`system` says that Windows 11 keeps the name Windows 10. `collect --set macos` takes the history
+of Edge, Brave, Vivaldi and Opera and the .DS_Store files.
+
+On a Mac, a file that the privacy settings refuse is explained, and a split set there still says
+what it lacks. A long command or GUI job holds off idle sleep on macOS and Windows
+(CDEXP_ALLOW_SLEEP=1 turns that off). `reproduce` records the UTC offset in force.
+
+The Windows package has the same bytes whatever the length of the path of the folder it is made in.
+
+Where both lines had a version of a change, that of 0.1.1 is kept: a file whose attributes
+cannot all be read, and that has no block, is refused and not read as zeros.
+
+### The documentation for 0.1.1: pages for users, and the site in two parts (2026-12-30, d5aeac7a)
+One install page for each system, a page for the graphical interface's tasks, pages
+for hash sets, slack and free space, post-quantum forensics and guest artifacts,
+and the notes of 0.1.1 with each known fault of 0.1.0. Each page was read against
+the program.
+
+### The next version is 0.1.2, and what the port check found (2026-12-30, 331433c3)
+Release 0.1.1 is public. A lead for the connection timeouts of one test run was
+tested and is not their cause; it is a risk of its own, and TODO.md has it.
+
 <!-- end of commits -->
 
 ## 0.1.1 (2026-12-30)
