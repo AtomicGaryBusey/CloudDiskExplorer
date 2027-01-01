@@ -5745,6 +5745,8 @@ def cmd_reg(args):
     # are named in the output.
     # capped as the hive is (2 GiB): a crafted log's size, read whole, could exhaust memory (our commit security review)
     log_rows, log_notes = registry.log_entries(session.index, row, session.case_insensitive, 2 << 30)
+    if getattr(args, "without_logs", False):
+        log_rows, log_notes = [], [*registry.left_out(log_rows), *log_notes]
     logs = [b"".join(files.stream(session.volume, session.disk, r)) for r in log_rows]
     used = [{"path": r["path"], "ref": r["ref"], "deleted": bool(r["deleted"])} for r in log_rows]
     try:
@@ -8599,7 +8601,10 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--clock-corrected", action="store_true",
                    help="NTFS: beside each key time Windows wrote on a wrong clock that a large clock change later set "
                         "right, the corrected time and by how much, as timeline --clock-corrected does")
-    p.add_argument("--apply-unordered-logs", action="store_true",
+    which = p.add_mutually_exclusive_group()
+    which.add_argument("--without-logs", action="store_true",
+                       help="show the hive file alone, with none of its transaction logs applied, to compare the two")
+    which.add_argument("--apply-unordered-logs", action="store_true",
                    help="also apply transaction log entries that do not follow the hive's sequence number and are not shown to be "
                         "newer than it (Windows may have rewritten the hive since): shown flagged as unverified, as they can be older than "
                         "the hive; nothing is written to the evidence")

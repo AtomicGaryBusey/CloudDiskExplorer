@@ -426,6 +426,49 @@ def test_gui_routes_for_the_time_zone_and_a_registry_key(tmp_path, monkeypatch):
         gui_server.FEATURES and "registry-case-duplicates" in gui_server.FEATURES
 
 
+def test_the_registry_route_shows_a_hive_without_its_logs(tmp_path, monkeypatch):
+    """without_logs=1: the hive file alone, its logs named and not read; kept apart from the same hive with them."""
+    import threading
+    from types import SimpleNamespace
+
+    from cdexp.gui import server as gui_server
+    from cdexp.gui.state import SharedIndex
+    from cdexp.index import Index
+
+    primary = hw.hive(_system(XP_CENTRAL), 7, 7)
+    newer, page, data = _dirty(primary, "Central Standard".encode("utf-16-le"), "Eastern Standard".encode("utf-16-le"))
+    folder, path = "/Windows/System32/config", "/Windows/System32/config/SYSTEM"
+    contents = {path: primary, path + ".LOG1": hw.new_log(7, [[(page * 512, data)]], len(newer))}
+    index = Index(tmp_path / "i.sqlite")
+    blank = (None,) * 7
+    index._insert([("/", None, "", "dir", 0, 5, 0, *blank),
+                   *[(p, folder, p.rsplit("/", 1)[1], "file", len(c), 40 + n, 0, *blank) for n, (p, c) in enumerate(contents.items())]])
+    index._finish({"fs_type": "ntfs"})
+    index.db.close()
+    shared, reads = SharedIndex(tmp_path / "i.sqlite"), []
+    monkeypatch.setattr(gui_server.files, "stream", lambda volume, disk, row, **_: reads.append(row["path"]) or iter([contents[row["path"]]]))
+    state = SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), require_index=lambda: shared,
+                            open_volume=lambda: SimpleNamespace(fs_type="ntfs"), disk_state=_DiskStandIn())
+    app = gui_server.App.__new__(gui_server.App)
+    app.volume = lambda name, label: state
+    app._hives, app.lock = {}, threading.Lock()
+
+    def shown(**more):
+        key = app.registry_key("d", "0", {"hive": path, "key": "ControlSet001/Control/TimeZoneInformation", **more})
+        return {v["name"]: v["data"] for v in key["values"]}["StandardName"], key["replay"]
+    for _ in range(2):                                  # the second time each from the cache
+        name, replay = shown(without_logs="1")
+        assert name == "Central Standard Time" and replay["applied"] == 0
+        assert [n for n in replay["notes"] if "as asked" in n and path + ".LOG1 (ref 41)" in n]
+        assert (path + ".LOG1" in reads) == bool(_)     # not read for it
+        name, replay = shown()
+        assert name == "Eastern Standard Time" and replay["applied"] == 1 and not any("as asked" in n for n in replay["notes"])
+    with pytest.raises(gui_server.ApiError) as both:
+        shown(without_logs="1", out_of_sequence="1")
+    assert both.value.status == 400
+    assert "registry-without-logs" in gui_server.FEATURES
+
+
 def test_timezone_text_escapes_what_the_evidence_says():
     from cdexp.cli import timezone_lines
 

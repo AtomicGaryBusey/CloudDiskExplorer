@@ -229,6 +229,19 @@ def test_log_entries_that_do_not_follow_are_reported_not_applied(cdexp, tmp_path
     assert z.read_bytes() == before
 
 
+def test_reg_without_logs_shows_the_hive_file_alone(cdexp, tmp_path, two_value_hive):
+    """cli.md, `reg --without-logs`: no logs applied, and a note that names those left out."""
+    hive = b.set_hive_sequences(two_value_hive, 10, 9)
+    z = b.make_zip(tmp_path / "n.zip", {"SYSTEM": hive, "SYSTEM.LOG1": b.new_format_log(two_value_hive, CHANGES, 9)})
+    assert replay(cdexp, z)[0] == {"A": "value A1", "B": "value B1"}
+    vals, doc = replay(cdexp, z, "--without-logs")
+    assert vals == {"A": "value A0", "B": "value B0"}
+    assert doc["replay"]["applied"] == 0 and doc["replay"]["logs"] == [] and doc["replay"]["dirty"] is True
+    assert any("SYSTEM.LOG1" in note and "as asked" in note for note in doc["replay"]["notes"])
+    alone = b.make_zip(tmp_path / "a.zip", {"SYSTEM": two_value_hive})
+    assert not any("as asked" in note for note in replay(cdexp, alone, "--without-logs")[1]["replay"]["notes"])
+
+
 def test_log_entries_older_than_the_hive_are_not_applied(cdexp, tmp_path, two_value_hive):
     """cli.md "Transaction logs" (see documentation ambiguity A3 in README.md): entries 9 and 10 against a hive
     whose secondary sequence number is 20 are not applied. (Whether they are reported, and whether

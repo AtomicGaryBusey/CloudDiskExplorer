@@ -1351,6 +1351,8 @@ do not continue the hive. In a test on a running Windows 11, its own SOFTWARE an
 first entry that the logs have, applies only entries with correct hashes, and stops at the first gap. The result is unverified,
 and can be older than the hive.
 
+To see what came from the logs, read the key again with `reg --without-logs`, and compare the two.
+
 > **Warning.** Do not force Windows to write its registry before you make an image (`RegFlushKey`). That changes the
 > computer that you examine. If you do it in a live response, record it.
 
@@ -1577,7 +1579,7 @@ Shows a key of a registry file on a volume: its last write time, subkeys, and va
 See [Transaction logs](#transaction-logs).
 
 ```
-cdexp reg [-v LABEL] [--json] [--clock-corrected] [--segment NAME ...] [--apply-unordered-logs] DISK HIVE [KEY]
+cdexp reg [-v LABEL] [--json] [--clock-corrected] [--segment NAME ...] [--without-logs | --apply-unordered-logs] DISK HIVE [KEY]
 ```
 
 #### Examples of reg
@@ -1593,6 +1595,7 @@ cdexp reg web01 /Windows/System32/config/SYSTEM Select
 | `HIVE` | The path of the registry file |
 | `KEY` | The key, with `\` or `/`. Without it, the root |
 | `--segment NAME` | One part of a key name that has `\` or `/` in it. Use once for each part, in place of `KEY` |
+| `--without-logs` | Show the registry file alone, with no logs applied. Use it to see what only the logs have. A note names the logs that were left out |
 | `--apply-unordered-logs` | Apply logs that do not continue the hive. The result is unverified. See [Transaction logs](#transaction-logs) |
 | `--clock-corrected` | NTFS: say for each key time whether Windows wrote it on a wrong clock. It can take some minutes. A registry file that was made on another computer keeps the times of that computer |
 | `--json` | Print the details as JSON |

@@ -572,7 +572,7 @@ def test_the_api_says_what_was_lost_beside_a_key_it_does_not_find():
             (raw, "Alpha/None", "no key 'Alpha\\\\None' in /SYSTEM"),
             (raw.replace(beta, b"XX" + beta[2:]), "Beta",
              "no key 'Beta' in /SYSTEM (key 'ROOT': 1 of its subkeys cannot be read (")):
-        app._hives[("d", "0", "/SYSTEM", 5, False)] = (weakref.ref(disk_state), *registry.open_hive(hive_bytes))
+        app._hives[("d", "0", "/SYSTEM", 5, False, False)] = (weakref.ref(disk_state), *registry.open_hive(hive_bytes))
         for asked in ({"key": key}, {"segments": json.dumps(key.split("/"))}):
             with pytest.raises(server.ApiError) as missing:
                 app.registry_key("d", "0", {"hive": "/SYSTEM", **asked})

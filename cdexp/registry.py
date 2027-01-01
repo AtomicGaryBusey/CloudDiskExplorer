@@ -848,6 +848,12 @@ def key_json(hive, path: str, limit: int = 10000, segments: list[str] | None = N
     return found
 
 
+def left_out(log_rows) -> list[str]:
+    """What is said of a hive that is read without its logs because the examiner asked for that."""
+    return ["read without its transaction logs, as asked: changes that are only in them are not shown. Left out: "
+            + "; ".join(f"{r['path']} (ref {r['ref']}{', deleted' if r['deleted'] else ''})" for r in log_rows)] if log_rows else []
+
+
 def log_entries(index, row, case_insensitive: bool = True, max_size: int | None = None) -> tuple[list, list[str]]:
     """The index entries of a hive's transaction logs (.LOG, .LOG1, .LOG2), each taken only in the hive's own state
     (a deleted hive's deleted ones, a live hive's live ones), and notes. By path, the live logs were taken for a deleted

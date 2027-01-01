@@ -563,7 +563,7 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
 - [ ] ext4 with bigalloc, or groups of another length than mke2fs's own: the superblock's copy is not looked for. A volume of one block group has none.
 - [ ] Windows: a real CRC error read through an iSCSI target, all the way to "damage" (the classification is tested).
 - [ ] Registry: compare the older transaction logs (DIRT) with an older Windows, in a VM.
-- [ ] Registry: `reg` cannot show a hive without its logs, to compare the two: an option for it.
+- [x] (done 2026-12-31: `reg --without-logs`, API `without_logs`) Registry: `reg` cannot show a hive without its logs, to compare the two: an option for it.
 - [ ] Registry: where the entry that follows the hive is an old one, left after a log was started again, and newer ones are in the other log, only the old one is applied. Seen in no test yet: try to make it.
 - [x] (done 2026-12-28) mail (.dbx): text in freed blocks is given only where an index record still names it. A deleted message whose record is
   overwritten too is not listed, and nothing says that such text is there.
