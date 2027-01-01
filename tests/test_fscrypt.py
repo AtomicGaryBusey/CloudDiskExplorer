@@ -12,6 +12,7 @@ import lzma
 import pathlib
 import types
 
+import fixturecopy
 import pytest
 from dissect.extfs import extfs
 
@@ -178,7 +179,7 @@ def test_each_ntfs_stream_says_itself_whether_it_is_encrypted():
     ("fscrypt-ext4.img.xz", "", None, "/plain.txt", "fscrypt"), ("refs-efs.vhd.xz", "/efs", "/efs/secret-small.txt", None, "efs")])
 def test_a_download_says_that_its_bytes_are_encrypted(server, env, image, folder, secret, plain, how):
     path = env / "image.bin"
-    path.write_bytes(lzma.open(FIXTURES / image).read())
+    fixturecopy.unpack(FIXTURES / image, path)          # in pieces: one is 2 GiB, which took 4.5 GB of memory when read whole
     secret = secret or "/" + next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
     server.json("POST", "/api/disks", {"name": "t", "url": str(path)}, expect=201)
     label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] in ("ext", "refs"))

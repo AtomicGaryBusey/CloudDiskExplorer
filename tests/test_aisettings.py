@@ -189,7 +189,7 @@ def test_reading_the_strings_of_toml_takes_no_square_of_time():
 
 def test_a_command_cannot_be_hidden_behind_another(tmp_path):
     got = _rows(tmp_path, {
-        f"{HOME}/.claude/settings.json": {"hooks": {"Stop": [{"command": "a", "COMMAND": "b", "hooks": [{"command": "c"}], "more": {"command": "d"}, "env": {"command": "secret-7"}, "tools": ["x"]}]}},
+        f"{HOME}/.claude/settings.json": {"hooks": {"Stop": [{"command": "a", "COMMAND": "b", "hooks": [{"command": "c"}], "more": {"command": "d"}, "env": {"command": "secret-7"}}]}},
         f"{HOME}/.claude.json": {"mcpServers": {"m": {"command": "e", "connection": {"command": "f", "url": "u1"}, "url": "u2"}, "n": {"command": {"path": "g", "args": ["h"], "env": {"K": "secret-8"}}}}}},
         "kind", "event", "command", "address", "where", "note")
     assert {row[-1] for row in got if row[2] in ("e", "f")} == {SEVERAL} and got[-1][-1] is None
@@ -204,6 +204,12 @@ def test_events_beside_a_decoy_are_read(tmp_path, decoy):
     hooks = {**decoy, "Stop": [{"command": "a"}], "args": [{"command": "no"}], "env": {"x": [{"command": "no"}]}, "headers": {"y": {"command": "no"}}, "z": {"command": "b"}, "hooks": ["c"]}
     got = _rows(tmp_path, {f"{HOME}/.claude/settings.json": {"hooks": hooks}}, "event", "command")
     assert got[1:] == [("Stop", "a"), (None, "b"), (None, "c")]
+
+
+def test_a_list_of_commands_beside_a_decoy_is_read_or_named(tmp_path):
+    got = _rows(tmp_path, {f"{HOME}/.claude/settings.json": {"hooks": {"url": "x", "Stop": ["a"], "args": ["no"], "End": [{"command": "c", "hooks": ["d"], "PreToolUse": [{"command": "e"}]}]}},
+                           f"{HOME}/.gemini/config/hooks.json": {"mine": {"url": "y", "Stop": ["b"], "tools": ["t"], "none": [], "env": ["no"]}}}, "event", "command", "address", "note")
+    assert got == [(None, None, "x", None), ("Stop", "a", None, None), ("End", "c", None, None), ("End", "d", None, None), ("PreToolUse", "e", None, None), ("mine", None, "y", "it has more that is not given here: Stop, tools")]
 
 
 def test_many_commands_of_one_server_are_cut_and_that_is_said(tmp_path):

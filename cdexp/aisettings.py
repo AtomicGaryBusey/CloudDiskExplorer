@@ -84,6 +84,7 @@ SERVERS = {"mcpservers", "mcp_servers", "context_servers"}
 SERVERS_IN_MCP_FILE = {"servers"}                           # of VS Code's `mcp.json` and Bionic's `ng-mcp.json`
 COMMANDS = ("command", "bash", "powershell", "windows", "linux", "osx", "macos", "commandwindows", "run", "script")
 URLS = ("url", "serverurl", "httpurl", "uri", "endpoint", "http")
+DATA = {*COMMANDS, "args", "env", "headers"}                # of a hook: what belongs to its command
 RUNS = {"statusline", "apikeyhelper", "awsauthrefresh", "awscredentialexport", "gcpauthrefresh", "otelheadershelper", "filesuggestion", "notify"}      # an app's own commands
 ADDRESS = re.compile(r"(?:^|[._-])(?:base_?url|endpoint|api_?base|https?_?proxy|all_?proxy)$", re.I)
 ALLOW = {"permissions.allow", "allowedtools", "permissions.additionaldirectories", "tools.allowed", "allowed_directories", "chat.tools.terminal.autoapprove", "autoapprove", "alwaysallow"}
@@ -329,8 +330,18 @@ class Settings:
         commands = self._run(node)
         prompt, addresses = node.get("prompt"), self._addresses_of(node)
         is_one = bool(commands or addresses or isinstance(prompt, str))
+        inside, left = [], bounded.Capped(MAX_NAMES)
+        for key, one in node.items():           # one can have others inside it, or beside it
+            low = str(key).lower()
+            if not is_one or low == "hooks" or event is None and isinstance(one, (dict, list)) and low not in DATA \
+                    or isinstance(one, dict) and low not in DATA or isinstance(one, list) and low not in DATA and any(isinstance(each, (dict, list)) for each in one):
+                inside.append((key, one, event if low == "hooks" or is_one and isinstance(one, dict) else key))
+            elif isinstance(one, list) and one and low not in DATA:             # `tools`, or the commands of an event: which, only the app knows
+                left.add(_text(key))
         if is_one:
             said = [f"for {matcher}"] if matcher else []
+            if left:
+                said.append(f"it has more that is not given here: {', '.join(left)}{left.more()}")
             if isinstance(prompt, str):
                 said.append(f"it gives a model a prompt of {len(prompt)} characters: read the file")
             if node.get("disabled") is True or node.get("enabled") is False:
@@ -339,11 +350,8 @@ class Settings:
             for command, address in pairs:
                 self.add("hook", at, event=_text(event), command=command, address=address, variables=names,
                          note=_text("; ".join(said)) or None)
-        for key, one in node.items():
-            low = str(key).lower()
-            deep = isinstance(one, dict) or isinstance(one, list) and any(isinstance(each, (dict, list)) for each in one)
-            if not is_one or low == "hooks" or deep and low not in COMMANDS and low not in ("args", "env", "headers"):     # one can have others inside it, or beside it
-                self._hooks(one, [*at, str(key)], event if low == "hooks" or is_one and isinstance(one, dict) else key, matcher, depth + 1)
+        for key, one, its_event in inside:
+            self._hooks(one, [*at, str(key)], its_event, matcher, depth + 1)
 
     def read(self, value) -> None:
         if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict) and "hooks" not in value:
