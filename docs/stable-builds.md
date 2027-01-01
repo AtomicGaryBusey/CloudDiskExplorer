@@ -170,6 +170,9 @@ The fifty-second named build, named on my own judgment under the owner's standin
 - \* Text in UTF-16 with no byte order mark is not called text, and the GUI's viewer shows it as bytes.
 - \* `containers` does not follow the `imports` of containerd's settings.
 - \* The GUI server closes each connection after one answer, so a client that asks often uses many of Windows' local ports.
+- \* **Can affect results:** a shortcut (`.lnk`, and in jump lists) whose description, relative path or working folder is longer than 260 characters can show another command than the
+  one that Windows runs. The note says that the text is too long, not what runs. Found after the build was named.
+- \* **Can affect results:** where the logs of a registry hive have a gap and newer entries after it, those newest changes are left out with an ordinary note. Found after the build was named.
 - Carving from the GUI was tried with the real PhotoRec on macOS, not on Windows. Two of its tests are skipped there, as their stand-in for PhotoRec is a shell script.
 - Six random EROFS images were not compared with Linux, as the comparison ran out of time.
 - **Can affect results:** no file or folder that iCloud itself emptied has been tested.
@@ -209,12 +212,12 @@ Commit `0e294f17703e6b8b1fd735a171f62fc295353b3f`. Every whole run was at this c
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,690 passed, 173 skipped, 0 failed | 15 reports, all met | 998 of 998 | four Pythons: 190 each; both installs | 150 min |
 | Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 10,694 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 998 of 998 | four Pythons: 191 each; both installs | 142 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,710 passed, 153 skipped, 0 failed | 15 reports, all met or partly met | 998 of 998 | four Pythons; both installs | 64 min |
-| Linux x64, Azure VM | 2 | `tools/ci.py run` | under way when the build was named | | | | |
+| Linux x64, Azure VM (ended after the build was named) | 2 | `tools/ci.py run` | 10,708 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 998 of 998 | four Pythons: 192 each; both installs | 110 min |
 
-Not verified: the whole runs on Linux x64 had not ended when this build was named. No command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `6a7b4846` (`mcp-stable-20261231b`), whose suite passed against it on macOS (13,016 passed), Linux ARM64 (13,006 passed), Windows x64 (12,978 passed) and Windows ARM64 (13,007 passed).
+The MCP server's build for it is `6a7b4846` (`mcp-stable-20261231b`), whose suite passed against it on macOS (13,016 passed), Linux ARM64 and Linux x64 (13,006 passed on each), Windows x64 (12,978 passed) and Windows ARM64 (13,007 passed).
 
 ### stable-20261231: 5c343d33 (named 2026-12-31, tag object `8dce95bd`)
 
