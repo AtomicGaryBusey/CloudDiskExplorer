@@ -6834,6 +6834,9 @@ def cmd_collect(args):
             if args.verbose:
                 for pattern in target["patterns"]:
                     print(f"    {pattern}")
+        if args.verbose:
+            for group, places in targets.GROUPS.items():
+                print(f"{group:<15} stands for {', '.join(p or 'no folder' for p in places)}")
         return
     if not args.disk or not (args.output or args.dry_run):
         raise SystemExit("usage: cdexp collect DISK -o OUTPUT [-t TARGET ...] (or --dry-run)")
@@ -6853,6 +6856,8 @@ def cmd_collect(args):
     if warning:
         log(f"warning: {warning}")
     log(f"targets {', '.join(names)}: {len(selected)} files, {_size(total)}")
+    if none := ops.collect_unmatched(session, names, selected):
+        log(none)
     status = _export(session, selected, Path(args.output), note=f"collect {','.join(names)}")
     session.close()
     _seal_end(args, passphrase, Path(args.output) / "cdexp-manifest.csv")

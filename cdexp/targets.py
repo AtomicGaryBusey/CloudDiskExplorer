@@ -2,13 +2,24 @@
 
 Patterns are absolute paths matched against the index. Matching is case-insensitive on NTFS and
 FAT, and case-sensitive elsewhere. `*` matches within one path component, `**` matches any number
-of components, and `PATH:STREAM` selects an NTFS alternate data stream.
+of components, and `PATH:STREAM` selects an NTFS alternate data stream. A component in braces stands for
+the places of GROUPS.
 """
 
 from __future__ import annotations
 
 import json
 import re
+
+# The places that one name stands for in a pattern. Windows keeps an account's files in several: a user's, a service's and SYSTEM's
+# profile, each of them also in the older installation that an upgrade leaves, and elsewhere on Windows XP. "" is no folder at all
+GROUPS = {
+    "{system}": ("", "Windows.old*"),
+    "{windows}": ("Windows", "WINNT"),
+    "{profile}": ("Users/*", "Documents and Settings/*", "Windows/ServiceProfiles/*", "{windows}/System32/config/systemprofile",
+                  "Windows/SysWOW64/config/systemprofile"),
+    "{documents}": ("Documents", "OneDrive*/Documents", "My Documents"),
+}
 
 TARGETS: dict[str, dict] = {
     "windows": {
@@ -17,33 +28,46 @@ TARGETS: dict[str, dict] = {
             # NTFS metadata
             "/$MFT", "/$MFTMirr", "/$LogFile", "/$Boot", "/$Secure:$SDS", "/$Extend/$UsnJrnl:$J", "/$Extend/$UsnJrnl:$Max",
             # Registry
-            "/Windows/System32/config/SAM*", "/Windows/System32/config/SECURITY*",
-            "/Windows/System32/config/SOFTWARE*", "/Windows/System32/config/SYSTEM*",
-            "/Windows/System32/config/DEFAULT*", "/Windows/System32/config/RegBack/*",
-            "/Windows/System32/config/systemprofile/NTUSER.DAT*",
-            "/Windows/ServiceProfiles/*/NTUSER.DAT*",
-            "/Users/*/NTUSER.DAT*", "/Users/*/AppData/Local/Microsoft/Windows/UsrClass.dat*",
-            "/Windows/AppCompat/Programs/Amcache.hve*",
-            # Event logs
-            "/Windows/System32/winevt/Logs/*.evtx",
+            "/{system}/{windows}/System32/config/SAM*", "/{system}/{windows}/System32/config/SECURITY*",
+            "/{system}/{windows}/System32/config/SOFTWARE*", "/{system}/{windows}/System32/config/SYSTEM*",
+            "/{system}/{windows}/System32/config/DEFAULT*", "/{system}/{windows}/System32/config/RegBack/*",
+            "/{system}/{profile}/NTUSER.DAT*", "/{system}/{profile}/AppData/Local/Microsoft/Windows/UsrClass.dat*",
+            "/{system}/{profile}/Local Settings/Application Data/Microsoft/Windows/UsrClass.dat*",
+            "/{system}/{windows}/AppCompat/Programs/Amcache.hve*", "/{system}/{windows}/AppCompat/Programs/RecentFileCache.bcf",
+            # Event logs (XP's too), and what Windows wrote of the devices it installed
+            "/{system}/{windows}/System32/winevt/Logs/*.evtx", "/{system}/{windows}/System32/config/*.Evt",
+            "/{system}/{windows}/INF/setupapi*.log", "/{system}/{windows}/setupapi*.log",
             # Execution and persistence
-            "/Windows/Prefetch/*.pf", "/Windows/System32/sru/*",
-            "/Windows/System32/Tasks/**", "/Windows/Tasks/**",
-            "/Windows/System32/wbem/Repository/*",
-            "/ProgramData/Microsoft/Windows/Start Menu/Programs/Startup/**",
-            "/Users/*/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/**",
-            # User activity
-            "/Users/*/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt",
-            "/Users/*/AppData/Roaming/Microsoft/Windows/Recent/**",
-            "/Users/*/AppData/Local/Microsoft/Windows/WebCache/*",
-            "/Users/*/AppData/Local/Google/Chrome/User Data/*/History",
-            "/Users/*/AppData/Local/Microsoft/Edge/User Data/*/History",
-            "/Users/*/AppData/Roaming/Mozilla/Firefox/Profiles/*/places.sqlite",
-            "/Users/*/AppData/Local/ConnectedDevicesPlatform/**",
-            "/$Recycle.Bin/**",
+            "/{system}/{windows}/Prefetch/*.pf", "/{system}/{windows}/System32/sru/*",
+            "/{system}/{windows}/System32/Tasks/**", "/{system}/{windows}/Tasks/**",
+            "/{system}/{windows}/System32/wbem/Repository/**",
+            "/{system}/ProgramData/Microsoft/Windows/Start Menu/Programs/Startup/**",
+            "/{system}/{profile}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/**",
+            "/{system}/{profile}/Start Menu/Programs/Startup/**",
+            # User activity: PowerShell (each host has a history of its own, and the profiles run at its start)
+            "/{system}/{profile}/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/*",
+            "/{system}/{profile}/{documents}/WindowsPowerShell/*profile.ps1", "/{system}/{profile}/{documents}/PowerShell/*profile.ps1",
+            "/{system}/{profile}/AppData/Roaming/Microsoft/Windows/Recent/**", "/{system}/{profile}/Recent/**",
+            "/{system}/{profile}/AppData/Roaming/Microsoft/Office/Recent/**",
+            "/{system}/{profile}/AppData/Local/ConnectedDevicesPlatform/**",
+            "/$Recycle.Bin/**", "/RECYCLER/**", "/RECYCLED/**",
+            # Browsers: Internet Explorer, each Chromium browser and app (packaged ones too) and Firefox, with the -wal and -journal
+            "/{system}/{profile}/AppData/Local/Microsoft/Windows/WebCache/*",
+            "/{system}/{profile}/AppData/Local/Microsoft/Windows/History/**", "/{system}/{profile}/Local Settings/History/**",
+            "/{system}/{profile}/AppData/Local/**/User Data/*/History*", "/{system}/{profile}/AppData/Local/**/EBWebView/*/History*",
+            "/{system}/{profile}/AppData/Roaming/Opera Software/*/History*",
+            "/{system}/{profile}/Local Settings/Application Data/**/User Data/*/History*",
+            "/{system}/{profile}/AppData/Roaming/Mozilla/Firefox/Profiles/*/places.sqlite*",
+            "/{system}/{profile}/AppData/Local/Packages/*/LocalCache/Roaming/Mozilla/Firefox/Profiles/*/places.sqlite*",
+            "/{system}/{profile}/Application Data/Mozilla/Firefox/Profiles/*/places.sqlite*",
             # Remote access and logs
-            "/Windows/System32/LogFiles/**", "/inetpub/logs/**", "/Windows/System32/drivers/etc/hosts",
-            "/Windows/System32/Microsoft/Protect/**", "/Users/*/AppData/Roaming/Microsoft/Protect/**",
+            "/{system}/{profile}/AppData/Local/Microsoft/Terminal Server Client/Cache/*",
+            "/{system}/{profile}/Local Settings/Application Data/Microsoft/Terminal Server Client/Cache/*",
+            "/{system}/{profile}/{documents}/Default.rdp",
+            "/{system}/{profile}/.ssh/**", "/{system}/ProgramData/ssh/**",
+            "/{system}/{windows}/System32/LogFiles/**", "/inetpub/logs/**", "/{system}/{windows}/System32/drivers/etc/hosts",
+            "/{system}/{windows}/System32/Microsoft/Protect/**", "/{system}/{profile}/AppData/Roaming/Microsoft/Protect/**",
+            "/{system}/{profile}/Application Data/Microsoft/Protect/**",
         ],
     },
     "azure-windows": {
@@ -288,20 +312,40 @@ DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, 
             "hfs": ["macos"]}
 
 
+def _components(pattern: str) -> str:
+    """The regex of a pattern's folders and name, each followed by a slash."""
+    parts = []
+    for component in pattern.strip("/").split("/"):
+        if component == "**":
+            parts.append("(?:[^/]+/)*")
+        elif component in GROUPS:
+            parts.append("(?:" + "|".join(_components(place) if place else "" for place in GROUPS[component]) + ")")
+        else:
+            parts.append("".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in component) + "/")
+    return "".join(parts)
+
+
+def unmatched(names: list[str], selected: list, case_insensitive: bool) -> list[str]:
+    """What of these targets took none of `selected` ((entry, stream) pairs), in words: one text for each target, with the patterns
+    unless it is all of them."""
+    said = []
+    for name in names:
+        patterns = TARGETS[name]["patterns"]
+        none = [p for p, (regex, stream) in ((p, compile_pattern(p, case_insensitive)) for p in patterns)
+                if not any((not stream or stream == st) and regex.fullmatch(e["path"]) for e, st in selected)]
+        if none:
+            said.append(f"{name}: {len(none)} of its {len(patterns)} patterns" + (
+                "" if len(none) == len(patterns) else f" ({', '.join(none)})"))
+    return said
+
+
 def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, str]:
     """Compile a target pattern to (regex over index paths, stream name or "")."""
     stream = ""
     last = pattern.rsplit("/", 1)[-1]
     if ":" in last:   # at the first colon: an xattr name may hold one (com.apple.metadata:kMDItemWhereFroms)
         pattern, stream = pattern[:len(pattern) - len(last)] + last.split(":", 1)[0], last.split(":", 1)[1]
-    parts = []
-    for component in pattern.strip("/").split("/"):
-        if component == "**":
-            parts.append("(?:[^/]+/)*")
-            continue
-        regex = "".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in component)
-        parts.append(regex + "/")
-    body = "".join(parts)
+    body = _components(pattern)
     if body.endswith("/"):
         body = body[:-1]
     elif body.endswith("(?:[^/]+/)*"):

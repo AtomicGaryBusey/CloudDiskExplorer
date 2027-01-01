@@ -4263,17 +4263,20 @@ cdexp collect web01 -v 1 -o ./case42
 
 | Target | What it takes |
 |---|---|
-| `windows` | File system records, registry, event logs, Prefetch, SRUM, tasks, PowerShell history, browser history, Recycle Bin, IIS logs, and more |
+| `windows` | File system records, registry, event logs, Prefetch, SRUM, tasks, PowerShell history and profiles, browser history, shortcuts, Recycle Bin, Remote Desktop cache, SSH files, IIS logs, and more. **Not** the index of Windows Search, which can be very large: copy it with `cp` |
 | `linux` | `/var/log`, accounts, sudoers, settings, cron, services, SSH keys, shell histories, temporary folders |
 | `macos` | Logs, accounts, settings, launch items, privacy grants, usage, downloads, browser history, `.DS_Store`, shell histories, Trash. **Not** Apple Mail, Messages, or Spotlight: copy them with `cp -r` |
 | `azure-windows`, `azure-linux` | Agent logs, extension scripts and settings, custom data |
 | `aws-windows`, `aws-linux` | SSM Agent logs and scripts, user data, EC2 tools, AWS CLI credentials |
 | `gcp-windows`, `gcp-linux` | Guest agent data, startup scripts, OS Config, gcloud credentials |
 
+The target `windows` takes the files of each account, of the services, and of `SYSTEM`, on Windows XP and later. It also takes those
+of an older installation (`Windows.old`). `--list --verbose` shows each pattern, and what a name in braces stands for.
+
 Where the cloud paths come from: [Guest artifacts](../forensics/guest-artifacts.md). Startup scripts on Google Cloud are
 deleted after they run; add `--deleted` to look for them.
 
-**The output can hold secrets**, such as `shadow`, SSH private keys, and cloud tokens. Protect it.
+**The output can hold secrets**, such as `shadow`, SSH private keys, cloud tokens, and the PowerShell history. Protect it.
 
 | File system | Default targets |
 |---|---|
@@ -4283,6 +4286,9 @@ deleted after they run; add `--deleted` to look for them.
 | Others | None: give `-t` |
 
 #### What can be missing
+
+After the copy, a message names the patterns that took no file. That is usual: no computer has all of them. But if, for example, no
+`NTUSER.DAT` is there, the set has no registry of a user.
 
 A file larger than `--max-size` is left out, with a warning. Some folders that any user can write can hold files that claim a huge
 size. A file that could not be read is in the manifest as not exported.

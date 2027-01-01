@@ -2192,6 +2192,15 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
     return names, selected, total, warning
 
 
+def collect_unmatched(session, names: list, selected: list) -> str:
+    """What select_collect looked for and did not take, in words ("": everything was there). A set that has no user's registry
+    hive is copied as well as a whole one, and looked whole (the Windows audit of 2027-01-01)."""
+    from . import targets
+
+    none = targets.unmatched(names, selected, session.case_insensitive)
+    return f"looked for, and no file was there to take: {'; '.join(none)}" if none else ""
+
+
 # -- check-image -------------------------------------------------------------------------------------
 
 MAX_PLACED_FILES = 20     # files named for one damaged range on one volume

@@ -1520,6 +1520,7 @@ class Analyses:
             session = GuiSession(state)
             try:
                 names, selected, _total, warning = ops.select_collect(session, opts)
+                none = ops.collect_unmatched(session, names, selected)
                 job.account.index_short(session.index.unanswered(), account.rebuild(name, label))
             except SystemExit as exc:
                 if anchor is not None:      # export, which closes it, is not reached
@@ -1539,7 +1540,7 @@ class Analyses:
             done = export(job, state, targets, output, deleted=True, command=f"gui collect {','.join(names)}",
                           anchor=anchor, known_bad=lambda sha256: self.app.known_bad_contents(name, label, sha256),
                           compared=lambda build: self.app.known_bad_compared(name, label, build))
-            return f"{done} Warning: {warning}" if warning else done
+            return done + (f" Warning: {warning}" if warning else "") + (f" {none}" if none else "")
 
         try:
             job = self.app.jobs.start("export", f"Collect from {name} / {label}", work, disk=name, volume=label,

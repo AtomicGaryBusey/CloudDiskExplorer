@@ -1197,7 +1197,8 @@ def run_collect_dry(session, opts) -> Result:
     return Result("collect", [("path", "path"), ("size", "size"), ("deleted", "deleted")], rows, {"txt": as_text},
                   {"targets": names, "files": len(rows), "bytes": total},
                   [f"targets {', '.join(names)}: {len(rows)} files, {cli._size(total)}"]
-                  + ([f"warning: {warning}"] if warning else []))
+                  + ([f"warning: {warning}"] if warning else [])
+                  + [n for n in [_ops.collect_unmatched(session, names, selected)] if n])
 
 
 def _hashset_row(row: dict, item: dict) -> tuple[str, str]:

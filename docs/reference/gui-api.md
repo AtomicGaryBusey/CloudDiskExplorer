@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
@@ -3383,7 +3384,10 @@ Errors: `400 bad_request`, `409 not_ready`.
 
 ### GET /api/collect-targets
 
-The targets of `collect`: `[{"name": "windows", "description": "...", "patterns": [...], "default_for": ["ntfs"]}]`
+The targets of `collect`: `[{"name": "windows", "description": "...", "patterns": [...], "groups": {...}, "default_for": ["ntfs"]}]`
+
+`groups` says what a name in braces in a pattern stands for: `{"{system}": ["", "Windows.old*"], ...}`. An empty text is no folder. It is
+empty when the patterns have no such name (feature `collect-groups`).
 
 ### Azure
 

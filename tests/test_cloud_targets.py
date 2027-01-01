@@ -165,3 +165,40 @@ def test_collect_on_refs_ignores_case(env, cloud_image):
         assert not any(e["path"].endswith("google-guest-agent/state.json") for e, _ in selected)
     finally:
         session.close()
+
+
+WINDOWS_PLACES = [
+    "Windows/System32/config/SAM", "WINNT/system32/config/SecEvent.Evt", "Windows/INF/setupapi.dev.log", "WINDOWS/setupapi.log",
+    "Windows/AppCompat/Programs/RecentFileCache.bcf", "WINDOWS/system32/wbem/Repository/FS/OBJECTS.DATA", "ProgramData/ssh/administrators_authorized_keys"]
+PROFILE_PLACES = [
+    "NTUSER.DAT", "ntuser.dat.LOG1", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/Visual Studio Code Host_history.txt", ".ssh/known_hosts",
+    "AppData/Local/Google/Chrome Beta/User Data/Default/History-wal", "AppData/Local/Packages/X_1/LocalCache/Local/Arc/User Data/Default/History",
+    "AppData/Local/Microsoft/Teams/EBWebView/Default/History", "AppData/Roaming/Opera Software/Opera Stable/History",
+    "AppData/Local/Packages/Mozilla.Firefox_n/LocalCache/Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite-wal",
+    "AppData/Local/Microsoft/Terminal Server Client/Cache/Cache0000.bin", "OneDrive - Contoso/Documents/Default.rdp", "Recent/a.lnk",
+    "Local Settings/History/History.IE5/index.dat", "Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1"]
+
+
+def test_the_windows_target_takes_each_kind_of_account_and_an_older_installation():
+    """The Windows audit of 2027-01-01: of XP no user's hive was taken, of Windows.old nothing, and SYSTEM's PowerShell history was left."""
+    for system in ("", "/Windows.old", "/Windows.old.000"):
+        for path in WINDOWS_PLACES:
+            assert _matches("windows", f"{system}/{path}", True), (system, path)
+        for profile in ("Users/ann", "Documents and Settings/ann", "Windows/ServiceProfiles/LocalService", "WINNT/system32/config/systemprofile",
+                        "Windows/SysWOW64/config/systemprofile"):
+            for path in PROFILE_PLACES:
+                assert _matches("windows", f"{system}/{profile}/{path}", True), (system, profile, path)
+    for path in ("/Backup/Users/ann/NTUSER.DAT", "/Users/ann/sub/NTUSER.DAT", "/Windows/NTUSER.DAT", "/Users/NTUSER.DAT", "/Users/ann/AppData/Local/x/History",
+                 "/Windows.old/RECYCLER/x", "/Users/ann/Documents/a.rdp"):
+        assert not _matches("windows", path, True), path
+    assert not _matches("windows", "/users/ann/ntuser.dat", False)
+
+
+def test_what_a_target_looked_for_and_did_not_find_is_said():
+    entry = {"path": "/Windows/System32/config/SAM", "id": 1}
+    said = targets.unmatched(["windows", "azure-windows"], [(entry, ""), ({"path": "/$Extend/$UsnJrnl", "id": 2}, "$J")], True)
+    count, azure = len(targets.TARGETS["windows"]["patterns"]), len(targets.TARGETS["azure-windows"]["patterns"])
+    assert said[0].startswith(f"windows: {count - 2} of its {count} patterns (/$MFT, ") and "/NTUSER.DAT*" in said[0]
+    assert "config/SAM*" not in said[0] and "$UsnJrnl:$J" not in said[0] and "$UsnJrnl:$Max" in said[0]
+    assert said[1] == f"azure-windows: {azure} of its {azure} patterns"
+    assert ops.collect_unmatched(SimpleNamespace(case_insensitive=True), [], []) == ""

@@ -346,7 +346,7 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 
 - [ ] One table of places (`cdexp/winplaces.py`): per account, machine, 32-bit, XP, Store apps. The analyses and the collection sets
   take their places from it. A test plants a marked file in each place, and another looks for places written out elsewhere.
-- [ ] `collect`, set `windows`: XP's user hives, `.Evt` and RECYCLER, Windows.old, SYSTEM's PowerShell history and the SSH keys are
+- [x] (2027-01-01) `collect`, set `windows`: XP's user hives, `.Evt` and RECYCLER, Windows.old, SYSTEM's PowerShell history and the SSH keys are
   not taken, and it does not say which of its patterns matched nothing. Browsers: the packaged Firefox, Chrome Beta, Brave, Opera,
   Vivaldi, and the `-wal` files. Also the Remote Desktop client's cache and `Default.rdp`.
 - [x] (2027-01-01: said, and not read) `shellbags`, `explorer`, `jumplists`, `sticky-notes` and `google-drive` read profiles at the root only:
