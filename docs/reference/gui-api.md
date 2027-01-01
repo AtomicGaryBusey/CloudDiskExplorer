@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
 | `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
 | `encrypted-said` | a download or `view` of a file that is encrypted by EFS or fscrypt has the header `X-Cdexp-Encrypted`; the notes of an export, a hash-set match and a bookmark's hash say it for EFS too |
 | `program-system-component` | `system_component`, `parent_key` and `release_type` of the programs that `system` lists; the `uninstall_entry` of `launched` says when Windows leaves the entry out of its own list |
@@ -1579,7 +1580,7 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
 - `store_packages` has the packages that are registered for each account, from its `UsrClass.dat`: apps of the Microsoft Store and others, parts
   of Windows, and libraries (feature `store-packages`). Each has `name`, `display_name` (`null` when the registry has only the address of a
   text in the package), `version`, `architecture`, `publisher_id`, `package` (the full name), `location`, `written` (the last write of its
-  key), and `user`, `hive` and `profile` as a program has them. At most 1,000 for each account. `store_packages_not_read` names the accounts
+  key), and `user`, `hive` and `profile` as a program has them. At most 1,000 for each account, and 4 MiB of text (less with more than 32 such files). `store_packages_not_read` names the accounts
   whose file could not be read, or not in full. `store_packages_accounts_left_out` is `true` when there are more such files than are read.
 - Programs with no display name are only counted, in `programs_unnamed`. At most 10,000 programs are listed.
 - If the SYSTEM hive cannot be read, there is `system_error`, and the rest is still given.
@@ -2756,6 +2757,8 @@ The notes name the files that were not read. The summary has `files` and `unread
 
 - `ran` (`yes` or `no run recorded`)
 - `uninstall_match` (the Uninstall key matched, by folder or name; none: removed, portable or elsewhere)
+- `store_package` (the Microsoft Store package, or other MSIX package, whose folder in `C:\Program Files\WindowsApps` the program is in, and
+  the accounts it is registered for now). A package has no Uninstall key, so such a program stays in `ran_not_installed`
 - `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
 
 **Summary:** where the Uninstall keys were read, `ran_not_installed` has the programs that ran and match no such key, and

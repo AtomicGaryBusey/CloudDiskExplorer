@@ -99,6 +99,25 @@ def _entry_name(program: dict) -> str:
             + (" (Windows leaves it out of its own list of apps)" if program.get("system_component") else ""))
 
 
+PACKAGE_FOLDER = re.compile(r"\\program files\\windowsapps\\([^\\]+)\\.")
+MAKERS = {"microsoft"}          # a first word that says who made a program, and not which one it is
+
+
+def _packages_of(paths: list, registered: dict) -> str | None:
+    """The packages (Microsoft Store, MSIX) whose folders a program's paths are in: the folder is named for the package, and Windows
+    keeps others from writing there. `registered`: {a package's full name, lower case: the accounts it is registered for now}."""
+    found: dict = {}
+    for drive, path in filter(None, map(_windows_path, paths)):
+        got = PACKAGE_FOLDER.match(path)
+        if got and drive in ("c", None):
+            full = got[1]
+            users = registered.get(full)
+            found.setdefault(full, full + (f" (registered for {', '.join(sorted(users))})" if users else
+                                           " (not registered for an account now: an earlier version, or removed)"))
+    shown = list(found.values())
+    return " | ".join(shown[:3]) + (f" and {len(shown) - 3} more" if len(shown) > 3 else "") if shown else None
+
+
 def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, str | None]:
     """(the Uninstall entries that name a program run, how): every entry whose InstallLocation (a program's folder,
     PROGRAM_FOLDER), or with none the folder its uninstaller is in (_command_folders), holds one of its paths, the
@@ -144,6 +163,8 @@ def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, s
     # that gives an InstallLocation is taken only where that folder holds one of its paths
     first = re.match(r"[a-z]+", name.lower())
     stem = first.group(0) if first else ""
+    if stem in MAKERS:          # microsoft.photos.exe is not Microsoft Visual C++'s
+        return None, None
     matched = []
     for program in programs:
         word = re.match(r"[a-z]+", (program.get("name") or "").lower())
@@ -351,12 +372,20 @@ def run_launched(session, opts, log) -> Result:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
     unread, accounts_left_out, not_whole, by_account = [], False, False, set()
+    registered: dict = {}
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
 
         systems = winsys.find_system(session.volume, session.disk, session.index)
         uninstall = [p for finding in systems for p in finding.get("programs") or []]
+        for package in (p for finding in systems for p in finding.get("store_packages") or []):
+            registered.setdefault(package["package"].lower(), set()).add(package["user"])
+        if unlisted := sorted({user for finding in systems for user in finding.get("store_packages_not_read") or ()}):
+            notes.append(f"the packages registered for {len(unlisted)} account(s) could not be read, or not in full ({cli._printable(', '.join(unlisted[:5]))}): "
+                         "store_package can say of one of theirs that it is not registered")
+        if any(finding.get("store_packages_accounts_left_out") for finding in systems):
+            notes.append("more UsrClass.dat files than are read: store_package can say of a package that it is not registered, and it is for one of those accounts")
         accounts_left_out = any(finding.get("programs_accounts_left_out") for finding in systems)
         not_whole = any(finding.get("programs_for_all_not_whole") for finding in systems)
         notes += [f"the programs for all accounts are not all known: {cli._printable(finding['error'])}" for finding in systems
@@ -427,6 +456,7 @@ def run_launched(session, opts, log) -> Result:
                 by_account.add(got["program"])          # run or not: a jump list read below can still say that it ran
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
+                         "store_package": _packages_of(got["paths"], registered),
                          "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
                          "prefetch_files": got["prefetch_files"] or None, "prefetch_first": got["prefetch_first"],
                          "userassist_runs": got["userassist_runs"], "bam_last": got["bam_last"],

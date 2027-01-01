@@ -1661,7 +1661,7 @@ UTC.
 - If such a file cannot be read, a note names the account, as its programs are missing. `--against` does not compare that account.
 - **Microsoft Store packages** have their own list, for each account, from its `UsrClass.dat`. Apps that were not installed from the
   Store, parts of Windows, and libraries can be packages too. The account itself can write to that file. The place of a package is
-  shown when it is not in `WindowsApps`. `--against` does not compare packages.
+  shown when it is not the usual folder, `C:\Program Files\WindowsApps\PACKAGE`. `--against` does not compare packages.
 - Programs without a display name, mostly updates, are only counted.
 - On a virtual disk inside another source, `guest clock` compares the last shutdown with the file time on the host. **It is
   an estimate, not a measurement.**

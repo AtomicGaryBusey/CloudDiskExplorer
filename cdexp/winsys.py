@@ -57,6 +57,9 @@ UNINSTALL = ("Microsoft\\Windows\\CurrentVersion\\Uninstall",
 USER_UNINSTALL = tuple(f"Software\\{base}" for base in UNINSTALL)     # in an account's NTUSER.DAT: installed for it alone
 STORE_PACKAGES = "Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"      # in UsrClass.dat
 MAX_ACCOUNT_PACKAGES = 1_000    # of one UsrClass.dat (a Windows 11 laptop had 161)
+MAX_PACKAGE_BYTES = 4 << 20     # what the packages of one UsrClass.dat hold in memory: keys can share one large value
+MAX_ALL_PACKAGE_BYTES = 128 << 20       # of all of them, in equal parts: no account's can push another's out
+PACKAGE_COST = 1024             # of one package's row, beside its texts
 MAX_PROGRAMS = 10_000
 MAX_ACCOUNT_PROGRAMS = 500      # of one NTUSER.DAT, each its own: no account's entries can push another's out of the list
 
@@ -969,7 +972,7 @@ def _class_owner(path: str) -> tuple[str, str | None]:
     return folder.rpartition("/")[2] or path, _profile_of(folder + "/ntuser.dat")
 
 
-def _packages(hive, user: str, path: str, profile: str | None) -> tuple[list[dict], list[str], bool]:
+def _packages(hive, user: str, path: str, profile: str | None, room: int = MAX_PACKAGE_BYTES) -> tuple[list[dict], list[str], bool]:
     """(the packages registered for the account whose UsrClass.dat this is, notes, whether that is all of them). A package is what
     the Microsoft Store installs, and any other MSIX package, a part of Windows or a shared library among them."""
     notes: list = []
@@ -980,7 +983,13 @@ def _packages(hive, user: str, path: str, profile: str | None) -> tuple[list[dic
             notes.append(f"{path}: more than {MAX_ACCOUNT_PACKAGES} packages: only the first {MAX_ACCOUNT_PACKAGES} are listed")
             whole = False
             break
-        values = registry.values(sub)
+        values = registry.values(sub, max_bytes=max(0, room))      # (one that is too large is said in the hive's notes)
+        room -= values.held + registry.held_bytes(sub.name) + PACKAGE_COST
+        if room < 0:
+            notes.append(f"{path}: its packages hold more than is read of one account: only the first {len(found)} are listed")
+            whole = False
+            break
+        whole &= not sub.problems.values
         # NAME_VERSION_ARCHITECTURE_RESOURCE_PUBLISHER, its full name; one made otherwise is given whole, and not taken apart
         parts = sub.name.split("_")
         name, version, architecture, _, publisher = parts if len(parts) == 5 else (sub.name, None, None, None, None)
@@ -997,13 +1006,14 @@ def _accounts_packages(volume, disk, index) -> tuple[list, bool]:
     from . import execution
 
     hives, more = execution.class_hives(index)
+    room = min(MAX_PACKAGE_BYTES, MAX_ALL_PACKAGE_BYTES // max(1, len(hives)))
     found = []
     for row in hives:
         path = row["path"]
         user, profile = _class_owner(path)
         try:
             hive, _, _ = timezone.load_hive(volume, disk, index, row)
-            got = _packages(hive, user, path, profile)
+            got = _packages(hive, user, path, profile, room)
             registry.add_lookup_notes(got[1], hive)
         except Exception as exc:
             got = _hive_error(path, exc)

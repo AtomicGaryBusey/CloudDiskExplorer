@@ -367,7 +367,7 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
   listed: a program can set the value to hide. On one Windows 11 laptop it was so for 148 of 283. Check `ParentKeyName`, `ReleaseType` and Microsoft's page.
 - [x] (2027-01-01: `store_packages` of `system`) Microsoft Store packages as installed programs of an account (the laptop had 161, and most AI apps
   are such packages).
-- [ ] Store packages, what is left: `launched` ties a run from `WindowsApps` to its package; `system --against` compares them; SOFTWARE's own list of
+- [ ] Store packages, what is left: (done 2027-01-01: `launched` ties a run from `WindowsApps` to its package, `store_package`) `system --against` compares them; SOFTWARE's own list of
   each account's packages (`AppxAllUserStore`), which the account cannot write to, beside the one in its UsrClass.dat.
 - [ ] `.job` files: read them, not only name them.
 - [ ] Small: the user of SYSTEM's browser history; Outlook Express accounts of Windows.old; XP's store files; browsers in `diff`.

@@ -4870,11 +4870,13 @@ def system_lines(finding: dict) -> list[str]:
         lines.append(f"store packages:  {len(packages)}, each for one account (Microsoft Store apps, parts of Windows, libraries)")
     for package in packages:
         about = ", ".join(_printable(part) for part in (package["version"], package["architecture"]) if part)
-        place = package["location"] or ""
+        place = package["location"]
+        usual = (place or "").lower() == "c:\\program files\\windowsapps\\" + package["package"].lower()
         lines.append(f"  {_printable(package['display_name'] or package['name'])}" + (f"  ({about})" if about else "")
-                     + f"  [for {_printable(package['user'])}]")
+                     + (f"  [for {_printable(package['user'])}]" if package["profile"] else
+                        f"  [in {_printable(package['hive'])}, not where Windows keeps an account's]"))
         lines.append(f"    registered {_time(package['written'])}, {_printable(package['package'])}"
-                     + (f", in {_printable(place)}" if not place.lower().endswith("\\windowsapps\\" + package["package"].lower()) and place else ""))
+                     + ("" if usual else f", in {_printable(place)}" if place else ", no folder given"))
     against = finding.get("programs_against")
     if against:
         lines += programs_against_lines(against)

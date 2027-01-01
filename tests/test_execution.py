@@ -908,6 +908,51 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     assert own.summary["programs_accounts_left_out"] and any("match only an Uninstall key of one account" in n for n in own.notes)
 
 
+def test_launched_names_the_store_package_a_program_is_in():
+    from cdexp.analyses import winruns
+
+    photos, old = "microsoft.windows.photos_2020.1.0.0_x64__8wekyb3d8bbwe", "Microsoft.Windows.Photos_2019.1.0.0_x64__8wekyb3d8bbwe"
+    held, registered = winruns._packages_of, {photos: {"bob", "ann"}}
+    assert held([f"C:\\Program Files\\WindowsApps\\{old}\\Microsoft.Photos.exe", f"c:\\program files\\windowsapps\\{photos}\\microsoft.photos.exe"], registered) == (
+        f"{old.lower()} (not registered for an account now: an earlier version, or removed) | {photos} (registered for ann, bob)")
+    assert held([f"\\Device\\HarddiskVolume3\\Program Files\\WindowsApps\\{photos}\\x.exe"], registered) == f"{photos} (registered for ann, bob)"
+    for other in (f"D:\\Program Files\\WindowsApps\\{photos}\\x.exe", f"C:\\Users\\ann\\Program Files\\WindowsApps\\{photos}\\x.exe",
+                  f"C:\\Program Files\\WindowsApps\\{photos}\\..\\..\\..\\Temp\\x.exe", "C:\\Program Files\\WindowsApps\\x.exe", "x.exe"):
+        assert held([other], registered) is None, other
+    many = held([f"C:\\Program Files\\WindowsApps\\p{i}\\x.exe" for i in range(5)], {})
+    assert many.count("(not registered") == 3 and many.endswith(" and 2 more")
+
+
+def test_a_makers_name_ties_no_program_to_an_uninstall_entry():
+    """Found 2027-01-01 on a real Windows 10: microsoft.photos.exe was called Microsoft Visual C++'s, and so was not in ran_not_installed."""
+    from cdexp.analyses import winruns
+
+    programs = [{"name": "Microsoft Visual C++ 2019", "install_location": None}, {"name": "Nmap 7.91", "install_location": None}]
+    assert winruns._uninstall_of(["C:\\x\\microsoft.photos.exe"], "microsoft.photos.exe", programs) == (None, None)
+    assert winruns._uninstall_of(["C:\\x\\nmap-7.91-setup.exe"], "nmap-7.91-setup.exe", programs)[0] == "Nmap 7.91"
+    inside = [{"name": "Microsoft Edge", "install_location": "C:\\Program Files\\Edge"}]        # by its folder it still is
+    assert winruns._uninstall_of(["C:\\Program Files\\Edge\\microsoft.x.exe"], "microsoft.x.exe", inside)[0] == "Microsoft Edge"
+
+
+def test_launched_says_which_packages_it_does_not_know(monkeypatch):
+    from cdexp import winsys
+
+    full = "Microsoft.SkypeApp_15.68.96.0_x86__kzf8qxf38zg5c"
+    ran = [{"source": "bam", "path": f"\\Device\\HarddiskVolume2\\Program Files\\WindowsApps\\{full}\\Skype\\Skype.exe", "time": None, "run_count": None, "user": "u"}]
+    monkeypatch.setattr(ops, "run_execution", lambda s, o, l: types.SimpleNamespace(rows=ran, notes=[]))
+    monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
+        {"programs": [{"name": "Nmap 7.91"}], "store_packages": [{"package": full, "user": "ann"}], "store_packages_not_read": ["kim"],
+         "store_packages_accounts_left_out": True}])
+    got = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
+    row, = got.rows
+    assert row["store_package"] == f"{full.lower()} (registered for ann)"
+    assert got.summary["ran_not_installed"] == ["Skype.exe"]        # the account can write its registration: nothing leaves the list for it
+    assert any("the packages registered for 1 account(s) could not be read, or not in full (kim)" in n for n in got.notes)
+    assert any(n.startswith("more UsrClass.dat files than are read") for n in got.notes)
+
+
 def test_launched_names_the_uninstall_entry_or_none(monkeypatch):
     """The MCP server's round r1204 (DL PC: CCleaner ran and left no Uninstall key): a program run is matched to the
     installed programs whose folder holds it, else by name (an inference, said), else none. InstallLocation is

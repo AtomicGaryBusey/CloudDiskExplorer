@@ -631,7 +631,7 @@ EXECUTION_SOURCES = ("userassist", "shimcache", "amcache", "bam", "recentfilecac
 MAX_RAN_NOT_INSTALLED = 200     # programs launched lists as ran with no Uninstall key matching
 LAUNCHED_COLUMNS = ["program", "ran", "last_run", "last_run_from", "prefetch_runs", "prefetch_files", "prefetch_first",
                     "userassist_runs", "bam_last", "users", "shimcache", "amcache", "jump_list", "uninstall_entry",
-                    "uninstall_match", "sources", "paths", "folders", "per_path", "note"]
+                    "uninstall_match", "store_package", "sources", "paths", "folders", "per_path", "note"]
 # Windows' known folders as UserAssist writes them, for matching a program's path to an Uninstall key's folder
 KNOWN_FOLDERS = {"{6d809377-6af0-444b-8957-a3773f02200e}": "c:\\program files",
                  "{7c5a40ef-a0fb-4bfc-874a-c0f2e0b9fa8e}": "c:\\program files (x86)",

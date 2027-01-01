@@ -9,6 +9,8 @@ independent reader, decodes the same SAM. The decoder was checked on real hives:
 import json
 import struct
 
+import pytest
+
 import hivewriter as hw
 from cdexp import winsys
 
@@ -542,11 +544,11 @@ def test_store_packages_are_listed_for_each_account(monkeypatch):
         "/Windows/System32/config/SOFTWARE": _xp_software(),
         CLASSES.format("ann"): _classes((SKYPE, "Skype", store + SKYPE),
                                         (PHOTOS, "@{" + PHOTOS + "?ms-resource://Microsoft.Windows.Photos/Resources/AppStoreName}", store + PHOTOS)),
-        CLASSES.format("bob"): _classes((SKYPE, "Skype", aside), ("odd name", None, None)),
+        CLASSES.format("bob"): _classes((SKYPE, "Skype", aside), ("odd name", None, None), ("a_b_c_d_e_f", None, None)),
         CLASSES.format("kim"): timezone.TimezoneError("not a hive"),
         "/copies/UsrClass.dat": _classes((SKYPE, None, None))})
     rows = {(p["user"], p["package"]): p for p in found["store_packages"]}
-    assert list(rows) == [("ann", SKYPE), ("ann", PHOTOS), ("bob", SKYPE), ("bob", "odd name"), ("copies", SKYPE)]
+    assert set(rows) == {("ann", SKYPE), ("ann", PHOTOS), ("bob", SKYPE), ("bob", "odd name"), ("bob", "a_b_c_d_e_f"), ("copies", SKYPE)}
     skype = dict(rows["ann", SKYPE])
     assert skype.pop("written") is not None
     assert skype == {"name": "Microsoft.SkypeApp", "display_name": "Skype", "version": "15.68.96.0", "architecture": "x86",
@@ -555,15 +557,42 @@ def test_store_packages_are_listed_for_each_account(monkeypatch):
     assert rows["ann", PHOTOS]["display_name"] is None and rows["ann", PHOTOS]["name"] == "Microsoft.Windows.Photos"
     odd = rows["bob", "odd name"]
     assert (odd["name"], odd["version"], odd["publisher_id"], odd["location"]) == ("odd name", None, None, None)
+    assert (rows["bob", "a_b_c_d_e_f"]["name"], rows["bob", "a_b_c_d_e_f"]["version"]) == ("a_b_c_d_e_f", None)
     assert rows["copies", SKYPE]["profile"] is None
     assert found["store_packages_not_read"] == ["kim"] and found["store_packages_accounts_left_out"] is False
     notes = "\n".join(found["notes"])
     assert "the packages registered for the account of kim are missing: not a hive" in notes and "the account itself can write to" in notes
     assert "1 of the packages are in a UsrClass.dat that is not where Windows keeps" in notes
     text = "\n".join(cli.system_lines(found))
-    assert "store packages:  5, each for one account" in text and "  Skype  (15.68.96.0, x86)  [for ann]" in text
+    assert "store packages:  6, each for one account" in text and "  Skype  (15.68.96.0, x86)  [for ann]" in text
     assert "  Microsoft.Windows.Photos  (2020" in text and f"in {aside}" in text and f"in {store}" not in text     # only an unusual place is said
+    assert "  Microsoft.SkypeApp  (15.68.96.0, x86)  [in /copies/UsrClass.dat, not where Windows keeps an account's]" in text and "[for copies]" not in text
+    assert f"{SKYPE}, no folder given" in text
     assert "store-packages" in server.FEATURES
+
+
+@pytest.mark.parametrize("place", ["C:\\Users\\ann\\AppData\\Local\\Temp\\WindowsApps\\", "\\\\server\\share\\WindowsApps\\",
+                                   "D:\\Program Files\\WindowsApps\\", "C:\\Program Files\\WindowsApps\\..\\WindowsApps\\"])
+def test_a_packages_place_is_left_out_only_where_it_is_windows_own(monkeypatch, place):
+    """The commit security review of 062b9348: a folder of the account named WindowsApps was not shown."""
+    from cdexp import cli
+
+    found, = _windows(monkeypatch, {"/Windows/System32/config/SOFTWARE": _xp_software(), CLASSES.format("ann"): _classes((SKYPE, None, place + SKYPE))})
+    assert f", in {place + SKYPE}" in "\n".join(cli.system_lines(found))
+
+
+def test_large_values_of_one_account_take_no_ones_room(monkeypatch):
+    """The same review: a small hive whose keys share one large value."""
+    monkeypatch.setattr(winsys, "MAX_PACKAGE_BYTES", 40_000)
+    many = [(f"App{i}_1.0_x64__p", "n" * 5_000, None) for i in range(20)]
+    files = {"/Windows/System32/config/SOFTWARE": _xp_software(), CLASSES.format("ann"): _classes(*many), CLASSES.format("bob"): _classes((SKYPE, "Skype", None))}
+    found, = _windows(monkeypatch, files)
+    users = [p["user"] for p in found["store_packages"]]
+    assert 0 < users.count("ann") < 20 and users.count("bob") == 1 and found["store_packages_not_read"] == ["ann"]
+    assert any("its packages hold more than is read of one account" in n for n in found["notes"])
+    monkeypatch.setattr(winsys, "MAX_ALL_PACKAGE_BYTES", 30_000)         # in equal parts
+    less, = _windows(monkeypatch, files)
+    assert [p["user"] for p in less["store_packages"]].count("ann") < users.count("ann") and less["store_packages"][-1]["user"] == "bob"
 
 
 def test_an_accounts_packages_go_to_its_own_installation_and_have_a_limit_each(monkeypatch):
