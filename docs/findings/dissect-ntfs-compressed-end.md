@@ -1,6 +1,7 @@
 # Finding: dissect.ntfs gives the last part of some compressed files still compressed
 
-**Status:** worked around in `cdexp/ntfsfix.py` since 2026-12-28. Not reported upstream.
+**Status:** worked around in `cdexp/ntfsfix.py` since 2026-12-28. Reported as
+[dissect.ntfs #78](https://github.com/fox-it/dissect.ntfs/issues/78) on 2027-01-01.
 **Affects:** dissect.ntfs 3.16 (`CompressedRunlistStream`).
 **Impact:** the contents, and so the hashes and search results, of some files compressed by NTFS (`compact /c`, or the "Compress
 contents" attribute) were wrong, with no error. Files packed by WOF (`compact /exe`) are read by other code and are not affected.
