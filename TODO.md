@@ -271,6 +271,17 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [x] **D-526** (fixed 2026-12-20: an empty range holds nothing; kept, as tests use it): sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [x] **D-807** (fixed 2026-12-20: read and changed under the app's lock): the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
+## From the engineering review of 2027-01-01
+
+Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again.
+
+- [ ] Registry logs (`registry._moves`): followed entries that put one key back are still applied when they also add a deleted key that is newer than the
+  key it is in. It needs a clock that was set back in between, or a hive made for it. The warning that newer entries exist is given.
+- [ ] Registry notes: "entry 13, which do not follow"; two notes that say nearly the same of one hive; and "older than the hive" is said of all entries, where
+  only the last run of them was compared. Tell the MCP server's session before these words change.
+- [ ] `cache --clear`: a file (no folder) whose name begins like a folder left by a stopped deletion stays, and nothing says so.
+- [ ] Known-bad marks that another process writes during an export are seen at the next request only.
+
 ## The owner's GUI requests of 2026-12-18: a file viewer, and expansion into archives and images
 
 Done the same day, before the rest of r1218 (the owner's order): **View** (text, images, hex; the cap a setting of
