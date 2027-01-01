@@ -2990,6 +2990,9 @@ class Sweep:
         gone.mkdir()
         (gone / "image.json").write_text(json.dumps({"source": "/gone.img", "files": [["/gone.img", 1, 1]]}), encoding="utf-8")
         os.utime(gone / "image.json", (1, 1))
+        os.utime(gone, (1, 1))
+        stays = gone.with_name("deleting-local-file")
+        stays.write_text("no folder: it is not removed", encoding="utf-8")
         page.get_by_role("button", name="Look at the cache").click()
         held = page.get_by_test_id("cache-folders")
         held.get_by_text("missing").first.wait_for(timeout=20000)
@@ -3010,6 +3013,9 @@ class Sweep:
         page.get_by_role("alertdialog").wait_for(state="detached", timeout=20000)
         self.record("known_bad", "a deletion is asked about first, with its warning, and is done only then",
                     warned and kept and not gone.exists() and held.get_by_text("missing").count() == 0)
+        self.record("known_bad", "what could not be removed from the cache is said",
+                    page.get_by_text("what begins with deleting-local- could not be removed: 1").count() >= 1 and stays.exists())
+        stays.unlink()
         self.shot(page, "settings-cache")
         page.get_by_role("dialog").get_by_role("button", name="Close").click()
         page.wait_for_timeout(400)
