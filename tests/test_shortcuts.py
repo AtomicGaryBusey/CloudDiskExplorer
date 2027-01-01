@@ -448,12 +448,29 @@ def test_what_a_note_gives_of_a_string_is_cut():
     assert len(link.problems[1]) < 1000 and 'arguments "C:\\sss' in link.problems[1] and "(5004 characters)" in link.problems[1]
 
 
-def test_blocks_where_windows_comes_to_count_and_the_others_are_kept():
-    target = b"C:\\hidden.exe"
-    block = struct.pack("<II", 0x314, 0xA0000001) + target.ljust(260, b"\0") + target.decode().encode("utf-16-le").ljust(520, b"\0")
-    hidden = _wstring("/c hidden") + block + b"\0\0\0\0"
-    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("/c shown")), 0x4 | 0x20 | 0x80, make_lnk()[-0x64:]))
+def _hidden_target(target: str) -> bytes:
+    return struct.pack("<II", 0x314, 0xA0000001) + target.encode().ljust(260, b"\0") + target.encode("utf-16-le").ljust(520, b"\0") + b"\0\0\0\0"
+
+
+@pytest.mark.parametrize("flag, hidden, after", [(0x4 | 0x20, _wstring("/c hidden"), _wstring("/c shown")),
+                                                 (0x40, b"", b"")])          # the last of the strings: no other one is read in another way
+def test_blocks_where_windows_comes_to_count_and_the_others_are_kept(flag, hidden, after):
+    """The security review's case: a target can be hidden in the icon's text also."""
+    hidden += _hidden_target("C:\\hidden.exe")
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, after), flag | 0x80, make_lnk()[-0x64:]))
     assert link.target_path == "C:\\hidden.exe" and link.machine_id == shortcuts.parse_lnk(make_lnk()).machine_id is not None
+    note, = [p for p in link.problems if "blocks of extra data" in p]
+    assert note.endswith("environment path not found")
+    shown = _hidden_target("C:\\shown.exe")
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, after), flag | 0x80, shown))
+    assert link.target_path == "C:\\hidden.exe" and any('environment path "C:\\shown.exe"' in p for p in link.problems)
+
+
+def test_a_file_that_ends_in_its_overlong_text_is_read_where_windows_reads_it():
+    raw = _lnk_with(_hiding(_hidden_target("C:\\hidden.exe"), b""), 0x40 | 0x80, b"")
+    link = shortcuts.parse_lnk(raw[:-2])            # the text's last character is missing
+    assert link.target_path == "C:\\hidden.exe" and any("the file ends in its icon" in p for p in link.problems)
+
 
 
 def test_the_analyses_rows_carry_the_note_of_a_string_over_the_limit(tmp_path, monkeypatch):

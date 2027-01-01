@@ -327,9 +327,9 @@ def _said(strings: dict[str, tuple[str, int]], names: list[str]) -> str:
     return "; ".join(said)
 
 
-def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> list[int]:
-    """The string data at `at` into `link`; returns where the extra data can start: none when the file ends before it, two where Windows
-    reads the strings another way than their counts say (its own first).
+def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> tuple[int | None, int | None]:
+    """The string data at `at` into `link`; returns where the extra data starts by the strings' counts (None when the file ends before it),
+    and where Windows reads it, if that is another place.
 
     Windows takes 260 characters of a longer description, relative path, working folder or icon, and reads the next string from inside
     the rest of it. So one file can show one command by its counts, and run another (HarfangLab on XDSpy, 2025-06; measured on Windows 11
@@ -340,11 +340,10 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> list[int]:
     other = [attr for flag, attr in STRING_DATA if flags & flag and (seen.get(attr) or ("",))[0] != (counted.get(attr) or ("",))[0]]
     notes = [f"{attr.replace('_', ' ')} is {chars} characters long; the format allows {STRING_LIMIT}, so other programs may show this "
              f"shortcut differently" for attr, chars in over.items()]
-    ends = [end]
     if other and seen_end is not None:
         notes.append(f"Windows takes {STRING_LIMIT} characters of such a string and reads the next ones from inside the rest: what is shown here is "
                      f"what it reads and runs. By the lengths that are stored, which other programs can go by: {_said(counted, other)}")
-        counted, problems, ends = seen, [], [seen_end, end]
+        counted, problems = seen, []
     elif other:
         notes.append(f"Windows takes {STRING_LIMIT} characters of such a string and reads the next ones from inside the rest, where the file ends "
                      f"before they do: what it then runs is not known. Shown here is what the stored lengths give. Read as Windows does: "
@@ -352,7 +351,7 @@ def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> list[int]:
     link.problems += notes + problems
     for attr, (text, _) in counted.items():
         setattr(link, attr, text)
-    return [one for one in ends if one is not None]
+    return end, None if seen_end == end else seen_end
 
 
 def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> None:
@@ -422,17 +421,21 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
     if flags & 0x2:     # LinkInfo
         at += _link_info(data, at, link)
     if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
-        starts = _string_data(data, at, flags, link)
+        at, windows_at = _string_data(data, at, flags, link)
     else:
-        starts = [at]
-    for start in starts[-1:]:
-        _extra_data(data, start, link, whole)
-    for start in starts[:-1]:       # where Windows comes to: blocks there count before the others, and what else is there is no fault
+        windows_at = None
+    if at is not None:
+        _extra_data(data, at, link, whole)
+    if windows_at is not None:      # blocks there count before the others, and what else is there is no fault: it is the rest of a text
         hidden = Shortcut()
-        _extra_data(data, start, hidden, whole)
-        for name in ("environment_path", "machine_id", "droid_volume", "droid_file", "droid_mac"):
-            if (value := getattr(hidden, name)) is not None:
-                setattr(link, name, value)
+        _extra_data(data, windows_at, hidden, whole)
+        blocks = {name: value for name in ("environment_path", "machine_id", "droid_volume", "droid_file", "droid_mac")
+                  if (value := getattr(hidden, name)) is not None and value != getattr(link, name)}
+        if blocks:
+            link.problems.append("Windows reads on from inside the overlong text, and blocks of extra data are there too: they are shown here. By the "
+                                 "lengths that are stored: " + _said({name: (str(value), 0) for name in blocks if (value := getattr(link, name)) is not None}, list(blocks)))
+        for name, value in blocks.items():
+            setattr(link, name, value)
     if link.target_path is None:
         link.target_path = link.id_list_path
     named = link.environment_path
