@@ -61,7 +61,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -2558,7 +2558,7 @@ def recorded_action(method: str, parts: list) -> tuple[str, str | None, str | No
         rest = ["jobs", *rest[2:]]
     last = rest[-1] if rest else ""
     if method == "GET":
-        if last not in _RECORDED_GETS and rest != ["jobs", "result", "download"]:
+        if last not in _RECORDED_GETS and rest not in (["jobs", "result", "download"], ["jobs", "carved"]):
             return None
     elif last in _NOT_RECORDED_POSTS or tuple(rest) in _OWN_LINE_ROUTES:
         return None
@@ -3237,6 +3237,8 @@ class Handler(BaseHTTPRequestHandler):
                 # NAME.provenance.json for a result downloaded in `format` (the CLI's OUTPUT.provenance.json)
                 return self._json(200, self.app.analyses.provenance(job_id, query.get("format", "csv"),
                                                                     query.get("bom") == "1"))
+            case ("GET", "jobs", job_id, "carved"):
+                return self._carved(job_id, query)
             case ("GET", "jobs", job_id, "result", "download"):
                 return self._result_download(job_id, query)
             case ("POST", "disks", name, "locate"):
@@ -3668,6 +3670,17 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as exc:
                 raise ApiError(400, f"{entry['path']}: {exc}", "bad_request") from None
         return files.stream(volume, state.disk_state.disk, entry, size=size, ads=stream, raw=variant == "raw")
+
+    def _carved(self, job_id, query):
+        """A carved file's first bytes up to the viewer's cap, as _view gives a file's (Analyses.carved_file)."""
+        from . import settings
+
+        row, data = self.app.analyses.carved_file(job_id, query)
+        self._redeemed = {"job": job_id, "row": query["row"], "file": row["file"], "file_sha256": row["sha256"]}
+        cap = settings.load()["viewer_max_bytes"]
+        self._stream("application/octet-stream", {
+            "Content-Disposition": f'attachment; filename="{row["file"]}"', "Cache-Control": "no-store", "X-Cdexp-Size": str(len(data)),
+            "X-Cdexp-View-Cap": str(cap), "X-Cdexp-View-Cut": "1" if len(data) > cap else "0"}, data[:cap], iter(()))
 
     def _result_download(self, job_id, query):
         if "ticket" not in query:

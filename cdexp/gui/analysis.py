@@ -160,6 +160,18 @@ def _ext_deleted_uids(uid):
         raise ApiError(400, "uid must be a uid or a list of them (0 to 4294967295)", "bad_request")
     return uids or None
 
+def _identity(folder: Path, anchor) -> tuple[int, int] | None:
+    """Which folder the carved files were written to, for carved_file: None where the file system gives no identity."""
+    from .. import outdir
+
+    if anchor is not None:
+        return anchor.identity
+    try:
+        return outdir.parse_identity(outdir.identity_of(folder))
+    except (OSError, ValueError, outdir.Unsupported):
+        return None
+
+
 def _carve(session, opts, log, disk_state, job=None):
     """carve.run with the folder the request named; PhotoRec's own failures as a 400 (not installed, refused), a
     held folder that changed as export's 409 output_changed."""
@@ -171,7 +183,9 @@ def _carve(session, opts, log, disk_state, job=None):
     opts.stop = job.cancel_requested if job is not None else None    # PhotoRec polled, and stopped on a cancel
     opts.rows_written = 0
     try:
-        return carve.run(session, opts, log, Path(opts.out))
+        result = carve.run(session, opts, log, Path(opts.out))
+        result.carved_in = (Path(opts.out), _identity(Path(opts.out), getattr(opts, "anchor", None)))
+        return result
     except carve.CarveError as exc:
         if "the output folder changed" in str(exc):
             raise ApiError(409, scrub(str(exc)), "output_changed") from None
@@ -1533,6 +1547,40 @@ class Analyses:
                 "columns": [{"key": key, "label": label} for key, label in result.columns],
                 "rows": [ops.public(row) for row in stored.rows(offset, limit)],
                 "summary": json.loads(json.dumps(summary, default=str)), "formats": result.formats}
+
+    def carved_file(self, job_id: str, query: dict) -> tuple[dict, bytes]:
+        """A carve's row, and the bytes of its file, for the viewer (feature carve-view). The page names a row of the job, never
+        a path: the file is opened below the folder that the carve wrote to, if that is the same folder still, through no
+        link, and is given only if its SHA-256 is the row's. A file changed since is not shown as evidence."""
+        from .. import bulkhash, outdir
+        from . import settings
+
+        stored = self.stored(job_id)
+        folder, identity = getattr(stored.result, "carved_in", (None, None))
+        if folder is None:
+            raise ApiError(404, "this job carved no files", "not_found")
+        number = str(query.get("row", ""))
+        row = next(stored.rows(int(number), 1), None) if re.fullmatch(r"[0-9]{1,9}", number) else None
+        if row is None:
+            raise ApiError(404, "no such row: row is a number, from 0", "not_found")
+        name = row["file"]
+        if row["size"] > settings.VIEWER_MAX:
+            raise ApiError(413, f"{name} is {row['size']} bytes, more than the viewer shows ({settings.VIEWER_MAX} bytes)",
+                           "too_large_to_view")
+        try:
+            if identity is None:
+                raise outdir.Unsupported("the output folder's file system does not say which folder it is")
+            with outdir.OutputDir(folder, identity, write=False) as held:
+                found = held.open_read(Path(row["output"]).parts[-2:])
+                if found is None:
+                    raise FileNotFoundError("it is not there")
+                with found as fh:
+                    data = fh.read(row["size"] + 1)
+        except (OSError, ValueError, outdir.Changed, outdir.Unsupported) as exc:
+            raise ApiError(409, scrub(f"{name} cannot be read from the output folder any more: {exc}"), "output_changed") from None
+        if bulkhash.sha256(data).hexdigest() != row["sha256"]:
+            raise ApiError(409, f"{name} in the output folder is not what was carved: its SHA-256 is another now", "output_changed")
+        return row, data
 
     def issue_ticket(self, job_id: str, body: dict) -> dict:
         stored = self.stored(job_id)

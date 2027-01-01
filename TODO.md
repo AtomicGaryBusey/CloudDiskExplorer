@@ -301,7 +301,7 @@ The owner: "I do want carving available in the GUI."
 - [x] (done 2026-12-31) **Before the start, what it costs**: a disk that is not a plain local raw image is copied whole to this computer first, so a cloud disk is
   downloaded in full. The dialog says the size of the copy and the room it needs.
 - [x] (done 2026-12-31) **The job**: its progress and Cancel in the jobs panel; the refusals (no room, folder changed, no PhotoRec) in words.
-- [ ] (the rows and their export done 2026-12-31; the picture in the viewer not) **The results**: a row for each carved file with its size, hashes and place on the disk; saved as CSV or JSON; the picture opened in the
+- [x] (done 2026-12-31: `GET /api/jobs/{id}/carved`) **The results**: a row for each carved file with its size, hashes and place on the disk; saved as CSV or JSON; the picture opened in the
   file viewer if that can be done without the GUI reading a path that the page names. A carved file has no name, path or times of its own: the
   page says so.
 - [ ] (all but the real run on each platform done 2026-12-31) `docs/user-guide/gui.md`, ACCESSIBILITY.md's keyboard check, the sweep's step for it (`tests/gui/sweep.py`), tests with a stand-in PhotoRec, and

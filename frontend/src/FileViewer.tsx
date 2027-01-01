@@ -2,7 +2,7 @@
 // 100 MiB), shown as text, as an image, or as a hex dump. Evidence is only shown: text goes into a <pre> as text, an
 // image is drawn from a blob with an image type the viewer sets itself (never SVG, never the file's own word), and
 // nothing from the file is run. Each view is recorded in an open case by the server ("GET view").
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
   Dialog,
@@ -16,7 +16,7 @@ import {
   TabList,
 } from "@fluentui/react-components";
 import { Warning16Regular } from "@fluentui/react-icons";
-import { ApiError, startDownload, viewFile, type Entry, type Viewed } from "./api";
+import { ApiError, startDownload, viewCarved, viewFile, type Entry, type Viewed } from "./api";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
   "yaml", "yml", "reg", "bat", "cmd", "ps1", "sh", "py", "js", "css", "sql", "eml", "rtf", "url", "lst", "nfo"]);
@@ -62,23 +62,49 @@ function sizeText(n: number): string {
   return n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MiB` : n >= 1024 ? `${(n / 1024).toFixed(1)} KiB` : `${n} bytes`;
 }
 
-export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside }: {
+type Notify = (text: string, kind: "error" | "info") => void;
+
+export function FileViewer({ disk, volume, entry, notify, ...rest }: {
   disk: string;
   volume: string;
   entry: Entry;
+  notify: Notify;
+  onClose: () => void;
+  onOpenInside?: () => void;
+}) {
+  const read = useCallback(() => viewFile(disk, volume, entry, entry.stream ?? ""), [disk, volume, entry]);
+  const download = () =>
+    startDownload(disk, volume, entry, entry.stream ?? "").then(
+      (started) => started && notify(`Downloading ${entry.name}`, "info"),
+      (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
+    );
+  return <Viewer name={entry.name} stream={!!entry.stream} read={read} onDownload={download} {...rest} />;
+}
+
+/** A carved picture (a row of a carve's results). It is a file on this computer already: no Download. */
+export function CarvedViewer({ jobId, row, name, onClose }: { jobId: string; row: number; name: string; onClose: () => void }) {
+  const read = useCallback(() => viewCarved(jobId, row), [jobId, row]);
+  return <Viewer name={name} read={read} onClose={onClose} />;
+}
+
+function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
+  name: string;
+  stream?: boolean;
+  /** The first bytes; null when the examiner chose not to open a known-bad file. */
+  read: () => Promise<Viewed | null>;
+  onDownload?: () => void;
   onClose: () => void;
   /** Open the file as a disk (Open inside), offered when its first bytes say cdexp can, whatever its name. */
   onOpenInside?: () => void;
-  notify: (text: string, kind: "error" | "info") => void;
 }) {
-  const ext = extensionOf(entry.name);
+  const ext = extensionOf(name);
   const [viewed, setViewed] = useState<Viewed | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tooLarge, setTooLarge] = useState(false);
   const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
   useEffect(() => {
     let current = true;
-    viewFile(disk, volume, entry, entry.stream ?? "").then(
+    read().then(
       (v) => {
         if (!current) return;
         if (v === null) onClose();          // a known-bad file the examiner chose not to open
@@ -93,7 +119,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
     return () => {
       current = false;
     };
-  }, [disk, volume, entry, onClose]);
+  }, [read, onClose]);
   const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
   const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes) : null), [bytes, mode]);
   const imageUrl = useMemo(() => {
@@ -105,22 +131,16 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
     if (imageUrl) URL.revokeObjectURL(imageUrl);
   }, [imageUrl]);
 
-  const download = () =>
-    startDownload(disk, volume, entry, entry.stream ?? "").then(
-      (started) => started && notify(`Downloading ${entry.name}`, "info"),
-      (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
-    );
-
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()} modalType="modal">
-      <DialogSurface style={{ maxWidth: "min(1100px, 95vw)", width: "95vw" }} aria-label={`View ${entry.name}`}>
+      <DialogSurface style={{ maxWidth: "min(1100px, 95vw)", width: "95vw" }} aria-label={`View ${name}`}>
         <DialogBody>
-          <DialogTitle>{entry.name}</DialogTitle>
+          <DialogTitle>{name}</DialogTitle>
           <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {!viewed && !error && <Spinner label="Reading…" />}
             {error && (
               <span role="alert">
-                {tooLarge ? "This file is larger than the viewer shows (100 MiB): download it instead." : `Not shown: ${error}`}
+                {tooLarge ? `This file is larger than the viewer shows (100 MiB)${onDownload ? ": download it instead" : ": open it from the output folder"}.` : `Not shown: ${error}`}
               </span>
             )}
             {viewed && (
@@ -178,7 +198,7 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
                 )}
                 {mode === "image" && (imageUrl
-                  ? <img data-testid="viewer-image" src={imageUrl} alt={entry.name}
+                  ? <img data-testid="viewer-image" src={imageUrl} alt={name}
                       style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", alignSelf: "center" }} />
                   : <span>The image is larger than the viewer&apos;s limit, so it cannot be drawn: download it, or raise the limit in Settings.</span>)}
                 {mode === "hex" && bytes && (
@@ -189,11 +209,11 @@ export function FileViewer({ disk, volume, entry, onClose, notify, onOpenInside 
             )}
           </DialogContent>
           <DialogActions>
-            {viewed?.openableAs && onOpenInside && !entry.stream && (
+            {viewed?.openableAs && onOpenInside && !stream && (
               <Button data-testid="viewer-open-inside" title={`Its first bytes are those of a ${viewed.openableAs}`}
                 onClick={onOpenInside}>Open inside ({viewed.openableAs})</Button>
             )}
-            <Button onClick={download}>Download</Button>
+            {onDownload && <Button onClick={onDownload}>Download</Button>}
             <Button appearance="primary" onClick={onClose}>Close</Button>
           </DialogActions>
         </DialogBody>

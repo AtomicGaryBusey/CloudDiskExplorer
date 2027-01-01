@@ -141,7 +141,8 @@ API_GROUPS = [
         ("GET /api/jobs", "List jobs"), ("DELETE /api/jobs", "Clear finished jobs"),
         ("POST /api/jobs/{id}/cancel", "Cancel a job"), ("GET /api/jobs/{id}/result", "Read the results"),
         ("POST /api/jobs/{id}/result-ticket", "Save the results"),
-        ("GET /api/jobs/{id}/result/provenance", "Provenance of the results")]),
+        ("GET /api/jobs/{id}/result/provenance", "Provenance of the results"),
+        ("GET /api/jobs/{id}/carved", "View a carved picture")]),
     ("cloud", "Cloud accounts", [("Azure", None), ("AWS", None), ("Google Cloud", None),
                                  ("The Explorer tree: where each disk lives", "Where each disk lives")]),
 ]

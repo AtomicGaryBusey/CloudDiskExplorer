@@ -895,6 +895,7 @@ A flag says that this server has something that the first API did not have. Read
 | `prefetch-files-matching` | `prefetch` takes `files_matching`: only the files that loaded a matching path |
 | `carve` | the `carve` analysis |
 | `carve-plan` | `GET .../carve-plan` |
+| `carve-view` | `GET /api/jobs/{id}/carved` |
 | `carve-output-identity` | `carve` takes `output_identity`, as export does |
 | `macos-system` | the `system` findings on a macOS volume |
 | `case-manage` | open, close, verify, and report cases |
@@ -1798,7 +1799,7 @@ writes nothing.
 | `photorec` | The version of PhotoRec, or `null` |
 | `problem` | Why PhotoRec cannot be used (it is not installed, or it does not run), or `null` |
 | `size` | The size of the disk or of the volume, in bytes |
-| `copied` | How many bytes are copied to this computer first. `0`: PhotoRec reads the image file itself. A cloud disk is downloaded |
+| `copied` | The size of the copy that is first made on this computer. `0`: PhotoRec reads the image file itself. The data for the copy of a cloud disk is downloaded. That is usually less than this number: areas that were never stored are not read, and neither are blocks that are in the cache |
 | `needed` | The bytes that must be free for this: `copied`, and 1 GiB |
 | `free` | The bytes that are free where the copy goes, or `null` if this cannot be read. The carve is then refused |
 | `types` | The file types that a carve looks for when `types` is not given |
@@ -3238,6 +3239,23 @@ Errors: `400 bad_format`, `401 bad_ticket`.
 
 With a case open, the record has `sent` for each download: the `sha256` and `size` of the bytes sent, and `complete`. `complete` is
 false when the download was cut short. `damage_passed` says that a file was read past damage (feature `download-hashes`).
+
+### GET /api/jobs/{id}/carved
+
+The first bytes of a file that the job carved, for the viewer (feature `carve-view`). An open case records it.
+
+| Query | Meaning |
+|---|---|
+| `row` | The row of the results, from `0` |
+
+Response `200`: the bytes, up to the limit of the viewer, with the headers `X-Cdexp-Size`, `X-Cdexp-View-Cap` and
+`X-Cdexp-View-Cut`, as [`view`](#get-apidisksdiskvolumeslabelview) gives them.
+
+The request names a row, never a path. cdexp reads the file below the output folder of the job and follows no link. **It gives the
+file only if its SHA-256 is still the one in the row.**
+
+Errors: `404 not_found` (not a carve, or no such row), `409 output_changed` (the folder or the file is gone, or is not the same
+any more), `413 too_large_to_view`.
 
 ### GET /api/jobs/{id}/result/provenance
 

@@ -1053,39 +1053,12 @@ function secondFatOf(header: string | null): Viewed["secondFat"] {
 /** A file's first bytes for the viewer (GET .../view, recorded in an open case as "GET view"). A known-bad file asks
  *  first, as a download does; null when the examiner declines. */
 export async function viewFile(disk: string, volume: string, entry: Entry, stream = ""): Promise<Viewed | null> {
-  const fetchView = async (confirm: boolean) => {
+  const fetchView = (confirm: boolean) => {
     const query = new URLSearchParams({ path: entry.path, stream });
     if (entry.ref !== null && entry.ref !== undefined) query.set("ref", String(entry.ref));
     if (entry.deleted && (entry.ref === null || entry.ref === undefined)) query.set("deleted", "1");   // as a ticket
     if (confirm) query.set("confirm_known_bad", "1");
-    let response: Response;
-    try {
-      response = await fetch(`${volBase(disk, volume)}/view?${query}`, { headers: { "X-Cdexp-Token": token }, cache: "no-store" });
-    } catch {
-      throw new ApiError("Cannot reach the Cloud Disk Explorer server. Is it still running?", 0, "offline");
-    }
-    if (!response.ok) {
-      let err: { error?: string; code?: string } & Record<string, unknown> = {};
-      try {
-        err = await response.json();
-      } catch {
-        // not JSON: the status alone
-      }
-      throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", null, err);
-    }
-    return {
-      bytes: await response.arrayBuffer(),
-      size: Number(response.headers.get("X-Cdexp-Size") ?? "0"),
-      cap: Number(response.headers.get("X-Cdexp-View-Cap") ?? "0"),
-      cut: response.headers.get("X-Cdexp-View-Cut") === "1",
-      openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
-      recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
-      secondFat: secondFatOf(response.headers.get("X-Cdexp-Second-Fat")),
-      cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
-      neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
-      dataErrors: decodeURIComponent(response.headers.get("X-Cdexp-Data-Errors") ?? ""),
-      damagePassed: decodeURIComponent(response.headers.get("X-Cdexp-Damage-Passed") ?? ""),
-    };
+    return fetchViewed(`${volBase(disk, volume)}/view?${query}`);
   };
   try {
     return await fetchView(false);
@@ -1094,6 +1067,40 @@ export async function viewFile(disk: string, volume: string, entry: Entry, strea
     if (!(await askKnownBad(entry, typeof e.detail.sets === "string" ? e.detail.sets : e.message))) return null;
     return await fetchView(true);
   }
+}
+
+/** A carved picture, by its row of the carve's results: the server reads it where the carve wrote it, if it is unchanged. */
+export const viewCarved = (jobId: string, row: number): Promise<Viewed> => fetchViewed(`/api/jobs/${enc(jobId)}/carved?row=${row}`);
+
+async function fetchViewed(url: string): Promise<Viewed> {
+  let response: Response;
+  try {
+    response = await fetch(url, { headers: { "X-Cdexp-Token": token }, cache: "no-store" });
+  } catch {
+    throw new ApiError("Cannot reach the Cloud Disk Explorer server. Is it still running?", 0, "offline");
+  }
+  if (!response.ok) {
+    let err: { error?: string; code?: string } & Record<string, unknown> = {};
+    try {
+      err = await response.json();
+    } catch {
+      // not JSON: the status alone
+    }
+    throw new ApiError(err.error ?? `HTTP ${response.status}`, response.status, err.code ?? "error", null, err);
+  }
+  return {
+    bytes: await response.arrayBuffer(),
+    size: Number(response.headers.get("X-Cdexp-Size") ?? "0"),
+    cap: Number(response.headers.get("X-Cdexp-View-Cap") ?? "0"),
+    cut: response.headers.get("X-Cdexp-View-Cut") === "1",
+    openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
+    recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
+    secondFat: secondFatOf(response.headers.get("X-Cdexp-Second-Fat")),
+    cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
+    neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
+    dataErrors: decodeURIComponent(response.headers.get("X-Cdexp-Data-Errors") ?? ""),
+    damagePassed: decodeURIComponent(response.headers.get("X-Cdexp-Damage-Passed") ?? ""),
+  };
 }
 
 export async function startDownload(disk: string, volume: string, entry: Entry, stream = "", variant: DownloadVariant = ""):

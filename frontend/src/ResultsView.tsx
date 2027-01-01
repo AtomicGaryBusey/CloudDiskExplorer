@@ -5,6 +5,7 @@ import { Button, MessageBar, MessageBarBody, Spinner, Toolbar, ToolbarButton, To
 import { ArrowClockwise20Regular, ChevronLeft20Regular, ChevronRight20Regular, Save20Regular } from "@fluentui/react-icons";
 import { api, hasResults, saveResult, type Job, type ResultFormat, type ResultPage } from "./api";
 import { ANALYSIS_TITLES } from "./AnalysisDialogs";
+import { CarvedViewer } from "./FileViewer";
 import { formatCount, printable } from "./format";
 
 export interface ResultsTabState {
@@ -50,6 +51,7 @@ export function ResultsView({
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [viewing, setViewing] = useState<{ row: number; name: string } | null>(null);      // a carved picture
 
   const load = useCallback(
     async (at: number) => {
@@ -67,6 +69,7 @@ export function ResultsView({
     [tab.jobId],
   );
 
+  const closeViewer = useCallback(() => setViewing(null), []);
   const ready = !!job && hasResults(job);       // a cancelled analysis's partial rows too (D-820)
   useEffect(() => {
     if (ready) load(0);
@@ -221,7 +224,12 @@ export function ResultsView({
                           const text = cell(row[c.key]);
                           return (
                             <td key={c.key} title={text.length > 60 ? text : undefined}>
-                              {text}
+                              {job.analysis === "carve" && c.key === "file" ? (
+                                <Button size="small" appearance="subtle" onClick={() => setViewing({ row: offset + i, name: text })}
+                                        aria-label={`View ${text}`}>
+                                  {text}
+                                </Button>
+                              ) : text}
                             </td>
                           );
                         })}
@@ -234,6 +242,7 @@ export function ResultsView({
           </>
         )}
       </div>
+      {viewing && <CarvedViewer jobId={tab.jobId} row={viewing.row} name={viewing.name} onClose={closeViewer} />}
     </>
   );
 }

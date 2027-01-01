@@ -672,6 +672,93 @@ def test_the_carve_plan_of_a_disk_and_of_a_volume(gui, monkeypatch):
     assert "carve-plan" in gui.json("GET", "/api/info")["features"]
 
 
+def test_a_carved_picture_is_shown_by_its_row_while_it_is_what_was_carved(gui, tmp_path, monkeypatch):
+    """The page names a row of the job, never a path; a file changed, replaced by a link or moved since is not shown."""
+    import os
+    import shutil
+
+    from cdexp import carve
+    from cdexp.gui import settings
+
+    picture = b"\xff\xd8\xff" + bytes(range(256)) * 8
+
+    def stand_in(argv, staging, *_):
+        folder = staging / "carved.1"
+        folder.mkdir()
+        (folder / "report.xml").write_text("x", encoding="utf-8")
+        for name, data in (("f0000001.jpg", picture), ("f0000002.jpg", b"second")):
+            (folder / name).write_bytes(data)
+        return 0, ""
+
+    monkeypatch.setattr(carve, "photorec", lambda path=None: "photorec")
+    monkeypatch.setattr(carve, "version", lambda program: "7.2")
+    monkeypatch.setattr(carve, "run_photorec", stand_in)
+    monkeypatch.setattr(carve, "report", lambda folder: [carve.Carved(p.name, p.stat().st_size, [(0, 512)], p)
+                                                         for p in sorted(folder.glob("*.jpg"))])
+    from cdexp import outdir
+
+    held = tmp_path / "held"
+    held.mkdir()
+    for out, more in ((tmp_path / "out", {}), (held, {"output_identity": outdir.identity_of(held)})):
+        job = _run(gui, "history", "carve", {"out": str(out), **more}, label=False)
+        assert job["status"] == "done", job["message"]
+        base = f"/api/jobs/{job['id']}/carved"
+        response, raw = gui.request("GET", f"{base}?row=0")
+        assert response.status == 200 and raw == picture
+        assert response.getheader("X-Cdexp-Size") == str(len(picture)) and response.getheader("X-Cdexp-View-Cut") == "0"
+        assert gui.request("GET", f"{base}?row=1")[1] == b"second"
+        for row in ("2", "-1", "x", "", "1e0", "%2e%2e"):
+            response, raw = gui.request("GET", f"{base}?row={row}")
+            assert response.status == 404 and b"no such row" in raw, row
+        loaded = settings.load()
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "load", lambda: {**loaded, "viewer_max_bytes": 7})
+            response, raw = gui.request("GET", f"{base}?row=0")
+            assert raw == picture[:7] and response.getheader("X-Cdexp-View-Cut") == "1"
+            assert response.getheader("X-Cdexp-Size") == str(len(picture))
+        with monkeypatch.context() as patch:
+            patch.setattr(settings, "VIEWER_MAX", 7)
+            assert gui.request("GET", f"{base}?row=0")[0].status == 413
+
+        def refused(why: bytes):
+            response, raw = gui.request("GET", f"{base}?row=0")
+            assert response.status == 409 and b"output_changed" in raw and why in raw, raw
+        first = out / "carved.1" / "f0000001.jpg"
+        kept = first.with_name("kept")
+        first.rename(kept)
+        refused(b"cannot be read")
+        first.write_bytes(picture[:-1] + b"!")
+        refused(b"its SHA-256 is another now")
+        first.write_bytes(picture + b"!")           # longer, with the same beginning
+        refused(b"its SHA-256 is another now")
+        first.unlink()
+        try:
+            os.symlink(kept, first)                 # the same bytes, through a link
+        except OSError:
+            pass                                    # Windows without Developer Mode
+        else:
+            refused(b"cannot be read")
+            first.unlink()
+        kept.rename(first)
+        assert gui.request("GET", f"{base}?row=0")[1] == picture
+        moved = out.with_name(out.name + "-moved")
+        out.rename(moved)
+        shutil.copytree(moved, out)                 # another folder at the path, with the same files
+        refused(b"cannot be read")
+    other = _run(gui, "history", "check-disk", {}, label=False)
+    response, raw = gui.request("GET", f"/api/jobs/{other['id']}/carved?row=0")
+    assert response.status == 404 and b"carved no files" in raw
+    assert gui.request("GET", "/api/jobs/999999/carved?row=0")[0].status == 404
+    assert "carve-view" in gui.json("GET", "/api/info")["features"]
+
+
+def test_a_look_at_a_carved_picture_is_in_the_examination_record():
+    from cdexp.gui.server import recorded_action
+
+    assert recorded_action("GET", ["jobs", "7", "carved"]) == ("GET jobs carved", None, None, False)
+    assert recorded_action("GET", ["jobs", "7", "result"]) is None
+
+
 def test_collect_holds_its_folder_as_export_does(gui, images, tmp_path):
     """The engineering review's D-301 (2026-12-15): the GUI's collect, an export too, called export() with no held
     folder, so output_identity was not taken and the copy went by path. It takes it now, as the export route does:

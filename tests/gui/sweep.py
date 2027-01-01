@@ -2033,6 +2033,16 @@ class Sweep:
         with tempfile.TemporaryDirectory(prefix="cdexp-sweep-carve-") as folder:
             dialog.get_by_role("textbox", name="Folder on this computer").fill(os.path.join(folder, "out"))
             dialog.get_by_role("checkbox", name="marks free").check()
+            png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC")
+
+            def rows(route):        # this volume's free space holds no picture: one is put in the answer
+                answer = route.fetch()
+                told = {**answer.json(), "total": 1, "rows": [{"file": "f0000001.png", "type": "png", "size": len(png)}]}
+                route.fulfill(response=answer, json=told)
+            page.route(re.compile(r"/api/jobs/\d+/result\?"), rows)
+            asked = []
+            page.route(re.compile(r"/api/jobs/\d+/carved\?"), lambda route: (asked.append(route.request.url), route.fulfill(
+                body=png, headers={"X-Cdexp-Size": str(len(png)), "X-Cdexp-View-Cap": "1048576", "X-Cdexp-View-Cut": "0"})))
             self.record("artifact-forms", "with free space only, Carve pictures does not say that the whole volume is copied",
                         dialog.get_by_text("The free space of the volume (at most").count() > 0
                         and dialog.get_by_text("The whole volume").count() == 0)
@@ -2044,6 +2054,21 @@ class Sweep:
                 pass                                         # recorded as the failure below
             self.shot(page, "carve-results")
             self.record("artifact-forms", "a carve of the free space runs from its dialog to its results", done.count() > 0)
+            page.get_by_role("button", name="View f0000001.png").first.click()
+            image = page.get_by_test_id("viewer-image")
+            try:
+                image.first.wait_for(timeout=10000)
+            except Exception:
+                pass                                         # recorded as the failure below
+            self.shot(page, "carve-picture")
+            viewer = page.get_by_role("dialog", name="View f0000001.png")
+            self.record("artifact-forms", "a carved picture is drawn from its row, with no path asked for and no Download",
+                        image.count() > 0 and len(asked) > 0 and asked[0].endswith("carved?row=0")
+                        and image.first.evaluate("(i) => i.complete && i.naturalWidth === 1")
+                        and viewer.get_by_role("button", name="Download").count() == 0, str(asked))
+            viewer.get_by_role("button", name="Close").first.click()
+            page.unroute(re.compile(r"/api/jobs/\d+/result\?"))
+            page.unroute(re.compile(r"/api/jobs/\d+/carved\?"))
 
     def step_mac_real(self, page):
         """CDEXP_SWEEP_MAC=<a macOS system disk>: the Mac as it boots, and inode numbers past 2^53 (a browser rounded
