@@ -309,7 +309,7 @@ From the engineering review of the commits of January 1. The first two were run 
   can then be an earlier use's. The place has to be right too (`chunk_records`, `follows`). 0.1.1 passes such a record by with no word.
 - [x] `crypto-inventory`: a planted `/etc/passwd` that spells a Windows home in another case (`/users/alice`) gives that account's SSH key a second
   row, with the wrong user. 0.1.1 gives no row, or the wrong user alone.
-- [ ] `launched`: `..` in an install folder or a program's path is not resolved before it is compared with the account's own folders; a folder two levels
+- [x] (2027-01-01) `launched`: `..` in an install folder or a program's path is not resolved before it is compared with the account's own folders; a folder two levels
   below `AppData\Local` that programs share is taken as a program's own.
 - [x] (2027-01-01) `persistence`: a file named `config`, or a folder named `passwd`, is taken for a sign of a system in a folder; nothing is said of a Windows or Linux
   system in a folder of a Mac's volume.

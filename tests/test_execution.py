@@ -16,6 +16,7 @@ import pytest
 
 import hivewriter as hw
 from cdexp import cli, execution, files, ops, prefetch, xpress
+from cdexp.analyses import winruns
 
 NS = 1_000_000_000
 EPOCH = 116_444_736_000_000_000
@@ -1184,3 +1185,25 @@ def test_recentfilecache_bcf_is_read():
     paths, notes = execution.recentfilecache(_rfc(r"c:\a.exe", tail=(1).to_bytes(4, "little") + b"c\x00"))
     assert paths == [r"c:\a.exe"] and notes[0].endswith("runs past the end of the file: read stopped there")
     assert "recentfilecache" in __import__("cdexp.ops", fromlist=["x"]).EXECUTION_SOURCES
+
+
+@pytest.mark.parametrize("folder, own", [
+    (r"C:\Users\ann\AppData\Local\Discord", True), (r"C:\Users\ann\AppData\Local\slack\app-4.1", True),
+    (r"C:\Users\ann\AppData\Local\Google\Chrome", True), (r"C:\Users\ann\AppData\Local\Microsoft\OneDrive", True),
+    (r"C:\Users\ann\AppData\Local\Discord\..\Programs", False), (r"C:\Users\ann\AppData\Local\Discord\..\..\..\..\bob\AppData\Local\Slack", False),
+    (r"C:\Users\ann\AppData\Local\x\..\Microsoft\.\WindowsApps", False), (r"C:\Users\ann\AppData\Local\Microsoft\WindowsApps", False),
+    (r"C:\Users\ann\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup", False),
+    (r"C:\Users\ann\AppData\Local\Programs\Common", False), (r"C:\Users\ann\AppData\Local\Programs\Common\Tool", True),
+    (r"C:\Users\ann\AppData\Roaming\npm\node_modules", False), (r"C:\Users\ann\AppData\Roaming\npm\node_modules\x", True),
+    (r"C:\Users\ann\AppData\Local\VirtualStore\Program Files (x86)", False)])
+def test_which_folders_an_accounts_entry_can_claim(folder, own):
+    """From the engineering review of 2027-01-01: `..` was compared as it is written, and folders that programs share two levels
+    below AppData were taken for one program's, so that an account's entry could put its name to another program's run."""
+    place = winruns._windows_path(folder)
+    assert winruns._own_folder(place[1], r"\users\ann", True) is own
+
+
+def test_a_path_with_dots_is_the_one_that_windows_opens():
+    assert winruns._windows_path(r"C:\Windows\Temp\..\System32\cmd.exe") == ("c", r"\windows\system32\cmd.exe")
+    assert winruns._windows_path(r"\Device\HarddiskVolume3\a\..\..\b\c.exe") == (None, r"\b\c.exe")
+    assert winruns._windows_path("C:") == winruns._windows_path("C:\\") == ("c", "\\") and winruns._windows_path(r"C:\a\\b\ "[:-1]) == ("c", r"\a\b")

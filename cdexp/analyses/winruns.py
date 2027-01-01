@@ -11,6 +11,7 @@ from ..norows import Looked
 from collections import Counter
 import itertools
 import math
+import ntpath
 import bisect
 import functools
 import re
@@ -22,7 +23,11 @@ SECOND_RECORD = "logon, second record"     # of a logon with two sessions (evtx.
 def _windows_path(path: str | None) -> tuple[str | None, str] | None:
     """(drive letter or None, the path from its volume's root, lower case) of a program's path or an InstallLocation,
     whatever form it came in: a drive letter, \\??\\, a known folder's GUID put back, or a device (\\Device\\
-    HarddiskVolumeN, \\Volume{GUID}) as BAM writes it, whose drive is not known (None). None for another form."""
+    HarddiskVolumeN, \\Volume{GUID}) as BAM writes it, whose drive is not known (None). None for another form. `..` is
+    followed as Windows does: a folder written with it could pass for one of the account's own."""
+    def from_root(rest):
+        return ntpath.normpath("\\" + rest.lstrip("\\"))
+
     if not path:
         return None
     text = path.strip().strip('"').replace("/", "\\").lower()
@@ -33,11 +38,17 @@ def _windows_path(path: str | None) -> tuple[str | None, str] | None:
     if head in KNOWN_FOLDERS:
         text = KNOWN_FOLDERS[head] + "\\" + rest
     if re.match(r"^[a-z]:(?:\\|$)", text):
-        return text[0], (text[2:].rstrip("\\") or "\\")
+        return text[0], from_root(text[2:])
     device = DEVICE_PREFIX.match(text)
     if device:
-        return None, (text[device.end():].rstrip("\\") or "\\")
+        return None, from_root(text[device.end():])
     return None
+
+
+# two levels below AppData and still no single program's: links that start programs, the links of packaged apps, what the programs
+# of one account share, and what Windows puts there for programs that write to Program Files
+SHARED_BELOW_APPDATA = re.compile(r"microsoft\\(?:windows|windowsapps|internet explorer)(?:\\|\Z)|programs\\common\Z|npm\\node_modules\Z|"
+                                  r"virtualstore\\(?:program files(?: \(x86\))?|programdata|windows)\Z")
 
 
 def _own_folder(path: str, profile: str | None = None, one_account: bool = False) -> bool:
@@ -48,9 +59,12 @@ def _own_folder(path: str, profile: str | None = None, one_account: bool = False
         return bool(PROGRAM_FOLDER.fullmatch(path))
     if not profile or not path.startswith(profile + "\\"):
         return False
+    bases = ("\\appdata\\local\\", "\\appdata\\roaming\\", "\\local settings\\application data\\", "\\application data\\")
+    if any(path.startswith(profile + base) and SHARED_BELOW_APPDATA.match(path, len(profile + base)) for base in bases):
+        return False
     if PROGRAM_FOLDER.fullmatch(path):
         return True
-    for base in ("\\appdata\\local\\", "\\appdata\\roaming\\", "\\local settings\\application data\\", "\\application data\\"):
+    for base in bases:
         if path.startswith(profile + base):
             first, _, deeper = path[len(profile + base):].partition("\\")
             # a folder that many programs share is none's; of a maker's folder, one below it can be
