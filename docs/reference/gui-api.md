@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `program-system-component` | `system_component`, `parent_key` and `release_type` of the programs that `system` lists; the `uninstall_entry` of `launched` says when Windows leaves the entry out of its own list |
 | `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`, or of a `clock-changes` job: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where. Also `installations` in the summary of `execution` and `launched`: the folders of the Windows installations that gave rows, where there are more than one |
 | `systems-in-folders` | what a command looks for at the root of a volume, and that is there in the folder of a system (a collection's zip), is `not read` with its path, and not `not found`; `system_in_folder` of `accounts`, `network`, `system` and `timezone` |
 | `phone-places` | `browser-history` reads the browsers of Android and says who used them (`user`: `Android user N`, or `mobile` on iOS), and counts the databases at unknown places in `other_places`; `tcc` reads the `TCC.db` of iOS; `biome` has `device` and `other_devices` |
@@ -1552,7 +1553,7 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
  "programs": [{"name": "WinPcap 3.01 alpha", "version": null, "publisher": "Politecnico di Torino",
                "install_date": "08/27/2004", "install_location": "C:\\Program Files\\WinPcap",
                "uninstall_command": "\"C:\\Program Files\\WinPcap\\Uninstall.exe\" \"C:\\Program Files\\WinPcap\\install.log\"",
-               "display_icon": null,
+               "display_icon": null, "system_component": false, "parent_key": null, "release_type": null,
                "written": 1093619719121321000, "wow64": false,
                "key": "Microsoft\\Windows\\CurrentVersion\\Uninstall\\WinPcapInst", "user": null, "hive": null, "profile": null}],
  "programs_not_read": [], "programs_hives_not_read": [], "programs_accounts_left_out": false,
@@ -1563,6 +1564,9 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
 - `install_date` and `install_time` (Windows 10 and later) are nanoseconds since 1970, in UTC.
 - A program's `install_date` is text, as its installer wrote it. `written` is the last write of its key. `wow64` marks a 32-bit
   program on 64-bit Windows.
+- `system_component` is `true` when the value `SystemComponent` of the key is 1: Windows then leaves the program out of its own list of
+  apps. That is usual for a part of another program, and a program can also set the value to hide. `parent_key` and `release_type` are
+  the values `ParentKeyName` and `ReleaseType`, which the key of an update can have (feature `program-system-component`).
 - `user` is `null` for a program that is installed for all accounts. For one that is installed for one account alone it is the name of
   the profile folder, and `hive` is the path of the `NTUSER.DAT` that has its key. `profile` is the account's folder, such as
   `\\users\\ann`; it is `null` when the `NTUSER.DAT` is not where Windows keeps one. `programs_not_read` names the accounts whose

@@ -95,7 +95,8 @@ def _command_folders(command: str | None, icon: str | None, profile: str | None 
 
 
 def _entry_name(program: dict) -> str:
-    return program["name"] + (f" (for {program['user']} alone)" if program.get("user") else "")
+    return (program["name"] + (f" (for {program['user']} alone)" if program.get("user") else "")
+            + (" (Windows leaves it out of its own list of apps)" if program.get("system_component") else ""))
 
 
 def _uninstall_of(paths: list, name: str, programs: list) -> tuple[str | None, str | None]:

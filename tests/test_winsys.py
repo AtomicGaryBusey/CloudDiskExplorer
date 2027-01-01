@@ -945,3 +945,28 @@ def test_a_key_held_twice_is_never_matched_and_every_entry_under_it_is_listed():
     assert not result["added"] and not result["removed"] and not result["changed"]
     assert sorted((d["side"], d["program"]["name"]) for d in result["duplicates"]) == [
         ("now", "Hidden Tool"), ("now", "Real Tool"), ("then", "Real Tool")]
+
+
+def test_a_program_that_windows_leaves_out_of_its_own_list(tmp_path):
+    """SystemComponent = 1: 148 of 283 programs on one Windows 11 laptop. Listed, as a program can set it to hide, and said to be so."""
+    from cdexp import registry
+
+    software = hw.Key("ROOT")
+    base = software.key("Microsoft").key("Windows").key("CurrentVersion").key("Uninstall")
+    for name, kind, value in (("Hidden", hw.REG_DWORD, 1), ("Shown", hw.REG_DWORD, 0), ("Text", hw.REG_SZ, "1"), ("None", None, None)):
+        key = base.key(name).value("DisplayName", hw.REG_SZ, name)
+        if kind is not None:
+            key.value("SystemComponent", kind, value)
+    base.key("Update").value("DisplayName", hw.REG_SZ, "Update").value("ParentKeyName", hw.REG_SZ, "Shown").value("ReleaseType", hw.REG_SZ, "Security Update")
+    programs, _, _ = winsys._programs(registry.open_hive(hw.hive(software))[0])
+    assert {p["name"]: p["system_component"] for p in programs} == {"Hidden": True, "Shown": False, "Text": False, "None": False, "Update": False}
+    update = next(p for p in programs if p["name"] == "Update")
+    assert (update["parent_key"], update["release_type"]) == ("Shown", "Security Update")
+    was = [{**p, "system_component": False} for p in programs]
+    assert [c["fields"] for c in winsys.compare_programs(programs, was)["changed"]] == [{"system_component": [False, True]}]
+    from cdexp import cli
+
+    found = winsys.summary(registry.open_hive(_xp_software())[0], registry.open_hive(_xp_system())[0])
+    text = "\n".join(cli.system_lines({**found, "programs": programs, "artifact": "/Windows/System32/config/SOFTWARE", "location": None, "logs": [],
+                                       "replay": {"dirty": False, "applied": 0, "format": "new", "notes": []}, "system": "/Windows/System32/config/SYSTEM"}))
+    assert "5 (Uninstall keys with a DisplayName), 1 of them left out of Windows' own list" in text and text.count("[not in Windows' own list]") == 1

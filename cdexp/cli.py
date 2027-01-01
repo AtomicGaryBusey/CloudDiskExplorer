@@ -4851,13 +4851,16 @@ def system_lines(finding: dict) -> list[str]:
     if finding.get("system_error"):
         lines.append(f"note:            SYSTEM hive: {_printable(finding['system_error'])}")
     own = sum(1 for program in finding["programs"] if program.get("user"))
+    hidden = sum(1 for program in finding["programs"] if program.get("system_component"))
     lines.append(f"programs:        {len(finding['programs'])} (Uninstall keys with a DisplayName)"
-                 + (f", {own} of them for one account alone" if own else ""))
+                 + (f", {own} of them for one account alone" if own else "")
+                 + (f", {hidden} of them left out of Windows' own list of apps (SystemComponent = 1): a program can set that to hide" if hidden else ""))
     for program in finding["programs"]:
         about = ", ".join(_printable(part) for part in (program["version"], program["publisher"]) if part)
         lines.append(f"  {_printable(program['name'])}" + (f"  ({about})" if about else "")
                      + ("  [32-bit]" if program["wow64"] else "")
-                     + (f"  [for {_printable(program['user'])} alone]" if program.get("user") else ""))
+                     + (f"  [for {_printable(program['user'])} alone]" if program.get("user") else "")
+                     + ("  [not in Windows' own list]" if program.get("system_component") else ""))
         lines.append(f"    installed {_printable(program['install_date'] or '-')}, key written "
                      f"{_time(program['written'])}"
                      + (f", in {_printable(program['install_location'])}" if program.get("install_location") else ""))

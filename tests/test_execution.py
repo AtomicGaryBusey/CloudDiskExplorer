@@ -1207,3 +1207,9 @@ def test_a_path_with_dots_is_the_one_that_windows_opens():
     assert winruns._windows_path(r"C:\Windows\Temp\..\System32\cmd.exe") == ("c", r"\windows\system32\cmd.exe")
     assert winruns._windows_path(r"\Device\HarddiskVolume3\a\..\..\b\c.exe") == (None, r"\b\c.exe")
     assert winruns._windows_path("C:") == winruns._windows_path("C:\\") == ("c", "\\") and winruns._windows_path(r"C:\a\\b\ "[:-1]) == ("c", r"\a\b")
+
+
+def test_an_entry_that_windows_leaves_out_of_its_list_is_said_to_be(monkeypatch):
+    entry = {"name": "Helper", "install_location": "C:\\Program Files\\Helper", "system_component": True}
+    for program, words in ((entry, "Helper (Windows leaves it out of its own list of apps)"), ({**entry, "system_component": False}, "Helper")):
+        assert winruns._uninstall_of(["C:\\Program Files\\Helper\\h.exe"], "h.exe", [program])[0] == words

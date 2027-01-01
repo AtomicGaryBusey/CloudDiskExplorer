@@ -487,6 +487,8 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
                              "install_location": _text(values, "InstallLocation"),
                              "uninstall_command": _text(values, "UninstallString"),
                              "display_icon": _text(values, "DisplayIcon"),
+                             "system_component": values.get("SystemComponent") == 1,      # Windows leaves it out of its own list
+                             "parent_key": _text(values, "ParentKeyName"), "release_type": _text(values, "ReleaseType"),
                              "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
                              "wow64": "WOW6432Node" in base, "user": user, "hive": hive, "profile": profile})
         if unnamed:
@@ -688,7 +690,7 @@ def summary(software, system=None) -> dict:
     return found
 
 
-PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_location", "written")
+PROGRAM_FIELDS = ("name", "version", "publisher", "install_date", "install_location", "system_component", "written")
 
 
 def not_comparable(now: dict, then: dict) -> dict:
