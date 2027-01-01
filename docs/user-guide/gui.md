@@ -512,8 +512,11 @@ To see a file without a download, right-click it and choose **View**. The viewer
 one of three ways. Tabs let you change between them:
 
 - **Text**: text files (`.txt`, `.log`, `.csv`, `.json`, `.xml`, `.ini` and the like). The viewer reads them as UTF-8 or
-  UTF-16 where a byte order mark says so. If there is no such mark, it reads them as UTF-8 where that decodes, and if not,
-  as Windows-1252. The viewer tells you which encoding it used.
+  UTF-16 where a byte order mark says so. If there is no such mark, it reads them as UTF-16 where every second byte is
+  zero in most of the text, as in Latin letters. If not, it reads them as UTF-8 where that decodes, and then as
+  Windows-1252. The viewer tells you which encoding it used. If the text looks wrong, choose another **Encoding**: UTF-16
+  text in Korean, Japanese or Russian, for example, has no sign of its encoding. If some bytes are not valid in the
+  encoding that you chose, the viewer says so.
 - **Image**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp` and `.ico`, drawn as an image. The viewer does not draw an
   image that is larger than its limit.
 - **Hex**: any other file, as offsets, bytes in hex and their printable characters (the first 64 KiB).

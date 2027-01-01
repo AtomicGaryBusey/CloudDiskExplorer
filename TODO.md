@@ -340,8 +340,9 @@ The owner: "I do want carving available in the GUI."
 - [x] The owner and group of a file on APFS and HFS+ (`stat`, the API, the GUI).
 - [ ] A dataless file as macOS really writes one: tested only with the mark set on a file with holes. A dataless folder is listed as empty or
   in part, with the flag as the only word of it.
-- [ ] UTF-16 text with no byte order mark (any platform): the GUI's file viewer shows it wrongly, Latin text as UTF-8 with NUL characters
-  between the letters, Korean, Japanese and Russian as Windows-1252. Let the reader choose the encoding. `file type` says "not recognized".
+- [x] UTF-16 text with no byte order mark (any platform): the GUI's file viewer showed it wrongly. Since 2026-12-31 it tells Latin text by its zero
+  bytes, and the reader can choose the encoding of any text.
+- [ ] `file type` says "not recognized" of such a text.
 - [ ] The `macos` set of `collect` leaves out Apple Mail and Messages and Spotlight's stores: large, and the first two very private. A set of its own that
   is taken only when it is named could hold them. (Edge, Brave, Vivaldi, Opera and the `.DS_Store` files: in the set since 2026-12-30.)
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.

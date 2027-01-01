@@ -11,12 +11,15 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
+  Dropdown,
+  Option,
   Spinner,
   Tab,
   TabList,
 } from "@fluentui/react-components";
 import { Warning16Regular } from "@fluentui/react-icons";
 import { ApiError, startDownload, viewCarved, viewFile, type Entry, type Viewed } from "./api";
+import { decodeText, ENCODINGS } from "./text";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
   "yaml", "yml", "reg", "bat", "cmd", "ps1", "sh", "py", "js", "css", "sql", "eml", "rtf", "url", "lst", "nfo"]);
@@ -28,21 +31,6 @@ type Mode = "text" | "image" | "hex";
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
-}
-
-/** The text and the encoding it was read in: a byte order mark's, else UTF-8 where it decodes, else Windows-1252. */
-export function decodeText(bytes: Uint8Array): { text: string; encoding: string } {
-  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf)
-    return { text: new TextDecoder("utf-8").decode(bytes.subarray(3)), encoding: "UTF-8 (with a byte order mark)" };
-  if (bytes[0] === 0xff && bytes[1] === 0xfe)
-    return { text: new TextDecoder("utf-16le").decode(bytes.subarray(2)), encoding: "UTF-16 LE (with a byte order mark)" };
-  if (bytes[0] === 0xfe && bytes[1] === 0xff)
-    return { text: new TextDecoder("utf-16be").decode(bytes.subarray(2)), encoding: "UTF-16 BE (with a byte order mark)" };
-  try {
-    return { text: new TextDecoder("utf-8", { fatal: true }).decode(bytes), encoding: "UTF-8" };
-  } catch {
-    return { text: new TextDecoder("windows-1252").decode(bytes), encoding: "Windows-1252 (not valid UTF-8)" };
-  }
 }
 
 /** Offset, sixteen bytes in hex and their printable ASCII, a line each. */
@@ -102,6 +90,7 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
   const [error, setError] = useState<string | null>(null);
   const [tooLarge, setTooLarge] = useState(false);
   const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
+  const [encoding, setEncoding] = useState("");          // the reader's choice; "": told from the bytes
   useEffect(() => {
     let current = true;
     read().then(
@@ -121,7 +110,7 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
     };
   }, [read, onClose]);
   const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
-  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes) : null), [bytes, mode]);
+  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding) : null), [bytes, mode, viewed, encoding]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
     if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;
@@ -157,6 +146,17 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
                   {decoded ? ` Read as ${decoded.encoding}.` : ""}
                   {mode === "hex" && viewed.bytes.byteLength > HEX_SHOWN ? ` Hex shows the first ${sizeText(HEX_SHOWN)}.` : ""}
                 </span>
+                {mode === "text" && (
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <span id="viewer-encoding-label">Encoding</span>
+                    <Dropdown size="small" aria-labelledby="viewer-encoding-label" data-testid="viewer-encoding" selectedOptions={[encoding]}
+                      value={ENCODINGS.find(([id]) => id === encoding)?.[1] ?? "Automatic"}
+                      onOptionSelect={(_, d) => setEncoding(d.optionValue ?? "")}>
+                      <Option value="">Automatic</Option>
+                      {ENCODINGS.map(([id, shown]) => <Option key={id} value={id}>{shown}</Option>)}
+                    </Dropdown>
+                  </div>
+                )}
                 {viewed.cutShort && (
                   <span data-testid="viewer-cut-short" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     {`Cut short, not the whole file: ${viewed.cutShort}.`}

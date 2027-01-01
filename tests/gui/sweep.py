@@ -195,6 +195,7 @@ class Sweep:
         png = pictures.png(2, 2, bytes((200, 30, 30)) * 4)
         with zipfile.ZipFile(img / "viewer.zip", "w") as z:
             z.writestr("notes.txt", "Meeting at 10:00, café on the corner.\nSecond line.\n".encode("utf-8"))
+            z.writestr("korean.txt", "안녕하세요, 보고서입니다.\n".encode("utf-16-le"))         # no byte order mark, and no sign of it
             z.writestr("dot.png", png)
             z.writestr("blob.bin", bytes(range(256)) * 4)
             nested = io.BytesIO()                       # an archive inside it, for Open inside
@@ -399,6 +400,16 @@ class Sweep:
                     text.count() == 1 and "café on the corner" in text.inner_text()
                     and "Read as UTF-8" in dialog.get_by_test_id("viewer-status").inner_text())
         self.shot(page, "viewer-text")
+        dialog.get_by_role("button", name="Close").click()
+        dialog = view("korean.txt")
+        before = dialog.get_by_test_id("viewer-text").inner_text()
+        dialog.get_by_role("combobox", name="Encoding").click()
+        page.get_by_role("option", name="UTF-16 LE").click()
+        page.wait_for_timeout(300)
+        self.record("viewer", "the reader chooses the encoding of a text that does not tell it",
+                    "보고서" not in before and "보고서" in dialog.get_by_test_id("viewer-text").inner_text()
+                    and "UTF-16 LE, as chosen." in dialog.get_by_test_id("viewer-status").inner_text())
+        self.shot(page, "viewer-encoding")
         dialog.get_by_role("button", name="Close").click()
         dialog = view("dot.png")
         image = dialog.get_by_test_id("viewer-image")
