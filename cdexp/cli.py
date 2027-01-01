@@ -4125,22 +4125,23 @@ def timezone_lines(finding: dict) -> list[str]:
 
 def cmd_timezone(args):
     """The time zone the system on a volume was set to, with the artifact it came from."""
-    from . import registry, timezone
+    from . import norows, registry, timezone
 
     session = Session(args)
     try:
         found = timezone.find(session.volume, session.disk, session.index, history=True)
     except (timezone.TimezoneError, registry.HiveError) as exc:
         raise SystemExit(f"volume {session.volume.label}: {exc}")
+    below = None if found else norows.unix_below(session.index)
     if args.json:
-        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
-                         indent=2))
+        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found,
+                          **({"not_read": below} if below else {})}, indent=2))
     elif not found:
         why = (" A FAT volume (a memory card, a USB drive) records local times with no offset, so it cannot tell the "
                "zone itself." if session.volume.fs_type == "fat" else "")
         print(f"volume {session.volume.label} ({session.volume.fs_type}): no time zone setting found (looked for "
               f"a Windows SYSTEM hive, /etc/localtime and /etc/timezone, iOS's /private/var/db/timezone and Android's "
-              f"persist.sys.timezone).{why}")
+              f"persist.sys.timezone).{why}" + (f" {below[0].upper()}{below[1:]}." if below else ""))
     for finding in found if not args.json else ():
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in timezone_lines(finding):
@@ -4911,6 +4912,8 @@ def clock_lines(times: list) -> list[str]:
 
 
 def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, annotate=None):
+    from . import norows
+
     session = Session(args)
     found = find(session.volume, session.disk, session.index)
     if annotate is not None:
@@ -4931,11 +4934,13 @@ def _registry_view(args, find, lines, what: str, mac_hint: str | None = None, an
             print(f"volume {session.volume.label} ({session.volume.fs_type}): {mac_hint}")
             session.close()
             return
+    # Linux and macOS are read at the root alone: "none found" of a collection's zip that has them in a folder (2027-01-01)
+    below = norows.unix_below(session.index) if not found and "macOS" in what else None
     if args.json:
-        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found},
-                         indent=2, default=str))
+        print(json.dumps({"volume": session.volume.label, "fs_type": session.volume.fs_type, "found": found,
+                          **({"not_read": below} if below else {})}, indent=2, default=str))
     elif not found:
-        print(f"volume {session.volume.label} ({session.volume.fs_type}): no {what} found")
+        print(f"volume {session.volume.label} ({session.volume.fs_type}): no {what} found" + (f"; {below}" if below else ""))
     for finding in found if not args.json else ():
         print(f"volume {session.volume.label} ({session.volume.fs_type})")
         for line in lines(finding):

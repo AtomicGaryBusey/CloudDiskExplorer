@@ -1015,3 +1015,15 @@ def test_a_link_walk_stops_at_a_missing_folder_or_a_file_as_the_kernel_does():
     assert linkpath.resolve(rows.get, "/missing/../etc/x", 8) == (None, "/missing is not on this volume")
     assert linkpath.resolve(rows.get, "/etc/hosts/../x", 8) == (None, "/etc/hosts is not a folder")
     assert linkpath.resolve(rows.get, "/etc/new", 8) == ("/etc/new", "")       # the last one may be missing
+
+
+def test_a_windows_in_a_folder_of_a_macs_volume_is_said(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {
+        "/System/Library/a.txt": b"x", "/private/etc/passwd": b"x", "/case/C/Windows/System32/config/SOFTWARE": b"x"}, "apfs")
+    assert rows == [] and "Windows in /case/C)" in result.notes[0] and "launchd jobs" in result.notes[0]
+    assert "Linux in" not in result.notes[0]
+
+
+def test_a_file_named_config_is_no_system_in_a_folder(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {"/C/Windows/System32/config": b"x", "/L/etc/passwd/a": b"x"})
+    assert rows == [] and "none found" in result.notes[0] and not any("looks at the root" in n for n in result.notes)

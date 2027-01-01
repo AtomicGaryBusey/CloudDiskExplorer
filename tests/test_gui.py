@@ -428,6 +428,22 @@ def test_volume_labels_with_slashes_route(server, fat_image):
     assert error["code"] == "no_route"
 
 
+def test_the_system_views_say_what_is_in_a_folder(server, tmp_path):
+    """A Linux in a folder of a collection's zip: `found` was empty, with no word of it (2027-01-01)."""
+    import zipfile
+
+    with zipfile.ZipFile(tmp_path / "c.zip", "w") as made:
+        made.writestr("auto/etc/passwd", "root:x:0:0::/root:/bin/sh\n")
+    server.json("POST", "/api/disks", {"name": "z", "url": str(tmp_path / "c.zip")}, expect=201)
+    job = server.json("POST", vol_url("z", "0", "index"), {}, expect=202)["job"]
+    if job:
+        server.wait_job(job["id"])
+    for view in ("accounts", "network", "system", "timezone"):
+        answer = server.json("GET", vol_url("z", "0", view))
+        assert answer["found"] == [] and "Linux in /auto" in answer["not_read"], view
+    assert "not_read" not in server.json("GET", vol_url("z", "0", "usb"))
+
+
 # -- unlocking encrypted volumes ---------------------------------------------------------------
 
 LUKS_PASSPHRASE = "azvhd-test-passphrase"

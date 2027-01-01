@@ -714,12 +714,18 @@ def not_read_paths(session, missing: list) -> list[str]:
     """A note for each path given that gave nothing to read: not on the volume, or a symbolic link (or a device, a
     socket), which is not followed. Such a path was passed by with no word, and the other paths' rows hid it (the MCP
     server's session, 2026-12-23)."""
-    notes = []
+    from . import norows
+
+    notes, below = [], None
     for path in missing:
         found = session.index.lookup_all(path, case_insensitive=session.case_insensitive)
         shown = cli._printable(path)
         if not found:
-            notes.append(f"not found: {shown}")
+            below = norows.systems_below(session.index) if below is None else below
+            here = norows.here_below(session.index, path, below)
+            notes.append(f"not found: {shown}" if here is None else
+                         f"not read: {shown} is not at the root of the volume, and {cli._printable(here)} is here, of a system in a folder: "
+                         f"give that path")
         elif found[0]["kind"] == "symlink":
             link = found[0]["link"]
             notes.append(f"not read: {shown} is a symbolic link" + (f" to {cli._printable(link)}" if link else "")

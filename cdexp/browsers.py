@@ -104,7 +104,7 @@ ANDROID = re.compile(r"/([a-z]\w*(?:\.\w+)+)/app_\w+/(?:[^/]+/){0,2}history$")
 ANDROID_BROWSERS = {"com.android.chrome": "Chrome", "com.chrome.beta": "Chrome", "com.chrome.dev": "Chrome", "com.chrome.canary": "Chrome",
                     "com.sec.android.app.sbrowser": "Samsung Internet", "com.sec.android.app.sbrowser.beta": "Samsung Internet",
                     "com.microsoft.emmx": "Edge", "com.brave.browser": "Brave", "com.opera.browser": "Opera", "com.vivaldi.browser": "Vivaldi"}
-ANDROID_USER = re.compile(r"^(?:/data)?/(?:user(?:_de)?/([0-9]{1,10})|data)/[a-z]\w*(?:\.\w+)+/", re.IGNORECASE)
+ANDROID_USER = re.compile(r"(?:/data)?/(?:user(?:_de)?/([0-9]{1,10})|data)/[a-z]\w*(?:\.\w+)+/", re.IGNORECASE)
 IOS_USER = re.compile(r"^(?:/private/var)?/mobile/(?:library|containers)/", re.IGNORECASE)
 
 

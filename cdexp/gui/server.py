@@ -62,7 +62,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["phone-places", "fscrypt-said", "evtx-header-time", "left-out-no-time", "system-user-programs", "lnk-as-windows", "known-bad-kept", "cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["systems-in-folders", "phone-places", "fscrypt-said", "evtx-header-time", "left-out-no-time", "system-user-programs", "lnk-as-windows", "known-bad-kept", "cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -2132,7 +2132,7 @@ class App:
 
     def timezone(self, name, label) -> dict:
         """`cdexp timezone`: the zone the system on this volume was set to, and where that was read."""
-        from .. import registry, timezone
+        from .. import norows, registry, timezone
 
         state = self.volume(name, label)
         with fs_locked(state), state.index_lock:
@@ -2142,7 +2142,8 @@ class App:
                 found = timezone.find(volume, state.disk_state.disk, index, history=True)
             except (timezone.TimezoneError, registry.HiveError, files.ContentsUnavailable) as exc:
                 raise ApiError(422, scrub(str(exc)), "unreadable") from None
-        return {"volume": label, "fs_type": volume.fs_type, "found": found}
+            below = None if found else norows.unix_below(index)
+        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"not_read": below} if below else {})}
 
     def zone(self, name, label) -> dict:
         """A volume's zone of record and where it comes from (cdexp zone)."""
@@ -2193,7 +2194,7 @@ class App:
         """`cdexp accounts`, `cdexp network` and `cdexp system`: what each Windows installation's hives say about its
         accounts, its network, or the system and its installed programs. An unreadable hive is an error finding, not
         a failed request."""
-        from .. import winsys
+        from .. import norows, winsys
 
         find = {"accounts": winsys.find_accounts, "network": winsys.find_network, "system": winsys.find_system,
                 "usb": winsys.find_usb}[view]
@@ -2202,6 +2203,7 @@ class App:
             volume = state.open_volume()
             index = state.require_index()
             found = find(volume, state.disk_state.disk, index)
+            below = norows.unix_below(index) if not found and view != "usb" else None
         source = state.disk_state.source if view == "system" else ""   # resolved already: the disk's own source
         if source.startswith("inner:"):
             # the guest's clock against the host's, for an inner image (the MCP server's round r1203, ask 3)
@@ -2232,7 +2234,7 @@ class App:
             for field in ("error", "software_error", "system_error"):
                 if finding.get(field):
                     finding[field] = scrub(finding[field])
-        return {"volume": label, "fs_type": volume.fs_type, "found": found}
+        return {"volume": label, "fs_type": volume.fs_type, "found": found, **({"not_read": below} if below else {})}
 
     @staticmethod
     def _clock_asked(query) -> bool:

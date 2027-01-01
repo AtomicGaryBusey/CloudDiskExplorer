@@ -488,6 +488,16 @@ are `NAME;1`, `NAME;2`. Folders without an entry of their own are made from the 
 **Zip and cab times can be local time with no zone, shown as UTC.** A zip can also hold exact UTC times; `stat` says which
 was used.
 
+#### The zip file of a collection tool
+
+Such a zip has the files of the system in a folder, for example `/C/Windows`, and most commands look for the files of a system
+at the root of the volume. Windows registry hives are found in a folder too. For other files, the result says that they are
+not read and gives the path where they are. Give that path to the command, if it takes one:
+
+```sh
+cdexp evtx web01 /Windows/System32/winevt/Logs
+```
+
 #### Cut-short and damaged archives
 
 - A file that is cut short is marked, and what is there is not the whole file. `cp` keeps the copy and says so;

@@ -6,6 +6,7 @@ analysis can call a volume empty of something while a file of it, or a folder th
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
@@ -32,6 +33,56 @@ class Looked:
     missing: Iterable = ()                  # paths asked for, or usual, that gave nothing to read
     places: Iterable | None = None          # the folders looked in; None: the whole volume
     hint: str = ""                          # where else to look, when there is none
+
+
+# how a system is known that is in a folder: its name, the kind of the entry, and where it is
+_BELOW = (("Windows", "dir", re.compile(r"(/.+)/(?:windows|winnt)/system32/config", re.IGNORECASE)),
+          ("macOS", "dir", re.compile(r"(/.+?)(?:/system)?/library/launchdaemons", re.IGNORECASE)),
+          ("macOS", "file", re.compile(r"(/.+)/private/etc/(?:passwd|crontab)", re.IGNORECASE)),
+          ("Linux", "file", re.compile(r"(/.+)/etc/(?:passwd|crontab)", re.IGNORECASE)),
+          ("Linux", "dir", re.compile(r"(/.+)/etc/(?:systemd|init\.d)", re.IGNORECASE)))
+_A_MACS_OWN = re.compile(r"/(?:private|system)(?:/volumes/[^/]+(?:/private)?)?", re.IGNORECASE)
+MAX_BELOW = 100
+
+
+def systems_below(index, mac_root: bool = False) -> list[tuple[str, str]]:
+    """(system, folder) of each system whose files are in a folder of the volume and not at its root, as a collection's zip
+    has them (C/Windows/..., uploads/auto/C%3A/Windows/...). Of a Mac's own volume: no macOS, as what looks like another one
+    there is a part of it or of Xcode's simulators, and not its own /private."""
+    found: dict = {}
+    for row in index.db.execute("SELECT path, kind FROM entries WHERE deleted = 0 AND name COLLATE NOCASE IN ('config', 'launchdaemons', "
+                                "'passwd', 'crontab', 'systemd', 'init.d') ORDER BY path"):
+        for system, kind, place in _BELOW:
+            if row["kind"] == kind and (match := place.fullmatch(row["path"])):
+                if not (_A_MACS_OWN.fullmatch(match[1]) or mac_root and system == "macOS"):
+                    found[system, match[1]] = None
+                break
+        if len(found) >= MAX_BELOW:
+            break
+    return list(found)
+
+
+def said_below(below: list[tuple[str, str]]) -> str:
+    shown = ", ".join(f"{system} in {cli._printable(folder)}" for system, folder in below[:5])
+    return (f"this command looks at the root of a volume only, and here the files of a system are in a folder "
+            f"({shown}{' and more' if len(below) > 5 else ''})")
+
+
+def here_below(index, path: str, below: list[tuple[str, str]]) -> str | None:
+    """Where a path that is not on the volume is, in the folder of a system; None when in none."""
+    for _, folder in below:
+        found = next((r for r in index.lookup_all(f"{folder}/{path.strip('/')}", case_insensitive=True) if not r["deleted"]), None)
+        if found is not None:
+            return found["path"]
+    return None
+
+
+def unix_below(index) -> str | None:
+    """Why a view that finds a Windows anywhere, and Linux and macOS at the root alone, may have found nothing."""
+    from . import macsys
+
+    below = [(system, folder) for system, folder in systems_below(index, macsys.is_macos(index)) if system != "Windows"]
+    return said_below(below).replace("only, and", "only for Linux and macOS, and", 1) + ": not read" if below else None
 
 
 def no_time(result, count: int, what: str, options: str = "--after and --before") -> None:
@@ -102,7 +153,7 @@ def of_folders(session, places: Iterable | None) -> list[tuple[str, str]]:
 def reasons_for(session, looked: list[Looked]) -> list[tuple[str, str]]:
     if not looked:
         return []
-    reasons, places, everywhere = [], [], False
+    reasons, places, everywhere, below = [], [], False, None
     for one in looked:
         absent = of_missing(session, one.missing)
         trouble = [str(t) for t in itertools.islice(one.trouble, SHOWN + 1)]
@@ -121,6 +172,14 @@ def reasons_for(session, looked: list[Looked]) -> list[tuple[str, str]]:
         if one.aside:
             reasons.append(("left out", f"{one.what}: {one.aside} not read, as outside what was asked for ({one.asked})"))
         elif not one.found and not trouble and not absent and not one.passed:
+            if one.places:          # fixed places: the same ones in the folder of a system were passed by with no word
+                below = systems_below(session.index) if below is None else below
+                here = [at for place in itertools.islice(one.places, 20) if (at := here_below(session.index, place, below))]
+                if here:
+                    reasons.append(("not read", f"{one.what}: looked for at the root of the volume only, and {', '.join(map(cli._printable, here[:3]))}"
+                                                f"{' and more' if len(here) > 3 else ''} is here, of a system in a folder"))
+                    places += one.places
+                    continue
             reasons.append(("not found", f"{one.what}: none found" + (f" ({one.hint})" if one.hint else "")))
         reasons += absent
         everywhere |= one.places is None

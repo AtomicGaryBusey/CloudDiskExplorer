@@ -237,27 +237,6 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log, unrea
                0 if chosen else len(receipts), hint=INSTALLS_ELSEWHERE, places=INSTALL_PLACES)])
 
 
-_BELOW = (("Windows", _re.compile(r"(?i)(/.+)/(?:windows|winnt)/system32/config")),
-          ("macOS", _re.compile(r"(?i)(/.+?)(?:/system)?/library/launchdaemons")),
-          ("macOS", _re.compile(r"(?i)(/.+)/private/etc/(?:passwd|crontab)")),
-          ("Linux", _re.compile(r"(?i)(/.+)/etc/(?:passwd|crontab|systemd|init\.d)")))
-
-
-def _systems_below(index) -> dict[tuple[str, str], None]:
-    """(system, folder) of each system whose files are in a folder of the volume and not at its root, as a collection's zip
-    has them (C/Windows/..., uploads/auto/C%3A/Windows/...)."""
-    found: dict = {}
-    for row in index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND name COLLATE NOCASE IN ('config', 'launchdaemons', "
-                                "'passwd', 'crontab', 'systemd', 'init.d') ORDER BY path"):
-        for system, place in _BELOW:
-            if match := place.fullmatch(row["path"]):
-                found[system, match[1]] = None
-                break
-        if len(found) >= 100:
-            break
-    return found
-
-
 def run_persistence(session, opts, log) -> Result:
     """macOS persistence (persistence.py): launchd jobs joined to launchd's overrides and to Background Task
     Management's records of them; BTM records with no plist here (login items, apps, removed jobs); overrides of
@@ -322,12 +301,10 @@ def run_persistence(session, opts, log) -> Result:
     if windows:
         notes.append(f"a Windows is here too ({windows}): {not_windows}")
     # in a folder, as in a collection's zip: nothing was looked at there, and the answer was "none found" (2027-01-01)
-    below = {} if mac_root else _systems_below(session.index)
+    below = norows.systems_below(index, mac_root)
     not_looked = []
     if below:
-        shown = ", ".join(f"{system} in {cli._printable(folder)}" for system, folder in list(below)[:5])
-        not_looked.append(("not read", f"this command looks at the root of a volume only, and here the files of a system are in a folder "
-                                       f"({shown}{' and more' if len(below) > 5 else ''}): what starts by itself there was not looked for"))
+        not_looked.append(("not read", f"{norows.said_below(below)}: what starts by itself there was not looked for"))
         if any(system == "Windows" for system, _ in below):
             not_looked.append(("not read", not_windows))
 
@@ -535,7 +512,7 @@ def run_persistence(session, opts, log) -> Result:
                                 "schedule is its time fields, an at job's the one time it runs (UTC), a periodic "
                                 "script's daily, weekly or monthly; an at job's disabled says whether atrun, which "
                                 "runs them, is enabled; a cron or at allow or deny row is a user its file names")
-        if not jobs and not btm and not scheduled and not below:
+        if not jobs and not btm and not scheduled and (mac_root or not below):
             result.notes.append("no launchd jobs, background items, cron jobs or at jobs found (open the Data volume, "
                                 "or macOS as it boots)")
         if counts:                      # with no row, it is the reason why there is none
@@ -551,7 +528,7 @@ def run_persistence(session, opts, log) -> Result:
         for row in rows(result):
             yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}
 
-    return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, printable), lambda: [] if below else [
+    return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, printable), lambda: [] if below and not mac_root else [
         Looked("launchd jobs, background items, cron, at and periodic jobs", trouble=trouble, aside=skipped + apples[0],
                asked="Apple's own jobs are listed with --all", hint="macOS keeps them on its Data volume")], said=not_looked)
 

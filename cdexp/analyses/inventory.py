@@ -20,7 +20,7 @@ def run_crypto_inventory(session, opts, log) -> Result:
     (their type only), SSH keys and algorithm settings, each classified by what breaks it."""
     from collections import Counter
 
-    from .. import cryptoinv
+    from .. import cryptoinv, macsys
 
     log("reading certificates, keys and SSH settings")
     rows, notes = cryptoinv.find(session.volume, session.disk, session.index)
@@ -28,11 +28,16 @@ def run_crypto_inventory(session, opts, log) -> Result:
     counts = Counter(r["class"] for r in rows)
     result.summary.update(rows=len(rows), **{c.replace(" ", "_").replace("-", "_"): n for c, n in counts.items()})
     result.notes.extend(notes)
+    # certificates, keys and settings are looked for in the folders that Linux, macOS and Windows have for them
+    below = norows.systems_below(session.index, macsys.is_macos(session.index))
+    not_looked = [("not read", f"{norows.said_below(below)}: its keys, certificates and settings were not all looked for")] if below else []
+    if rows:
+        result.notes.extend(words for _, words in not_looked)
     result.notes.append(f"{len(rows)} item(s): " + (", ".join(f"{n} {c}" for c, n in sorted(counts.items())) or "none")
                         + f". The classes are a fixed table of {cryptoinv.TABLE_DATE} (cdexp/cryptoinv.py): what "
                           f"breaks each item, not a judgement of the system. Private keys give their type only")
     return norows.explained(session, result, lambda: [
-        Looked("certificates, keys and cryptographic settings", trouble=notes.troubles())])
+        Looked("certificates, keys and cryptographic settings", trouble=notes.troubles())] if notes.troubles() or not below else [], said=not_looked)
 
 
 def run_sqlite(session, opts, log) -> Result:

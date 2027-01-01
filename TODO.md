@@ -301,7 +301,7 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
   bytes past it are needed to decrypt the end.
 - [x] (2027-01-01) `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
   streams of other devices (`remote`) and does not count them. Tested with made-up files at the real places: no phone image is to hand here.
-- [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
+- [x] (2027-01-01) What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
 
 From the engineering review of the commits of January 1. The first two were run here on made-up data; the others are as reported, not yet run:
 
@@ -311,7 +311,7 @@ From the engineering review of the commits of January 1. The first two were run 
   row, with the wrong user. 0.1.1 gives no row, or the wrong user alone.
 - [ ] `launched`: `..` in an install folder or a program's path is not resolved before it is compared with the account's own folders; a folder two levels
   below `AppData\Local` that programs share is taken as a program's own.
-- [ ] `persistence`: a file named `config`, or a folder named `passwd`, is taken for a sign of a system in a folder; nothing is said of a Windows or Linux
+- [x] (2027-01-01) `persistence`: a file named `config`, or a folder named `passwd`, is taken for a sign of a system in a folder; nothing is said of a Windows or Linux
   system in a folder of a Mac's volume.
 - [ ] `tasks`: deleted `.job` files are counted with no word that they are deleted. `cache --format json` lists no leftovers unless it clears.
 - [ ] `linuxaudit`: `node=` takes control characters, and the names after 0x1D are not checked for typed text (`DATA=`) in records of other types (both run

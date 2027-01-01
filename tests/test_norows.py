@@ -6,6 +6,7 @@ import json
 import sqlite3
 import struct
 import types
+import zipfile
 
 import pytest
 
@@ -482,3 +483,48 @@ def test_a_unified_log_with_no_event_shown(tmp_path, monkeypatch):
     told.clear()
     given.clear()
     assert run()[0] == "empty" and run(None)[0] == "not read"
+
+
+BELOW = "/uploads/auto/C%3A"
+
+
+@pytest.mark.parametrize("kind, path", [
+    ("prefetch", "/Windows/Prefetch/A.EXE-00000000.pf"), ("srum", "/Windows/System32/sru/SRUDB.dat"),
+    ("evtx", "/Windows/System32/winevt/Logs/System.evtx"), ("tasks", "/Windows/System32/Tasks/evil"),
+    ("linuxaudit", "/var/log/audit/audit.log"), ("logins", "/var/log/wtmp")])
+def test_what_is_in_the_folder_of_a_system_is_not_said_to_be_missing(tmp_path, monkeypatch, kind, path):
+    """A collection's zip has the system in a folder: "not found" and "none found" were said of what is in it (2027-01-01)."""
+    sign = "/Windows/System32/config/DEFAULT" if path.startswith("/Windows") else "/etc/passwd"
+    found = {BELOW + sign: b"", BELOW + path: b"x"}
+    session = _session(tmp_path, monkeypatch, found)
+    what, said = _run(session, kind)
+    assert what == "not read" and BELOW in said, said
+    session = _session(tmp_path, monkeypatch, {"/work" + path: b"x"})      # a folder that holds no system: as before
+    assert BELOW not in _run(session, kind)[1]
+
+
+def test_which_folders_hold_a_system(tmp_path, monkeypatch):
+    def below(paths, mac=False):
+        return norows.systems_below(_session(tmp_path, monkeypatch, dict.fromkeys(paths, b"x")).index, mac)
+    assert below(["/C/Windows/System32/config/SAM", "/L/etc/passwd", "/M/Library/LaunchDaemons/a.plist"]) == [
+        ("Windows", "/C"), ("Linux", "/L"), ("macOS", "/M")]
+    # a file `config`, and a folder `passwd`, are no sign of one; nor is a system at the root
+    assert below(["/C/Windows/System32/config", "/L/etc/passwd/a", "/Windows/System32/config/SAM", "/etc/passwd"]) == []
+    # a Mac's own /private and /System, and what Xcode's simulators hold
+    own = ["/private/etc/passwd", "/System/Library/LaunchDaemons/a.plist", "/System/Volumes/Data/private/etc/passwd"]
+    assert below(own) == below(own, True) == []
+    assert below([*own, "/sim/System/Library/LaunchDaemons/a.plist", "/w/Windows/System32/config/SAM"], True) == [("Windows", "/w")]
+
+
+@pytest.mark.parametrize("view", ["accounts", "network", "system", "timezone"])
+def test_the_system_views_say_that_a_linux_in_a_folder_is_not_read(tmp_path, monkeypatch, capsys, view):
+    from test_cli import run
+
+    monkeypatch.setattr("cdexp.cli.CONFIG", tmp_path / "config")
+    monkeypatch.setattr("cdexp.cli.CACHE", tmp_path / "cache")
+    archive = tmp_path / "c.zip"
+    with zipfile.ZipFile(archive, "w") as made:
+        made.writestr("auto/etc/passwd", "root:x:0:0::/root:/bin/sh\n")
+    said = str(run(capsys, view, str(archive)))
+    assert "only for Linux and macOS" in said and "Linux in /auto" in said
+    assert '"not_read": "' in str(run(capsys, view, str(archive), "--json"))
