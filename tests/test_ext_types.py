@@ -46,7 +46,7 @@ def test_the_inode_says_what_an_entry_is(tools, env, tmp_path, capsys):  # noqa:
         said = _run(capsys, "stat", path, name).out
         assert f"its folder names it as a {folder}, and its inode is a {own}'s: one of the two is older" in said
     assert "one of the two is older" not in _run(capsys, "stat", path, "/d/0").out
-    assert index.EXT_READER == "2"
+    assert index.EXT_READER == "3"
 
 
 def test_where_the_inode_says_nothing_the_folder_does():
