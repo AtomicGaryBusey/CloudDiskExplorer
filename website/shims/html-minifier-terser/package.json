@@ -1,0 +1,7 @@
+{
+  "name": "html-minifier-terser",
+  "version": "8.0.1",
+  "private": true,
+  "description": "In place of html-minifier-terser, which has no release without its advisories: leaves the HTML as it is (index.js says why)",
+  "main": "./index.js"
+}
