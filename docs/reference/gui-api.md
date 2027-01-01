@@ -1060,6 +1060,8 @@ disk lasts until the server stops or you remove it. Use this for a URL from a pa
   Downloaded data is cached as for any disk.
 - The cache and the manifest of an export name the URL by the start of its SHA-256, made without the query. So you can compare
   them with the URL. In versions 0.1.0 and 0.1.1 they contain its host and path, but not the query.
+  In 0.1.1, the manifest of a `carve` from an image opened inside such a disk contains the full URL, with its query. In 0.1.0,
+  the manifest of an export from such an image does.
 
 ### GET /api/disks/{disk}
 
