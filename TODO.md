@@ -356,6 +356,10 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [ ] `launched` and `execution` add the runs of two installations together, with no word of which.
 - [ ] What starts by itself on Windows, for one account and for all: Run keys, services and drivers, Startup folders, Winlogon,
   Image File Execution Options, AppInit, Active Setup, WMI, COM, LSA packages, PowerShell profiles. Today only scheduled tasks.
+- [ ] `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay
+  listed: a program can set the value to hide. On one Windows 11 laptop it was so for 148 of 283. Check `ParentKeyName`, `ReleaseType` and Microsoft's page.
+- [ ] Microsoft Store packages as installed programs of an account (the note says today that they are not listed; the laptop had 161, and most AI apps
+  are such packages).
 - [ ] `.job` files: read them, not only name them.
 - [ ] Small: the user of SYSTEM's browser history; Outlook Express accounts of Windows.old; XP's store files; browsers in `diff`.
 
