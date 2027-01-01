@@ -5553,6 +5553,15 @@ def cmd_containers(args):
     session.close()
 
 
+def cmd_ai_agents(args):
+    """AI agents and AI apps, and whose they are (see ops.run_ai_agents)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_ai_agents(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_webapps(args):
     """Web applications and their versions (see ops.run_webapps)."""
     from . import ops
@@ -9191,6 +9200,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                    "them, and layers and volumes that nothing names any more")
     p.add_argument("--root", action="append", metavar="ENGINE:PATH", help="a store that nothing on this volume names, such as "
                    "docker:/ on a volume that was mounted at /var/lib/docker (docker, podman or containerd; repeatable)")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("ai-agents", cmd_ai_agents, "AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which "
+                                                 "account, and where their sessions, settings and logs are: by names and times, no file is opened")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

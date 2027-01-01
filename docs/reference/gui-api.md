@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
@@ -2069,7 +2070,7 @@ and its first note starts `INCOMPLETE:`.
 | Linux and servers | [`containers`](#containers), [`linuxaudit`](#linuxaudit), [`logins`](#logins), [`packages`](#packages), [`systemd-journal`](#systemd-journal), [`text-logs`](#text-logs), [`webapps`](#webapps) |
 | macOS | [`biome`](#biome), [`ds-store`](#ds-store), [`fsevents`](#fsevents), [`installs`](#installs), [`persistence`](#persistence), [`quarantine`](#quarantine), [`recent`](#recent), [`spotlight`](#spotlight), [`tcc`](#tcc), [`unified-log`](#unified-log) |
 | Deleted data on other file systems | [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal), [`f2fs-deleted`](#f2fs-deleted), [`fat-orphans`](#fat-orphans), [`free-search`](#free-search), [`reiserfs-deleted`](#reiserfs-deleted), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log), [`zfs-history`](#zfs-history) |
-| Mail, browsers, and programs | [`browser-history`](#browser-history), [`forte-agent`](#forte-agent), [`google-drive`](#google-drive), [`mail`](#mail), [`pcap`](#pcap), [`sqlite`](#sqlite) |
+| Mail, browsers, and programs | [`ai-agents`](#ai-agents), [`browser-history`](#browser-history), [`forte-agent`](#forte-agent), [`google-drive`](#google-drive), [`mail`](#mail), [`pcap`](#pcap), [`sqlite`](#sqlite) |
 | Files and contents | [`check-archive`](#check-archive), [`collect`](#collect), [`crypto-inventory`](#crypto-inventory), [`diff`](#diff), [`doc-meta`](#doc-meta), [`exif`](#exif), [`grep`](#grep), [`hashset`](#hashset), [`owner`](#owner), [`timeline`](#timeline), [`yara`](#yara), [`zipscan`](#zipscan) |
 | Whole disk or volume | [`carve`](#carve), [`check-disk`](#check-disk), [`check-image`](#check-image), [`nonzero-map`](#nonzero-map), [`pageranges`](#pageranges) |
 
@@ -2984,6 +2985,18 @@ Numbers can be text with `0x` for hexadecimal.
 **Options:** `root` (a list of `ENGINE:PATH`, `ENGINE` one of `docker`, `podman`, `containerd`)
 
 **Rows:** One row per container store, container, pod, image, volume, registry login and leftover of Docker, Podman and containerd: `engine`, `store`, `record`, `id`, `name`, `image`, `image_id`, `state`, `created`, `started`, `finished`, `exit_code`, `command`, `mounts`, `ports`, `network`, `namespaces`, `restart`, `privileged`, `cap_add`, `env_names`, `labels`, `log_path`, `upper_path`, `named_by`, `source`, `note` (feature `containers`)
+
+**Formats:** `csv`, `json`
+
+#### ai-agents
+
+**Options:** none
+
+**Rows:** One row per place of an AI agent or AI app that the volume has: `application`, `vendor`, `kind`, `user`, `path`, `version`, `state`, `files`, `deleted_files`, `size`, `first_written`, `last_written`, `note` (feature `ai-agents`)
+
+- `kind` is one of `program`, `data`, `sessions`, `prompts`, `copies`, `settings`, `steering`, `schedule`, `policy`, `logs`, `keys`
+- `path` can have `*` for a name, where many files are counted in one row
+- The summary has `applications`, `with_a_program`, `without_a_program`, `users`, and `kinds` with the rows of each
 
 **Formats:** `csv`, `json`
 

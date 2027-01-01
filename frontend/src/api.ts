@@ -367,6 +367,7 @@ export type AnalysisKind =
   | "sqlite"
   | "packages"
   | "webapps"
+  | "ai-agents"
   | "containers"
   | "linuxaudit"
   | "clock-changes"

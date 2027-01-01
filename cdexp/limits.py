@@ -47,6 +47,10 @@ KNOWN: list[Limit] = [
           "the places read were compared with three published images (Windows XP, 7 and 10), none of which had a program in AppInit_DLLs, AppCertDlls, "
           "SilentProcessExit or a Startup folder, a Group Policy script, or a WMI event subscription other than those of Windows", "a note in each result: \"Not read here: Office add-ins, ...: that none is listed says "
           "nothing of them\"", "tests/test_persistence.py::test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none"),
+    Limit("ai-agents-places", "ai-agents", "AI apps whose places are not known: Windsurf, Kiro, Amazon Q, Amp, Trae, the desktop apps of Kimi and Mistral, and Microsoft 365 "
+          "Copilot; nor what a package of a Linux distribution installs for all accounts. Of the places that are known, those of some apps come from the app's "
+          "source code or its maker's documents and were not seen on a real installation (`seen` in cdexp/aiplaces.py)", "a note when nothing is found: \"`limits` names others that it does not know\"",
+          "tests/test_aiagents.py::test_a_volume_with_none_says_what_was_looked_for"),
     Limit("efs-ciphertext", "NTFS, ReFS", "EFS-encrypted files are exported as their ciphertext: they are not decrypted",
           "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"; cat, hashset: "
           "\"encrypted (EFS): its contents are given as they are stored\"; the GUI's viewer",
