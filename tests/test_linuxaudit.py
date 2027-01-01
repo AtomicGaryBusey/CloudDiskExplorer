@@ -215,7 +215,41 @@ def test_of_typed_text_it_is_told_who_typed_and_where():
     assert (row["pid"], row["uid"], row["auid"], row["session"], row["comm"], row["kind"]) == ("5", "0", "1000", "3", "bash", "typed input")
     assert one(rec("USER_TTY", 1, "pid=5 uid=0 auid=1000 ses=3 subj=unconfined_u:r:t:s0-s0:c0.c1023 data=6162"))["message"].startswith(
         "pid=5 uid=0 auid=1000 ses=3 subj=unconfined_u:r:t:s0-s0:c0.c1023 (2 bytes")
-    assert one(rec("TTY", 1, "pid=5 comm=612062 data=6162"))["comm"] == "a b"
+    assert one(rec("TTY", 1, "tty pid=5 uid=0  auid=-1 ses=unset major=4 minor=1 comm=612062 data=6162"))["comm"] == "a b"
+
+
+TTY = "tty pid=5 uid=0 auid=1000 ses=3 major=136 minor=0 "
+
+
+@pytest.mark.parametrize("kind, text", [
+    ("TTY", TTY + 'comm="SECRET data=" x'), ("TTY", TTY + 'comm="ok\x1dAUID=SECRET" data=61'), ("TTY", TTY + 'comm="my SECRET" data=61'),
+    ("TTY", TTY + 'comm="a\rSECRET" data=61'), ("TTY", TTY + 'comm="SECRET\u00e9" data=61'), ("TTY", TTY + 'comm="SECRET"\tdata=61'),
+    ("TTY", TTY + 'comm="SECRET0123456789" data=61'), ("TTY", TTY + "comm=" + "53" * 16 + " data=61"), ("TTY", 'pid=5 comm="SECRET" data=61'),
+    ("TTY", TTY + 'subj=SECRET data=61'), ("TTY", TTY[4:-8] + 'comm="SECRET" data=61'), ("USER_TTY", 'pid=5 uid=0 auid=1000 ses=3 comm="SECRET" data=61'),
+    ("USER_TTY", "subj=SECRET data=61"), ("USER_TTY", "tty pid=5 uid=0 auid=1000 ses=3 subj=SECRET data=61"),
+    ("USER_TTY", "pid=5 uid=0 auid=1000 ses=3 subj=a:b subj=SECRET data=61")])
+def test_only_what_the_kernel_writes_before_typed_text_is_told(run, kind, text):
+    """The engineering review, 2027-01-01, the second time: each field in its own form, in its own place (tty_audit_log, audit_log_common_recv_msg)."""
+    for opts in ({}, {"records": True}):
+        rows, result = run({LOG: log(rec(kind, 1, text))}, **opts)
+        said = json.dumps([rows, result.notes, result.summary])
+        assert len(rows) == 1 and "SECRET" not in said and "5353" not in said and "S" * 16 not in said and "typed text" in said
+
+
+def test_a_type_is_no_place_for_text(run):
+    """A type with more in it than a type has was given as it stood. Such a line is no record, and is told of by its number."""
+    for kind in ('USER_TTY\x1dAUID="SECRET"', "TTY=SECRET", "TTY:SECRET"):
+        rows, result = run({LOG: log(rec(kind, 1, "pid=5 data=61"), rec("USER_LOGIN", 2, "res=1"))}, records=True)
+        assert len(rows) == 1 and "SECRET" not in json.dumps([rows, result.notes, result.summary])
+        assert any("line 1: no record of the audit log" in n for n in result.notes)
+    rows, _ = run({LOG: log(rec("CRYPTO_IKE-SA", 1, "res=1"), rec("UNKNOWN[1999]", 2, "res=1"))}, records=True, all=True)
+    assert [r["type"] for r in rows] == ["CRYPTO_IKE-SA", "UNKNOWN[1999]"]
+
+
+@pytest.mark.parametrize("name", ["DATA", "Data"])
+def test_data_is_typed_text_however_its_name_is_written(run, name):
+    rows, _ = run({LOG: log(rec("TTZ", 1, f"pid=5 {name}=68756E74657232"), rec("TTZ", 2, f'pid=5 {name}="hunter2"'))}, all=True, records=True)
+    assert len(rows) == 2 and "hunter2" not in str(rows) and "68756E74" not in str(rows)
 
 
 # -- what is not there -------------------------------------------------------------------------------------------------------

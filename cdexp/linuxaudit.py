@@ -52,7 +52,7 @@ MAX_GAPS = 1000                 # gaps in the numbering still open, as a late re
 LATE = 1000                     # numbers after a gap at which it is given
 CLOCK = 1_000_000_000           # ns that records written at once may lie apart
 
-LINE = re.compile(r"(?:node=(\S{1,255}) )?type=(\S{1,64}) msg=audit\((\d{1,12})\.(\d{3}):(\d{1,20})\): ?(.*)", re.S | re.ASCII)
+LINE = re.compile(r"(?:node=(\S{1,255}) )?type=([\w\[\]-]{1,64}) msg=audit\((\d{1,12})\.(\d{3}):(\d{1,20})\): ?(.*)", re.S | re.ASCII)
 FIELD = re.compile(r"""(?<![^\s"'])([^\s="']{1,64})=("[^"]*"|'[^']*'|[^\s]*)""")
 NOT_SET = ("4294967295", "-1", "unset")
 
@@ -61,10 +61,17 @@ HEX = frozenset("""path comm exe file name watch cwd cmd acct dir key vm old-cha
     device cgroup apparmor operation denied_mask info profile requested_mask old-rng new-rng ocomm proctitle grp new_group""".split())
 IDS = ("auid", "uid", "euid", "ses", "pid", "ppid")
 TYPED = ("TTY", "USER_TTY")
-# All that is given of such a record: these fields, each once and in the form that the kernel writes, from the beginning of its text to the
-# first thing that is none of them. What comes after that can be typed text, whatever it looks like.
-TYPED_SAFE = re.compile(r"""(pid|uid|auid|ses|major|minor)=(\d{1,10}|-1|unset)(?=\s|$) | (comm)=("[^"]{0,64}"|(?:[0-9A-Fa-f]{2}){1,64})(?=\s|$)
-    | (subj)=([\w.:,/-]{1,255})(?=\s|$)""", re.ASCII | re.VERBOSE)
+# All that is given of such a record: these fields in this order, each in the form that the kernel writes, to the first thing that is not the
+# next of them. What comes after that can be typed text, whatever it looks like. (Linux 3.10 to 6.17: drivers/tty/tty_audit.c, tty_audit_log,
+# and kernel/audit.c, audit_log_common_recv_msg. A name has at most 15 bytes, and is in hex if one of them is no printing character, a space or
+# a quotation mark: audit_string_contains_control.)
+_ID = r"\d{1,10}|-1|unset"
+_TYPED_FORM = {
+    "TTY": (("pid", _ID), ("uid", _ID), ("auid", _ID), ("ses", _ID), ("major", _ID), ("minor", _ID),
+            ("comm", r'"[\x21\x23-\x7e]{0,15}"|(?:[0-9A-Fa-f]{2}){1,15}')),
+    "USER_TTY": (("pid", _ID), ("uid", _ID), ("auid", _ID), ("ses", _ID), ("subj", r"[\w.:,/-]{1,255}")),
+}
+TYPED_SAFE = {kind: [(name, re.compile(rf"{name}=({form})(?: +|\Z)", re.ASCII)) for name, form in fields] for kind, fields in _TYPED_FORM.items()}
 # numbers auditd or the kernel log gives for a type that they have no name for, and that matter here
 NUMBERS = {"1319": "TTY", "1124": "USER_TTY", "1300": "SYSCALL", "1302": "PATH", "1305": "CONFIG_CHANGE", "1307": "CWD", "1309": "EXECVE",
            "1320": "EOE", "1327": "PROCTITLE", "1400": "AVC"}
@@ -165,16 +172,15 @@ def _number(raw: str) -> int | None:
     return int(raw[:18]) if raw.isascii() and raw.isdigit() else None
 
 
-def _typed(rest: str) -> list:
+def _typed(kind: str, rest: str) -> list:
     """What may be known of a record of typed text: TYPED_SAFE's fields, and as `data` all from where the text begins."""
-    found, seen = [], set()
-    at = 4 if rest.startswith("tty ") else 0
-    while (m := TYPED_SAFE.match(rest, at)) and (name := m[1] or m[3] or m[5]) not in seen:
-        seen.add(name)
-        found.append((name, m[2] or m[4] or m[6]))
+    found = []
+    at = 4 if kind == "TTY" and rest.startswith("tty ") else 0
+    for name, form in TYPED_SAFE[kind]:
+        if (m := form.match(rest, at)) is None:
+            break
+        found.append((name, m[1]))
         at = m.end()
-        while rest[at:at + 1] == " ":
-            at += 1
     held = rest[at:]
     return [*found, ("data", held[begin + 5:] if (begin := held.find("data=")) >= 0 else held)]
 
@@ -187,7 +193,7 @@ def parse(line: str, number: int, source: str) -> tuple[tuple, Record] | None:
     node, name, sec, milli, serial, rest = m.groups()
     key = (node, int(sec), int(milli), int(serial))
     if _type(name) in TYPED:            # before anything is looked for in it: typed text can hold each mark that is looked for below
-        return key, Record(_type(name), _typed(rest), [], {}, number, source)
+        return key, Record(_type(name), _typed(_type(name), rest), [], {}, number, source)
     at = 0 if rest.startswith("msg='") else rest.find(" msg='")
     if at >= 0 and (end := rest.rfind("'")) > (begin := rest.index("'", at)):
         # to the last mark of the line: a program can have put one in its text, with more that looks like fields after it
@@ -215,7 +221,7 @@ def _as_text(data: bytes) -> str:
 def value(name: str, raw: str) -> str | None:
     """A field's value as text: without its quotation marks, out of hex where the field can be in hex, and None where the log
     says that it has none. `data` is typed text in every record that has it: its length alone, as a type can be damaged too."""
-    if name == "data":
+    if name.lower() == "data":
         return f"({_length(raw)} bytes that can be typed text, not shown)"
     if raw[:1] in ("\"", "'") and raw[-1:] == raw[0] and len(raw) > 1:
         return raw[1:-1]
