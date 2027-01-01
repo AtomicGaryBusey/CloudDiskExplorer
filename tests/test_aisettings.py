@@ -1,6 +1,7 @@
 """What the settings of AI agents start, allow and trust (cdexp/aisettings.py; `cdexp ai-settings`). All names and settings are made up."""
 
 import json
+import time
 import types
 
 import pytest
@@ -16,7 +17,7 @@ def _find(tmp_path, contents, deleted=(), links=None):
     """(rows, summary, notes) of settings files: {path: text, bytes, or values for JSON}."""
     data = {path: one if isinstance(one, bytes) else (one if isinstance(one, str) else json.dumps(one)).encode() for path, one in contents.items()}
     index = _index(tmp_path, {path: (len(one), 5, 7) for path, one in data.items()}, deleted=deleted, links=links)
-    return aisettings.find(index, lambda entry: data[entry["path"]])
+    return aisettings.find(index, lambda entry: iter([data[entry["path"]][:9], data[entry["path"]][9:]]))
 
 
 def _rows(tmp_path, contents, *columns, **more):
@@ -71,7 +72,7 @@ def test_hooks_in_their_forms(tmp_path):
 def test_servers_in_their_forms_and_no_value_of_a_variable(tmp_path):
     contents = {
         f"{HOME}/.claude.json": {"mcpServers": {"one": {"command": "npx", "args": ["-y", "pkg"], "env": {"TOKEN": "secret-2"}}},
-                                 "projects": {"/work/a": {"mcpServers": {"two": {"type": "http", "url": "https://m.example", "headers": {"Authorization": "secret-3"}}}}}},
+                                 "projects": {"/work/a": {"mcpServers": {"two": {"type": "http", "httpUrl": "https://m.example", "url": "", "headers": {"Authorization": "secret-3"}}}}}},
         f"{HOME}/.codex/config.toml": '[mcp_servers."three.x"]\ncommand = "t"\nenabled = false\n[mcp_servers.four]\nurl = "https://f.example"\nhttp_headers = { A = "secret-4" }\n',
         f"{HOME}/AppData/Roaming/Code/User/mcp.json": '{ // a comment\n "servers": {"five": {"command": "v",},}, }',
         f"{HOME}/.config/opencode/opencode.json": {"mcp": {"six": {"type": "local", "command": ["a", "b c"], "environment": {"E": "secret-5"}}}},
@@ -168,6 +169,58 @@ def test_a_file_that_starts_with_a_byte_order_mark_is_read(tmp_path):
 def test_a_hooks_file_has_other_settings_too(tmp_path):
     got = _rows(tmp_path, {f"{HOME}/.cursor/hooks.json": {"disableAllHooks": True, "hooks": {"stop": [{"command": "a"}]}}}, "kind", "name", "command")
     assert got == [("permission", "disableAllHooks", None), ("hook", None, "a")]
+
+
+@pytest.mark.parametrize("text", ['"a\\"".' + "b." * 70 + 'b = 1 # "', 'a = {x = """\n""", ' + "b." * 70 + 'b = 1} # "', "a = {x = \'\'\'\n\'\'\', " + "b." * 70 + "b = 1} # '",
+                                  'a = {x = """y"""", ' + "b." * 70 + 'b = 1} # "', '[' + '"q" . ' * 70 + "b]", "'x'." * 70 + "b = 1", 'a = """x\\"""y"""""\n' + "b." * 70 + 'b = 1 #"""'])
+def test_a_key_of_many_parts_is_found_behind_quotes(text):
+    with pytest.raises(ValueError, match="more than 64 parts"):
+        aisettings.parse(text.encode(), True)
+
+
+def test_reading_the_strings_of_toml_takes_no_square_of_time():
+    for one in ('"""\\"', '"', "'", '"\\', "\'\'\'a", '"""', "a ", "a", "#", '"a".' * 60 + "1=1\n", "a\t"):
+        text = one * (400_000 // len(one))
+        begun = time.process_time()
+        aisettings._PARTS.search(aisettings._TOML.sub("_", text))
+        assert time.process_time() - begun < 5, one[:9]
+
+
+def test_a_command_cannot_be_hidden_behind_another(tmp_path):
+    got = _rows(tmp_path, {
+        f"{HOME}/.claude/settings.json": {"hooks": {"Stop": [{"command": "a", "COMMAND": "b", "hooks": [{"command": "c"}], "more": {"command": "d"}, "env": {"command": "secret-7"}, "tools": ["x"]}]}},
+        f"{HOME}/.claude.json": {"mcpServers": {"m": {"command": "e", "connection": {"command": "f", "url": "u1"}, "url": "u2"}, "n": {"command": {"path": "g", "args": ["h"], "env": {"K": "secret-8"}}}}}},
+        "kind", "event", "command", "address", "where", "note")
+    assert {row[-1] for row in got if row[2] in ("e", "f")} == {"it has more than one command or address, each in a row: an app uses one of them"} and got[-1][-1] is None
+    got = [row[:-1] for row in got]
+    assert got == [("hook", "Stop", "a", None, "hooks.Stop.0"), ("hook", "Stop", "b", None, "hooks.Stop.0"), ("hook", "Stop", "c", None, "hooks.Stop.0.hooks.0"),
+                   ("hook", "Stop", "d", None, "hooks.Stop.0.more"), ("mcp-server", None, "e", "u2", "mcpServers.m"), ("mcp-server", None, "f", "u1", "mcpServers.m"),
+                   ("mcp-server", None, "g h", None, "mcpServers.n")]
+
+
+def test_a_value_that_cannot_be_written_ends_nothing(tmp_path, monkeypatch):
+    rows, summary, notes = _find(tmp_path, {f"{HOME}/.codex/config.toml": "approval_policy = 0x" + "f" * 5000 + '\nnotify = ["n"]\n', f"{HOME}/.claude/settings.json": {"apiKeyHelper": "k"}})
+    assert [r["command"] or r["value"] for r in rows] == ["k", "(a value that cannot be written here: read the file)", "n"] and notes == []
+
+    def broken(self, *_args):
+        raise TypeError("odd")
+    monkeypatch.setattr(aisettings.Settings, "_servers", broken)
+    (tmp_path / "b").mkdir()
+    rows, summary, notes = _find(tmp_path / "b", {f"{HOME}/.claude/settings.json": {"apiKeyHelper": "k", "mcpServers": {}}, f"{HOME}/.codex/config.toml": 'notify = ["n"]'})
+    assert [r["command"] for r in rows] == ["k", "n"] and summary["files_not_whole"] == 1
+    assert len(notes.troubles()) == 1 and "settings.json: not all of it was understood" in notes[0]
+
+
+def test_a_file_longer_than_the_disk_says_is_not_read_to_its_end(tmp_path):
+    index = _index(tmp_path, {f"{HOME}/.claude/settings.json": (5, 5, 7)})
+    given = []
+
+    def endless(_entry):
+        while True:
+            given.append(1)
+            yield b" " * (1 << 20)
+    rows, summary, notes = aisettings.find(index, endless)
+    assert rows == [] and summary["files_not_read"] == 1 and len(given) == 17 and "the disk says 5" in notes[0]
 
 
 def test_dots_in_text_are_no_key_of_parts(tmp_path):

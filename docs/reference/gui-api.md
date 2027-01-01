@@ -3012,7 +3012,7 @@ Numbers can be text with `0x` for hexadecimal.
 - `flag` has a value only where a setting lets an agent act without a question, or outside its limits
 - `variables` has the names of variables and headers, and never their values
 - `path` is the file, `where` is the place in it, and `modified` is the time of the file
-- The summary has `applications`, `users`, `kinds` with the rows of each, `checks_off` with the number of flagged rows, `files_read`, `files_not_read`, `files_deleted`, and `links_not_followed`
+- The summary has `applications`, `users`, `kinds` with the rows of each, `checks_off` with the number of flagged rows, `files_read`, `files_not_read`, `files_not_whole`, `files_deleted`, and `links_not_followed`
 
 **Formats:** `csv`, `json`
 

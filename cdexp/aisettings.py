@@ -14,6 +14,7 @@ import re
 import shlex
 import tomllib
 from collections import Counter
+from itertools import zip_longest
 from typing import NamedTuple
 
 from . import bounded, files
@@ -81,6 +82,7 @@ SOURCES = (
 SERVERS = {"mcpservers", "mcp_servers", "context_servers"}
 SERVERS_IN_MCP_FILE = {"servers"}                           # of VS Code's `mcp.json` and Bionic's `ng-mcp.json`
 COMMANDS = ("command", "bash", "powershell", "windows", "linux", "osx", "macos", "commandwindows", "run", "script")
+URLS = ("url", "serverurl", "httpurl", "uri", "endpoint", "http")
 RUNS = {"statusline", "apikeyhelper", "awsauthrefresh", "awscredentialexport", "gcpauthrefresh", "otelheadershelper", "filesuggestion", "notify"}      # an app's own commands
 ADDRESS = re.compile(r"(?:^|[._-])(?:base_?url|endpoint|api_?base|https?_?proxy|all_?proxy)$", re.I)
 ALLOW = {"permissions.allow", "allowedtools", "permissions.additionaldirectories", "tools.allowed", "allowed_directories", "chat.tools.terminal.autoapprove", "autoapprove", "alwaysallow"}
@@ -98,7 +100,9 @@ CHECKS_OFF = "asks less: with this an agent can act without a question, or outsi
 _TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|//[^\n]*|/\*(?:.*?\*/|.*)', re.S)
 _COMMA = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|,(?=\s*[}\]])', re.S)
 
-_QUOTED = re.compile(r"""\"[^"]*\"|'[^']*'|\.{2,}""")         # what a dot in a line of TOML can be in, other than a key of parts
+# the strings and comments of TOML, as its readers find them: one that does not end goes to the end, where the reader stops with an error
+_TOML = re.compile(r"""\"{3}(?:[^\\"]|\\.|"(?!""))*+(?:"{3,5}|\\?\Z)|'{3}(?:[^']|'(?!''))*+(?:'{3,5}|\Z)|"(?:[^"\\\n]|\\[^\n])*+"?|'[^'\n]*+'?|#[^\n]*+""", re.S)
+_PARTS = re.compile(r"(?<![\w-])(?:[\w-]++[ \t]*+\.[ \t]*+){%d}" % MAX_DEPTH)
 
 
 def parse(data: bytes, toml: bool) -> tuple[object, str | None]:
@@ -106,7 +110,7 @@ def parse(data: bytes, toml: bool) -> tuple[object, str | None]:
     text = data.decode("utf-8-sig", "replace")
     if toml:
         # a key of a hundred thousand parts takes the standard library hours
-        if any(line.count(".") > MAX_DEPTH and _QUOTED.sub("", line).count(".") > MAX_DEPTH for line in text.split("\n")):
+        if _PARTS.search(_TOML.sub(lambda m: " " if m[0][0] == "#" else "_", text)):
             raise ValueError(f"a key in it has more than {MAX_DEPTH} parts")
         return tomllib.loads(text), None
     try:
@@ -119,13 +123,16 @@ def parse(data: bytes, toml: bool) -> tuple[object, str | None]:
 
 def _line(value) -> str:
     """A value as text; a list as the words of a command."""
-    if isinstance(value, list):
-        value = shlex.join(map(str, value))
-    elif isinstance(value, bool):
-        value = str(value).lower()
-    elif not isinstance(value, str):
-        value = json.dumps(value, default=str) if isinstance(value, dict) else str(value)
-    return value
+    try:
+        if isinstance(value, list):
+            return shlex.join(map(_line, value))
+        if isinstance(value, bool):
+            return str(value).lower()
+        if isinstance(value, str):
+            return value
+        return json.dumps(value, default=str) if isinstance(value, dict) else str(value)
+    except (ValueError, RecursionError):        # a number of thousands of digits, or lists in lists
+        return "(a value that cannot be written here: read the file)"
 
 
 def _text(value) -> str | None:
@@ -235,15 +242,26 @@ class Settings:
         return False
 
     @staticmethod
-    def _run(node: dict) -> list[tuple[str, str]]:
-        """(the key, the command with its arguments) of each command of a hook or a server."""
-        low = {str(key).lower(): value for key, value in node.items()}
-        args = low.get("args")
+    def _run(node: dict) -> list[str]:
+        """Each command of a hook or a server, with its arguments. Names that differ in case alone are each given: an app reads one of them."""
+        args = node.get("args")
         more = " " + _line(args if isinstance(args, list) else [args]) if args else ""
-        return [(name, _text(_line(low[name]) + more)) for name in COMMANDS if isinstance(low.get(name), (str, list)) and low[name]]
+        got = []
+        for key, value in node.items():
+            if str(key).lower() not in COMMANDS or not value:
+                continue
+            if isinstance(value, dict):         # {"command": {"path": …}}, {"windows": {"command": …}}
+                got += Settings._run({"command": value.get("path"), "args": value.get("args")}) + Settings._run({k: v for k, v in value.items() if not isinstance(v, dict)})
+            else:
+                got.append(_text(_line(value) + more))
+        return got
+
+    @staticmethod
+    def _addresses_of(node: dict) -> list[str]:
+        return [_text(value) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value]
 
     def _command(self, node: dict, at: list[str], name) -> None:
-        for _key, command in self._run(node):
+        for command in self._run(node):
             self.add("command", at, name=_text(name), command=command, variables="; ".join(_names("variables", node.get("env"))) or None)
 
     def _servers(self, value, at: list[str]) -> None:
@@ -257,14 +275,17 @@ class Settings:
             if not isinstance(server, dict):
                 self.add("mcp-server", [*at, str(name)], name=_text(name), note="its entry is not in the usual form: read the file")
                 continue
-            inner = server.get("connection") if isinstance(server.get("connection"), dict) else server
-            commands = self._run(inner) or [(None, None)]
-            address = next((inner[key] for key in ("url", "serverUrl", "httpUrl", "uri", "endpoint") if isinstance(inner.get(key), str)), None)
-            off = server.get("disabled") is True or server.get("enabled") is False
-            for _key, command in commands:
-                self.add("mcp-server", [*at, str(name)], name=_text(server.get("name") if isinstance(server.get("name"), str) else name), command=command, address=_text(address),
-                         variables="; ".join([*_names("variables", inner.get("env") or inner.get("environment")), *_names("headers", inner.get("headers") or inner.get("http_headers"))]) or None,
-                         note="the file turns it off" if off else None)
+            inside = server.get("connection")
+            both = [server, inside] if isinstance(inside, dict) else [server]           # Bionic's are in a part of their own: what both say is given
+            commands, addresses = [one for node in both for one in self._run(node)], [one for node in both for one in self._addresses_of(node)]
+            names = [one for node in both for what, keys in (("variables", ("env", "environment")), ("headers", ("headers", "http_headers"))) for key in keys
+                     for one in _names(what, node.get(key))]
+            said = ["the file turns it off"] if server.get("disabled") is True or server.get("enabled") is False else []
+            if len(commands) > 1 or len(addresses) > 1:
+                said.append("it has more than one command or address, each in a row: an app uses one of them")
+            for command, address in list(zip_longest(commands, addresses)) or [(None, None)]:
+                self.add("mcp-server", [*at, str(name)], name=_text(server.get("name") if isinstance(server.get("name"), str) else name), command=command, address=address,
+                         variables="; ".join(names) or None, note="; ".join(said) or None)
             for key in ("autoApprove", "alwaysAllow"):
                 if isinstance(server.get(key), list):
                     for tool in server[key]:
@@ -287,21 +308,23 @@ class Settings:
         event = node["event"] if isinstance(node.get("event"), str) else event
         matcher = _text(node["matcher"]) if isinstance(node.get("matcher"), str) and node["matcher"] else matcher
         commands = self._run(node)
-        prompt, address = node.get("prompt"), next((node[key] for key in ("url", "http") if isinstance(node.get(key), str)), None)
-        if commands or address or isinstance(prompt, str):
+        prompt, addresses = node.get("prompt"), self._addresses_of(node)
+        is_one = bool(commands or addresses or isinstance(prompt, str))
+        if is_one:
             said = [f"for {matcher}"] if matcher else []
             if isinstance(prompt, str):
                 said.append(f"it gives a model a prompt of {len(prompt)} characters: read the file")
             if node.get("disabled") is True or node.get("enabled") is False:
                 said.append("the file turns it off")
-            for _key, command in commands or [(None, None)]:
-                self.add("hook", at, event=_text(event), command=command, address=_text(address), variables="; ".join(_names("variables", node.get("env"))) or None,
+            for command, address in list(zip_longest(commands, addresses)) or [(None, None)]:
+                self.add("hook", at, event=_text(event), command=command, address=address, variables="; ".join(_names("variables", node.get("env"))) or None,
                          note=_text("; ".join(said)) or None)
-            return
         for key, one in node.items():
-            self._hooks(one, [*at, str(key)], event if str(key).lower() == "hooks" else key, matcher, depth + 1)
+            low = str(key).lower()
+            if not is_one or low == "hooks" or isinstance(one, dict) and low not in COMMANDS and low not in ("env", "headers"):     # one can have others inside it
+                self._hooks(one, [*at, str(key)], event if is_one or low == "hooks" else key, matcher, depth + 1)
 
-    def read(self, value) -> list[dict]:
+    def read(self, value) -> None:
         if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict) and "hooks" not in value:
             self._hooks(value, [], None, None, 0)
         elif self.name == "trustedfolders.json" and isinstance(value, dict):
@@ -313,7 +336,6 @@ class Settings:
                 self.notes.append(f"{count - MAX_ROWS} more rows of the kind {kind} are not listed")
         if self.stopped:
             self.notes.append(f"not all of it was looked at: it has more than {MAX_NODES} values, or more than {MAX_DEPTH} levels")
-        return self.rows
 
 
 def _sources(index, source: Source):
@@ -336,7 +358,7 @@ def _sources(index, source: Source):
 
 
 def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
-    """(rows, summary, notes). `read(entry)` gives the bytes of a file."""
+    """(rows, summary, notes). `read(entry)` gives the bytes of a file in pieces."""
     finder, notes = Finder(index), Notes()
     rows, seen = [], set()
     count: Counter = Counter()
@@ -363,20 +385,31 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
                 count["not_read"] += 1
                 notes.append(f"{entry['path']}: {entry['size']} bytes, more than {limit}: not read")
                 continue
-            left -= entry["size"] or 0
-            if left < 0:
+            if (entry["size"] or 0) > left:
                 count["not_read"] += 1
                 notes.append(f"{entry['path']}: not read: {MAX_BYTES} bytes of {source.tail} were read already")
                 continue
             try:
-                value, said = parse(read(entry), toml)
+                pieces, size = [], 0
+                for piece in read(entry):       # what is read counts: the size that the disk gives can be a lie
+                    size += len(piece)
+                    left -= len(piece)
+                    if size > limit or left < 0:
+                        raise ValueError(f"more than {min(limit, MAX_BYTES)} bytes, and the disk says {entry['size']}")
+                    pieces.append(piece)
+                value, said = parse(b"".join(pieces), toml)
             except (Exception, RecursionError) as exc:
                 count["not_read"] += 1
                 notes.append(f"{entry['path']}: not read: {words(exc)[:200]}")
                 continue
             count["read"] += 1
             mine = Notes()
-            got = Settings(entry["name"], mine).read(value)
+            settings = Settings(entry["name"], mine)
+            try:
+                settings.read(value)
+            except (Exception, RecursionError) as exc:          # what was found until then is given
+                count["not_whole"] += 1
+                mine.append(f"not all of it was understood: {words(exc)[:200]}")
             notes.extend(f"{entry['path']}: {note}" for note in mine)
             depth = source.tail.count("/")
             base = entry["parent_path"] if not depth else "/".join(entry["path"].split("/")[:-depth - 1])
@@ -385,17 +418,17 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
                 base = base[:-len("/.claude")]
             plugin = re.search(r"/(?:plugins|extensions|marketplaces|installed-plugins)/", entry["path"], re.I)
             scope = source.scope or ("plugin" if plugin else "account" if finder._home(base) or account_of(base) and not source.tail.startswith(".") else "project")
-            for row in got:
+            for row in settings.rows:
                 more = [one for one in (row.pop("note", None), said) if one]
                 rows.append({"application": source.app, "user": account_of(base), "scope": scope, "path": entry["path"], "modified": entry["mtime"],
                              "event": None, "name": None, "command": None, "address": None, "variables": None, "value": None, "flag": None, **row,
                              "project": row["project"] or (_text(base) if scope == "project" else None), "note": "; ".join(more) or None})
     kinds = Counter(row["kind"] for row in rows)
     summary = {"applications": sorted({row["application"] for row in rows}), "users": sorted({row["user"] for row in rows if row["user"]}), "kinds": dict(sorted(kinds.items())),
-               "checks_off": sum(row["flag"] is not None for row in rows), "files_read": count["read"], "files_not_read": count["not_read"],
+               "checks_off": sum(row["flag"] is not None for row in rows), "files_read": count["read"], "files_not_read": count["not_read"], "files_not_whole": count["not_whole"],
                "files_deleted": count["deleted"], "links_not_followed": count["links"]}
     return rows, summary, notes
 
 
 def reader(volume, disk):
-    return lambda entry: b"".join(files.stream(volume, disk, entry))
+    return lambda entry: files.stream(volume, disk, entry)
