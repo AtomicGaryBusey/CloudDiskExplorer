@@ -358,7 +358,7 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [ ] Windows Search's index of each account (`SID.edb`, `SID.db`).
 - [ ] SYSTEM's own hive (`System32/config/DEFAULT`) in `system`, `usb`, `execution` and the certificate stores; the policy stores of
   an account and the stores of a service.
-- [ ] `browser-history`: Chromium databases of makers that are not known are passed by without a word.
+- [x] (2027-01-01: read, by the folders of a Chromium profile; one at any other place is named) `browser-history`: Chromium databases of makers that are not known are passed by without a word.
 - [x] (2027-01-01: those, a service's, and a Remote Desktop session's numbered folder) The journal rule `script-in-temp`: `Windows/SystemTemp`, SYSTEM's own Temp, XP's.
 - [x] (2027-01-01: said) `launched` and `execution` add the runs of two installations together, with no word of which.
 - [ ] What starts by itself on Windows, for one account and for all: Run keys, services and drivers, Startup folders, Winlogon,

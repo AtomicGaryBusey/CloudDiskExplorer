@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
 | `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
 | `encrypted-said` | a download or `view` of a file that is encrypted by EFS or fscrypt has the header `X-Cdexp-Encrypted`; the notes of an export, a hash-set match and a bookmark's hash say it for EFS too |

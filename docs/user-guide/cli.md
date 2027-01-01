@@ -3424,6 +3424,9 @@ says if one is missing. In the other rows, a request that is split over two part
 Lists the history of web browsers: visits, searches, and downloads. It reads Chromium browsers (Chrome, Edge, Brave,
 Opera, Vivaldi), Firefox, Safari, and Internet Explorer.
 
+It also reads Chromium browsers that it does not know by name, and the web pages that other apps show (WebView2, as Teams uses it).
+It finds them by the folders of a Chromium profile, and `browser` is then `Chromium-based (FOLDER)`.
+
 ```
 cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME]
                       [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected]

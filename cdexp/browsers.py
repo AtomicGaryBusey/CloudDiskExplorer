@@ -146,6 +146,11 @@ def browser_of(path: str) -> str | None:
         known = next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
         if known is None and (app := ANDROID.search(lower)):        # an app that is not listed here is read too, by its package's name
             return ANDROID_BROWSERS.get(app[1], f"Chromium-based ({app[1]})")
+        # a Chromium browser's profiles are in PRODUCT/User Data/PROFILE, and those of a web page in another app (WebView2: Teams,
+        # Copilot and others) in APP/EBWebView/PROFILE: one that is not listed above is named by that folder
+        folders = path.rsplit("/", 4)
+        if known is None and len(folders) == 5 and folders[2].lower() in ("user data", "ebwebview"):
+            return f"Chromium-based ({folders[1]})"
         return known
     if name == "places.sqlite":
         return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
