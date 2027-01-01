@@ -549,3 +549,13 @@ def test_the_command_that_opens_programs(tmp_path, monkeypatch):
     assert found["ann", "secfile"]["schedule"] == "when a program (secfile) is opened by the account"
     assert found[None, "batfile"]["schedule"].endswith("as administrator") and found["ann", "ms-settings"]["schedule"] == "when Settings are opened by the account"
     assert [n for n in result.notes if "file is of the type" in n] == [f"{CLASSES}: a .exe file is of the type 'secfile', and not exefile: what opens that type opens it"]
+
+
+def test_more_class_hives_than_are_read_is_said(tmp_path, monkeypatch):
+    from cdexp import execution
+
+    monkeypatch.setattr(execution, "MAX_USER_HIVES", 1)
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({}), SOFTWARE: _software(), **{
+        CLASSES.replace("ann", user): _hive({f"CLSID\\{ONE}\\InprocServer32": {"": "a.dll"}}) for user in ("ann", "bob")}})
+    assert [r["user"] for r in rows if r["kind"] == "COM class"] == ["ann"]
+    assert result.summary["more_hives"] is True and any("more UsrClass.dat files" in n for n in result.notes)
