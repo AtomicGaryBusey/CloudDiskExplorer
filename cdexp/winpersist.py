@@ -1,0 +1,622 @@
+"""What starts by itself on Windows, for `persistence`: Run keys, services and drivers, Winlogon, and the other places of the
+registry where Windows finds a program to start; Startup folders; PowerShell profiles. Each for the machine and for one account.
+
+Three tables (MACHINE, ACCOUNT, SYSTEM) say where to look. Their names were compared with the ForensicArtifacts project's list, and what
+they give with three published images (Windows XP, 7 and 10).
+
+Each row says what the registry or folder has, and whether the file that it names is on the volume. What an account or an intruder
+can write never takes a row away: a value that Windows sets itself is marked, and is still listed. Left out, and counted, are the
+services that start only when something asks for them (Start 3 and no trigger) and the disabled ones, unless all are asked for.
+
+Not read here, and said in a note: see NOT_READ."""
+
+from __future__ import annotations
+
+import re
+import struct
+from dataclasses import dataclass, field
+
+from . import execution, files, registry, shortcuts, timezone
+from .unread import Notes, failed_because
+
+MAX_HIVE_VALUES = 16 << 20      # bytes of values held from one hive: values can share one cell, so its size is no limit
+MAX_ACCOUNT_ROWS = 5_000        # of one account's hive, each its own: none can push another's out
+MAX_MACHINE_ROWS = 20_000       # of one SOFTWARE or SYSTEM hive (a Windows 11 laptop has about 800 services and drivers)
+MAX_FILE_ROWS = 10_000          # files of Startup folders and PowerShell profiles
+MAX_ITEMS = 100                 # programs of one value that holds a list
+MAX_TEXT = 4_096                # characters of one command given
+MAX_TRIES = 24                  # spaces of a command without quotes at which its program can end
+MAX_LINK = 1 << 20              # bytes of a shortcut read
+
+NOT_READ = ("WMI event subscriptions, COM classes of an account, Group Policy scripts, Office add-ins, browser extensions, Winsock "
+            "providers, credential providers, and the Explorer's own extensions")
+
+RUN = "Microsoft\\Windows\\CurrentVersion\\Run"
+CURRENT = "Microsoft\\Windows NT\\CurrentVersion"
+# what was installed while a terminal server was in its install mode, for each account at its next sign-in
+TERMINAL = CURRENT + "\\Terminal Server\\Install\\Software\\" + RUN
+APPROVED = "Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved"
+SIGN_IN, ANY_SIGN_IN = "when the account signs in", "when any account signs in"
+
+
+@dataclass(frozen=True)
+class Place:
+    """One place in a hive. `names`: the values to read (None: all of them). `each`: the values are in each subkey. `split`: the
+    characters that part the programs of one value. `ext`: of a program named without one. `usual`: what Windows has there itself,
+    in lower case, without the folder."""
+    kind: str
+    key: str
+    when: str
+    names: tuple | None = None
+    each: bool = False
+    split: str = ""
+    ext: str = ".exe"
+    usual: tuple = ()
+
+
+MACHINE = (
+    Place("Run key", RUN, ANY_SIGN_IN),
+    Place("RunOnce key", RUN + "Once", "once, at the next sign-in"),
+    Place("RunOnceEx key", RUN + "OnceEx", "once, at the next sign-in", each=True),
+    Place("policy Run key", "Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\Run", ANY_SIGN_IN),
+    Place("terminal server Run key", TERMINAL, ANY_SIGN_IN),
+    Place("terminal server RunOnce key", TERMINAL + "Once", "once, at the next sign-in"),
+    Place("Winlogon", CURRENT + "\\Winlogon", ANY_SIGN_IN, ("Shell",), split=",", usual=("explorer.exe",)),
+    Place("Winlogon", CURRENT + "\\Winlogon", ANY_SIGN_IN, ("Userinit",), split=",", usual=("userinit.exe",)),
+    Place("Winlogon", CURRENT + "\\Winlogon", ANY_SIGN_IN, ("Taskman", "System", "AppSetup"), split=","),
+    Place("Winlogon", CURRENT + "\\Winlogon", "at the sign-in screen (Windows XP)", ("GinaDLL", "UIHost"), ext=".dll",
+          usual=("msgina.dll", "logonui.exe")),
+    Place("Winlogon notification", CURRENT + "\\Winlogon\\Notify", "at sign-in and sign-out (Windows XP)", ("DLLName",), each=True, ext=".dll"),
+    Place("AppInit DLL", CURRENT + "\\Windows", "in each program that has windows", ("AppInit_DLLs",), split=", ", ext=".dll"),
+    Place("Active Setup", "Microsoft\\Active Setup\\Installed Components", "once for each account, when it signs in", ("StubPath",), each=True),
+    Place("image file debugger", CURRENT + "\\Image File Execution Options", "in place of {}", ("Debugger",), each=True),
+    Place("image file verifier", CURRENT + "\\Image File Execution Options", "in {}", ("VerifierDlls",), each=True, split=" ", ext=".dll"),
+    Place("silent exit monitor", CURRENT + "\\SilentProcessExit", "when {} ends", ("MonitorProcess",), each=True),
+    Place("command prompt AutoRun", "Microsoft\\Command Processor", "when cmd.exe starts", ("AutoRun",)),
+    Place("netsh helper", "Microsoft\\NetSh", "when netsh.exe starts", ext=".dll"),
+)
+
+ACCOUNT = (
+    Place("Run key", "Software\\" + RUN, SIGN_IN),
+    Place("RunOnce key", "Software\\" + RUN + "Once", "once, at its next sign-in"),
+    Place("RunOnceEx key", "Software\\" + RUN + "OnceEx", "once, at its next sign-in", each=True),
+    Place("terminal server Run key", "Software\\" + TERMINAL, SIGN_IN),
+    Place("terminal server RunOnce key", "Software\\" + TERMINAL + "Once", "once, at its next sign-in"),
+    Place("policy Run key", "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer\\Run", SIGN_IN),
+    Place("Winlogon", f"Software\\{CURRENT}\\Winlogon", SIGN_IN, ("Shell",), split=",", usual=("explorer.exe",)),
+    Place("policy shell", "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", SIGN_IN, ("Shell",), split=",",
+          usual=("explorer.exe",)),
+    Place("Windows load and run", f"Software\\{CURRENT}\\Windows", SIGN_IN, ("Load", "Run"), split=","),
+    Place("command prompt AutoRun", "Software\\Microsoft\\Command Processor", "when the account starts cmd.exe", ("AutoRun",)),
+    Place("logon script", "Environment", SIGN_IN, ("UserInitMprLogonScript",)),
+    Place("screen saver", "Control Panel\\Desktop", "when the account leaves the computer alone", ("SCRNSAVE.EXE",)),
+)
+
+SYSTEM = (          # below the control set
+    Place("boot program", "Control\\Session Manager", "at boot, before Windows starts",
+          ("BootExecute", "BootExecuteNoPnpSync", "SetupExecute", "PlatformExecute", "Execute", "S0InitialCommand"), usual=("autocheck autochk *",)),
+    Place("AppCert DLL", "Control\\Session Manager\\AppCertDlls", "in each program that starts another", ext=".dll"),
+    Place("LSA package", "Control\\Lsa", "at boot, in lsass.exe", ("Authentication Packages", "Notification Packages", "Security Packages"),
+          ext=".dll", usual=("msv1_0", "scecli", "kerberos", "schannel", "wdigest", "tspkg", "pku2u", "cloudap")),
+    Place("LSA package", "Control\\Lsa\\OSConfig", "at boot, in lsass.exe", ("Security Packages",), ext=".dll",
+          usual=("msv1_0", "kerberos", "schannel", "wdigest", "tspkg", "pku2u", "cloudap")),
+    Place("security provider", "Control\\SecurityProviders", "at boot, in lsass.exe", ("SecurityProviders",), split=", ", ext=".dll",
+          usual=("credssp.dll", "msapsspc.dll", "schannel.dll", "digest.dll", "msnsspc.dll")),
+    Place("print monitor", "Control\\Print\\Monitors", "at boot, in the print spooler", ("Driver",), each=True, ext=".dll"),
+    Place("time provider", "Services\\W32Time\\TimeProviders", "with the Windows Time service", ("DllName",), each=True, ext=".dll",
+          usual=("w32time.dll",)),
+    Place("safe mode shell", "Control\\SafeBoot", "in safe mode with command prompt", ("AlternateShell",), usual=("cmd.exe",)),
+    Place("remote desktop program", "Control\\Terminal Server\\Wds\\rdpwd", "when a remote desktop session starts", ("StartupPrograms",),
+          split=",", usual=("rdpclip", "rdpclip.exe")),
+    Place("remote desktop program", "Control\\Terminal Server\\WinStations\\RDP-Tcp", "when a remote desktop session starts", ("InitialProgram",)),
+)
+
+LAST = {"netsh helper": 1, "service failure command": 2, "service": 3, "per-user service": 4, "driver": 5}
+DRIVERS, SERVICES, PER_USER = 0x0F, 0x30, 0xC0          # bits of a service's Type
+STARTS = {0: "at boot, by the boot loader", 1: "at boot", 2: "at boot", 3: "when something asks for it", 4: "never"}
+SUFFIX = re.compile(r"\.(?:exe|dll|sys|com|bat|cmd|scr|cpl|ocx|vbs|vbe|js|jse|wsf|ps1|hta|msi|drv)(?=$|[\s,\"/])", re.IGNORECASE)
+STARTUP_TAIL = "/start menu/programs/startup"
+PROFILE_NAMES = ("profile.ps1", "microsoft.powershell_profile.ps1", "microsoft.powershellise_profile.ps1", "microsoft.vscode_profile.ps1")
+PROFILE_FOLDER = re.compile(r"(?is).*/(?:(?P<user>documents|my documents)/(?:windows)?powershell|(?:windows|winnt)/(?:system32|syswow64)/"
+                            r"windowspowershell/v1\.0|program files(?: \(x86\))?/powershell/[^/]+)")
+
+
+ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+)/.*")
+
+
+def account_of(path: str) -> str | None:
+    """The account whose profile folder a path is in, at the volume's root or in the folder of an installation; None for the folder
+    of all accounts."""
+    got = ACCOUNT_FOLDER.fullmatch(path)
+    return got[2] if got and got[2].lower() not in ("all users", "public") else None
+
+
+@dataclass
+class Windows:
+    """One installation, as its hives are found: `root` is the folder of the volume that its drive is ("" at the volume's root)."""
+    root: str
+    drive: str = "c"
+    folder: str = "\\windows"
+    known: bool = False                 # its SOFTWARE was read: its drive's letter is what it says
+    names: dict = field(default_factory=dict)
+
+
+def _cut(text: str) -> str:
+    return text if len(text) <= MAX_TEXT else f"{text[:MAX_TEXT]}[cut: {len(text) - MAX_TEXT} more characters]"
+
+
+class Finder:
+    """The rows of one volume."""
+
+    def __init__(self, volume, disk, index, every: bool):
+        self.volume, self.disk, self.index, self.every = volume, disk, index, every
+        self.notes = Notes()
+        self.rows: list[dict] = []
+        self.windows: dict[str, Windows] = {}
+        self.seen: dict[str, tuple] = {}            # a path asked for: what was found
+        self.approved: dict = {}                    # (hive path, "run" / "run32" / "startupfolder"): {name: (disabled, since)}
+        self.startup: dict[str, str | None] = {}    # other Startup folders that a hive names, on the volume: the account
+        self.on_request = self.disabled = 0
+
+    # -- the files that commands name --------------------------------------------------------------------------------------
+
+    def _look(self, path: str) -> str:
+        """"there", "not there" or why it is not known, of a path of the volume."""
+        key = path.casefold()
+        if key not in self.seen:
+            rows = self.index.lookup_all(path, case_insensitive=True)
+            if any(not r["deleted"] and r["kind"] != "dir" for r in rows):
+                said = "there"
+            elif (above := self.index.unread_above(path)) is not None:
+                said = f"not known: {above[0]} could not be read"
+            elif any(r["deleted"] and r["kind"] != "dir" for r in rows):
+                said = "deleted"
+            else:
+                said = "not there"
+            self.seen[key] = said
+        return self.seen[key]
+
+    def _expand(self, text: str, here: Windows, profile: str | None) -> str:
+        """The command with the variables that this reader knows put in, and the forms of the kernel's paths made plain."""
+        drive, windows = here.drive + ":", here.drive + ":" + here.folder
+        home = f"{drive}{profile}" if profile else None
+        known = {"systemroot": windows, "windir": windows, "systemdrive": drive, "programfiles": drive + "\\program files",
+                 "programw6432": drive + "\\program files", "programfiles(x86)": drive + "\\program files (x86)",
+                 "commonprogramfiles": drive + "\\program files\\common files", "programdata": drive + "\\programdata",
+                 "allusersprofile": drive + "\\programdata", "public": drive + "\\users\\public", **here.names}
+        if home:
+            old = profile.startswith("\\documents and settings\\")
+            known.update(userprofile=home, appdata=home + ("\\application data" if old else "\\appdata\\roaming"),
+                         localappdata=home + ("\\local settings\\application data" if old else "\\appdata\\local"))
+            known.setdefault("temp", known["localappdata"] + "\\temp")
+        text = re.sub(r"%([^%]{1,40})%", lambda m: known.get(m[1].lower(), m[0]), text)
+        for start, put in (("\\??\\", ""), ("\\\\?\\", ""), ("\\systemroot\\", windows + "\\")):
+            if text.lower().startswith(start):
+                text = put + text[len(start):]
+        return text
+
+    def target(self, command: str, here: Windows, profile: str | None = None, ext: str = ".exe", wow: bool = False,
+               driver: bool = False) -> tuple[str | None, str | None]:
+        """(the file that a command starts, whether it is on the volume). Without quotes a program's name can end at each space:
+        they are tried in Windows' order, the shortest first, so a C:\\Program.exe is found before what was meant."""
+        text = self._expand(command.strip()[:MAX_TEXT], here, profile).replace("/", "\\") if "://" not in command else ""
+        if not text or command.lstrip().startswith("/"):            # an option, and no program: "/UserInstall" of Active Setup
+            return None, None
+        if text.startswith('"'):
+            tries = [text[1:].split('"', 1)[0]]
+        else:
+            cuts = [m.start() for m in re.finditer(r"\s+", text)][:MAX_TRIES]
+            tries = [text[:at] for at in cuts] + [text]
+        named = None
+        suffix = SUFFIX.search(text) if not text.startswith('"') else None
+        for name in tries:
+            for full in self._places(name.strip().rstrip(","), here, ext, wow, driver):
+                if isinstance(full, str):
+                    return name.strip(), full
+                path, shown = full
+                said = self._look(path)
+                if said != "not there":
+                    return shown, said
+                if named is None or suffix and len(name) <= suffix.end():
+                    named = named if named and named[2] == name else (shown, said, name)
+        return (named[0], named[1]) if named else (None, None)
+
+    def _places(self, name: str, here: Windows, ext: str, wow: bool, driver: bool):
+        """(the path on the volume, as Windows writes it) of each file that a program's name can be; or why it is not looked for."""
+        if not name:
+            return
+        if name.startswith("\\\\"):
+            yield "not looked for: on another computer"
+            return
+        if "%" in name:
+            yield "not known: it has a variable that cdexp does not know"
+            return
+        letter = re.match(r"([A-Za-z]):\\?", name)
+        if letter and letter[1].lower() != here.drive:
+            yield f"not looked for: on drive {letter[1].upper()}:"
+            return
+        if not here.known:
+            yield "not known: the SOFTWARE hive of its Windows is not on this volume"
+            return
+        system = here.folder + "\\system32"
+        if letter:
+            bases = [""]
+            name = name[letter.end():]
+        elif name.startswith("\\"):
+            bases, name = [""], name.lstrip("\\")
+        elif driver or name.lower().startswith("system32\\"):
+            bases = [here.folder]
+        elif "\\" in name:
+            yield "not known: its path has no beginning"
+            return
+        else:
+            bases = [system, here.folder]
+        leaf = name.rpartition("\\")[2]
+        for base in bases:
+            full = "\\" + "\\".join(p for p in f"{base}\\{name}".split("\\") if p and p != ".")
+            if "\\..\\" in full:
+                yield "not known: its path goes up with .."
+                return
+            forms = [f"{here.folder}\\SysWOW64{full[len(system):]}"] if wow and full.lower().startswith(system.lower() + "\\") else []
+            for form in [*forms, full]:
+                for tail in ("", ext) if "." in leaf else (ext,):
+                    yield here.root + (form + tail).replace("\\", "/"), f"{here.drive.upper()}:{form}{tail}"
+
+    # -- rows -------------------------------------------------------------------------------------------------------------
+
+    def add(self, room: list, **row) -> bool:
+        """Whether there was room for the row."""
+        if room[0] <= 0:
+            return False
+        room[0] -= 1
+        for name in ("program", "library", "label", "registry_key", "note"):
+            if isinstance(row.get(name), str):
+                row[name] = _cut(row[name])
+        self.rows.append(row)
+        return True
+
+    def _values(self, key, left: list, path: str) -> registry.Values:
+        said: list = []
+        unreadable: list = []
+        values = registry.values(key, said, unreadable, max_bytes=max(0, left[0]))
+        left[0] -= values.held
+        self.notes.extend(f"{path}: {text}" for text in said[:20])
+        if unreadable:
+            self.notes.append(f"{path}: key {key.name[:255]!r}: not read: {len(unreadable)} value(s) ({', '.join(repr(n[:100]) for n in unreadable[:5])})")
+        return values
+
+    def _open(self, hive, path: str, name: str):
+        said: list = []
+        try:
+            key, whole = registry.open_whole(hive, name, said)
+        except Exception as exc:
+            self.notes.append(f"{path}: {name}: not read: {failed_because(exc)}")
+            return None
+        self.notes.extend(f"{path}: {text}" for text in said[:20])
+        if not whole:
+            self.notes.append(f"{path}: {name}: not read, or not whole")
+        return key
+
+    def _subkeys(self, key, path: str, name: str) -> list:
+        try:
+            return list(key.subkeys())
+        except Exception as exc:
+            self.notes.append(f"{path}: {name}: not read: its list of subkeys: {failed_because(exc)}")
+            return []
+
+    def read_place(self, hive, path: str, place: Place, prefix: str, here: Windows, room: list, left: list, scope: str,
+                   user: str | None = None, profile: str | None = None, wow: bool = False) -> None:
+        name = prefix + place.key
+        top = self._open(hive, path, name)
+        if top is None:
+            return
+        keys = [(top, name, None)]
+        if place.each:
+            keys = [(sub, f"{name}\\{sub.name}", sub.name) for sub in self._subkeys(top, path, name)]
+            if place.kind.startswith("image file"):         # with a filter, the program is one level down, for one path of it
+                keys += [(below, f"{at}\\{below.name}", of) for sub, at, of in keys for below in self._subkeys(sub, path, at)]
+        for key, at, of in keys:
+            values = self._values(key, left, path)
+            for label in [n for n in (values if place.names is None else place.names) if n in values]:
+                data = values[label]
+                for text, more in self._programs(data, place.split):
+                    note = []
+                    if more:
+                        note.append(f"its value names more than {MAX_ITEMS} programs: the rest is not listed")
+                    if place.kind == "boot program":
+                        command = re.sub(r"(?i)^autocheck\s+", "", text)        # the kernel's word for a check of the disks, before the program
+                    else:
+                        command = text
+                    if "RunOnce" in place.kind and label[:1] in "!*" and label:
+                        note.append({"!": "deleted only after it has run", "*": "runs in safe mode too"}[label[0]])
+                    target, state = self.target(command, here, profile, place.ext, wow)
+                    row = {"kind": place.kind, "scope": scope, "user": user, "label": of or label, "program": text,
+                           "schedule": place.when.format(of), "path": path, "registry_key": at, "value": label,
+                           "key_written": registry.key_written_ns(key), "target": target, "target_state": state,
+                           "disabled": self._off(place, path, label, values, wow), "windows_value": self._usual(place, self._expand(text, here, None), here) or None,
+                           "note": "; ".join(note) or None}
+                    if not self.add(room, **row):
+                        self.notes.append(f"{path}: not read: more rows than cdexp gives of one hive; the rest from {at} on is not listed")
+                        return
+
+    @staticmethod
+    def _programs(data, split: str) -> list[tuple[str, bool]]:
+        """(each program that a value names, whether this is the last of more than are given)."""
+        if isinstance(data, str):
+            parts = re.split(f"[{re.escape(split)}]+", data.strip("\0 "), maxsplit=MAX_ITEMS) if split else [data.strip("\0 ")]
+        elif isinstance(data, (list, tuple)):
+            parts = [p for p in data if isinstance(p, str)]
+        else:
+            return []
+        parts = [p.strip() for p in parts if p.strip().strip('"')]
+        return [(p, len(parts) > MAX_ITEMS and i == MAX_ITEMS - 1) for i, p in enumerate(parts[:MAX_ITEMS])]
+
+    @staticmethod
+    def _usual(place: Place, text: str, here: Windows) -> bool:
+        """Whether this is what Windows has there itself, whole: with its own folder, or with none."""
+        said = text.lower().strip()
+        own = f"{here.drive}:{here.folder}\\system32\\".lower()
+        return any(said in (usual, own + usual) for usual in place.usual)
+
+    def _off(self, place: Place, path: str, label: str, values, wow: bool) -> str | None:
+        if place.kind == "Run key":
+            return self._said_off(path, "run32" if wow else "run", label)
+        if place.kind == "AppInit DLL" and values.get("LoadAppInit_DLLs") == 0:
+            return "disabled (LoadAppInit_DLLs is 0)"
+        if place.kind == "Active Setup" and values.get("IsInstalled") == 0:
+            return "disabled (IsInstalled is 0)"
+        if place.kind == "screen saver" and values.get("ScreenSaveActive") == "0":
+            return "disabled (ScreenSaveActive is 0)"
+        return None
+
+    # -- what Task Manager and Settings turned off ---------------------------------------------------------------------------
+
+    def read_approved(self, hive, path: str, prefix: str, left: list) -> None:
+        for which in ("Run", "Run32", "StartupFolder"):
+            key = self._open(hive, path, f"{prefix}{APPROVED}\\{which}")
+            if key is None:
+                continue
+            self.approved[path, which.lower()] = {
+                registry.fold(name): (data[0], struct.unpack_from("<Q", data, 4)[0] if len(data) >= 12 else 0)
+                for name, data in self._values(key, left, path).items() if isinstance(data, bytes) and data}
+
+    def _said_off(self, path: str, which: str, name: str) -> str | None:
+        from . import cli, winsys
+
+        found = self.approved.get((path, which), {}).get(registry.fold(name))
+        if found is None:
+            return None
+        if not found[0] & 1:
+            return "enabled (StartupApproved)"
+        since = winsys.filetime(found[1])
+        return "disabled (StartupApproved" + (f", since {cli._time_full(since)})" if since else ")")
+
+    # -- services ---------------------------------------------------------------------------------------------------------
+
+    def read_services(self, hive, path: str, base: str, here: Windows, room: list, left: list) -> None:
+        name = f"{base}\\Services"
+        top = self._open(hive, path, name)
+        for sub in self._subkeys(top, path, name) if top is not None else ():
+            values = self._values(sub, left, path)
+            kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
+            if not isinstance(kind, int) and not isinstance(image, str):
+                continue                        # no service: what programs keep here beside them
+            kind = kind if isinstance(kind, int) else 0
+            at = f"{name}\\{sub.name}"
+            below = {registry.fold(key.name): key for key in self._subkeys(sub, path, at)}
+            trigger = registry.fold("TriggerInfo") in below
+            if not self.every and (start == 4 or start == 3 and not trigger):
+                self.disabled += start == 4
+                self.on_request += start == 3
+                continue
+            driver = bool(kind & DRIVERS) and not kind & SERVICES
+            library, parameters = values.get("ServiceDll"), below.get(registry.fold("Parameters"))
+            if not isinstance(library, str) and parameters is not None:
+                library = self._values(parameters, left, path).get("ServiceDll")
+            library = library if isinstance(library, str) and library.strip("\0 ") else None
+            image = image.strip("\0 ") if isinstance(image, str) else ""
+            if not image and driver:
+                target, state = self.target(f"system32\\drivers\\{sub.name}.sys", here, ext=".sys", driver=True)
+            else:
+                target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
+            note = [] if start in STARTS else [f"its Start is {start!r}"[:200]]
+            shown = values.get("DisplayName")
+            if isinstance(shown, str) and shown.strip("\0 ") and not shown.startswith("@"):
+                note.append(f"called {shown.strip(chr(0) + ' ')[:200]!r}")
+            when = STARTS.get(start, "not known")
+            if trigger and start in (2, 3):
+                when = ("at boot, and " if start == 2 else "") + "on a trigger"
+            elif start == 2 and values.get("DelayedAutostart") == 1:
+                when = "after boot (delayed)"
+            if kind & PER_USER and start == 2:
+                when = ANY_SIGN_IN
+            runs_as = values.get("ObjectName")
+            row = {"kind": "driver" if driver else "per-user service" if kind & PER_USER else "service", "scope": "machine",
+                   "user": _cut(runs_as) if isinstance(runs_as, str) and not driver else None, "label": sub.name,
+                   "program": image or None, "library": library, "schedule": when,
+                   "disabled": "disabled (Start is 4)" if start == 4 else None, "path": path, "registry_key": at, "value": "ImagePath" if image else None,
+                   "key_written": registry.key_written_ns(sub), "target": target, "target_state": state, "note": "; ".join(note) or None}
+            whole = self.add(room, **row)
+            failure = values.get("FailureCommand")
+            if whole and isinstance(failure, str) and failure.strip("\0 "):
+                target, state = self.target(failure, here)
+                whole = self.add(room, **{**row, "kind": "service failure command", "program": failure.strip("\0 "), "library": None,
+                                          "schedule": "when the service fails", "value": "FailureCommand", "target": target,
+                                          "target_state": state, "note": None})
+            if not whole:
+                self.notes.append(f"{path}: not read: more rows than cdexp gives of one hive; the rest from {at} on is not listed")
+                return
+
+    # -- hives ------------------------------------------------------------------------------------------------------------
+
+    def _load(self, row):
+        try:
+            return execution.load(self.volume, self.disk, self.index, row)[0]
+        except Exception as exc:                # a crafted hive can fail anywhere in the parser
+            self.notes.append(f"{row['path']}: not read: {failed_because(exc)}")
+            return None
+
+    def read_software(self, row) -> None:
+        path = row["path"]
+        here = self.at(path)
+        hive = self._load(row)
+        if hive is None:
+            return
+        left, room = [MAX_HIVE_VALUES], [MAX_MACHINE_ROWS]
+        key = self._open(hive, path, CURRENT)
+        root = self._values(key, left, path).get("SystemRoot") if key is not None else None
+        if isinstance(root, str) and (got := re.fullmatch(r"([A-Za-z]):(\\[^\\]+)", root.strip("\0 "))):
+            here.drive, here.folder = got[1].lower(), got[2]
+        here.known = True
+        key = self._open(hive, path, "Microsoft\\Windows\\CurrentVersion")
+        values = self._values(key, left, path) if key is not None else {}
+        for variable, name in (("programfiles", "ProgramFilesDir"), ("programw6432", "ProgramW6432Dir"), ("programfiles(x86)", "ProgramFilesDir (x86)"),
+                               ("commonprogramfiles", "CommonFilesDir")):
+            if isinstance(text := values.get(name), str) and re.match(r"[A-Za-z]:\\", text):
+                here.names[variable] = text.strip("\0 ").rstrip("\\")[:MAX_TEXT]
+        self.read_approved(hive, path, "", left)
+        for place in MACHINE:
+            for prefix in ("", "WOW6432Node\\"):
+                self.read_place(hive, path, place, prefix, here, room, left, "machine", wow=bool(prefix))
+        self._startup_of(hive, path, "Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Common Startup", here, None, None, left)
+
+    def read_system(self, row) -> None:
+        path = row["path"]
+        here = self.at(path)
+        hive = self._load(row)
+        if hive is None:
+            return
+        left, room = [MAX_HIVE_VALUES], [MAX_MACHINE_ROWS]
+        select = self._open(hive, path, "Select")
+        values = self._values(select, left, path) if select is not None else {}
+        # the next boot takes Default; Current is the one that ran last. Where neither can be read, every one there is
+        sets = list(dict.fromkeys(f"ControlSet{n:03}" for n in (values.get("Default"), values.get("Current")) if isinstance(n, int) and 0 < n < 1000))
+        there = [key.name for key in self._subkeys(hive.root(), path, "its root") if re.fullmatch(r"(?i)ControlSet\d{3}", key.name)]
+        chosen = [s for s in sets if s.lower() in {t.lower() for t in there}] or there[:4]
+        if others := [t for t in there if t.lower() not in {c.lower() for c in chosen}]:
+            self.notes.append(f"{path}: the services and settings of {', '.join(others[:10])} are not listed: Windows starts with {', '.join(chosen)}")
+        for base in chosen:
+            for place in SYSTEM:
+                self.read_place(hive, path, place, base + "\\", here, room, left, "machine")
+            self.read_services(hive, path, base, here, room, left)
+
+    def read_account(self, row) -> None:
+        from . import winsys
+
+        path = row["path"]
+        here = self.at(path)
+        hive = self._load(row)
+        if hive is None:
+            return
+        user = execution.hive_account(path) or path
+        profile = winsys._profile_of(path[len(here.root):])
+        left, room = [MAX_HIVE_VALUES], [MAX_ACCOUNT_ROWS]
+        self.read_approved(hive, path, "Software\\", left)
+        for place in ACCOUNT:
+            self.read_place(hive, path, place, "", here, room, left, "user", user, profile)
+        self.read_place(hive, path, Place("Run key", "Software\\WOW6432Node\\" + RUN, SIGN_IN), "", here, room, left, "user", user, profile, True)
+        self._startup_of(hive, path, shortcuts.SHELL_FOLDERS, "Startup", here, user, profile, left)
+
+    def at(self, path: str) -> Windows:
+        """The installation that a hive belongs to, by the folder that its Windows or its profiles are in."""
+        got = re.fullmatch(r"(?is)(.*?)/(?:(?:windows|winnt)/(?:system32/config|serviceprofiles/[^/]+)|(?:users|documents and settings)/[^/]+)/[^/]+", path)
+        root = got[1] if got else path.rpartition("/")[0]
+        return self.windows.setdefault(root.lower(), Windows(root))
+
+    # -- files ------------------------------------------------------------------------------------------------------------
+
+    def _startup_of(self, hive, path: str, name: str, value: str, here: Windows, user: str | None, profile: str | None, left: list) -> None:
+        """Keep the Startup folder that a hive names, where it is not the usual one (or has its name in another language)."""
+        key = self._open(hive, path, name)
+        place = self._values(key, left, path).get(value) if key is not None else None
+        if not isinstance(place, str) or not place.strip("\0 ") or len(place) > MAX_TEXT:
+            return
+        full = self._expand(place.strip("\0 "), here, profile).replace("/", "\\").rstrip("\\")
+        if "%" in full or not here.known:
+            if not full.lower().replace("\\", "/").endswith(STARTUP_TAIL):
+                self.notes.append(f"{path}: its Startup folder is {_cut(full)!r}: not read, as where that is is not known")
+        elif full[:2].lower() != here.drive + ":":
+            self.notes.append(f"{path}: its Startup folder is {_cut(full)!r}: not read, as it is not on this volume's drive")
+        else:
+            self.startup[here.root + full[2:].replace("\\", "/")] = user
+
+    def read_files(self) -> None:
+        room = [MAX_FILE_ROWS]
+        folders: dict = {}
+        for row in self.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'dir' AND name COLLATE NOCASE = 'startup' ORDER BY path"):
+            if row["path"].lower().endswith(STARTUP_TAIL):
+                folders[row["path"].lower()] = (row["path"], account_of(row["path"] + "/"))
+        for place, user in self.startup.items():
+            for row in self.index.lookup_all(place, case_insensitive=True):
+                if not row["deleted"] and row["kind"] == "dir":
+                    folders.setdefault(row["path"].lower(), (row["path"], user))
+        aside = 0
+        for folder, user in folders.values():
+            for row in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND parent_path = ? ORDER BY path", (folder,)):
+                if row["name"].lower() == "desktop.ini" and not self.every:
+                    aside += 1                      # the folder's own settings: it is hidden, and starts nothing
+                    continue
+                if not self.add(room, **self._startup_row(row, user)):
+                    self.notes.append(f"not read: more than {MAX_FILE_ROWS} files in Startup folders: the rest is not listed")
+                    return
+        if aside:
+            self.notes.append(f"{aside} desktop.ini file(s) in Startup folders are not listed (the folder's own settings): --all lists them")
+        marks = ",".join("?" * len(PROFILE_NAMES))
+        for row in self.index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ({marks}) ORDER BY path",
+                                         PROFILE_NAMES):
+            if (got := PROFILE_FOLDER.fullmatch(row["path"].rpartition("/")[0])) is None:
+                continue
+            user = account_of(row["path"])
+            own = bool(got["user"])
+            if not self.add(room, kind="PowerShell profile", scope="user" if own else "machine", user=user if own else None, label=row["name"],
+                            schedule="when the account starts PowerShell" if own else "when any account starts PowerShell", target_state="there",
+                            **self._times(row)):
+                self.notes.append(f"not read: more than {MAX_FILE_ROWS} files: the rest of the PowerShell profiles is not listed")
+                return
+
+    @staticmethod
+    def _times(row) -> dict:
+        from .linuxpersist import _iso
+
+        return {"path": row["path"], "created": _iso(row["btime"]), "modified": _iso(row["mtime"]), "changed": _iso(row["ctime"])}
+
+    def _startup_row(self, row, user: str | None) -> dict:
+        root = re.sub(r"(?is)/(?:users|documents and settings|programdata|windows|winnt)/.*", "", row["path"])
+        here = self.windows.get(root.lower()) or Windows(root)
+        hive = next((path for path, which in self.approved if which == "startupfolder" and self.at(path) is here
+                     and (execution.hive_account(path) == user if user else path.lower().endswith("/software"))), None)
+        found = {"kind": "Startup folder", "scope": "user" if user else "machine", "user": user, "label": row["name"], "program": None,
+                 "schedule": SIGN_IN if user else ANY_SIGN_IN, "target": None, "target_state": "there", "note": None,
+                 "disabled": self._said_off(hive, "startupfolder", row["name"]) if hive else None, **self._times(row)}
+        if row["name"].lower().endswith(".lnk"):
+            try:
+                if (row["size"] or 0) > MAX_LINK:
+                    raise ValueError(f"{row['size']} bytes, larger than {MAX_LINK}")
+                link = shortcuts.parse_lnk(b"".join(files.stream(self.volume, self.disk, row)))
+                place = link.target_path or link.environment_path or link.local_path
+                found["program"] = " ".join(p for p in (place, link.arguments) if p) or None
+                found["target"], found["target_state"] = self.target(f'"{place}"', here) if place else (None, None)
+            except Exception as exc:
+                found["note"] = f"the shortcut is not read: {failed_because(exc)}"
+                found["target_state"] = None
+        return found
+
+
+def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, int, int]:
+    """(rows, notes, services left out that start on request, disabled ones left out) of every Windows on the volume: at its root,
+    an older installation's, and one in a folder (a collection's zip)."""
+    finder = Finder(volume, disk, index, every)
+    for name, read in (("software", finder.read_software), ("system", finder.read_system)):
+        hives, more = timezone.config_hives(index, name)
+        for row in hives:
+            read(row)
+        if more:
+            finder.notes.append(f"not read: more {name.upper()} hives than cdexp reads on one volume")
+    hives, more = execution.user_hives(index)
+    for row in hives:
+        finder.read_account(row)
+    if more:
+        finder.notes.append("not read: more NTUSER.DAT files than cdexp reads on one volume")
+    finder.read_files()
+    finder.rows.sort(key=lambda row: LAST.get(row["kind"], 0))       # what is hundreds of rows, after what is few
+    return finder.rows, finder.notes, finder.on_request, finder.disabled

@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled`, `not_read_here`. `system` can be `windows and macos` |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |

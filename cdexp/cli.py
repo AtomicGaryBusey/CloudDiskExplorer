@@ -5776,7 +5776,7 @@ def cmd_installs(args):
 
 
 def cmd_persistence(args):
-    """macOS persistence (see ops.run_persistence)."""
+    """What starts by itself (see ops.run_persistence)."""
     from . import ops
 
     session = Session(args)
@@ -9361,14 +9361,17 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                    help="with --files, also read each file and compare its checksum with the bill of materials'")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
-    p = disk_command("persistence", cmd_persistence, "what starts by itself. On a Linux root: cron jobs, systemd "
+    p = disk_command("persistence", cmd_persistence, "what starts by itself. On Windows: Run keys, services and drivers, Winlogon, "
+                                                       "Startup folders, PowerShell profiles and more, for the machine and each "
+                                                       "account. On a Linux root: cron jobs, systemd "
                                                        "units, init scripts, rc.local, ld.so.preload and SSH "
                                                        "authorized keys. macOS persistence: launchd jobs (daemons and agents), what "
                                                        "launchd and Background Task Management recorded of each "
                                                        "(disabled, allowed, last run), login items, removed jobs' "
                                                        "records, and login hooks")
     p.add_argument("--all", action="store_true", help="Apple's own jobs in /System/Library too (Linux: the "
-                                                      "packages' systemd units in /lib/systemd/system too)")
+                                                      "packages' systemd units in /lib/systemd/system too; Windows: "
+                                                      "services that start only on request or are disabled too)")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
     p = disk_command("fsevents", cmd_fsevents, "macOS FSEvents (/.fseventsd): the volume's file-system change "

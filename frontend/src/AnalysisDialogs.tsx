@@ -100,7 +100,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   biome: "Biome streams",
   quarantine: "Downloads (quarantine)",
   fsevents: "FSEvents",
-  persistence: "Persistence",
+  persistence: "What starts by itself",
   installs: "Install history",
   recent: "Recent items",
   "ds-store": ".DS_Store files",
@@ -201,7 +201,6 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "macOS", kind: "ds-store", label: ".DS_Store files…", icon: <DocumentSearch16Regular />, hint: "cdexp ds-store: the items the Finder recorded in each folder (often since deleted or moved), their recorded times, sizes, comments and Trash put-back places" },
   { group: "macOS", kind: "recent", label: "Recent items…", icon: <History16Regular />, hint: "cdexp recent: each user's recent apps, documents, servers and folders, each app's Open Recent, the Finder sidebar and tags, with where each item was" },
   { group: "macOS", kind: "installs", label: "Install history…", icon: <History16Regular />, hint: "cdexp installs: each install (macOS updates, packages, App Store apps, security data) and each package receipt, by time; or the files a package installed, compared with the volume" },
-  { group: "macOS", kind: "persistence", label: "Persistence (launchd, login items)…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: launchd daemons and agents, with launchd's overrides and what Background Task Management recorded of each (enabled, allowed, its last-used time); login items, records of removed jobs, and login hooks" },
   { group: "macOS", kind: "fsevents", label: "FSEvents…", icon: <History16Regular />, hint: "cdexp fsevents: the volume's file-system change history (/.fseventsd): each path's creations, removals, renames and changes, deleted files' names too, dated by its page files" },
   { group: "macOS", kind: "unified-log", label: "Unified logs…", icon: <History16Regular />, hint: "cdexp unified-log: every event of the unified logs (.tracev3) as log show prints it, with its time, process, subsystem and message; filter by time, process, subsystem or text" },
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
@@ -218,6 +217,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "mft-search", label: "MFT records…", icon: <DocumentSearch16Regular />, hint: "cdexp mft-search: NTFS's file records (MFT) anywhere on the volume, for one whose $MFT is lost or that was formatted since; reads all of the volume" },
   { group: "Linux", kind: "containers", label: "Containers…", icon: <DocumentSearch16Regular />, hint: "cdexp containers: the containers, pods, images and volumes of Docker, Podman and containerd, with their state, times, mounts, ports and privileges as the engine recorded them, and what nothing names any more" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
+  { group: "Any volume", kind: "persistence", label: "What starts by itself…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: on Windows, Run keys, services and drivers, Winlogon, Startup folders and PowerShell profiles, each with whether its file is there; on macOS, launchd jobs, login items and hooks; on Linux, cron jobs, systemd units, start files and SSH keys" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
   { group: "Any volume", kind: "yara", label: "YARA scan…", icon: <DocumentSearch16Regular />, hint: "cdexp yara: scan the volume's files (by name, folder and deleted state) with YARA rules, each file read whole; one row per rule that matched" },
   { group: "Linux", kind: "xfs-deleted", label: "XFS deleted files…", icon: <DocumentSearch16Regular />, hint: "cdexp xfs-deleted: deleted files from the free inodes that still hold their extents, named from the entries left in directory blocks, with their times and whether their blocks are still free" },
@@ -1409,7 +1409,7 @@ export function AnalysisDialog({
               )}
               {kind === "persistence" && (
                 <Checkbox checked={loadedFiles} onChange={(_, d) => setLoadedFiles(!!d.checked)}
-                          label="Apple's own jobs in /System/Library too (--all; hundreds, on the sealed system volume)" />
+                          label="All of them (--all): Windows services that start only on request or are disabled, Apple's own jobs, and every unit of Linux packages" />
               )}
               {kind === "fsevents" && (
                 <>

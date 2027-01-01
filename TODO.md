@@ -361,8 +361,11 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [x] (2027-01-01: read, by the folders of a Chromium profile; one at any other place is named) `browser-history`: Chromium databases of makers that are not known are passed by without a word.
 - [x] (2027-01-01: those, a service's, and a Remote Desktop session's numbered folder) The journal rule `script-in-temp`: `Windows/SystemTemp`, SYSTEM's own Temp, XP's.
 - [x] (2027-01-01: said) `launched` and `execution` add the runs of two installations together, with no word of which.
-- [ ] What starts by itself on Windows, for one account and for all: Run keys, services and drivers, Startup folders, Winlogon,
-  Image File Execution Options, AppInit, Active Setup, WMI, COM, LSA packages, PowerShell profiles. Today only scheduled tasks.
+- [x] (2027-01-01: `persistence`, `cdexp/winpersist.py`) What starts by itself on Windows, for one account and for all: Run keys, services and
+  drivers, Startup folders, Winlogon, Image File Execution Options, AppInit, Active Setup, LSA packages, PowerShell profiles and more.
+- [ ] What starts by itself on Windows, what is left: WMI event subscriptions (`OBJECTS.DATA`, also in its free space), COM classes of an account
+  (`UsrClass.dat` against SOFTWARE), Group Policy scripts (`scripts.ini`), Office add-ins, browser extensions, Winsock and credential
+  providers, Explorer's extensions. Deleted files in Startup folders. The signature of a program is not checked.
 - [x] (2027-01-01: `system_component`; the other two values are given, with no claim on what Windows does with them) `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay
   listed: a program can set the value to hide. On one Windows 11 laptop it was so for 148 of 283. Check `ParentKeyName`, `ReleaseType` and Microsoft's page.
 - [x] (2027-01-01: `store_packages` of `system`) Microsoft Store packages as installed programs of an account (the laptop had 161, and most AI apps

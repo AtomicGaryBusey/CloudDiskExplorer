@@ -529,7 +529,9 @@ INSTALL_FILES_COLUMNS = ["package", "path", "kind", "mode", "uid", "gid", "size"
 
 PERSISTENCE_COLUMNS = ["kind", "scope", "user", "label", "program", "run_at_load", "keep_alive", "schedule", "disabled",
                        "btm_user", "btm_state", "btm_type", "btm_flags", "developer", "team_id", "btm_name",
-                       "executable", "last_used", "requirement", "path", "created", "modified", "changed", "note"]
+                       "executable", "last_used", "requirement", "path", "created", "modified", "changed", "note",
+                       # of Windows alone (winpersist.py)
+                       "registry_key", "value", "key_written", "library", "target", "target_state", "windows_value"]
 
 
 FSEVENTS_COLUMNS = ["event_id", "path", "flags", "kind", "node", "rename_pair", "previous_page_written",

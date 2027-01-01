@@ -1,0 +1,253 @@
+"""What starts by itself on Windows (cdexp/winpersist.py), over hives made here. That the places are right was checked on three
+published images (Windows XP, 7 and 10)."""
+
+from __future__ import annotations
+
+import struct
+import types
+
+import hivewriter as hw
+import pytest
+
+from cdexp import files, ops, winpersist
+from test_persistence import _index
+
+SZ, DWORD, BINARY, MULTI = 1, 4, 3, 7
+SOFTWARE, SYSTEM = "/Windows/System32/config/SOFTWARE", "/Windows/System32/config/SYSTEM"
+ANN = "/Users/ann/NTUSER.DAT"
+CV, NT = "Microsoft\\Windows\\CurrentVersion", "Microsoft\\Windows NT\\CurrentVersion"
+WHEN = 133_500_000_000_000_000
+
+
+def _hive(keys: dict) -> bytes:
+    """{path of a key: {value: text, number, bytes or list}} as a hive."""
+    root = hw.Key("ROOT")
+    for path, values in keys.items():
+        key = root
+        for name in path.split("\\"):
+            key = next((k for k in key.subkeys if k.name.lower() == name.lower()), None) or key.key(name, WHEN)
+        for name, data in values.items():
+            if isinstance(data, list):
+                key.value(name, MULTI, ("\0".join(data) + "\0\0").encode("utf-16-le"))
+            else:
+                key.value(name, DWORD if isinstance(data, int) else BINARY if isinstance(data, bytes) else SZ, data)
+
+    def sort(key):
+        key.subkeys.sort(key=lambda k: k.name.upper())
+        for sub in key.subkeys:
+            sort(sub)
+    sort(root)
+    return hw.hive(root)
+
+
+def _software(keys: dict | None = None, root="C:\\Windows") -> bytes:
+    return _hive({NT: {"SystemRoot": root}, **(keys or {})})
+
+
+def _system(services: dict, more: dict | None = None, select=(1, 1)) -> bytes:
+    return _hive({"Select": {"Current": select[0], "Default": select[1]}, "ControlSet001\\Services": {},
+                  **{f"ControlSet001\\Services\\{name}": values for name, values in services.items()}, **(more or {})})
+
+
+def _run(tmp_path, monkeypatch, contents: dict, every=False, deleted=()):
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    index = _index(tmp_path, contents)
+    for path in deleted:
+        index.db.execute("UPDATE entries SET deleted = 1 WHERE path = ?", (path,))
+    session = types.SimpleNamespace(index=index, case_insensitive=True, disk=None, volume=types.SimpleNamespace(fs_type="ntfs", label="0"))
+    result = ops.run_persistence(session, types.SimpleNamespace(all=every), lambda m: None)
+    return list(result.rows), result
+
+
+def _one(rows, kind):
+    found, = [r for r in rows if r["kind"] == kind]
+    return found
+
+
+def test_a_run_key_of_the_machine_and_of_one_account(tmp_path, monkeypatch):
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{CV}\\Run": {"Tray": "%windir%\\system32\\tray.exe -x"}, f"WOW6432Node\\{CV}\\Run": {"Old": "C:\\Windows\\System32\\old.exe"}}),
+        ANN: _hive({f"Software\\{CV}\\Run": {"Agent": '"%APPDATA%\\a b\\agent.exe" /background'}, f"Software\\{CV}\\RunOnce": {"!x": "gone.exe"}}),
+        "/Windows/System32/tray.exe": b"MZ", "/Windows/SysWOW64/old.exe": b"MZ", "/Users/ann/AppData/Roaming/a b/agent.exe": b"MZ"})
+    got = [(r["kind"], r["scope"], r["user"], r["label"], r["target"], r["target_state"]) for r in rows]
+    assert got == [
+        ("Run key", "machine", None, "Tray", "C:\\Windows\\system32\\tray.exe", "there"),
+        ("Run key", "machine", None, "Old", "C:\\Windows\\SysWOW64\\old.exe", "there"),      # a 32-bit program's System32
+        ("Run key", "user", "ann", "Agent", "C:\\users\\ann\\appdata\\roaming\\a b\\agent.exe", "there"),
+        ("RunOnce key", "user", "ann", "!x", "C:\\Windows\\system32\\gone.exe", "not there")]
+    assert rows[0]["path"] == SOFTWARE and rows[0]["registry_key"] == f"{CV}\\Run" and rows[0]["key_written"].startswith("2024-01-")
+    assert rows[3]["note"] == "deleted only after it has run"
+    assert result.summary["system"] == "windows" and result.summary["not_there"] == 1 and result.summary["kinds"] == {"Run key": 3, "RunOnce key": 1}
+
+
+def test_the_run_keys_of_a_terminal_server_and_runonceex(tmp_path, monkeypatch):
+    terminal = f"{NT}\\Terminal Server\\Install\\Software\\{CV}\\Run"
+    rows, _ = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({terminal: {"a": "a.exe"}, f"{CV}\\RunOnceEx\\001": {"b": "b.exe"}}),
+        ANN: _hive({f"Software\\{terminal}Once": {"c": "c.exe"}, f"Software\\{CV}\\RunOnceEx\\001": {"d": "d.exe"}})})
+    assert [(r["kind"], r["user"], r["value"], r["label"]) for r in rows] == [
+        ("RunOnceEx key", None, "b", "001"), ("terminal server Run key", None, "a", "a"), ("RunOnceEx key", "ann", "d", "001"),
+        ("terminal server RunOnce key", "ann", "c", "c")]
+
+
+def test_what_task_manager_turned_off_is_said(tmp_path, monkeypatch):
+    off, on = b"\x03\0\0\0" + struct.pack("<Q", WHEN), b"\x02" + bytes(11)
+    approved = f"{CV}\\Explorer\\StartupApproved"
+    startup = "/Users/ann/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup"
+    rows, _ = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{CV}\\Run": {"A": "a.exe", "B": "b.exe", "C": "c.exe"}, f"{approved}\\Run": {"a": off, "B": on},
+                             f"WOW6432Node\\{CV}\\Run": {"A": "a.exe"}, f"{approved}\\Run32": {"A": on}}),
+        ANN: _hive({f"Software\\{approved}\\StartupFolder": {"x.exe": off}}), f"{startup}/x.exe": b"MZ", f"{startup}/y.exe": b"MZ"})
+    said = {(r["label"], r["kind"], r["registry_key"] and "WOW" in r["registry_key"]): r["disabled"] for r in rows}
+    assert said["A", "Run key", False].startswith("disabled (StartupApproved, since 2024-01-")
+    assert said["B", "Run key", False] == said["A", "Run key", True] == "enabled (StartupApproved)" and said["C", "Run key", False] is None
+    assert said["x.exe", "Startup folder", None].startswith("disabled") and said["y.exe", "Startup folder", None] is None
+
+
+def test_winlogon_names_each_program_and_marks_what_windows_sets(tmp_path, monkeypatch):
+    rows, _ = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{NT}\\Winlogon": {"Shell": "explorer.exe, C:\\ProgramData\\evil.exe", "Userinit": "C:\\Windows\\system32\\userinit.exe,"}}),
+        ANN: _hive({f"Software\\{NT}\\Winlogon": {"Shell": "C:\\other\\explorer.exe"}}),
+        "/Windows/explorer.exe": b"MZ", "/ProgramData/evil.exe": b"MZ"})
+    assert [(r["label"], r["program"], r["windows_value"], r["target_state"], r["user"]) for r in rows] == [
+        ("Shell", "explorer.exe", True, "there", None), ("Shell", "C:\\ProgramData\\evil.exe", None, "there", None),
+        ("Userinit", "C:\\Windows\\system32\\userinit.exe", True, "not there", None),
+        ("Shell", "C:\\other\\explorer.exe", None, "not there", "ann")]            # the name alone is no proof
+
+
+def test_programs_started_in_place_of_others(tmp_path, monkeypatch):
+    ifeo = f"{NT}\\Image File Execution Options"
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software({
+        f"{ifeo}\\sethc.exe": {"Debugger": "cmd.exe"}, f"{ifeo}\\calm.exe": {"MitigationOptions": 1},
+        f"{ifeo}\\note.exe\\0": {"FilterFullPath": "C:\\n\\note.exe", "Debugger": "C:\\d.exe"},
+        f"{NT}\\SilentProcessExit\\calc.exe": {"MonitorProcess": "C:\\m.exe"},
+        f"{NT}\\Windows": {"AppInit_DLLs": "one.dll two.dll", "LoadAppInit_DLLs": 0},
+        "Microsoft\\Active Setup\\Installed Components\\{1}": {"StubPath": "/UserInstall", "IsInstalled": 0}})})
+    assert [(r["kind"], r["label"], r["program"], r["schedule"]) for r in rows] == [
+        ("AppInit DLL", "AppInit_DLLs", "one.dll", "in each program that has windows"), ("AppInit DLL", "AppInit_DLLs", "two.dll", "in each program that has windows"),
+        ("Active Setup", "{1}", "/UserInstall", "once for each account, when it signs in"),
+        ("image file debugger", "sethc.exe", "cmd.exe", "in place of sethc.exe"), ("image file debugger", "note.exe", "C:\\d.exe", "in place of note.exe"),
+        ("silent exit monitor", "calc.exe", "C:\\m.exe", "when calc.exe ends")]
+    assert rows[0]["disabled"] == "disabled (LoadAppInit_DLLs is 0)" and rows[2]["disabled"] == "disabled (IsInstalled is 0)"
+    assert (rows[2]["target"], rows[2]["target_state"]) == (None, None)            # an option, and no program
+
+
+SERVICES = {
+    "web": {"Type": 16, "Start": 2, "ImagePath": "C:\\Program Files\\Web One\\web.exe -k", "ObjectName": "LocalSystem", "FailureCommand": "C:\\f.exe"},
+    "dll": {"Type": 32, "Start": 2, "ImagePath": "%SystemRoot%\\system32\\svchost.exe -k netsvcs", "DisplayName": "A DLL", "DelayedAutostart": 1},
+    "ask": {"Type": 16, "Start": 3, "ImagePath": "C:\\ask.exe"}, "off": {"Type": 16, "Start": 4, "ImagePath": "C:\\off.exe"},
+    "trig": {"Type": 16, "Start": 3, "ImagePath": "C:\\trig.exe"}, "trig\\TriggerInfo\\0": {"Type": 1},
+    "drv": {"Type": 1, "Start": 0}, "rel": {"Type": 2, "Start": 1, "ImagePath": "system32\\DRIVERS\\rel.sys"},
+    "root": {"Type": 1, "Start": 1, "ImagePath": "\\SystemRoot\\x\\root.sys"}, "peruser": {"Type": 0x60, "Start": 2, "ImagePath": "C:\\p.exe"},
+    "odd": {"Type": 16, "Start": 9, "ImagePath": "\\??\\C:\\odd.exe"}, "perf": {"Library": "x.dll"}, "dll\\Parameters": {"ServiceDll": "%SystemRoot%\\bad.dll"}}
+
+
+def test_services_and_drivers(tmp_path, monkeypatch):
+    there = ["/Program Files/Web One/web.exe", "/Windows/bad.dll", "/Windows/System32/drivers/drv.sys", "/Windows/System32/drivers/rel.sys",
+             "/Windows/x/root.sys", "/odd.exe"]
+    contents = {SOFTWARE: _software(), SYSTEM: _system(SERVICES), **dict.fromkeys(there, b"MZ")}
+    rows, result = _run(tmp_path, monkeypatch, contents)
+    got = {(r["kind"], r["label"]): (r["schedule"], r["target"], r["target_state"]) for r in rows}
+    assert got == {
+        ("service failure command", "web"): ("when the service fails", "C:\\f.exe", "not there"),
+        ("service", "web"): ("at boot", "C:\\Program Files\\Web One\\web.exe", "there"),        # no quotes, and a space in it
+        ("service", "dll"): ("after boot (delayed)", "C:\\Windows\\bad.dll", "there"),
+        ("service", "trig"): ("on a trigger", "C:\\trig.exe", "not there"), ("service", "odd"): ("not known", "C:\\odd.exe", "there"),
+        ("per-user service", "peruser"): ("when any account signs in", "C:\\p.exe", "not there"),
+        ("driver", "drv"): ("at boot, by the boot loader", "C:\\Windows\\system32\\drivers\\drv.sys", "there"),
+        ("driver", "rel"): ("at boot", "C:\\Windows\\system32\\DRIVERS\\rel.sys", "there"), ("driver", "root"): ("at boot", "C:\\Windows\\x\\root.sys", "there")}
+    assert (result.summary["left_out_on_request"], result.summary["left_out_disabled"]) == (1, 1) and [r["kind"] for r in rows][-1] == "driver"
+    by = {r["label"]: r for r in rows if r["kind"] == "service"}
+    assert by["dll"]["library"] == "%SystemRoot%\\bad.dll" and by["dll"]["note"] == "called 'A DLL'" and by["web"]["user"] == "LocalSystem"
+    assert by["odd"]["note"] == "its Start is 9"
+    (tmp_path / "all").mkdir()
+    rows, result = _run(tmp_path / "all", monkeypatch, contents, every=True)
+    assert {"ask", "off"} <= {r["label"] for r in rows} and not any("--all" in n for n in result.notes)
+    assert next(r for r in rows if r["label"] == "off")["disabled"] == "disabled (Start is 4)"
+
+
+def test_a_shorter_program_before_a_space_is_what_windows_starts(tmp_path, monkeypatch):
+    contents = {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program.exe": b"MZ", "/Program Files/Web One/web.exe": b"MZ"}
+    rows, _ = _run(tmp_path, monkeypatch, contents)
+    assert _one(rows, "service")["target"] == "C:\\Program.exe"
+
+
+def test_the_system_hive_s_other_places_and_its_control_sets(tmp_path, monkeypatch):
+    control = {"Control\\Session Manager": {"BootExecute": ["autocheck autochk *", "evil"]}, "Control\\Lsa": {"Security Packages": ["kerberos", "mimilib"]},
+               "Control\\Print\\Monitors\\Mon": {"Driver": "mon.dll"}, "Control\\Session Manager\\AppCertDlls": {"x": "C:\\c.dll"}}
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software(), SYSTEM: _system({}, {**{f"ControlSet001\\{k}": v for k, v in control.items()}, "ControlSet002\\Services\\old": SERVICES["web"],
+                                                    "ControlSet003\\Services\\last": SERVICES["web"]}, select=(1, 3)),
+        "/Windows/System32/autochk.exe": b"MZ", "/Windows/System32/mimilib.dll": b"MZ"})
+    assert [(r["kind"], r["program"], r["target_state"], r["windows_value"]) for r in rows if r["kind"] not in ("service", "service failure command")] == [
+        ("boot program", "autocheck autochk *", "there", True), ("boot program", "evil", "not there", None), ("AppCert DLL", "C:\\c.dll", "not there", None),
+        ("LSA package", "kerberos", "not there", True), ("LSA package", "mimilib", "there", None), ("print monitor", "mon.dll", "not there", None)]
+    assert {r["label"] for r in rows if r["kind"] == "service"} == {"last"}         # what the next boot takes, and what ran last
+    assert any("ControlSet002 are not listed: Windows starts with ControlSet003, ControlSet001" in n for n in result.notes)
+
+
+def test_files_that_start_by_where_they_are(tmp_path, monkeypatch):
+    tail = "Microsoft/Windows/Start Menu/Programs/Startup"
+    ps = "/Users/ann/Documents/PowerShell/Microsoft.PowerShell_profile.ps1"
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software(), f"/ProgramData/{tail}/all.bat": b"x", f"/Users/ann/AppData/Roaming/{tail}/own.vbs": b"x",
+        f"/Users/ann/AppData/Roaming/{tail}/desktop.ini": b"x", "/Documents and Settings/All Users/Start Menu/Programs/Startup/xp.exe": b"x",
+        ps: b"x", "/Windows/System32/WindowsPowerShell/v1.0/profile.ps1": b"x", "/work/profile.ps1": b"x",
+        "/case/C/Users/bob/Start Menu/Programs/Startup/in.exe": b"x"})
+    assert sorted((r["kind"], r["scope"], r["user"] or "", r["label"]) for r in rows) == [
+        ("PowerShell profile", "machine", "", "profile.ps1"), ("PowerShell profile", "user", "ann", "Microsoft.PowerShell_profile.ps1"),
+        ("Startup folder", "machine", "", "all.bat"), ("Startup folder", "machine", "", "xp.exe"), ("Startup folder", "user", "ann", "own.vbs"),
+        ("Startup folder", "user", "bob", "in.exe")]
+    assert any("1 desktop.ini file(s)" in n for n in result.notes)
+
+
+def test_a_startup_folder_that_the_registry_names_elsewhere(tmp_path, monkeypatch):
+    folders = f"{CV}\\Explorer\\User Shell Folders"
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({folders: {"Common Startup": "D:\\start"}}), ANN: _hive({f"Software\\{folders}": {"Startup": "%USERPROFILE%\\Autostart"}}),
+        "/Users/ann/Autostart/a.exe": b"x"})
+    assert [(r["user"], r["label"], r["scope"]) for r in rows] == [("ann", "a.exe", "user")]
+    assert any("its Startup folder is 'D:\\\\start': not read" in n for n in result.notes)
+
+
+def test_where_a_file_was_not_looked_for_is_said(tmp_path, monkeypatch):
+    commands = {"1": "D:\\x.exe", "2": "\\\\srv\\s\\x.exe", "3": "%MYVAR%\\x.exe", "4": "C:\\gone.exe", "5": "a\\b.exe", "6": "C:\\Windows\\..\\up.exe",
+                "7": "https://a.example/x.exe"}
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": commands}), "/gone.exe": b"MZ"}, deleted=["/gone.exe"])
+    assert [r["target_state"] for r in rows] == ["not looked for: on drive D:", "not looked for: on another computer",
+                                                 "not known: it has a variable that cdexp does not know", "deleted", "not known: its path has no beginning",
+                                                 "not known: its path goes up with ..", None]
+
+
+@pytest.mark.parametrize("root", ["/Windows.old", "/uploads/auto/C%3A"])
+def test_a_windows_in_a_folder_is_read_with_its_own_files(tmp_path, monkeypatch, root):
+    run = {f"{CV}\\Run": {"A": "C:\\a.exe"}}
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(run), root + SOFTWARE: _software(run), root + "/a.exe": b"MZ",
+                                           root + ANN: _hive({f"Software\\{CV}\\Run": {"B": "%USERPROFILE%\\b.exe"}}), root + "/Users/ann/b.exe": b"MZ"})
+    assert [(r["path"], r["user"], r["target_state"]) for r in rows] == [(SOFTWARE, None, "not there"), (root + SOFTWARE, None, "there"),
+                                                                        (root + ANN, "ann", "there")]
+
+
+def test_the_profiles_of_a_windows_that_is_on_another_disk(tmp_path, monkeypatch):
+    rows, _ = _run(tmp_path, monkeypatch, {ANN: _hive({f"Software\\{CV}\\Run": {"B": "C:\\b.exe"}}), "/b.exe": b"MZ"})
+    assert [(r["user"], r["target_state"]) for r in rows] == [("ann", "not known: the SOFTWARE hive of its Windows is not on this volume")]
+
+
+def test_one_hive_cannot_fill_memory_or_push_another_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_ACCOUNT_ROWS", 3)
+    monkeypatch.setattr(winpersist, "MAX_ITEMS", 2)
+    many = {str(i): "C:\\a.exe" for i in range(9)}
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{NT}\\Winlogon": {"Shell": "a.exe,b.exe,c.exe"}, f"{CV}\\Run": {"long": "x" * 9000}}),
+        ANN: _hive({f"Software\\{CV}\\Run": many}), "/Users/bob/NTUSER.DAT": _hive({f"Software\\{CV}\\Run": {"bob": "C:\\b.exe"}})})
+    assert [r["user"] for r in rows if r["user"]] == ["ann"] * 3 + ["bob"]
+    assert any(n.startswith(f"{ANN}: not read: more rows than cdexp gives of one hive") for n in result.notes)
+    shell = [r for r in rows if r["label"] == "Shell"]
+    assert [r["program"] for r in shell] == ["a.exe", "b.exe"] and "names more than 2 programs" in shell[1]["note"] and shell[0]["note"] is None
+    assert next(r for r in rows if r["label"] == "long")["program"].endswith("[cut: 4904 more characters]")
+
+
+def test_values_that_share_one_large_cell_are_not_all_kept(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_HIVE_VALUES", 4_000)
+    rows, result = _run(tmp_path, monkeypatch, {ANN: _hive({f"Software\\{CV}\\Run": {str(i): "C:\\" + "y" * 400 for i in range(20)}})})
+    assert 0 < len(rows) < 6 and any("value(s) not read" in n for n in result.notes)

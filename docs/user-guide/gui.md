@@ -809,12 +809,12 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
 | macOS ▸ Downloads (quarantine)… | `quarantine` (`all`) | CSV, JSON |
+| Any volume ▸ What starts by itself… | `persistence` (`all`) | CSV, JSON |
 | Any volume ▸ Search file contents… | `grep` (`text`, `hex`, `regex`, `ignore_case`, `name`, `under`, `exclude`, `deleted`, `max_size`) | CSV, JSON |
 | macOS ▸ Spotlight store… | `spotlight` (`deleted_only`, `grep`, `attributes`) | CSV, JSON |
 | macOS ▸ .DS_Store files… | `ds-store` (`under`, `records`) | CSV, JSON |
 | macOS ▸ Recent items… | `recent` | CSV, JSON |
 | macOS ▸ Install history… | `installs` | CSV, JSON |
-| macOS ▸ Persistence (launchd, login items)… | `persistence` (`all`) | CSV, JSON |
 | macOS ▸ FSEvents… | `fsevents` (`grep`, `flags`, `path`) | CSV, JSON |
 | macOS ▸ Biome streams… | `biome` (`streams`: a list of stream names) | CSV, JSON |
 | Windows artifacts ▸ SRUM… | `srum`: paths, `--table` | CSV, JSON |

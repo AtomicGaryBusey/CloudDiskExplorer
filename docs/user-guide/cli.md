@@ -2280,12 +2280,9 @@ With `--files`, the column `on_volume` says:
 
 ### persistence
 
-Shows what starts by itself on a macOS or Linux system, and who can log in without a password.
+Shows what starts by itself on a Windows, macOS, or Linux system. On Linux, it also shows who can log in without a password.
 
-**It does not read what starts by itself on Windows** (Run keys, services, Startup folders, WMI), and its result says so. Use
-[`tasks`](#tasks) for the scheduled tasks, and [`reg`](#reg) for a registry key.
-
-**It looks at the root of the volume only.** In the zip file of a collection tool, the files of the system are in a folder, for
+**For macOS and Linux, it looks at the root of the volume only.** In the zip file of a collection tool, the files of the system are in a folder, for
 example `/C/Windows`. The result then says that cdexp did not look there, and names the folder.
 
 ```
@@ -2303,9 +2300,45 @@ cdexp persistence mac -o persistence.csv
 
 | Option | Meaning |
 |---|---|
-| `--all` | Also list Apple's own jobs (macOS), or every unit of the packages (Linux) |
+| `--all` | Also list services that start only on request or are disabled (Windows), Apple's own jobs (macOS), or every unit of the packages (Linux) |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
+
+#### What persistence shows on Windows
+
+It reads each Windows on the volume: the one at the root, an older one (`Windows.old`), and one in the folder of a collection.
+
+| What | For the machine | For each account |
+|---|---|---|
+| Run and RunOnce keys, and the Run key of policies. The 32-bit keys too | Yes | Yes |
+| Startup folders, also where the registry names another folder | Yes | Yes |
+| Winlogon: `Shell`, `Userinit`, and others | Yes | `Shell` |
+| Services and drivers, with the library of a service (`ServiceDll`) and its failure command | Yes | |
+| Active Setup: commands that run once for each account | Yes | |
+| Image File Execution Options and SilentProcessExit: a program that starts in place of another, or when another ends | Yes | |
+| `AppInit_DLLs`, `AppCertDlls`, LSA packages, security providers, print monitors, time providers, `netsh` helpers | Yes | |
+| `BootExecute` and other boot programs, the safe mode shell, the programs of a remote desktop session | Yes | |
+| PowerShell profiles | Yes | Yes |
+| `AutoRun` of the command prompt | Yes | Yes |
+| Logon script, screen saver, and the `Load` and `Run` values | | Yes |
+
+These columns are for Windows:
+
+| Column | Meaning |
+|---|---|
+| `program` | The command, as the registry has it |
+| `target` | The file that the command starts. For a command without quotes, cdexp tries the names in the sequence that Windows uses |
+| `target_state` | If that file is on the volume: `there`, `not there`, `deleted`, or why cdexp does not know |
+| `disabled` | If Task Manager or Settings set it to off, and when. For a service: if it is disabled |
+| `key_written` | When the registry key was last changed. The change can be to a different value of the key |
+| `windows_value` | The value is as Windows sets it. This says nothing about the file: an attacker can replace the file |
+
+By default, the result does not list services that are disabled, or that start only when a program asks for them. A note gives
+their number. Use `--all` to list them.
+
+**Not read:** WMI event subscriptions, COM classes of an account, Group Policy scripts, Office add-ins, browser extensions,
+Winsock providers, credential providers, and extensions of Explorer. A note says this in each result. Use [`tasks`](#tasks) for
+the scheduled tasks.
 
 #### What persistence shows on macOS
 

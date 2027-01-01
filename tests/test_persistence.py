@@ -224,35 +224,35 @@ def _persistence_of(tmp_path, monkeypatch, contents, fs_type="ntfs"):
     return list(result.rows), result
 
 
-@pytest.mark.parametrize("folder", ["/Windows/System32/config", "/WINNT/system32/config"])
-def test_a_windows_is_said_to_be_not_read_and_not_to_hold_none(tmp_path, monkeypatch, folder):
+@pytest.mark.parametrize("folder", ["/Windows/System32/config", "/WINNT/system32/config", "/C/Windows/System32/config"])
+def test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none(tmp_path, monkeypatch, folder):
     """Our audit of 2027-01-01: on a Windows with a program in Startup the answer was "launchd jobs, ...: none found"."""
-    rows, result = _persistence_of(tmp_path, monkeypatch, {
-        f"{folder}/SOFTWARE": b"x", "/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp/evil.exe": b"MZ"})
+    rows, result = _persistence_of(tmp_path, monkeypatch, {f"{folder}/SOFTWARE": b"x"})
     assert rows == [] and result.summary["no_rows"] == "not read" and result.summary["system"] == "windows"
-    assert "what starts by itself on Windows is not read by this command" in result.notes[0]
+    assert any(f"{folder}/SOFTWARE: not read" in n for n in result.notes) and any("WMI event subscriptions" in n for n in result.notes)
     assert not any("none found" in n or "launchd" in n for n in result.notes)
 
 
 @pytest.mark.parametrize("files_, said", [
-    (["/uploads/auto/C%3A/Windows/System32/config/SOFTWARE", "/uploads/auto/C%3A/Users/ann/NTUSER.DAT"], "Windows in /uploads/auto/C%3A)"),
-    (["/C/WINNT/system32/config/software"], "Windows in /C)"),
     (["/uploads/auto/etc/crontab", "/uploads/auto/etc/passwd"], "Linux in /uploads/auto)"),
     (["/mac/private/etc/passwd", "/mac/Library/LaunchDaemons/a.plist", "/mac/System/Library/LaunchDaemons/b.plist"], "macOS in /mac)")])
 def test_a_system_in_a_folder_is_said_to_be_not_looked_at(tmp_path, monkeypatch, files_, said):
     """A collection's zip has a system in a folder: the answer was "none found", of what was never looked at."""
     rows, result = _persistence_of(tmp_path, monkeypatch, dict.fromkeys(files_, b"x"), "zip")
     assert rows == [] and result.summary["no_rows"] == "not read" and said in result.notes[0]
-    assert ("`tasks` has the scheduled tasks" in result.notes[0]) == said.startswith("Windows")
     assert not any("none found" in n or "no launchd jobs" in n for n in result.notes)
-    assert sum("looks at the root" in n for n in result.notes) == 1 == sum("is not read by this command" in n for n in result.notes) + (
-        not said.startswith("Windows"))
+    assert sum("looks at the root" in n for n in result.notes) == 1
 
 
-def test_a_system_in_a_folder_is_said_beside_rows_too(tmp_path, monkeypatch):
+@pytest.mark.parametrize("root", [{}, {"/Library/LaunchDaemons/b.plist": XML_DAEMON}])
+def test_a_windows_and_a_mac_on_one_volume_are_both_read(tmp_path, monkeypatch, root):
+    """A folder that anybody can make must not take the other system's rows away."""
+    startup = "/C/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp/evil.exe"
     rows, result = _persistence_of(tmp_path, monkeypatch, {
-        "/Users/ann/Library/LaunchAgents/a.plist": XML_DAEMON, "/C/Windows/System32/config/SOFTWARE": b"x"}, "zip")
-    assert [r["kind"] for r in rows] == ["launch agent"] and any("Windows in /C)" in n for n in result.notes)
+        "/Users/ann/Library/LaunchAgents/a.plist": XML_DAEMON, "/C/Windows/System32/config/SOFTWARE": b"x", startup: b"MZ", **root}, "zip")
+    assert [r["kind"] for r in rows] == ["Startup folder"] + ["launch daemon"] * len(root) + ["launch agent"]
+    assert rows[0]["path"] == startup and result.summary["rows"] == len(rows) and "no_rows" not in result.summary
+    assert result.summary["kinds"] == {"Startup folder": 1, "launch agent": 1, **({"launch daemon": 1} if root else {})}
 
 
 def test_a_disk_with_no_system_in_it_is_still_said_to_hold_none(tmp_path, monkeypatch):
@@ -263,7 +263,8 @@ def test_a_disk_with_no_system_in_it_is_still_said_to_hold_none(tmp_path, monkey
 def test_a_windows_beside_a_mac_is_said_too(tmp_path, monkeypatch):
     rows, result = _persistence_of(tmp_path, monkeypatch, {
         "/Library/LaunchDaemons/org.cdexp.test.daemon.plist": XML_DAEMON, "/Windows/System32/config/SOFTWARE": b"x"}, "hfs+")
-    assert [r["kind"] for r in rows] == ["launch daemon"] and any(n.startswith("a Windows is here too") for n in result.notes)
+    assert [r["kind"] for r in rows] == ["launch daemon"] and result.summary["system"] == "windows and macos"
+    assert any(n.startswith("Windows: ") and "SOFTWARE: not read" in n for n in result.notes)
 
 
 def _mac_scheduled(tmp_path, monkeypatch, extra, overrides=None, modes=None):
@@ -1020,8 +1021,8 @@ def test_a_link_walk_stops_at_a_missing_folder_or_a_file_as_the_kernel_does():
 def test_a_windows_in_a_folder_of_a_macs_volume_is_said(tmp_path, monkeypatch):
     rows, result = _persistence_of(tmp_path, monkeypatch, {
         "/System/Library/a.txt": b"x", "/private/etc/passwd": b"x", "/case/C/Windows/System32/config/SOFTWARE": b"x"}, "apfs")
-    assert rows == [] and "Windows in /case/C)" in result.notes[0] and "launchd jobs" in result.notes[0]
-    assert "Linux in" not in result.notes[0]
+    assert rows == [] and result.summary["no_rows"] == "not read" and "/case/C/Windows/System32/config/SOFTWARE: not read" in result.notes[0]
+    assert any(n.startswith("macOS: 0 rows: ") and "launchd jobs" in n for n in result.notes) and not any("Linux in" in n for n in result.notes)
 
 
 def test_a_file_named_config_is_no_system_in_a_folder(tmp_path, monkeypatch):

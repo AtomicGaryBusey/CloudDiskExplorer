@@ -237,11 +237,57 @@ def _install_files(session, receipts, patterns, check, bom_of, entry, log, unrea
                0 if chosen else len(receipts), hint=INSTALLS_ELSEWHERE, places=INSTALL_PLACES)])
 
 
-def run_persistence(session, opts, log) -> Result:
+def _windows_persistence(session, every: bool, others: list, log) -> Result:
+    """What starts by itself on Windows (winpersist.py), for the machine and for each account. `others`: the systems that are not
+    Windows, in folders of the same volume."""
+    from .. import winpersist
+
+    log("reading the registry hives, the Startup folders and the PowerShell profiles")
+    found, told, on_request, disabled = winpersist.find(session.volume, session.disk, session.index, every)
+
+    def rows(result):
+        kinds = Counter(row["kind"] for row in found)
+        for row in found:
+            row = {**row, "key_written": _ns_text(row.get("key_written"))}
+            yield {**{c: None for c in PERSISTENCE_COLUMNS}, **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
+        result.summary.update(system="windows", rows=len(found), kinds=dict(sorted(kinds.items())),
+                              not_there=sum(row.get("target_state") in ("not there", "deleted") for row in found),
+                              left_out_on_request=on_request, left_out_disabled=disabled, not_read_here=winpersist.NOT_READ)
+        result.notes.append(
+            "a Windows: what it starts by itself, for the machine and for each account. `schedule` says when, `target` which file it is, "
+            "and `target_state` whether that file is on the volume. `key_written` is when anything in the registry key was last changed, not "
+            "this value alone. windows_value marks a value that is as Windows sets it: that says nothing of the file it names")
+        if on_request or disabled:
+            result.notes.append(f"not listed: {on_request} services and drivers that start only when something asks for them, and {disabled} that "
+                                "are disabled: --all lists them")
+        result.notes.append(f"`tasks` lists the scheduled tasks. Not read here: {winpersist.NOT_READ}: that none is listed says nothing of them")
+        if others:
+            result.notes.append(f"{norows.said_below(others).replace('only, and', 'only for Linux and macOS, and', 1)}: not read")
+        result.notes.extend(cli._printable(text) for text in told)
+
+    return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, rows), lambda: [
+        Looked("programs that Windows starts by itself", trouble=told.troubles(), aside=on_request + disabled)])
+
+
+def _both(windows: Result, mac: Result) -> Result:
+    """The rows of the Windows and of the Mac that share a volume, as one result."""
+    of_windows, of_mac = list(windows.rows), list(mac.rows)
+    result = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda result: iter(of_windows + of_mac))
+    result.summary.update({**mac.summary, **windows.summary, "system": "windows and macos", "rows": len(of_windows) + len(of_mac),
+                           "kinds": dict(sorted(Counter(row["kind"] for row in of_windows + of_mac).items()))})
+    if of_windows or of_mac:
+        result.summary.pop("no_rows", None)
+    else:
+        result.summary["no_rows"] = min((r.summary["no_rows"] for r in (windows, mac)), key=norows.NO_ROWS.index)
+    result.notes.extend([*(f"Windows: {n}" for n in windows.notes), *(f"macOS: {n}" for n in mac.notes)])
+    return result
+
+
+def run_persistence(session, opts, log, windows_read: bool = False) -> Result:
     """macOS persistence (persistence.py): launchd jobs joined to launchd's overrides and to Background Task
     Management's records of them; BTM records with no plist here (login items, apps, removed jobs); overrides of
     jobs not listed; login and logout hooks."""
-    from .. import files, macsched, persistence as P, tcc
+    from .. import execution, files, macsched, persistence as P, tcc
 
     index = session.index
     every = bool(getattr(opts, "all", False))
@@ -287,26 +333,22 @@ def run_persistence(session, opts, log) -> Result:
             return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, linux_rows), lambda: [
                 Looked("jobs, units, scripts and keys a Linux system starts or lets in by", trouble=linux_notes.troubles())])
 
-    # Windows: said to be not read. Until 2027-01-01 it was "none found", beside a Run key and a Startup file
+    # Windows, at the root or in a folder (Windows.old, a collection's zip): winpersist.py. Until 2027-01-01 nothing was read there
     windows = next((folder for folder in ("/Windows/System32/config", "/WINNT/System32/config")
                     if any(not r["deleted"] and r["kind"] == "dir" for r in index.lookup_all(folder, case_insensitive=True))), None)
-    not_windows = ("what starts by itself on Windows is not read by this command (Run keys, services, Startup folders, WMI and more): that it "
-                   "lists none says nothing of them. `tasks` has the scheduled tasks, `reg` reads a key, and `lnk` the shortcuts of a Startup folder "
-                   "that it is given")
-    if windows and not mac_root:
-        result = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda result: iter(()))
-        result.summary.update(system="windows", rows=0)
-        norows.no_rows(result, [("not read", not_windows)])
-        return result
-    if windows:
-        notes.append(f"a Windows is here too ({windows}): {not_windows}")
-    # in a folder, as in a collection's zip: nothing was looked at there, and the answer was "none found" (2027-01-01)
     below = norows.systems_below(index, mac_root)
+    if not windows_read and (windows or any(system == "Windows" for system, _ in below) or execution.user_hives(index)[0]):
+        found = _windows_persistence(session, every, [b for b in below if b[0] != "Windows"], log)
+        # both, where a Mac's files are here too: neither's folder, which anybody can make, takes the other's rows away
+        if mac_root or index.db.execute("SELECT 1 FROM entries WHERE deleted = 0 AND name COLLATE NOCASE = 'LaunchAgents' AND path LIKE "
+                                        "'/Users/%/Library/LaunchAgents' LIMIT 1").fetchone():
+            return _both(found, _ops.run_persistence(session, opts, log, windows_read=True))
+        return found
+    below = [b for b in below if b[0] != "Windows"]
+    # in a folder, as in a collection's zip: nothing was looked at there, and the answer was "none found" (2027-01-01)
     not_looked = []
     if below:
         not_looked.append(("not read", f"{norows.said_below(below)}: what starts by itself there was not looked for"))
-        if any(system == "Windows" for system, _ in below):
-            not_looked.append(("not read", not_windows))
 
     def read(row, limit) -> bytes:
         if (row["size"] or 0) > limit:
@@ -445,7 +487,7 @@ def run_persistence(session, opts, log) -> Result:
                 if r is not None:
                     used.add(id(r))
                 counts[kind] += 1
-                yield {"kind": kind, "scope": scope, "user": user, "label": job and job["label"],
+                yield {**{c: None for c in PERSISTENCE_COLUMNS}, "kind": kind, "scope": scope, "user": user, "label": job and job["label"],
                        "program": (job and job["program"]) or (r and r["executable"]),
                        "run_at_load": job and job["run_at_load"], "keep_alive": job and _cell_text(job["keep_alive"]),
                        "schedule": job and job["schedule"], "disabled": disabled_text(kind, scope, user, job),

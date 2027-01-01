@@ -298,6 +298,8 @@ the GitHub Actions [checkout](https://github.com/actions/checkout),
   the ReactOS project: the native API calls whose effects `tests/test_ntfs_meta.py` checks.
 - **[KAPE](https://github.com/EricZimmerman/KapeFiles)** targets by Eric Zimmerman (Kroll): the model
   for `collect`'s artifact sets. The patterns were written for this project; no target files were copied.
+- **[ForensicArtifacts](https://github.com/ForensicArtifacts/artifacts)**: its list of Windows registry keys. The places that
+  `persistence` reads on Windows were compared with it. Only the names were used, and no file was copied.
 - **Azure Storage Explorer**: the GUI follows its layout and feel. Its source isn't public; no code or
   assets from it are used.
 - Public malware research on data hidden in NTFS extended attributes (Regin, ZeroAccess) motivated
