@@ -80,7 +80,7 @@ def run_linuxaudit(session, opts, log) -> Result:
                     "line": r.line, "note": None} for r in item.records]
             out[0]["note"] = "; ".join(item.notes + ([f"{item.dropped} more record(s) of this event are in the log"] if item.dropped else [])) or None
         else:
-            row = A.row(item) if event else A.gap_row(item, cli._time_full)
+            row = A.row_or_note(item) if event else A.gap_row(item, cli._time_full)
             out = [row] if not by_record else [{"time": row["time"], "serial": row["serial"], "node": row["node"], "type": None, "fields": row["message"],
                                                 "source": row["source"], "line": row["line"], "note": row["note"]}]
         out = [r for r in out if passes(r["time"], lambda r=r: " ".join(str(v) for k, v in r.items() if v is not None and k not in

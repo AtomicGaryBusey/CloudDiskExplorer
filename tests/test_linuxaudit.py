@@ -278,6 +278,33 @@ def test_arguments_and_machines_past_the_limits_are_said(monkeypatch):
     assert sum(r["node"] == "c" for r in rows) == 2
 
 
+@pytest.mark.parametrize("text", ['argc=\u00b2 a0="x"', 'argc=1 a0_len=\u00b2 a0="x"', 'argc=\u0661 a0="x"'])
+def test_digits_of_other_scripts_end_no_analysis(text):
+    """The security review's case: str.isdigit is true for a raised 2, which int() refuses, and every event after it was lost."""
+    rows, _ = read([rec("EXECVE", 1, text), rec("AVC", 2, "x=1")])
+    assert [(r["serial"], r["command"]) for r in rows] == [(1, "x"), (2, None)]
+
+
+def test_an_event_that_cannot_be_put_together_hides_no_other(run, monkeypatch):
+    def broken(records):
+        raise ValueError("a secret of the log")
+    monkeypatch.setattr(A, "command", broken)
+    rows, result = run({LOG: log(call(1), rec("EXECVE", 1, 'argc=1 a0="x"'), rec("AVC", 2, 'apparmor="DENIED"'))})
+    assert [r["serial"] for r in rows] == [1, 2] and "could not be put together (ValueError)" in rows[0]["note"]
+    assert "a secret" not in str(rows) + str(result.notes) and {frozenset(r) for r in rows} == {frozenset(A.COLUMNS)}
+
+
+def test_many_small_fields_count_as_the_memory_that_they_take():
+    """The security review's case: a line of 64 KiB with 20,000 fields took 5 MB and was counted as 64 KiB."""
+    reader = A.Reader(bounded.Notes())
+    for n in range(40):
+        list(reader.add(rec("PATH", n, "a=b " * 16000), n, LOG))
+    assert len(reader.open) < 25 and reader.held <= A.MAX_HELD
+    for n in range(20):
+        list(reader.add(rec("PATH", 99, "a=b " * 16000), n, LOG))
+    assert reader.open[next(reversed(reader.open))].dropped > 10
+
+
 def test_open_events_are_bounded():
     reader = A.Reader(bounded.Notes())
     for n in range(1000):

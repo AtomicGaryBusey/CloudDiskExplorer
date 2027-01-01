@@ -39,8 +39,9 @@ MAX_MEMBERS = 10_000            # of one .gz or .xz, one after another
 STEP = 64 << 10                 # bytes of a .gz or .xz decompressed at a time
 MAX_LINE = 64 << 10             # bytes of a line: auditd's own limit is 8,970
 MAX_RECORDS = 4096              # records of one event kept; the rest are counted
-MAX_EVENT = 4 << 20             # bytes of one event's records kept
+MAX_EVENT = 16 << 20            # bytes of one event's records kept, in memory (see FIELD_COST)
 MAX_HELD = 64 << 20             # bytes of all open events
+FIELD_COST = 200                # bytes of memory that a field takes beside its text: a line of 64 KiB can have 20,000 of them
 WINDOW = 200                    # events open at once: records of several are mixed, a few lines apart
 MAX_SEEN = 100_000              # events remembered, to tell one that comes again
 MAX_ARGS = 10_000               # arguments of one command joined
@@ -51,7 +52,7 @@ MAX_GAPS = 1000                 # gaps in the numbering still open, as a late re
 LATE = 1000                     # numbers after a gap at which it is given
 CLOCK = 1_000_000_000           # ns that records written at once may lie apart
 
-LINE = re.compile(r"(?:node=(\S{1,255}) )?type=(\S{1,64}) msg=audit\((\d{1,12})\.(\d{3}):(\d{1,20})\): ?(.*)", re.S)
+LINE = re.compile(r"(?:node=(\S{1,255}) )?type=(\S{1,64}) msg=audit\((\d{1,12})\.(\d{3}):(\d{1,20})\): ?(.*)", re.S | re.ASCII)
 FIELD = re.compile(r"""(?<![^\s"'])([^\s="']{1,64})=("[^"]*"|'[^']*'|[^\s]*)""")
 NOT_SET = ("4294967295", "-1", "unset")
 
@@ -155,6 +156,11 @@ def _fields(text: str) -> tuple[list, str]:
     return found, " ".join(" ".join(words).split())
 
 
+def _number(raw: str) -> int | None:
+    """A count as the log writes it. str.isdigit is true for more (a raised 2), which int() refuses."""
+    return int(raw[:18]) if raw.isascii() and raw.isdigit() else None
+
+
 def _typed(fields: list) -> list:
     """What may be known of a record of typed text: nothing from where the text begins, as a damaged one can look like more fields."""
     at = next((i for i, (k, _) in enumerate(fields) if k == "data"), len(fields))
@@ -253,15 +259,15 @@ def command(records: list) -> tuple[str | None, list[str]]:
     count, over = None, 0
     for record in records:
         for name, raw in record.fields:
-            if name == "argc" and raw.isdigit():
-                count = int(raw[:18])
+            if name == "argc" and (told := _number(raw)) is not None:
+                count = told
                 continue
             m = ARGUMENT.fullmatch(name)
             if m is None:
                 continue
             number = int(m[1])
             if m[3]:
-                said.put(number, int(raw[:18]) if raw.isdigit() else 0)
+                said.put(number, _number(raw) or 0)
                 continue
             if number in pieces or pieces.put(number, []):
                 pieces[number].append((int(m[2] or 0), raw))
@@ -505,7 +511,7 @@ class Reader:
             event = None
         if event is None:
             event = self.open[key] = Event(key, single=bool(single))
-        size = len(line)
+        size = len(line) + FIELD_COST * (len(record.fields) + len(record.said) + len(record.names))
         if event.records and (len(event.records) + 1 > MAX_RECORDS or event.size + size > MAX_EVENT):
             event.dropped += 1
         else:
@@ -553,6 +559,18 @@ class Reader:
                 self._nodes_said = True
                 self.told.append(f"records of more than {MAX_NODES} machines: what is missing of the others was not looked for")
         yield event
+
+
+def row_or_note(event: Event) -> dict:
+    """The event's row; where it cannot be made, one that says so: one event must not hide those after it. The error's own words can
+    hold what the log says, typed text too, and are not given."""
+    try:
+        return row(event)
+    except Exception as exc:
+        first = event.records[0]
+        return dict.fromkeys(COLUMNS) | {"time": event.ns, "serial": event.key[3], "node": event.key[0], "kind": kind(event), "types": first.type,
+                                         "records": len(event.records) + event.dropped, "source": first.source, "line": first.line,
+                                         "note": f"this event could not be put together ({type(exc).__name__}): see its records"}
 
 
 def gap_row(gap: list, at) -> dict:
