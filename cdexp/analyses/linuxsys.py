@@ -243,7 +243,7 @@ def _windows_persistence(session, every: bool, others: list, log) -> Result:
     from .. import winpersist
 
     log("reading the registry hives, the Startup folders and the PowerShell profiles")
-    found, told, on_request, disabled = winpersist.find(session.volume, session.disk, session.index, every)
+    found, told, on_request, disabled, not_whole, more = winpersist.find(session.volume, session.disk, session.index, every)
 
     def rows(result):
         kinds = Counter(row["kind"] for row in found)
@@ -252,7 +252,7 @@ def _windows_persistence(session, every: bool, others: list, log) -> Result:
             yield {**{c: None for c in PERSISTENCE_COLUMNS}, **{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()}}
         result.summary.update(system="windows", rows=len(found), kinds=dict(sorted(kinds.items())),
                               not_there=sum(row.get("target_state") in ("not there", "deleted") for row in found),
-                              left_out_on_request=on_request, left_out_disabled=disabled, not_read_here=winpersist.NOT_READ)
+                              left_out_on_request=on_request, left_out_disabled=disabled, not_read_here=winpersist.NOT_READ, not_whole=not_whole, more_hives=more)
         result.notes.append(
             "a Windows: what it starts by itself, for the machine and for each account. `schedule` says when, `target` which file it is, "
             "and `target_state` whether that file is on the volume. `key_written` is when anything in the registry key was last changed, not "
@@ -285,6 +285,8 @@ def _joined(readers: list) -> Result:
         joined.summary.update(result.summary)
     joined.summary.update(system=" and ".join(name.lower() for name, _ in readers), rows=len(every),
                           kinds=dict(sorted(Counter(row["kind"] for row in every).items())))
+    if failed:
+        joined.summary["systems_not_read"] = [text.split(":", 1)[0].lower() for text in failed]
     joined.summary.pop("no_rows", None)
     if not every:
         joined.summary["no_rows"] = "not read" if failed else min((result.summary["no_rows"] for _, result, _ in found), key=norows.NO_ROWS.index)

@@ -749,6 +749,7 @@ class Values(dict):
         super().__init__()
         self._by_fold: dict = {}
         self.held = 0                # what they hold in memory, counted only under values()' max_bytes
+        self.whole = True            # False: one or more of them were not read
 
     def _key(self, name):
         return self._by_fold.get(fold(name), name) if isinstance(name, str) else name
@@ -792,23 +793,29 @@ def _short_repr(name: str) -> str:
 
 
 def values(key, notes: list | None = None, unreadable: list | None = None, limit: int = MAX_VALUES,
-           max_bytes: int | None = None) -> Values:
+           max_bytes: int | None = None, only: frozenset | None = None) -> Values:
     """{name: data} of a key's values, as Windows reads them by name: of several whose names differ only in case
     (Windows writes none; a crafted hive can), the first in the key's value list, as Windows' search goes, with a
     note naming the others. Before, readers here took the first or the last, depending on the reader. A value that
     cannot be read is left out (its name to `unreadable`), and still hides any later one of its name.
 
     With `max_bytes` a value that could hold more than is left of it is not read, and a note says so: values can share
-    one cell, so their sum is not bounded by the hive's size. `held` of what is returned is then what they hold."""
+    one cell, so their sum is not bounded by the hive's size. `held` of what is returned is then what they hold.
+
+    `only`: the names (folded) to read, so that no other value takes their room. `whole` of what is returned is False where a
+    value was not read."""
     found, first, others = Values(), {}, {}
     quoted = repr if max_bytes is None else _short_repr
     skipped, skipped_bytes = Capped(8), 0
     for i, value in enumerate(key.values()):
         if i >= limit:
             _note(key, notes, f"key {quoted(key.name)}: more than {limit} values, the rest not read")
+            found.whole = False
             break
         name = value.name or ""
         folded = fold(name)
+        if only is not None and folded not in only:
+            continue
         if folded in first:
             others.setdefault(folded, []).append(name)
             continue
@@ -830,6 +837,7 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
                 found.held += holds
             found._put(name, data)
         except Exception:
+            found.whole = False
             if unreadable is not None:
                 unreadable.append(name)
         for text in getattr(value, "notes", ()):         # also on the hive already (hivecells.KeyValue.value)
@@ -839,6 +847,7 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
                           f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "
                           f"{quoted(first[folded])}, is read, as Windows reads it")
     if skipped.items:
+        found.whole = False
         _note(key, notes, f"key {_short_repr(key.name)}: {len(skipped) + skipped.dropped} value(s) not read, "
                           f"{skipped_bytes} bytes as declared, more than the {max_bytes - found.held} left to this "
                           f"analysis: {skipped.said()}")

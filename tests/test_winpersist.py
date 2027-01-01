@@ -378,10 +378,44 @@ def test_a_service_after_too_many_values_is_still_named(tmp_path, monkeypatch):
     read = []
     real = winpersist.registry.values
     monkeypatch.setattr(winpersist.registry, "values", lambda key, *a, **k: read.append(key.name) or real(key, *a, **k))
-    services = {f"s{i:02}": {f"v{n}": "x" * 1_500 for n in range(10)} for i in range(20)}
+    services = {f"s{i:02}": {"ImagePath": "x" * 500, **{f"v{n}": "x" * 1_500 for n in range(10)}} for i in range(20)}
     rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({**services, "web": SERVICES["web"]})})
-    assert sum(name.startswith("s") for name in read) < 5 and _one([r for r in rows if r["label"] == "web"], "service")["note"].startswith("its values were not read")
-    assert any("more notes on its values, not listed" in n for n in result.notes)
+    assert sum(name.startswith("s") for name in read) < 5
+    assert _one([r for r in rows if r["label"] == "web"], "service")["note"].startswith("its values were not read")
+    assert result.summary["not_whole"] == [SYSTEM]
+    assert any("more notes on its keys, not listed" in n for n in result.notes)
+
+
+def test_the_hives_that_were_not_read_are_named_beside_the_rows_of_the_others(tmp_path, monkeypatch):
+    """The MCP server's question of 2027-01-01: a list without one account's Run keys looks whole."""
+    bob = "/Users/bob/NTUSER.DAT"
+    good = {SOFTWARE: _software(), ANN: _hive({f"Software\\{CV}\\Run": {"A": "a.exe"}})}
+    rows, result = _run(tmp_path, monkeypatch, {**good, bob: b"x"})
+    assert len(rows) == 1 and result.summary["not_whole"] == [bob] and result.summary["more_hives"] is False
+    (tmp_path / "2").mkdir()
+    assert _run(tmp_path / "2", monkeypatch, good)[1].summary["not_whole"] == []
+    monkeypatch.setattr(winpersist.execution, "MAX_USER_HIVES", 1)
+    (tmp_path / "3").mkdir()
+    assert _run(tmp_path / "3", monkeypatch, {**good, bob: b"x"})[1].summary["more_hives"] is True
+
+
+def test_other_values_take_no_room_from_those_that_matter(tmp_path, monkeypatch):
+    """The commit security review of fa350055: a large value before ServiceDll, or before Debugger."""
+    monkeypatch.setattr(winpersist, "MAX_KEY_VALUES", 3_000)
+    fat = {f"a{i}": "x" * 1_000 for i in range(4)}
+    svc = {"Type": 32, "Start": 2, "ImagePath": "C:\\svchost.exe"}
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({f"{NT}\\Image File Execution Options\\p.exe": {**fat, "Debugger": "C:\\d.exe"}}),
+        SYSTEM: _system({"one": {**fat, **svc}, "one\\Parameters": {**fat, "ServiceDll": "C:\\bad.dll"}})})
+    assert _one(rows, "image file debugger")["program"] == "C:\\d.exe" and _one(rows, "service")["library"] == "C:\\bad.dll"
+    assert _one(rows, "service")["note"] is None and result.summary["not_whole"] == []
+
+
+def test_a_library_that_was_not_read_is_said_on_its_row(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_KEY_VALUES", 1_000)
+    svc = {"Type": 32, "Start": 2, "ImagePath": "C:\\svchost.exe"}
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({"one": svc, "one\\Parameters": {"ServiceDll": "C:\\" + "b" * 2_000}})})
+    assert "not all of its values were read" in rows[0]["note"] and result.summary["not_whole"] == [SYSTEM]
 
 
 def test_what_values_hold_counts_as_well_as_their_number(tmp_path, monkeypatch):
@@ -398,6 +432,7 @@ def test_one_system_that_cannot_be_read_is_said_beside_the_others(tmp_path, monk
     monkeypatch.setattr(winpersist, "find", fails)
     rows, result = _run(tmp_path, monkeypatch, _volume())
     assert [r["kind"] for r in rows] == ["cron job", "launch daemon"] and result.summary["system"] == "windows and linux and macos"
+    assert result.summary["systems_not_read"] == ["windows"]
     assert any(n.startswith("Windows: not read: ") and "crafted" in n for n in result.notes)
 
 

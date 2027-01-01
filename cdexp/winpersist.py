@@ -132,7 +132,9 @@ PROFILE_FOLDER = re.compile(r"(?is).*/(?:(?P<user>documents|my documents)/(?:win
 ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+)/.*")
 
 
-NOTED = {"left": "keys", "values": "values", "subkeys": "lists of subkeys", "part": "parts", "gone": "place in a command"}
+SWITCHES = ("LoadAppInit_DLLs", "IsInstalled", "ScreenSaveActive")          # beside what they turn off (Finder._off)
+SERVICE_VALUES = ("Type", "Start", "ImagePath", "ServiceDll", "DisplayName", "DelayedAutostart", "ObjectName", "FailureCommand")
+NOTED = {"left": "keys", "values": "values", "subkeys": "lists of subkeys", "part": "parts", "rows": "rows", "gone": "place in a command"}
 
 
 def account_of(path: str) -> str | None:
@@ -163,6 +165,7 @@ class Finder:
         self.volume, self.disk, self.index, self.every = volume, disk, index, every
         self.notes = Notes()
         self.alike: Counter = Counter()             # (path, kind of note): how many
+        self.not_whole: dict[str, None] = {}        # hives and folders with something not read: rows can be missing
         self.rows: list[dict] = []
         self.windows: dict[str, Windows] = {}
         self.seen: dict[str, tuple] = {}            # a path asked for: what was found
@@ -295,20 +298,27 @@ class Finder:
 
     def _tell(self, path: str, kind: str, text: str) -> None:
         """A note, of which a crafted hive can need a hundred thousand alike: the first are given, the others counted."""
+        if kind not in ("values", "gone"):          # a value's note can also be on one that was read (_values says which)
+            self.not_whole[path] = None
         self.alike[path, kind] += 1
         if self.alike[path, kind] <= MAX_ALIKE:
             self.notes.append(f"{path}: {text}")
 
-    def _values(self, key, left: list, path: str) -> registry.Values:
+    def _values(self, key, left: list, path: str, names=None) -> registry.Values:
         said: list = []
         unreadable: list = []
         if left[0] <= 0:
             self._tell(path, "left", f"key {key.name[:255]!r}: not read: the values of the keys before it are more than cdexp reads at one place")
-            return registry.Values()
+            none = registry.Values()
+            none.whole = False
+            return none
         most = min(left[0], MAX_KEY_VALUES)
-        values = registry.values(key, said, unreadable, limit=most // VALUE_COSTS + 1, max_bytes=most)
+        values = registry.values(key, said, unreadable, limit=most // VALUE_COSTS + 1, max_bytes=most,
+                                 only=None if names is None else frozenset(map(registry.fold, names)))
         # each value counts, one that was not read too: a key can name one cell a hundred thousand times
         left[0] -= values.held + VALUE_COSTS * min(key.value_entries(), most // VALUE_COSTS + 1)
+        if not values.whole:
+            self.not_whole[path] = None
         for text in said[:MAX_ALIKE]:
             self._tell(path, "values", text)
         if unreadable:
@@ -320,11 +330,11 @@ class Finder:
         try:
             key, whole = registry.open_whole(hive, name, said)
         except Exception as exc:
-            self.notes.append(f"{path}: {name}: not read: {failed_because(exc)}")
+            self._tell(path, "part", f"{name}: not read: {failed_because(exc)}")
             return None
         self.notes.extend(f"{path}: {text}" for text in said[:20])
         if not whole:
-            self.notes.append(f"{path}: {name}: not read, or not whole")
+            self._tell(path, "part", f"{name}: not read, or not whole")
         return key
 
     def _subkeys(self, key, path: str, name: str, room: list, most: int = MAX_KEYS):
@@ -372,7 +382,7 @@ class Finder:
             return
         room, left = [MAX_PLACE_ROWS], [MAX_PLACE_VALUES]
         for key, at, of in self._keys_of(top, path, name, place):
-            values = self._values(key, left, path)
+            values = self._values(key, left, path, place.names and (*place.names, *SWITCHES))
             for label in [n for n in (values if place.names is None else place.names) if n in values]:
                 data = values[label]
                 for text, more in self._programs(data, place.split):
@@ -392,7 +402,7 @@ class Finder:
                            "disabled": self._off(place, path, label, values, wow), "windows_value": self._usual(place, self._expand(text, here, None), here) or None,
                            "note": "; ".join(note) or None}
                     if not self.add(room, **row):
-                        self.notes.append(f"{path}: not read: more rows than cdexp gives of one place; the rest from {at} on is not listed")
+                        self._tell(path, "rows", f"not read: more rows than cdexp gives of one place; the rest from {at} on is not listed")
                         return
 
     @staticmethod
@@ -456,13 +466,13 @@ class Finder:
         for sub in self._subkeys(top, path, name, [MAX_KEYS]) if top is not None else ():
             at = f"{name}\\{sub.name}"
             if self._part(path, at, self._service, sub, path, at, here, room, left, room_below) is False:
-                self.notes.append(f"{path}: not read: more services than cdexp gives of one hive; the rest from {at} on is not listed")
+                self._tell(path, "rows", f"not read: more services than cdexp gives of one hive; the rest from {at} on is not listed")
                 return
 
     def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list) -> bool:
         """One service or driver. False: there is no room for more rows."""
-        values = self._values(sub, left, path)
-        unread = len(values) < sub.value_entries()
+        values = self._values(sub, left, path, SERVICE_VALUES)
+        unread = not values.whole
         kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
         if not isinstance(kind, int) and not isinstance(image, str):
             if unread:                      # a name is more than nothing
@@ -484,7 +494,8 @@ class Finder:
         driver = bool(kind & DRIVERS) and not kind & SERVICES
         library, parameters = values.get("ServiceDll"), below.get(registry.fold("Parameters"))
         if not isinstance(library, str) and parameters is not None:
-            library = self._values(parameters, left, path).get("ServiceDll")
+            held = self._values(parameters, left, path, ("ServiceDll",))
+            library, unread = held.get("ServiceDll"), unread or not held.whole
         library = library if isinstance(library, str) and library.strip("\0 ") else None
         image = image.strip("\0 ") if isinstance(image, str) else ""
         if not image and driver:
@@ -527,7 +538,7 @@ class Finder:
         try:
             return execution.load(self.volume, self.disk, self.index, row)[0]
         except Exception as exc:                # a crafted hive can fail anywhere in the parser
-            self.notes.append(f"{row['path']}: not read: {failed_because(exc)}")
+            self._tell(row["path"], "part", f"not read: {failed_because(exc)}")
             return None
 
     def read_software(self, row) -> None:
@@ -630,7 +641,7 @@ class Finder:
                     aside += 1                      # the folder's own settings: it is hidden, and starts nothing
                     continue
                 if not self.add(room, **self._startup_row(row, user)):
-                    self.notes.append(f"{folder}: not read: more than {MAX_FILE_ROWS} files: the rest is not listed")
+                    self._tell(folder, "rows", f"not read: more than {MAX_FILE_ROWS} files: the rest is not listed")
                     break
         if aside:
             self.notes.append(f"{aside} desktop.ini file(s) in Startup folders are not listed (the folder's own settings): --all lists them")
@@ -676,14 +687,16 @@ class Finder:
         return found
 
 
-def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, int, int]:
-    """(rows, notes, services left out that start on request, disabled ones left out) of every Windows on the volume: at its root,
+def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, int, int, list[str], bool]:
+    """(rows, notes, services left out that start on request, disabled ones left out, paths of the hives and folders
+    that were not read whole, whether there are more hives than are read) of every Windows on the volume: at its root,
     an older installation's, and one in a folder (a collection's zip)."""
-    finder = Finder(volume, disk, index, every)
+    finder, over = Finder(volume, disk, index, every), False
     for name, read in (("software", finder.read_software), ("system", finder.read_system)):
         hives, more = timezone.config_hives(index, name)
         for row in hives:
             finder._part(row["path"], "the rest of it", read, row)
+        over |= more
         if more:
             finder.notes.append(f"not read: more {name.upper()} hives than cdexp reads on one volume")
     hives, more = execution.user_hives(index)
@@ -696,4 +709,4 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
         if count > MAX_ALIKE:
             finder.notes.append(f"{path}: {count - MAX_ALIKE} more notes on its {NOTED[kind]}, not listed")
     finder.rows.sort(key=lambda row: LAST.get(row["kind"], 0))       # what is hundreds of rows, after what is few
-    return finder.rows, finder.notes, finder.on_request, finder.disabled
+    return finder.rows, finder.notes, finder.on_request, finder.disabled, sorted(finder.not_whole), over or more
