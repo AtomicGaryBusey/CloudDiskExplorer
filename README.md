@@ -66,13 +66,13 @@ for each system, and the tested versions.
 
 Cloud Disk Explorer stands on other people's work.
 
-- [CREDITS.md](CREDITS.md): the code it runs on, the formats and specifications, the research, the forensic test images and their
+- [Credits](CREDITS.md): the code it runs on, the formats and specifications, the research, the forensic test images and their
   authors, the tools, and the statement of independence and trademarks.
-- [UPSTREAM_ISSUES.md](UPSTREAM_ISSUES.md): the bugs that we found in other projects and reported to them.
+- [Upstream issues](UPSTREAM_ISSUES.md): the bugs that we found in other projects and reported to them.
 
 ## Accessibility
 
-[ACCESSIBILITY.md](ACCESSIBILITY.md) says what has been checked, what does not work yet, and how to report a barrier.
+[The accessibility statement](ACCESSIBILITY.md) says what has been checked, what does not work yet, and how to report a barrier.
 
 ## License
 
