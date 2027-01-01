@@ -5720,11 +5720,11 @@ def cmd_cache(args):
     if args.yes and not args.clear:
         raise SystemExit("--yes is for --clear: name the state whose folders are to be deleted")
     gone, left = cachefolders.clear(CACHE, chosen) if args.yes else ([], [])
-    half = cachefolders.leftovers(CACHE) if args.yes else []
+    half = cachefolders.leftovers(CACHE)
     if args.format == "json":
         print(json.dumps({"cache": str(CACHE), "folders": rows, "deleted": [row["folder"] for row in gone],
                           "left": [row["folder"] for row in left], "leftovers": half}, indent=1))
-        return 1 if left or half else 0
+        return 1 if left or half and args.yes else 0
     _out(f"{len(rows)} folders of local images in {CACHE}, {_size(sum(row['bytes'] for row in rows))}")
     for state, held in counts.items():
         if held:
@@ -5743,6 +5743,9 @@ def cmd_cache(args):
         return 1 if left or half else 0
     if args.clear:
         log(f"nothing was deleted: add --yes to delete {len(chosen)} folder{'s' * (len(chosen) != 1)}")
+    if half:
+        log(f"{len(half)} named like a folder that is being deleted, by a cdexp that did not end it or is at it now: --clear NAME --yes deletes the folders "
+            "among them too")
     return 0
 
 

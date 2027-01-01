@@ -139,3 +139,11 @@ def test_a_block_past_every_possible_place_is_refused_where_the_size_is_not_know
             return super().seek(to, whence)
     with pytest.raises(vss.Error, match="past the end of the volume"):
         vss.read_block(Unsized(bytes(B) + header.dumps().ljust(B, b"\0")), B, vss.c_vss.store_header)
+
+
+@pytest.mark.parametrize("offset", [1 << 63, (1 << 64) - B, 64 * B, 63 * B + 1, -B])
+def test_a_first_block_past_the_end_is_refused_in_our_words(offset):
+    """seek() refuses a place past 2^63 with an error that no reader of a shadow copy expects."""
+    vssfix.patch()
+    with pytest.raises(vss.Error, match="past the end of the volume"):
+        vss.read_block(io.BytesIO(bytes(64 * B)), offset, vss.c_vss.store_header)

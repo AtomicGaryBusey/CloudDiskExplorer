@@ -243,3 +243,9 @@ def test_pairing_scales_with_many_programs(tmp_path, monkeypatch):
     with at_most(7_000_000, winruns):    # a count, not a time: every program scanned for every line is 400 million
         rows = list(ops.run_ps_history(session, types.SimpleNamespace(path=None), lambda m: None).rows)
     assert len(rows) == 20000 and all(r["likely_run"] for r in rows)
+
+
+def test_a_name_that_ends_in_a_line_break_is_another_file():
+    folder = "/Users/ann/AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/"
+    assert pshistory.HISTORY.match(folder + "ConsoleHost_history.txt") and not pshistory.HISTORY.match(folder + "ConsoleHost_history.txt\n")
+    assert not pshistory.CMDLET.match("Get-Item\n")

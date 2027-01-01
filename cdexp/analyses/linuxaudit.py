@@ -93,7 +93,7 @@ def run_linuxaudit(session, opts, log) -> Result:
             return
         for r in out:
             r["time"] = cli._time_full(r["time"])
-            yield r
+            yield {k: cli._printable(v) if isinstance(v, str) else v for k, v in r.items()}
 
     def rows(result):
         for folder in sorted(folders):

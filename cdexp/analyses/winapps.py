@@ -225,10 +225,11 @@ def run_tasks(session, opts, log) -> Result:
             notes.append(f"no {schedtasks.TASKS_FOLDER} folder")
         for windows in dict.fromkeys([*(w for w, _ in pairs), *schedtasks.WINDOWS_FOLDERS]):
             if (folder := live_folder(windows + schedtasks.JOBS_UNDER)) is not None:
-                jobs.update((r["path"], None) for r in index.walk(folder["path"])
+                jobs.update((r["path"], bool(r["deleted"])) for r in index.walk(folder["path"])
                             if len(jobs) < schedtasks.MAX_TASKS and r["kind"] == "file" and r["name"].lower().endswith(".job"))
         if jobs:
-            notes.append(f"{len(jobs)}{' or more' if len(jobs) >= schedtasks.MAX_TASKS else ''} .job file(s) are not read: tasks of Task Scheduler 1.0 (Windows XP, Server 2003, `at` jobs, and what older programs make on a later Windows), which have no "
+            gone = sum(jobs.values())
+            notes.append(f"{len(jobs)}{' or more' if len(jobs) >= schedtasks.MAX_TASKS else ''} .job file(s){f', {gone} of them deleted,' if gone else ''} are not read: tasks of Task Scheduler 1.0 (Windows XP, Server 2003, `at` jobs, and what older programs make on a later Windows), which have no "
                          f"row here: {', '.join(cli._printable(p) for p in list(jobs)[:10])}{' and more' if len(jobs) > 10 else ''}")
         log(f"reading the task files and {len(hives)} SOFTWARE hive(s)")
         counts = {"tasks": 0, "hidden": 0, "removed": 0, "xml_changed": 0}

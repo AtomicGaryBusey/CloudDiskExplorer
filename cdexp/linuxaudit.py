@@ -274,7 +274,7 @@ def shown(record: Record) -> str:
         data = _bytes(v) if is_hex and v[:1] != '"' else None
         text = value(k, v) if data is None else _as_text(data) if k not in HEX else value(k, v)
         parts.append(f"{k}={v if text is None else text}")
-    parts += [f"{k}={v}" for k, v in record.names.items()]
+    parts += [f"{k}={value(k, v) if k.lower() == 'data' else v}" for k, v in record.names.items()]
     return " ".join(parts)
 
 

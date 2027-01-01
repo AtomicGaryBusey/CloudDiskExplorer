@@ -252,6 +252,17 @@ def test_data_is_typed_text_however_its_name_is_written(run, name):
     assert len(rows) == 2 and "hunter2" not in str(rows) and "68756E74" not in str(rows)
 
 
+@pytest.mark.parametrize("records", [True, False])
+def test_names_that_the_daemon_adds_give_no_typed_text_and_no_control_character(run, records):
+    """From the engineering review of 2027-01-01: DATA= after byte 0x1D was given as it is, as was ESC in a name or a command."""
+    line = rec("SYSCALL", 1, 'pid=5 comm=6C73 exe=1B5B324A\x1dAUID="alex" DATA="hunter2" data=68756E74657232', node="node=a\x1b[2Jb ")
+    rows, _ = run({LOG: log(line)}, all=True, records=records)
+    assert len(rows) == 1 and not any(text in str(rows) for text in ("hunter2", "68756E74"))
+    assert all(v.isprintable() for v in rows[0].values() if isinstance(v, str)) and rows[0]["node"] == "a\\x1b[2Jb"
+    if records:
+        assert "7 bytes that can be typed text" in rows[0]["fields"]
+
+
 # -- what is not there -------------------------------------------------------------------------------------------------------
 
 def test_numbers_that_are_not_in_the_log():

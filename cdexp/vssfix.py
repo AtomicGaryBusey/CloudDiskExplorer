@@ -67,6 +67,8 @@ def patch() -> None:
         # dissect.volume.vss.read_block, each block read once
         end = _size(fh)
         end = 1 << 63 if end is None else end         # no file has a place past that, and seek() refuses it in its own words
+        if not 0 <= offset <= end - vss.BLOCK_SIZE:
+            raise vss.Error(f"VSS block past the end of the volume ({offset})")
         first, buf = vss.read_block_data(fh, offset, struct)
         parts, seen = [buf], {offset // vss.BLOCK_SIZE: offset}
         offset = first.next_offset

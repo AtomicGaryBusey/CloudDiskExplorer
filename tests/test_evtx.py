@@ -1358,7 +1358,7 @@ def test_a_record_whose_time_is_no_filetime_is_given_with_it(monkeypatch, kind, 
 
 
 @pytest.mark.parametrize("text, ns", [
-    ("2019-11-08T23:20:54.670500400Z", 1573255254670500400), ("2019-11-08T23:20:54Z", 1573255254 * 10**9), ("2019-11-08T23:20:54.5Z", 15732552545 * 10**8),
+    ("2019-11-08T23:20:54.670500400Z", 1573255254670500400), ("2019-11-08T23:20:54Z", 1573255254 * 10**9), ("2019-11-08T23:20:54+00:00", 1573255254 * 10**9), ("2019-11-08T23:20:54.5Z", 15732552545 * 10**8),
     ("2019-13-08T23:20:54Z", None), ("2019-11-08T23:20:54", None), ("2019-11-08T23:20:54.1234567890Z", None)])
 def test_the_time_of_a_forwarded_event_is_text(monkeypatch, text, ns):
     """A collector keeps an event as it was sent, its time as text: none had a time, and --after and a sort missed each."""
@@ -1866,3 +1866,10 @@ def test_the_records_of_an_exported_log_are_counted_by_their_places():
     struct.pack_into("<I", data, 4096 + 124, zlib.crc32(data[4096:4096 + 120] + data[4096 + 128:4096 + 512]))
     records, problems = _read(bytes(data))
     assert len(records) == 8 and problems[-1].endswith("its header counts records 1 to 9, and 1 of them are not read: 5")
+
+
+def test_a_record_of_the_same_moment_as_the_last_counted_one_is_newer():
+    left = evtx.Left()
+    left.own(7, 1000)
+    assert left.newer(8, 1000) and left.newer(8, 1001)
+    assert not left.newer(8, 999) and not left.newer(7, 1001)

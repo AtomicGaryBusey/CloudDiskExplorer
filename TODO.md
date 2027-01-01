@@ -313,10 +313,10 @@ From the engineering review of the commits of January 1. The first two were run 
   below `AppData\Local` that programs share is taken as a program's own.
 - [x] (2027-01-01) `persistence`: a file named `config`, or a folder named `passwd`, is taken for a sign of a system in a folder; nothing is said of a Windows or Linux
   system in a folder of a Mac's volume.
-- [ ] `tasks`: deleted `.job` files are counted with no word that they are deleted. `cache --format json` lists no leftovers unless it clears.
-- [ ] `linuxaudit`: `node=` takes control characters, and the names after 0x1D are not checked for typed text (`DATA=`) in records of other types (both run
+- [x] (2027-01-01) `tasks`: deleted `.job` files are counted with no word that they are deleted. `cache --format json` lists no leftovers unless it clears.
+- [x] (2027-01-01) `linuxaudit`: `node=` takes control characters, and the names after 0x1D are not checked for typed text (`DATA=`) in records of other types (both run
   here, on made-up lines); decoded control characters in `comm` reach the API. `vssfix.read_block` with a first place past 2^63.
-- [ ] Small: a junction in `cachefolders`, `$` for `\Z` in `pshistory`, records of the same 100 ns in `Left.newer`, `+00:00` in forwarded times.
+- [x] (2027-01-01) Small: a junction in `cachefolders`, `$` for `\Z` in `pshistory`, records of the same 100 ns in `Left.newer`, `+00:00` in forwarded times.
 
 ## Guide pages: export with cdexp, then use another tool (the owner's request, 2027-01-01)
 

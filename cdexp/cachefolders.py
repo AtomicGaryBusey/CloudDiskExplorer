@@ -10,6 +10,7 @@ import contextlib
 import json
 import os
 import sqlite3
+import stat
 import time
 from pathlib import Path
 
@@ -118,6 +119,15 @@ def totals(rows: list[dict]) -> list[dict]:
             for state, meaning in STATES.items()]
 
 
+def _is_folder(path: Path) -> bool:
+    """A folder itself, and no link to one: on Windows a junction is none of Python's symbolic links."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISDIR(found.st_mode) and not getattr(found, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+
+
 def _half_deleted(root: Path) -> list[Path]:
     return sorted(Path(root).glob(f"{GOING}{PREFIX}*"))
 
@@ -136,11 +146,11 @@ def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[
     now = time.time() if now is None else now
     gone, left = [], []
     for cut_short in _half_deleted(root):       # by a cdexp that was stopped in the middle. cdexp makes no such file or link: it stays
-        if cut_short.is_dir() and not cut_short.is_symlink():
+        if _is_folder(cut_short):
             remove_tree(cut_short)
     for row in rows:
         folder = Path(root) / row["folder"]
-        again = _state(folder)[0] if folder.is_dir() and not folder.is_symlink() else None
+        again = _state(folder)[0] if _is_folder(folder) else None
         if again != row["state"] or again not in CLEARED or now - _measure(folder)[1] < RECENT:
             left.append(row)
             continue

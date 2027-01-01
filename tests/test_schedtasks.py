@@ -143,6 +143,15 @@ def test_job_files_are_said_to_be_not_read(tmp_path, monkeypatch):
     assert note.startswith("1 .job file(s)") and "/WINDOWS/Tasks/At1.job" in note
 
 
+def test_deleted_job_files_are_said_to_be_deleted(tmp_path, monkeypatch):
+    from cdexp.index import Index
+
+    walk = Index.walk
+    monkeypatch.setattr(Index, "walk", lambda self, path: [{**dict(r), "deleted": int(r["name"] == "At2.job")} for r in walk(self, path)])
+    _, result = _tasks_of(tmp_path, monkeypatch, {"/WINDOWS/Tasks/At1.job": b"x", "/WINDOWS/Tasks/At2.job": b"x"})
+    assert any(n.startswith("2 .job file(s), 1 of them deleted, are not read") for n in result.notes)
+
+
 def test_very_many_job_files_are_counted_to_a_limit(tmp_path, monkeypatch):
     monkeypatch.setattr(schedtasks, "MAX_TASKS", 20)
     _, result = _tasks_of(tmp_path, monkeypatch, {f"/Windows/Tasks/{n:02}.job": b"x" for n in range(30)})

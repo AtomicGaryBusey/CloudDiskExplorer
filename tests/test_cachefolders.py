@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 import time
+import types
 import zipfile
 
 import pytest
@@ -135,6 +136,9 @@ def test_what_could_not_be_removed_is_said_and_is_not_called_deleted(images, cap
         done = _asked(capsys, "--clear", "missing", "--yes")
     folder, = done["left"]
     assert done["deleted"] == [] and done["status"] == 1 and done["leftovers"] == sorted(["deleting-local-file", f"deleting-{folder}"])
+    listed = _asked(capsys)                                     # told with nothing deleted too, and no fault then
+    assert len(listed["leftovers"]) == 2 and listed["status"] == 0
+    assert cli.main(["cache"]) in (None, 0) and "2 named like a folder that is being deleted" in capsys.readouterr().err
     done = _asked(capsys, "--clear", "missing", "--yes")        # no folder of that state now: what was left is still tried again
     assert (done["deleted"], done["left"], done["leftovers"], done["status"]) == ([], [], ["deleting-local-file"], 1)
     assert not (cache / f"deleting-{folder}").exists() and (cache / "deleting-local-file").read_text() == "not ours"
@@ -178,6 +182,16 @@ def test_only_a_real_folder_is_handed_to_the_deletion(tmp_path, monkeypatch):
     monkeypatch.setattr(winpath, "remove_tree", lambda path: asked.append(path.name))
     assert cachefolders.clear(tmp_path, []) == ([], [])
     assert asked == [f"{name}folder"]
+
+
+def test_a_junction_is_no_folder_to_delete(tmp_path, monkeypatch):
+    """Windows' junctions are no symbolic links to Python: the first of the two guards let one pass (found by a Windows run)."""
+    (tmp_path / "a").mkdir()
+    assert cachefolders._is_folder(tmp_path / "a") and not cachefolders._is_folder(tmp_path / "none")
+    found = types.SimpleNamespace(st_mode=(tmp_path / "a").lstat().st_mode, st_file_attributes=0x410)
+    with monkeypatch.context() as patch:
+        patch.setattr(cachefolders.Path, "lstat", lambda self: found)
+        assert not cachefolders._is_folder(tmp_path / "a")
 
 
 def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):

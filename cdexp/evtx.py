@@ -184,7 +184,7 @@ class FileTime(datetime.datetime):
     ns: int
 
 
-_TEXT_TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?Z")
+_TEXT_TIME = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(?:\.([0-9]{1,9}))?(?:Z|\+00:00)")
 
 
 def _text_time(text) -> FileTime | None:
@@ -692,7 +692,7 @@ class Left:
         """Whether a record is the log's newest, which its chunk's header does not count yet, and no earlier use's: by its number
         and its time. A new log numbers from 1, and another's leftovers have higher numbers: by the number alone 52 records of
         up to nine days before a log's first were called its newest."""
-        return number > self.highest and written > self.latest
+        return number > self.highest and written >= self.latest      # two records can be of one 100 ns
 
     def rest(self):
         """The records held back until every chunk was read: those that are not one mixed with a chunk's first."""
