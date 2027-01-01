@@ -188,6 +188,36 @@ def test_typed_text_is_never_given(run, opts):
     assert found == []          # nor is it told that a search would have found it
 
 
+@pytest.mark.parametrize("kind", ["TTY", "USER_TTY", "tty", "User_Tty", "1319", "01124", "UNKNOWN[1319]", "UNKNOWN[01319]", "unknown[0001124]"])
+@pytest.mark.parametrize("text, length", [
+    ("data=\"abc msg='comm=hunter2'\"", 22), ("data=616263\x1dAUID=\"hunter2\" UID=\"hunter2\" ID=\"hunter2\" SYSCALL=\"hunter2\"", None),
+    ("data=68756E74657232", 7), ("data=\"a\" comm=\"hunter2\" exe=\"hunter2\"", None), ("msg='comm=\"hunter2\" data=68756E74657232'", None),
+    ("comm=\"hunter2 data=\"x\" subj=hunter2", None), ("uid=hunter2 data=\"x\"", None), ("pid=6 comm=\"hunter2\" data=\"x\"", None),
+    ("subj=a:b comm=hunter2", None), ("hunter2", 7)])
+def test_no_form_of_a_damaged_or_made_up_record_gives_typed_text(run, kind, text, length):
+    """The engineering review, 2027-01-01: text that looks like msg='...', like the names auditd adds, or a type written in another way."""
+    for opts in ({}, {"records": True}):
+        rows, result = run({LOG: log(rec(kind, 1, f"pid=5 {text}"))}, **opts)
+        said = json.dumps([rows, result.notes, result.summary])
+        assert len(rows) == 1 and "hunter2" not in said and "68756E74" not in said and "SECRET" not in said
+        assert length is None or f"{length} bytes" in said
+    assert rows[0]["type"] in A.TYPED
+
+
+def test_a_damaged_type_does_not_give_the_text_of_its_record(run):
+    for opts in ({"all": True}, {"all": True, "records": True}):
+        rows, _ = run({LOG: log(rec("TTZ", 1, "pid=5 data=68756E74657232"), rec("TTZ", 2, 'pid=5 data="hunter2"'))}, **opts)
+        assert len(rows) == 2 and "hunter2" not in str(rows) and "68756E74" not in str(rows) and str(rows).count("(7 bytes that can be typed text") == 2
+
+
+def test_of_typed_text_it_is_told_who_typed_and_where():
+    row = one(rec("TTY", 1, 'tty pid=5 uid=0 auid=1000 ses=3 major=136 minor=0 comm="bash" data=68756E746572320D'))
+    assert (row["pid"], row["uid"], row["auid"], row["session"], row["comm"], row["kind"]) == ("5", "0", "1000", "3", "bash", "typed input")
+    assert one(rec("USER_TTY", 1, "pid=5 uid=0 auid=1000 ses=3 subj=unconfined_u:r:t:s0-s0:c0.c1023 data=6162"))["message"].startswith(
+        "pid=5 uid=0 auid=1000 ses=3 subj=unconfined_u:r:t:s0-s0:c0.c1023 (2 bytes")
+    assert one(rec("TTY", 1, "pid=5 comm=612062 data=6162"))["comm"] == "a b"
+
+
 # -- what is not there -------------------------------------------------------------------------------------------------------
 
 def test_numbers_that_are_not_in_the_log():

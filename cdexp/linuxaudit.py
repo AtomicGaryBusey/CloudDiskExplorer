@@ -58,10 +58,13 @@ NOT_SET = ("4294967295", "-1", "unset")
 
 # the fields whose unquoted value is hex (auparse/typetab.h: escaped, path, key and proctitle types)
 HEX = frozenset("""path comm exe file name watch cwd cmd acct dir key vm old-chardev new-chardev old-disk new-disk old-fs new-fs old-net new-net
-    device cgroup apparmor operation denied_mask info profile requested_mask old-rng new-rng ocomm proctitle grp new_group data""".split())
+    device cgroup apparmor operation denied_mask info profile requested_mask old-rng new-rng ocomm proctitle grp new_group""".split())
 IDS = ("auid", "uid", "euid", "ses", "pid", "ppid")
 TYPED = ("TTY", "USER_TTY")
-TYPED_SAFE = ("pid", "uid", "auid", "ses", "major", "minor", "comm", "subj")       # all that is given of such a record
+# All that is given of such a record: these fields, each once and in the form that the kernel writes, from the beginning of its text to the
+# first thing that is none of them. What comes after that can be typed text, whatever it looks like.
+TYPED_SAFE = re.compile(r"""(pid|uid|auid|ses|major|minor)=(\d{1,10}|-1|unset)(?=\s|$) | (comm)=("[^"]{0,64}"|(?:[0-9A-Fa-f]{2}){1,64})(?=\s|$)
+    | (subj)=([\w.:,/-]{1,255})(?=\s|$)""", re.ASCII | re.VERBOSE)
 # numbers auditd or the kernel log gives for a type that they have no name for, and that matter here
 NUMBERS = {"1319": "TTY", "1124": "USER_TTY", "1300": "SYSCALL", "1302": "PATH", "1305": "CONFIG_CHANGE", "1307": "CWD", "1309": "EXECVE",
            "1320": "EOE", "1327": "PROCTITLE", "1400": "AVC"}
@@ -141,8 +144,9 @@ class Event:
 
 
 def _type(name: str) -> str:
-    number = re.fullmatch(r"(?:UNKNOWN\[)?(\d{1,10})\]?", name)
-    return NUMBERS.get(number[1], name) if number else name
+    """A record's type, however it is written: no form of it may pass by TYPED."""
+    number = re.fullmatch(r"(?:UNKNOWN\[)?0*(\d{1,10})\]?", name.upper(), re.ASCII)
+    return NUMBERS.get(number[1], name.upper()) if number else name.upper()
 
 
 def _fields(text: str) -> tuple[list, str]:
@@ -161,10 +165,18 @@ def _number(raw: str) -> int | None:
     return int(raw[:18]) if raw.isascii() and raw.isdigit() else None
 
 
-def _typed(fields: list) -> list:
-    """What may be known of a record of typed text: nothing from where the text begins, as a damaged one can look like more fields."""
-    at = next((i for i, (k, _) in enumerate(fields) if k == "data"), len(fields))
-    return [(k, v) for k, v in fields[:at] if k in TYPED_SAFE] + fields[at:at + 1]
+def _typed(rest: str) -> list:
+    """What may be known of a record of typed text: TYPED_SAFE's fields, and as `data` all from where the text begins."""
+    found, seen = [], set()
+    at = 4 if rest.startswith("tty ") else 0
+    while (m := TYPED_SAFE.match(rest, at)) and (name := m[1] or m[3] or m[5]) not in seen:
+        seen.add(name)
+        found.append((name, m[2] or m[4] or m[6]))
+        at = m.end()
+        while rest[at:at + 1] == " ":
+            at += 1
+    held = rest[at:]
+    return [*found, ("data", held[begin + 5:] if (begin := held.find("data=")) >= 0 else held)]
 
 
 def parse(line: str, number: int, source: str) -> tuple[tuple, Record] | None:
@@ -173,6 +185,9 @@ def parse(line: str, number: int, source: str) -> tuple[tuple, Record] | None:
     if m is None:
         return None
     node, name, sec, milli, serial, rest = m.groups()
+    key = (node, int(sec), int(milli), int(serial))
+    if _type(name) in TYPED:            # before anything is looked for in it: typed text can hold each mark that is looked for below
+        return key, Record(_type(name), _typed(rest), [], {}, number, source)
     at = 0 if rest.startswith("msg='") else rest.find(" msg='")
     if at >= 0 and (end := rest.rfind("'")) > (begin := rest.index("'", at)):
         # to the last mark of the line: a program can have put one in its text, with more that looks like fields after it
@@ -182,10 +197,8 @@ def parse(line: str, number: int, source: str) -> tuple[tuple, Record] | None:
         inside = ""
     fields, words = _fields(outside)
     said, more = _fields(inside)
-    if _type(name) in TYPED:
-        fields, said = _typed(fields), _typed(said)
     record = Record(_type(name), fields, said, {k: v.strip('"') for k, v in _fields(names)[0]}, number, source, " ".join(filter(None, (words, more))))
-    return (node, int(sec), int(milli), int(serial)), record
+    return key, record
 
 
 def _bytes(raw: str) -> bytes | None:
@@ -201,7 +214,9 @@ def _as_text(data: bytes) -> str:
 
 def value(name: str, raw: str) -> str | None:
     """A field's value as text: without its quotation marks, out of hex where the field can be in hex, and None where the log
-    says that it has none."""
+    says that it has none. `data` is typed text in every record that has it: its length alone, as a type can be damaged too."""
+    if name == "data":
+        return f"({_length(raw)} bytes that can be typed text, not shown)"
     if raw[:1] in ("\"", "'") and raw[-1:] == raw[0] and len(raw) > 1:
         return raw[1:-1]
     if raw in ("", "?", "(null)", "(none)"):
@@ -229,16 +244,23 @@ def address(raw: str, big: bool = False) -> str | None:
     return f"address family {family}"
 
 
+def _length(raw: str) -> int:
+    """How many bytes of typed text `data` holds: in quotation marks, in hex, or, in a damaged record, all that is there."""
+    if raw[:1] == '"':
+        end = raw.rfind('"')
+        return end - 1 if end else len(raw) - 1
+    return len(raw) // 2 if re.fullmatch(r"[0-9A-Fa-f]*", raw) else len(raw)
+
+
 def typed_length(record: Record) -> int:
     """How many bytes of typed text a TTY record holds."""
-    raw = next((v for k, v in record.fields + record.said if k == "data"), "")
-    return len(raw) - 2 if raw[:1] == '"' else len(raw) // 2
+    return _length(next((v for k, v in record.fields if k == "data"), ""))
 
 
 def shown(record: Record) -> str:
     """A record's fields as text, decoded; of typed text its length alone."""
     if record.type in TYPED:
-        safe = [f"{k}={value(k, v)}" for k, v in record.fields if k in TYPED_SAFE]
+        safe = [f"{k}={value(k, v)}" for k, v in record.fields if k != "data"]
         return " ".join([*safe, f"({typed_length(record)} bytes of typed text, not shown)"])
     parts = [record.words] if record.words else []
     for k, v in record.fields + record.said:
