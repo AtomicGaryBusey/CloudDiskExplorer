@@ -55,9 +55,9 @@ class Replay:
     notes: list[str] = field(default_factory=list)
     out_of_sequence: bool = False            # entries applied that did not follow the hive's sequence (on request)
     held: tuple[int, int] | None = None      # first and last of the entries that do not follow, when the hive has all they hold
-    older: tuple[int, int, int, int, int] | None = None       # first and last of the entries left out as older than the hive, the last of
-    #                                          those that follow its number, how many keys' times these would set back, and
-    #                                          how many keys only they have
+    older: tuple[int, int, int, int | None, int, int] | None = None       # first and last of the entries left out as older than the hive, the
+    #                                          first and last of those that were tried (no last where they do not follow its number), how many
+    #                                          keys' times these would set back, and how many keys only they have
     warnings: list[str] = field(default_factory=list)    # the notes on what is lost or taken on trust: also in `notes`
 
     def warn(self, text: str) -> None:
@@ -188,9 +188,11 @@ def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> 
                     + (f"entry {seq2}" if first == seq2 + 1 else f"entries {seq2} to {first - 1}") +
                     ": whether those changes are in the hive is not known")
     elif report.older:
-        first, last, follow, back, only = report.older
-        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}). None of its logs' entries {first} to {last} "
-                    f"is applied: some are missing, and entries {first} to {follow}, which follow the hive's number, would set the time of {back} "
+        first, last, since, follow, back, only = report.older
+        report.warn(f"the hive's last write did not finish (sequence numbers {seq1} and {seq2}). None of its logs' {_span(first, last)} "
+                    f"is applied: some are missing, and {_span(since, follow or last)}, which "
+                    + ("follow the hive's number" if follow else "do not follow the hive's number (Windows 11 applied such entries in a test, and "
+                       "showed the older contents)") + f", would set the time of {back} "
                     f"key(s) back and of none forward, so they are taken as older than the hive. "
                     + (f"They also have {only} key(s) that the hive does not have, deleted since by the same rule. " if only else "") + f"This is told from the keys' times, which "
                     f"can be set by hand: `reg --apply-unordered-logs`, or the API's out_of_sequence, applies them. Whether changes newer "
@@ -242,7 +244,7 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
             if (newer := _newer(primary, entries, later, limit, report, (first, expected - 1))) is not None:
                 return newer, report
             if back := sum(change < 0 for change in moved):
-                report.older = (first, later[-1], expected - 1, back, len(only))
+                report.older = (first, later[-1], first, expected - 1, back, len(only))
                 return primary, report
             report.applied, report.sequence = followed
         elif (run := _last_run(primary, entries, later, limit, sequence)) is not None and max(_moves(shown, _key_times(run[0]))[0], default=0) > 0:
@@ -262,6 +264,10 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
     elif later and not report.applied and report.dirty and (newer := _newer(primary, entries, later, limit, report)) is not None:
         return newer, report
     elif later and not report.applied:
+        if report.dirty and (run := _last_run(primary, entries, later, limit, sequence)) is not None:
+            moved, only = _moves(_key_times(primary), _key_times(run[0]))
+            if max(moved, default=1) <= 0 and (back := sum(change < 0 for change in moved)):       # the hive is the newer one
+                report.older = (later[0], later[-1], run[2], None, back, len(only))
         report.notes.append(f"the logs hold entries {later[0]} to {later[-1]}, which do not follow the hive's "
                             f"secondary sequence number ({report.sequence[1]}), so none was applied; Windows may have "
                             f"rewritten the hive since (applying them anyway can roll it back; `reg "

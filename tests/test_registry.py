@@ -295,6 +295,38 @@ def test_an_old_entry_that_follows_the_hive_does_not_keep_the_newer_ones_out(flu
             assert report.sequence == (want, want) and not report.out_of_sequence
 
 
+@pytest.mark.parametrize("asked", [False, True])
+def test_logs_that_are_older_than_a_hive_they_do_not_follow_are_said_to_be_older(asked):
+    """Entries 11 and 12 alone, and a hive that has 18 changes: the warning said that the hive's newest changes were missing. Windows 11
+    applies them and shows the older contents (measured)."""
+    primary = _turns(18, 10)
+    size = len(primary) - 4096
+    logs = [hw.new_log(n, [_change(n)], size) for n in (11, 12)]
+    for given in logs, logs[::-1]:
+        hive, report = registry.open_hive(primary, given, asked)
+        found = {key.name: {v.name: v.value for v in key.values()}["N"] for key in hive.root().subkeys()}
+        if asked:
+            assert found == {"K0": 12, "K1": 17, "K2": 18, "K3": 11}
+            continue
+        assert found == {"K0": 16, "K1": 17, "K2": 18, "K3": 15} and report.applied == 0
+        warning, = report.warnings
+        assert "entries 11 to 12 is applied" in warning and "Windows 11 applied such entries in a test, and showed the older contents" in warning
+        assert "the time of 2 key(s) back and of none forward" in warning and "newest changes are missing" not in warning
+
+
+def test_a_later_entry_that_is_no_newer_is_not_called_newer():
+    """After a gap, an entry that gives a key the time that it has already: the words for newer changes are not for it."""
+    def made(time, text):
+        root = hw.Key("ROOT", 1)
+        root.key("K", time).value("N", hw.REG_SZ, text)
+        return hw.hive(root, 11, 10)
+    primary = made(10**17, "the hive's")
+    size = len(primary) - 4096
+    first, later = _pages(primary, made(10**17 + 5, "the log's ")), _pages(primary, made(10**17 + 5, "the later "))
+    report = registry.open_hive(primary, [hw.new_log(10, [first], size), hw.new_log(15, [later], size)])[1]
+    assert report.applied == 1 and "entry 11 is missing" in " ".join(report.notes) and "Changes newer" not in " ".join(report.warnings + report.notes)
+
+
 def test_a_key_with_a_time_of_the_future_keeps_no_entry_out():
     """Anyone can set a key's time. Entries that follow the hive and make a key newer are applied, whatever another key's time is."""
     primary = bytearray(_turns(9, 10))
