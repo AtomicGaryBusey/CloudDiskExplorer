@@ -22,7 +22,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded, neverread, proclock, unnamed
+from . import account, bounded, fscrypt, neverread, proclock, unnamed
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
@@ -137,7 +137,8 @@ REPLAY_READER = "2"
 XFS_REPLAY_READER = "3"
 # ext, as it lies and replayed. 1: a file whose inode holds nothing is said to be lost, not listed as empty
 # 2: what an entry is comes from its inode, not from the folder that names it
-EXT_READER = "2"
+# 3: names and link targets that are encrypted (fscrypt) are as Linux shows them without the key, and the entries are said to be encrypted
+EXT_READER = "3"
 # XFS as it lies. 1, version 5: inodes and folder blocks that fail their checksum, or are not where they say, are said
 # 2: what an entry is comes from its inode, not from the folder that names it
 XFS_READER = "2"
@@ -149,8 +150,8 @@ BTRFS_READER = "3"
 # 1970, link targets that are not UTF-8, the runs of compressed files, and a note on files synced after the last checkpoint. 2: a
 # damaged folder is not taken for an empty one. 3: names of another folder's block are said to be so
 # 4: a name whose inode holds nothing is said to be so, and has no times; the second superblock where the first has lost a sector; and
-# a folder's places in use that hold no entry are said
-F2FS_READER = "4"
+# a folder's places in use that hold no entry are said; 5: each encrypted entry is said to be one
+F2FS_READER = "5"
 # ReiserFS volumes indexed by this version of reiserfs.py. 1: as Linux 6.8 reads the same volumes (tests/linuxvm): link
 # targets that are not UTF-8, items outside their leaf's keys, and a note on a journal still to be replayed. 2: objects no folder names are listed, and what a damaged tree does not
 # give is said of the folder and the file
@@ -2585,6 +2586,8 @@ def _noted(e, volume: Volume) -> str | None:
     damaged or odd in it) as `recovery_note`, that it is cut short, and its earlier attributes."""
     note = getattr(e, "note", None) if volume.fs_type in RECOVERY_NOTE_FS else None
     extra = {"recovery_note": note} if note else {}
+    if getattr(e, "encrypted", False) is True and getattr(volume, "fs_type", None) == "f2fs":
+        extra["encrypted"] = "fscrypt"
     if getattr(e, "unix", None):        # Rock Ridge (`attributes` has the ISO 9660 flags)
         extra["posix_mode"], extra["uid"], extra["gid"] = e.unix
     if volume.fs_type in ("hfs", "apfs"):
@@ -2832,13 +2835,13 @@ class _Repeats:
 class _Facts:
     """What the walk reads of one entry; `lost`: the first read of it the source gave no answer to, when that is kept."""
 
-    __slots__ = ("attributes", "kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty", "named")
+    __slots__ = ("attributes", "kind", "link", "link_error", "unix", "unix_error", "size", "times", "extra", "lost", "empty", "named", "sealed")
 
     def __init__(self, child, kind_of, unix_of, keep: bool):
         asked = _Asked(keep)
         self.attributes = None
         self.link_error = self.unix_error = self.extra = None
-        self.named = ""
+        self.named, self.sealed = "", False         # sealed: encrypted by fscrypt
         self.empty = asked(child.cdexp_lost, lambda exc: "") if hasattr(child, "cdexp_lost") else ""
         if self.empty:                  # ext: nothing but its name, and the type that the name gives, is known
             self.kind = _kind_of_mode(getattr(child, "_filetype", None) or 0)      # (FAT: its type is lost too)
@@ -2848,6 +2851,8 @@ class _Facts:
 
         if hasattr(child, "cdexp_named"):               # ext, XFS
             self.named = asked(child.cdexp_named, lambda exc: "")
+        if hasattr(child, "cdexp_sealed"):              # ext
+            self.sealed = asked(child.cdexp_sealed, lambda exc: False)
 
         def bad_link(exc):              # damage: the entry stays, and says what it lacks
             self.link_error = exc
@@ -2909,6 +2914,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
     inodes_unread, first_unread = 0, None
     links_unread = bounded.Capped(MAX_UNREADABLE_KEPT)
     inodes_wrong, first_wrong = 0, None
+    sealed = 0                      # encrypted by fscrypt
     inodes_empty = bounded.Capped(MAX_UNREADABLE_KEPT)
     clean = _Names()
     fs = getattr(root, "fs", None)
@@ -2962,6 +2968,9 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                     note = f"{link_unread}; {wrong}" if link_unread else wrong
             if facts.named:
                 note = f"{note}; {facts.named}" if note else facts.named
+            if facts.sealed:
+                sealed += 1
+                note = f"{note}; {fscrypt.note(kind)}" if note else fscrypt.note(kind)
             if facts.empty:
                 note = facts.empty
                 inodes_empty.add(f"{child_path}: {note}")
@@ -2991,6 +3000,7 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
                   (None, unix[0] if unix else facts.attributes, None,
                    json.dumps({**({"uid": unix[1], "gid": unix[2]} if unix else {}),
                                **({"recovery_note": note} if note else {}),
+                               **({"encrypted": "fscrypt"} if facts.sealed else {}),
                                **({"inode_lost": facts.empty} if facts.empty else {})}))     # (files._lost_inode)
                   if unix or note else (None, facts.attributes) if facts.attributes is not None else ()),
             ))
@@ -3039,9 +3049,12 @@ def _walk(root, index: Index, log, kind_of, unix_of=None, own=None) -> dict:
             f"owners and contents may not be what the file system wrote (e.g. {first_wrong})")
     info = {"names": count, **again, "unreadable_inodes": inodes_unread}
     problems = []
+    if sealed:
+        problems.append(fscrypt.volume_said(sealed))
+        log(f"note: {problems[0]}")
     if len(inodes_empty):
         log(f"warning: {len(inodes_empty) + inodes_empty.dropped} entries are listed by name only, as the rest of what describes them is lost (e.g. {inodes_empty.items[0]})")
-        problems = inodes_empty.items + ([f"and {inodes_empty.dropped} more entries of which only the name is left"] if inodes_empty.dropped else [])
+        problems += inodes_empty.items + ([f"and {inodes_empty.dropped} more entries of which only the name is left"] if inodes_empty.dropped else [])
     if len(links_unread):
         log(f"warning: the targets of {len(links_unread) + links_unread.dropped} symbolic links could not be read; "
             f"each is listed, with a note (e.g. {links_unread.items[0]})")

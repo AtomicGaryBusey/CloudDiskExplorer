@@ -45,6 +45,10 @@ KNOWN: list[Limit] = [
     Limit("efs-ciphertext", "NTFS, ReFS", "EFS-encrypted files are exported as their ciphertext: they are not decrypted",
           "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"",
           "tests/test_regressions.py::test_efs_files_are_flagged", _UNTRACED),
+    Limit("fscrypt-ciphertext", "ext4, F2FS", "files that fscrypt encrypts (Android) are read and exported as they are stored: they are not decrypted, and "
+          "their names are as Linux shows them without the key",
+          "stat, cat, the export's notes, hashset: \"encrypted (fscrypt): its contents are given as they are stored\"",
+          "tests/test_fscrypt.py::test_contents_that_leave_the_volume_are_said_to_be_encrypted"),
     Limit("refs-compression", "ReFS", "ReFS 3.9+ compressed data (LZ4, ZSTD) is not decoded; no volume with it could be "
           "made to test against", "a note on each ReFS 3.9 or later volume: \"ReFS 3.N can compress files (LZ4, ZSTD), which "
           "is not decoded: a compressed file's contents would be read as stored\" (not file by file: how a "

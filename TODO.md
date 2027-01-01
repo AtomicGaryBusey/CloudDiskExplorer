@@ -294,7 +294,11 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
 - [x] (2027-01-01) `evtx`: the fields of a `ComplexData` element are given under its own name and not the one in its `Name` attribute.
 - [x] (2027-01-01) `evtx`: logon type 0 and some failure codes have no meaning beside them; a record's header time that is not its `TimeCreated` gets
   no note. Not known here: which time the header of a forwarded event has (no such log to hand).
-- [ ] ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it.
+- [x] (2027-01-01) ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it. It is said
+  now, on F2FS for each file too, and ext4's names are the ones Linux shows without the key (141 of 141, against Linux 6.8).
+- [ ] fscrypt, what is left: `ext-deleted` and the journal's folder copies give the encrypted names as raw bytes; the GUI's viewer says of neither
+  fscrypt nor EFS that the bytes it shows are encrypted (the details do); an export ends at the file's size, and the last block's encrypted
+  bytes past it are needed to decrypt the end.
 - [ ] `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
   streams of other devices (`remote`) and does not count them.
 - [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.

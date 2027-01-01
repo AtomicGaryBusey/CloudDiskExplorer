@@ -276,12 +276,12 @@ saved with [`unlock`](#unlock). If there are only locked volumes, the command te
 
 | File system | Limits that matter |
 |---|---|
-| NTFS, ext2/3/4, XFS, FAT, exFAT, HFS+, APFS, ISO 9660, UDF | |
+| NTFS, ext2/3/4, XFS, FAT, exFAT, HFS+, APFS, ISO 9660, UDF | [Folders that fscrypt encrypts](#encrypted-folders-of-ext4-and-f2fs-fscrypt) on ext4 |
 | ReFS 3.4 to 3.14, ReFS 1.x | 1.1 and 3.2 are checked on one sample each |
 | Btrfs | All subvolumes. Damaged copies are replaced by good ones; where none is good, cdexp says which files and sectors |
 | ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. The checksums of gang block headers are not checked (the joined data is); a volume with gang blocks says so |
 | ReiserFS 3.6 and 3.5 | 3.5 is checked only on empty volumes and test data |
-| F2FS, EROFS, SquashFS, CramFS | F2FS contents in encrypted folders are shown as stored. EROFS extra devices are not read. `mkfs.erofs` 1.7.1 with 512-byte blocks can leave the index of a compressed file as zeros. **What is read of such a file is not its contents**, and `stat`, `cat`, exports, `hashset`, and the graphical interface say so |
+| F2FS, EROFS, SquashFS, CramFS | [Folders that fscrypt encrypts](#encrypted-folders-of-ext4-and-f2fs-fscrypt) on F2FS. EROFS extra devices are not read. `mkfs.erofs` 1.7.1 with 512-byte blocks can leave the index of a compressed file as zeros. **What is read of such a file is not its contents**, and `stat`, `cat`, exports, `hashset`, and the graphical interface say so |
 | JFFS2 | Deleted files can have a name and no contents. A damaged file can read older data or zeros, and cdexp says so |
 | VMFS 5 and 6, UFS1 and UFS2 | |
 | QNX4, QNX6 | Checked only on test images, not on a volume from a real device. Deleted files go back one snapshot at most |
@@ -308,6 +308,17 @@ no fault:
 | Development version of 2026-12-29 | 5,913 | 0 | 0 |
 
 cdexp gave the correct bytes of each file that Linux did. Real images can have more such files, or fewer.
+
+#### Encrypted folders of ext4 and F2FS (fscrypt)
+
+Android and some Linux systems encrypt folders and not the volume. cdexp does not decrypt them. Without the key:
+
+- The names, and the targets of links, are the ones that Linux shows without the key, such as `Di8ickYfEYyMCdnuJdLcHH…`.
+- **The contents are the encrypted bytes as they are stored.** A search finds nothing in them, and their hashes are not
+  the hashes of the files. `stat`, `cat`, exports, `hashset`, and bookmarks say so for each file.
+- Sizes, times, owners, and modes are not encrypted, and are correct.
+
+`info` gives the number of encrypted entries, and `find DISK '*' --with encrypted` lists them.
 
 #### Encrypted volumes
 
@@ -1755,6 +1766,7 @@ ZIP-based file with its parts named late is `zip-based` but not `word`.
 | `recalled` | NTFS: a deduplicated file that was written since |
 | `truncated-times` | Times in whole seconds or milliseconds: what some timestomping tools leave. Clean Windows volumes have some too |
 | `compressed-end` | NTFS compressed files that cdexp gave **wrong before 2026-12-28**. Use it to check an earlier report |
+| `encrypted` | NTFS and ReFS: encrypted by EFS. ext4 and F2FS: encrypted by [fscrypt](#encrypted-folders-of-ext4-and-f2fs-fscrypt) |
 | `mac-hidden`, `mac-dataless` | macOS `hidden` or `dataless` flag |
 | `mixed-utc-offsets` | exFAT: times of different offsets |
 

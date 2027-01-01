@@ -402,7 +402,8 @@ def test_find_with_attributes_lists_the_files_linux_lists_them_for(image, kind, 
             continue
         with pytest.raises(SystemExit) as said:
             cli.main(["find", path, "*", "--with", name])
-        assert str(said.value) == (f"--with {name}: cdexp looks for this on {where[only[0]]} only, "
+        on = "NTFS, ReFS, ext and F2FS" if name == "encrypted" else where[only[0]]
+        assert str(said.value) == (f"--with {name}: cdexp looks for this on {on} only, "
                                    f"and this volume is {fs}")
     cli.main(["find", path, "*", "--with", "truncated-times"])              # any file system's times
     if kind == "xfs5":

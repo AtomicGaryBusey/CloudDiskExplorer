@@ -3717,12 +3717,13 @@ WITH_FILTERS = {
     "odd-short-name": _odd_short_name,
     "truncated-times": lambda row: _truncated(row),
     "mixed-utc-offsets": lambda row: _mixed_offsets(row),
+    "encrypted": lambda row: _ntfs_extra(row).get("encrypted") == "fscrypt",        # (NTFS and ReFS: with_filters)
     "mac-hidden": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x8000),
     "mac-dataless": lambda row: bool(_ntfs_extra(row).get("bsd_flags", 0) & 0x40000000),
 }
 IN_RECORDS = ("compressed-end",)       # ntfsfix.compressed_ends: found in the MFT, not in the index
 IN_INODES = ("ext", "xfs", "btrfs", "f2fs", "erofs")     # xattrs.READ_ON: the index does not keep their attributes
-WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES, "metacopy": IN_INODES,
+WITH_ONLY = {"mixed-utc-offsets": ("exfat",), "encrypted": ("ntfs", "refs", "ext", "f2fs"), "mac-hidden": ("hfs", "apfs"), "mac-dataless": ("hfs", "apfs"), "ea": ("ntfs", *IN_INODES), "user-ea": IN_INODES, "acl": IN_INODES, "metacopy": IN_INODES,
              **dict.fromkeys(("unusual-ea", "txf", "object-id", "dir-data", "recalled", "short-name", "odd-short-name",
                               *IN_RECORDS), ("ntfs",))}
 WITH_NAMES = sorted({*WITH_FILTERS, *WITH_ONLY})
@@ -3735,14 +3736,17 @@ def with_filters(names, fs_type: str | None) -> tuple[list, list]:
     for name in names:
         only = WITH_ONLY.get(name)
         if only and fs_type not in only:
-            *first, last = ({"ntfs": "NTFS", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs", "f2fs": "F2FS",
+            *first, last = ({"ntfs": "NTFS", "refs": "ReFS", "exfat": "exFAT", "xfs": "XFS", "btrfs": "Btrfs", "f2fs": "F2FS",
                              "erofs": "EROFS", "hfs": "HFS+", "apfs": "APFS"}.get(fs, fs) for fs in only)
             where = f"{', '.join(first)} and {last}" if first else last
             raise SystemExit(f"--with {name}: cdexp looks for this on {where} only, and this volume is "
                              f"{fs_type or 'of another kind'}")
-    read = [name for name in dict.fromkeys(names) if fs_type in IN_INODES and "ext" in WITH_ONLY.get(name, ())]
+    read = [name for name in dict.fromkeys(names) if fs_type in IN_INODES and "ext" in WITH_ONLY.get(name, ()) and name != "encrypted"]
     read += [name for name in dict.fromkeys(names) if name in IN_RECORDS]
-    return [WITH_FILTERS[name] for name in names if name not in read], read
+    tests = dict(WITH_FILTERS)
+    if fs_type in ("ntfs", "refs"):         # EFS's attribute: elsewhere the column can hold a mode, whose 0x4000 is a folder
+        tests["encrypted"] = lambda row: bool((row["attributes"] or 0) & 0x4000)
+    return [tests[name] for name in names if name not in read], read
 
 
 def having_read(volume, rows, names, stop_after: int | None = None) -> tuple[dict, str, bool]:
@@ -5246,7 +5250,7 @@ def _bookmark_item(args) -> dict:
         except files.NeverRead as exc:
             raise SystemExit(f"{_printable(args.path)}: {exc}") from None
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
-            files.damage_passed_said(session.volume, row)
+            "; ".join(filter(None, (files.encrypted_said(row), files.damage_passed_said(session.volume, row))))
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 
@@ -6039,8 +6043,8 @@ def cmd_cat(args):
                   zeros)
     if look.gap:
         log(f"warning: {_printable(args.path)}: {look.gap.said()}")
-    if second := files.damage_passed_said(session.volume, entry):
-        log(f"  note: {_printable(entry['path'])}: {second}")
+    for said in filter(None, (files.encrypted_said(entry), files.damage_passed_said(session.volume, entry))):
+        log(f"  note: {_printable(entry['path'])}: {said}")
     log(str(session.disk.stats))
     session.close()
 

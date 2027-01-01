@@ -619,6 +619,15 @@ def damage_passed_said(volume, entry) -> str:
     return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry))))
 
 
+def encrypted_said(entry) -> str:
+    """That a file is encrypted by fscrypt (ext4, F2FS), as the index has it, for cat's line on stderr, an export's notes and a hash's:
+    what is read of it is as it is stored. "" for any other."""
+    from . import fscrypt
+
+    said = entry["ntfs"] if "ntfs" in entry.keys() else None
+    return fscrypt.CONTENTS if said and entry["kind"] == "file" and json.loads(said).get("encrypted") == "fscrypt" else ""
+
+
 def not_checked_said(volume, entry) -> str:
     """That a file's contents have no checksums on a file system that keeps them of others (Btrfs), for an entry's details
     and an export's notes; no damage, so no part of damage_passed_said. "" for nothing to say."""
@@ -1704,7 +1713,7 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      else "Interix symlink: its stored bytes, not the target")
     from .replayed import rests_on
 
-    notes += filter(None, (rests_on(volume, entry), damage_passed_said(volume, entry),
+    notes += filter(None, (encrypted_said(entry), rests_on(volume, entry), damage_passed_said(volume, entry),
                            not_checked_said(volume, entry)) if volume is not None else ())
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,

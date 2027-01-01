@@ -458,7 +458,7 @@ For performance figures, see the [research log](../research-log.md).
   - To go back to the folder, use **Clear search**.
 - **Search filter** (the list to the left of the box) is `cdexp find --with`. It shows only entries with extended attributes
   (`ea`, `unusual-ea`), an object ID, an 8.3 short name (`short-name`, `odd-short-name`), `truncated-times` or a TxF marker,
-    or files of a Mac that have the flag `hidden` or `dataless` (`mac-hidden`, `mac-dataless`).
+  files that are encrypted (`encrypted`), or files of a Mac that have the flag `hidden` or `dataless` (`mac-hidden`, `mac-dataless`).
   With a filter, an empty box searches every entry.
 - **Copy path** copies the selected paths (one on each line, escaped as shown), or the path of the current folder.
 - **Refresh** loads the folder or the search again.

@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `fscrypt-said` | An entry of ext4 or F2FS that fscrypt encrypts has that in `entry_note`, its contents' hashes have it in their notes, ext4 names are the ones that Linux shows without the key, and `find` has the filter `encrypted` (NTFS and ReFS too) |
 | `left-out-no-time` | `left_out_no_time` in the summary of an `evtx`, `browser-history`, `text-logs` or `journal` job: how many rows a filter by time left out because their time is not known |
 | `system-user-programs` | the programs installed for one account alone are read too: `user`, `hive` and `profile` of a program, `programs_not_read`, `programs_hives_not_read`, `programs_accounts_left_out`, and `not_compared` of `programs_against` in `system`; `programs_not_read`, `programs_accounts_left_out` and `ran_installed_by_account` in the summary of a `launched` job. Without it, `ran_not_installed` of a `launched` job also lists such programs |
 | `hashset-not-hashed` | the `summary` of a `hashset` job counts the files that it did not hash: `not_read`, `cut_short`, `never_read`, `over_max_size` |
@@ -1651,7 +1652,7 @@ Searches the whole volume by name.
 | `under` | none | Only entries inside this folder |
 | `kind` | none | One or more of `file`, `dir`, `symlink`, `junction`, `other`, with commas |
 | `exclude` | none | Leave out paths that match. Can be repeated, up to 64 times (feature `find-excludes`) |
-| `with` | none | Only entries that have all of these, with commas: `ea`, `mac-dataless`, `mac-hidden`, `metacopy`, `object-id`, `odd-short-name`, `recalled`, `short-name`, `truncated-times`, `txf`, `unusual-ea`, and the other `--with` values of [`cdexp find`](../user-guide/cli.md#find). A value that does not apply to the file system gives `400 bad_request` |
+| `with` | none | Only entries that have all of these, with commas: `ea`, `encrypted`, `mac-dataless`, `mac-hidden`, `metacopy`, `object-id`, `odd-short-name`, `recalled`, `short-name`, `truncated-times`, `txf`, `unusual-ea`, and the other `--with` values of [`cdexp find`](../user-guide/cli.md#find). A value that does not apply to the file system gives `400 bad_request` |
 | `created_after`, `created_before`, `modified_after`, `modified_before` | none | ISO 8601 times, UTC unless they give an offset. **An entry without that time is left out.** FAT times are compared as if they were UTC (feature `find-times`) |
 | `changed_after`, `changed_before` | none | The same for the metadata change time (feature `find-changed`) |
 | `utc_offset` | none | exFAT: only entries with a time at this UTC offset (`+04:00`), or `none`. No pattern is needed |

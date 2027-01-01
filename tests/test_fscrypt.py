@@ -1,0 +1,131 @@
+"""cdexp/fscrypt.py: encrypted folders of ext4 and F2FS (fscrypt, as Android uses it) without the key. tests/fixtures/make-fscrypt.sh made the
+ext4 volume on Linux 6.8 and listed it there without the key: a folder of one block, one with an index, and one that ignores case."""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import lzma
+import pathlib
+
+import pytest
+
+from cdexp import cli, files, fscrypt
+
+FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+LINUX = json.loads((FIXTURES / "fscrypt-ext4.json").read_text())["without_key"]
+
+
+@pytest.fixture
+def ext4(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "ext4.img"
+    path.write_bytes(lzma.open(FIXTURES / "fscrypt-ext4.img.xz").read())
+    return path
+
+
+def _found(path, capsys) -> list[str]:
+    capsys.readouterr()
+    cli.main(["find", str(path), "*", "--with", "encrypted"])
+    return ["/" + line.partition(" /")[2].partition("  [")[0].partition(" -> ")[0] for line in capsys.readouterr().out.splitlines()]
+
+
+def test_names_and_targets_are_those_linux_shows_without_the_key(ext4, capsys):
+    session = cli.Session(argparse.Namespace(disk=str(ext4), volume="auto"))
+    rows = {row["path"][1:]: row for row in map(dict, session.index.find("*")) if row["path"] != "/"}
+    session.close()
+    said = capsys.readouterr().err
+    assert set(rows) == set(LINUX) and len([p for p in rows if p.startswith("many/")]) == 120 and \
+        len([p for p in rows if p.startswith("folded/")]) == 9
+    for path, want in LINUX.items():
+        assert rows[path]["ref"] == want["inode"], path
+        if want["target"] is not None:      # Linux gives the length of the target it shows, and the inode that of what is stored
+            assert rows[path]["link"] == want["target"] and rows[path]["size"] == 34 and want["size"] == len(want["target"])
+        elif rows[path]["kind"] == "file":
+            assert rows[path]["size"] == want["size"], path
+    assert "which no file system allows" not in said and "139 file(s), folder(s) and link(s) are encrypted (fscrypt" in said
+
+
+def test_an_encrypted_entry_is_said_to_be_one(ext4, capsys):
+    secret = next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
+    link = next(p for p, w in LINUX.items() if w["target"])
+    for path, said in ((secret, fscrypt.CONTENTS), (link, fscrypt.TARGET), ("secret", fscrypt.NAMES), ("plain.txt", None)):
+        cli.main(["stat", str(ext4), "/" + path])
+        out = capsys.readouterr().out
+        assert said in out if said else "fscrypt" not in out, path
+    found = {path[1:] for path in _found(ext4, capsys)}
+    assert found == {p for p in LINUX if p.startswith(("secret", "many", "folded"))}      # and no other folder
+
+
+def test_contents_that_leave_the_volume_are_said_to_be_encrypted(ext4, capsysbinary, tmp_path):
+    secret = next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
+    cli.main(["cat", str(ext4), "/" + secret])
+    got = capsysbinary.readouterr()
+    assert len(got.out) == 4800 and b"secret text" not in got.out and fscrypt.CONTENTS.encode() in got.err
+    cli.main(["cat", str(ext4), "/plain.txt"])
+    got = capsysbinary.readouterr()
+    assert got.out == b"plain text\n" and b"encrypted (fscrypt)" not in got.err
+    cli.main(["cp", str(ext4), "/" + secret, "/plain.txt", "-o", str(tmp_path / "out")])
+    manifest, = (tmp_path / "out").rglob("*manifest*.csv")
+    lines = manifest.read_text(encoding="utf-8-sig").splitlines()
+    assert [fscrypt.CONTENTS in line for line in lines if "secret/" in line] == [True]
+    assert [fscrypt.CONTENTS in line for line in lines if "plain.txt" in line] == [False]
+
+
+def test_hashes_of_encrypted_contents_are_said_to_be_that(ext4, tmp_path, capsys):
+    secret = next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
+    listed = tmp_path / "bad.txt"
+    listed.write_text("0" * 64 + "\n")
+    cli.main(["hashset", str(ext4), "--known-bad", str(listed), "--show", "all", "--format", "json"])
+    told = capsys.readouterr().out
+    rows = {row["path"][1:]: row for row in (json.loads(told) if told.startswith("[") else map(json.loads, told.splitlines()))}
+    assert rows[secret]["sha256"] and rows[secret]["note"] == fscrypt.CONTENTS and not rows["plain.txt"]["note"]
+    cli.main(["case", "open", str(tmp_path / "case")])
+    args = argparse.Namespace(disk=str(ext4), volume="auto", path="/" + secret, hash=True)
+    assert fscrypt.CONTENTS in json.dumps(cli._bookmark_item(args))
+
+
+def test_f2fs_entries_are_said_to_be_encrypted_too(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    path = tmp_path / "f2fs.img"
+    path.write_bytes(gzip.open(FIXTURES / "f2fs-encrypted.img.gz").read())
+    found = _found(path, capsys)
+    assert found and "/plain.txt" not in found
+    cli.main(["stat", str(path), next(p for p in found if p.count("/") > 1)])
+    assert "encrypted (fscrypt)" in capsys.readouterr().out
+
+
+def test_the_filter_reads_a_mode_as_no_attribute():
+    """EFS's attribute is 0x4000, and so is a folder's bit in a mode, which an ext entry has in the same column."""
+    row = {"attributes": 0x41ED, "ntfs": None}
+    for fs, found in (("ntfs", True), ("refs", True), ("ext", False), ("f2fs", False)):
+        (test,), read = cli.with_filters(["encrypted"], fs)
+        assert test(row) is found and read == []
+
+
+@pytest.mark.parametrize("version, hashes", [       # e2fsprogs 1.47's `debugfs -R "dx_hash -h WORD -s SEED NAME"`
+    (1, [(0x8D08EC4C, 0x2FBCCD78), (0xF54F014A, 0xD928C19D), (0x6D2E8DAC, 0xBF6A0C78), (0xB79D3B64, 0xBD12678F)]),
+    (2, [(0xF53528F0, 0xEA54FB01), (0xE5B24162, 0x9AC5292E), (0xC4B7B762, 0xE44915CC), (0xC329D0E8, 0x933F3D90)]),
+    (0, [(0xE74B53E2, 0), (0x75AFD992, 0), (0x3E5C79BC, 0), (0x3F5C329C, 0)])])
+def test_the_hash_of_a_name_in_its_folder(version, hashes):
+    names = ["a", "abc", "x" * 17, "YXZcéXéXé_1é90ZX_0101_"]
+    assert [fscrypt.ext_hash(name.encode(), version, bytes(range(1, 17))) for name in names] == hashes
+    plain = [fscrypt.ext_hash(name.encode(), version + 3, bytes(range(1, 17))) for name in names]
+    assert plain[:3] == hashes[:3] and plain[3] != hashes[3]            # unsigned characters: of ASCII, the same
+    assert fscrypt.ext_hash(b"a", 6, bytes(16)) is None                 # SipHash, which needs the key: kept beside the name
+
+
+def test_names_of_all_lengths():
+    assert fscrypt.nokey_name(b"\x01" * 16, 0x12345678) == "eFY0EgAAAAABAQEBAQEBAQEBAQEBAQEB"
+    assert len(fscrypt.nokey_name(bytes(149), 0)) == 210 and len(fscrypt.nokey_name(bytes(255), 0)) == 252
+    for stored in (b"", b"\x10", b"\xff\xff" + bytes(3)):               # a damaged link's
+        assert fscrypt.nokey_target(stored) == fscrypt.nokey_name(stored[2:], 0)
+
+
+def test_only_a_file_has_contents_to_speak_of():
+    row = {"kind": "file", "ntfs": '{"encrypted": "fscrypt"}'}
+    assert files.encrypted_said(row) == fscrypt.CONTENTS
+    assert files.encrypted_said({**row, "kind": "dir"}) == files.encrypted_said({**row, "ntfs": None}) == files.encrypted_said({"kind": "file"}) == ""

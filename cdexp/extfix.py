@@ -28,10 +28,12 @@ import io
 import stat
 import struct
 
+from . import fscrypt
 from .unread import EMPTY_INODE, NO_INODE_TABLE, unanswered
 
 _patched = False
 
+CASEFOLD_FL = 0x40000000       # an inode's: a folder that ignores case
 MAX_EXTENT_DEPTH = 5  # EXT4_MAX_EXTENT_DEPTH in the Linux kernel
 MAX_MISSED = 1 << 12  # lost group descriptors with no copy, after which none is looked for: a crafted volume can claim millions of groups
 
@@ -148,9 +150,10 @@ def named_otherwise(named: int | None, mode: int) -> str:
             f"of the two is older, as where the journal was not replayed, or the inode was used again for another file")
 
 
-def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0):
+def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: int = 0, after: bool = False):
     """(inode number, name, file type) of the entries of one directory block, checked as Linux checks them
-    (ext4_check_dir_entry). What stops the reading is added to `damage`."""
+    (ext4_check_dir_entry). What stops the reading is added to `damage`. `after`: also the 8 bytes past the name, where a folder
+    that is encrypted and ignores case keeps its hash (ext4_dir_entry_hash)."""
     at, end = 0, len(block)
     if not end and number:
         return                              # an inline folder with no second part
@@ -168,7 +171,8 @@ def dir_entries(block: bytes, inodes: int, named: bool, damage: list, number: in
                           f"{name_len} bytes)")
             return
         if inum and name_len:
-            yield inum, block[at + 8:at + 8 + name_len], kind
+            past = at + (8 + name_len + 3 & ~3)
+            yield (inum, block[at + 8:at + 8 + name_len], kind, *((block[past:min(past + 8, at + length)],) if after else ()))
         at += length
 
 
@@ -444,13 +448,48 @@ def patch() -> None:
             blocks = enumerate((first[4:min(self.size, 60)], rest[:max(0, self.size - 60)]))
         else:
             blocks = _blocks(self, damage)
+        sealed = self.inode.i_flags & c_ext.EXT4_ENCRYPT_FL
+        hashed = None                       # the version of an encrypted folder's hash; 0: it has none
         for number, block in blocks:
-            for inum, name, kind in dir_entries(block, fs.sb.s_inodes_count, named, damage, number):
-                yield fs.get_inode(inum, name.decode(errors="surrogateescape"), FILETYPES.get(kind))
+            if sealed and hashed is None:
+                hashed = _hash_version(self, block)
+            for inum, name, kind, *after in dir_entries(block, fs.sb.s_inodes_count, named, damage, number, bool(sealed)):
+                shown = name.decode(errors="surrogateescape") if not sealed or len(name) < fscrypt.SHORTEST else \
+                    fscrypt.nokey_name(name, *_hash_of(self, name, hashed, *after))
+                yield fs.get_inode(inum, shown, FILETYPES.get(kind))
+
+    def _hash_version(folder, first: bytes) -> int:
+        """How Linux hashes a folder's names as it lists them (is_dx_dir): as its index says, or the superblock for one of one block."""
+        sb = folder.extfs.sb
+        if not sb.s_feature_compat & 0x20:              # dir_index
+            return 0
+        indexed = folder.inode.i_flags & c_ext.EXT4_INDEX_FL
+        if not indexed and folder.size > folder.extfs.block_size and not folder.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
+            return 0
+        version = first[0x1C] if indexed and len(first) > 0x1C else sb.s_def_hash_version
+        return version + 3 if version <= 2 and sb.s_flags & 2 else version         # unsigned characters
+
+    def _hash_of(folder, name: bytes, version: int, after: bytes) -> tuple[int, int]:
+        if folder.inode.i_flags & CASEFOLD_FL:
+            return struct.unpack("<II", after) if len(after) == 8 else (0, 0)
+        return version and fscrypt.ext_hash(name, version, folder.extfs.sb.s_hash_seed) or (0, 0)
+
+    plain_link = extfs.INode.link.func
+
+    def link(self) -> str:
+        if not self.inode.i_flags & c_ext.EXT4_ENCRYPT_FL or not stat.S_ISLNK(self.inode.i_mode):
+            return plain_link(self)
+        return fscrypt.nokey_target(self.open().read(4096))
+
+    def cdexp_sealed(self) -> bool:
+        return bool(self.inode.i_flags & c_ext.EXT4_ENCRYPT_FL)
 
     extfs.INode.iterdir = iterdir
     extfs.INode.cdexp_lost = cdexp_lost
     extfs.INode.cdexp_named = cdexp_named
+    extfs.INode.cdexp_sealed = cdexp_sealed
+    extfs.INode.link = functools.cached_property(link)
+    extfs.INode.link.__set_name__(extfs.INode, "link")
     extfs.INode.filetype = property(lambda self: type_of(self._filetype, lambda: self.inode.i_mode))
     extfs.INode.open = open_
     extfs.INode.atime_ns = property(lambda self: _ns(self, "i_atime", "i_atime_extra", 0x90))

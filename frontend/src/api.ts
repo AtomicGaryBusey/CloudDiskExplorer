@@ -584,6 +584,7 @@ export const FIND_FILTERS = [
   "compressed-end",
   "dir-data",
   "ea",
+  "encrypted",
   "mac-dataless",
   "mac-hidden",
   "metacopy",

@@ -33,15 +33,13 @@ checkpoint left it on, when it mounts the volume. It is not put in place here, b
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import io
 import stat as statmod
 import struct
 import zlib
 from dataclasses import dataclass, field
 
-from . import bounded
+from . import bounded, fscrypt
 from .names import entry_name, escape_component
 from .unread import EMPTY_INODE, IN_PART, NO_DOT, damage
 
@@ -73,7 +71,6 @@ FADVISE_LOST_PINO = 0x02                    # the inode does not know which fold
 FADVISE_ENCRYPT = 0x04
 I_DIR_LEVEL = 347                           # a folder's inode: what its hash table's levels begin at
 DENTRY_SLOTS, SLOT_LEN, DENTRY_SIZE = 214, 8, 11
-NOKEY_BYTES = 149                           # fscrypt_nokey_name: the encrypted name's bytes kept whole, up to this
 MAX_NODES = 5_000_000
 MAX_ENTRIES = 10_000_000
 MAX_RUNS = 8_000_000                        # runs kept for a listing, near 1 GB of them: files in pieces of 32 KiB on 256 GB
@@ -102,6 +99,7 @@ class Entry:
     gid: int | None = None
     links: int | None = None
     note: str | None = None        # what is damaged or odd in it
+    encrypted: bool = False        # by fscrypt: read as it is stored
 
 
 def _crc(data: bytes, before: int = MAGIC) -> int:
@@ -743,7 +741,7 @@ class F2fsFS:
                 if name == b"." and child == nid or name == b".." and child == above:
                     continue
                 if sealed and name:
-                    name = nokey_name(name, hash_).encode()
+                    name = fscrypt.nokey_name(name, hash_).encode()
                 if len(out) >= MAX_ENTRIES:
                     self.problems.always(f"more than {MAX_ENTRIES} entries: the rest not listed")
                     stack.clear()
@@ -787,6 +785,8 @@ class F2fsFS:
                     if kind == "dir":
                         self.unreadable[child_path] = EMPTY_INODE       # its names are not known
                 entry = Entry(child_path, text, kind, 0 if kind == "dir" or not info else info["size"], child, note=note)
+                if info and info["encrypted"]:
+                    entry.note, entry.encrypted = "; ".join(filter(None, [note, fscrypt.note(kind)])), True
                 if lost:
                     entry.attributes = 0                                # (as files._lost_inode looks for it)
                 if info:
@@ -804,10 +804,8 @@ class F2fsFS:
                                     runs, unmapped = [], unmapped + 1
                                 room -= len(runs)
                                 if kind == "symlink" and info["encrypted"]:
-                                    # fscrypt_symlink_data: the encrypted target's length, then the target
                                     stored = self._read(child, entry.size, 4096)
-                                    length = struct.unpack_from("<H", stored)[0] if len(stored) >= 2 else 0
-                                    link = nokey_name(stored[2:2 + length], 0)
+                                    link = fscrypt.nokey_target(stored)
                                 elif kind == "symlink":
                                     link = self._read(child, entry.size, 4096).decode("utf-8", "backslashreplace")
                             except F2fsError as exc:
@@ -936,7 +934,7 @@ class F2fsFS:
             ino_info = found["inode"]
             found["copies"] = copies[key]
             if ino_info["encrypted"]:      # its own stored name is the encrypted one: the no-key name Linux showed
-                found["name"] = nokey_name(ino_info["name"], dentry_hash(ino_info["name"]))
+                found["name"] = fscrypt.nokey_name(ino_info["name"], dentry_hash(ino_info["name"]))
             else:
                 found["name"] = escape_component(ino_info["name"].decode("utf-8", "surrogateescape")
                                                  .encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace"))
@@ -1077,14 +1075,6 @@ def dentry_hash(name: bytes) -> int:
             break
         at, left = at + 16, left - 16
     return buf[0]
-
-
-def nokey_name(name: bytes, dirhash: int) -> str:
-    """An encrypted name as Linux shows it without the key (fscrypt's no-key name)."""
-    body = struct.pack("<II", dirhash, 0) + name[:NOKEY_BYTES]
-    if len(name) > NOKEY_BYTES:
-        body += hashlib.sha256(name[NOKEY_BYTES:]).digest()
-    return base64.urlsafe_b64encode(body).rstrip(b"=").decode()
 
 
 class _Cluster:

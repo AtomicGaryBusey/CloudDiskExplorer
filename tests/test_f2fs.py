@@ -368,19 +368,6 @@ def test_encrypted_names_as_linux_shows_them_without_the_key():
     assert fs.open(plain).read() == b"not encrypted\n"
 
 
-def test_nokey_names():
-    from cdexp.f2fs import nokey_name
-
-    assert nokey_name(b"\x01" * 16, 0x12345678) == "eFY0EgAAAAABAQEBAQEBAQEBAQEBAQEB"
-    long = nokey_name(bytes(range(200)), 0)
-    import base64
-
-    raw = base64.urlsafe_b64decode(long + "=" * (-len(long) % 4))
-    assert len(raw) == 8 + 149 + 32 and raw[8:157] == bytes(range(149))
-    assert raw[157:] == hashlib.sha256(bytes(range(149, 200))).digest()
-
-
-
 def test_a_deleted_encrypted_file_is_named_as_linux_named_it():
     """make-f2fs-encrypted.sh deletes gone.txt by its no-key name, after listing it. f2fs-deleted names its older
     inode copy the same way: the no-key name of the encrypted name the inode keeps, with F2FS's dentry hash of it."""
