@@ -394,7 +394,7 @@ cdexp/sqlitefix.py holds the workarounds; a new version of dissect.database is t
 - [x] After a restart of the GUI the marks are gone, and an export had no word of it (the MCP server's wish of 2026-12-30). Each export job now says how
   much of the volume was looked up in a known-bad set since the server started (`known_bad_compared`).
 - [x] Keep the marks over a restart of the GUI (2026-12-31, for saved disks: cdexp/knownbad.py).
-- [ ] `cdexp hashset` on the command line leaves no marks for the GUI.
+- [x] `cdexp hashset` on the command line leaves the marks for the GUI too (2026-12-31).
 
 ## Platform test coverage
 

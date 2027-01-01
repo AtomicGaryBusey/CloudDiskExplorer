@@ -2542,6 +2542,12 @@ data: name folders, or use `--max-size`.
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |
 
+#### Known-bad files and the graphical interface
+
+If the disk is saved (`cdexp add`), the command also keeps the paths and the SHA-256 of the known-bad files, in the folder `known-bad`
+of the configuration folder. `cdexp gui` then marks these files, and asks before it shows or downloads one. `cdexp remove` deletes the
+list of the disk.
+
 #### Set files
 
 A set is a file on your computer: an NSRL RDS SQLite database (looked up in place), a CSV with a header, or a list of hashes

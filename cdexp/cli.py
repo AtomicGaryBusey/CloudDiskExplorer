@@ -5157,14 +5157,45 @@ def _cmd_doc_meta(args):
 
 
 def cmd_hashset(args):
-    """A volume's files looked up in hash sets (see ops.run_hashset)."""
-    from . import ops
+    """A volume's files looked up in hash sets (see ops.run_hashset). Those in a known-bad set are marked for the GUI."""
+    from . import knownbad, ops
 
     args.set_files = [("known-good", p) for p in args.known_good or []] + \
         [("known-bad", p) for p in args.known_bad or []]
+    try:
+        source = knownbad.evidence(args.disk)           # before the disk is read: its name can be given to another one meanwhile
+    except knownbad.Unread:
+        source = None
     session = Session(args)
-    _emit(ops.run_hashset(session, args, log), args.format, args.output)
+    result, found = ops.run_hashset(session, args, log), knownbad.Found()
+    result.rows = found.seen(result.rows)
+    try:
+        _emit(result, args.format, args.output)
+    finally:            # also where the output ended early (`| head`, a full disk): the files are hashed by now, and the rest is read at once
+        try:
+            for _ in result.rows:
+                pass
+        finally:
+            _mark_known_bad(args.disk, session.volume.label, result.summary, found, source)
     session.close()
+
+
+def _mark_known_bad(name: str, label: str, summary: dict, found, source: str | None) -> None:
+    """Keep what a hash-set run found for the GUI. `source`: what the disk's name stood for when the run began."""
+    from . import knownbad
+
+    compared = summary.get("known_bad_compared", "no")
+    if compared != "no" and not found.whole:
+        compared = "part"
+    if source is None or not found.files and compared == "no":
+        return
+    try:
+        knownbad.keep(name, label, knownbad.Marks(summary.get("index_build"), compared, found.files, found.contents), source)
+    except (OSError, knownbad.Unread) as exc:
+        log(f"the known-bad files are not marked for the GUI: {getattr(exc, 'strerror', None) or exc}")
+        return
+    if found.files:
+        log(f"{len(found.files)} known-bad file(s) are marked for the GUI, which asks before it shows or downloads one")
 
 
 def _bookmark_item(args) -> dict:

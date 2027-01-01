@@ -569,7 +569,7 @@ the pane shows the byte ranges that were written (**Recalled**), as `cdexp stat`
 
 **Downloads are not hashed or logged in a manifest. For evidence, use Export.**
 
-**Files matched to a known-bad hash set.** After a **Hash sets** analysis matches a file to a known-bad set, the folder view
+**Files matched to a known-bad hash set.** After a **Hash sets** analysis, or the command `cdexp hashset`, matches a file to a known-bad set, the folder view
 marks the file **known-bad**. The tooltip of the mark names the set. Before a download, the GUI asks **Download a file
 matched to a known-bad hash set?**, and names the set. **Cancel** downloads nothing.
 

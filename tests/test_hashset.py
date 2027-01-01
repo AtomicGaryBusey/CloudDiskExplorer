@@ -670,3 +670,142 @@ def test_marks_are_not_kept_for_another_disk_that_got_the_name_while_the_gui_ran
     cli.main(["remove", "kb"])
     cli.main(["add", "kb", str(tmp_path / "three.img")])
     assert app.note_known_bad("kb", "0", [row], "all", "b", at) is None and app.known_bad("kb", "0", "/a") is None and knownbad.recall("kb") == {}
+
+
+def test_the_commands_known_bad_files_are_marked_in_the_gui(volume, tmp_path, server, capsysbinary, monkeypatch):  # noqa: F811
+    """Only the GUI's own job marked them: a file that `cdexp hashset` had just named was then shown there with no question."""
+    from cdexp import knownbad
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    cli.main(["add", "kb", str(image)])
+    cli.main(["index", "kb"])
+    app = server.app
+    assert app.known_bad("kb", "0", "/owned.txt") is None           # asked before, so that what comes later is seen while it runs
+    capsysbinary.readouterr()
+    cli.main(["hashset", "kb", "-v", "0", "--known-bad", str(listed)])
+    said = capsysbinary.readouterr()
+    assert b"/owned.txt" in said.out and b"1 known-bad file(s) are marked for the GUI" in said.err
+    sets = app.known_bad("kb", "0", "/owned.txt")
+    assert sets and "owned.txt" in sets and app.known_bad("kb", "0", "/ea.txt") is None
+    assert knownbad.recall("kb")["0"].compared == "live"
+    # two servers that know of more than the file does not write in turn for ever
+    app.note_known_bad("kb", "0", [{"path": "/b", "verdict": "known-bad", "sets": "s", "sha256": "0" * 64}])
+    written = []
+    monkeypatch.setattr(knownbad, "keep", lambda *args, keep=knownbad.keep: written.append(1) or keep(*args))
+    from cdexp.gui.server import App
+    other = App()
+    for one in (other, app, other, app):
+        assert one.known_bad("kb", "0", "/b") == "s" and one.known_bad("kb", "0", "/owned.txt") == sets
+    assert written == []
+    # where they cannot be kept the command says so, and gives its rows all the same
+    with monkeypatch.context() as patch:
+        patch.setattr(knownbad, "keep", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        cli.main(["hashset", "kb", "-v", "0", "--known-bad", str(listed)])
+    said = capsysbinary.readouterr()
+    assert b"/owned.txt" in said.out and b"not marked for the GUI: No space left on device" in said.err
+    # removed and added again in a terminal: that clears the marks of a server that runs, too
+    cli.main(["remove", "kb"])
+    cli.main(["add", "kb", str(image)])
+    assert app.known_bad("kb", "0", "/owned.txt") is None and knownbad.recall("kb") == {}
+    # a disk that is not saved
+    capsysbinary.readouterr()
+    cli.main(["hashset", str(image), "-v", "0", "--known-bad", str(listed)])
+    assert b"marked for the GUI" not in capsysbinary.readouterr().err and not list((cli.CONFIG / "known-bad").glob("*.json"))
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_marks_written_just_before_the_gui_writes_its_own_are_read(tmp_path, monkeypatch, late):
+    """The GUI took the file that it wrote as read: what `cdexp hashset` had put there a moment before was in it, and not in the GUI, which
+    then showed that file with no question (the commit's security review, 2026-12-31)."""
+    from cdexp import knownbad
+    from cdexp.gui.server import App
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["add", "kb", str(tmp_path / "one.img")])
+    source, keep, recall, app = knownbad.evidence("kb"), knownbad.keep, knownbad.recall, App()
+    mine = [{"path": "/mine", "verdict": "known-bad", "sets": "s", "sha256": "1" * 64}]
+
+    def other(label, path):
+        keep("kb", label, knownbad.Marks("b", "all", {path: "s"}, {}), source)
+
+    def after_another(*args):
+        monkeypatch.setattr(knownbad, "keep", keep)
+        other("0", "/command")
+        other("1", "/second")
+        return keep(*args)
+
+    def read_before_another(name):
+        monkeypatch.setattr(knownbad, "recall", recall)
+        read = recall(name)
+        other("0", "/command")
+        other("1", "/second")
+        return read
+
+    if late:            # its own marks were found while the kept ones could not be read
+        with monkeypatch.context() as patch:
+            patch.setattr(knownbad, "recall", lambda name: (_ for _ in ()).throw(knownbad.Unread("busy", lasting=False)))
+            assert "were not saved" in app.note_known_bad("kb", "0", mine, "all", "b")
+        monkeypatch.setattr(knownbad, "recall", read_before_another)
+        app.known_bad("kb", "0", "/mine")
+    else:
+        assert app.known_bad("kb", "0", "/mine") is None
+        monkeypatch.setattr(knownbad, "keep", after_another)
+        assert app.note_known_bad("kb", "0", mine, "all", "b") is None
+    assert knownbad.keep is keep and knownbad.recall is recall          # (the other process did write in between)
+    assert [app.known_bad("kb", *one) for one in (("0", "/command"), ("1", "/second"), ("0", "/mine"))] == ["s"] * 3
+    assert knownbad.recall("kb")["0"].files == {"/command": "s", "/mine": "s"}
+
+
+def test_two_processes_that_read_different_indexes_of_a_disk_do_not_write_in_turn(tmp_path, monkeypatch):
+    """Each put its own index build back over the other's, at every look at a file."""
+    from cdexp import knownbad
+    from cdexp.gui.server import App
+
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
+    cli.main(["add", "kb", str(tmp_path / "one.img")])
+    one, two = App(), App()
+    for app, build, path in ((one, "b", "/one"), (two, "c", "/two")):
+        assert app.note_known_bad("kb", "0", [{"path": path, "verdict": "known-bad", "sets": "s", "sha256": "1" * 64}], "all", build) is None
+    written = []
+    monkeypatch.setattr(knownbad, "keep", lambda *args, keep=knownbad.keep: written.append(1) or keep(*args))
+    for app in (one, two) * 3:
+        assert app.known_bad("kb", "0", "/one") == app.known_bad("kb", "0", "/two") == "s"
+        assert (app.known_bad_compared("kb", "0", "c"), app.known_bad_compared("kb", "0", "b")) == ("all", "no")
+    assert written == [] and knownbad.recall("kb")["0"].build == "c"
+
+
+@pytest.mark.parametrize("fault", ["output", "rows"])
+def test_the_marks_are_kept_where_the_commands_output_ends_early(volume, tmp_path, capsysbinary, monkeypatch, fault):
+    """`cdexp hashset ... | head`: no mark was kept of any file (the commit's security review, 2026-12-31). Where the rows themselves fail,
+    those seen are kept, and the volume does not count as wholly looked up."""
+    from cdexp import knownbad, ops
+
+    image, contents = volume
+    listed = tmp_path / "bad.sha256"
+    listed.write_text("".join(hashlib.sha256(contents[name]).hexdigest() + "\n" for name in ("owned.txt", "ea.txt")))
+    cli.main(["add", "kb", str(image)])
+    cli.main(["index", "kb"])
+
+    def emit(result, *_):
+        next(iter(result.rows))
+        raise BrokenPipeError
+
+    run = ops.run_hashset
+
+    def failing(*args):
+        result = run(*args)
+        result.rows = (row if n == 0 else 1 // 0 for n, row in enumerate(result.rows))
+        return result
+
+    if fault == "output":
+        monkeypatch.setattr(cli, "_emit", emit)
+    else:
+        monkeypatch.setattr(ops, "run_hashset", failing)
+    args = cli.argparse.Namespace(disk="kb", volume="0", known_good=[], known_bad=[str(listed)], sets=[], path=[], show="known-bad", deleted=False,
+                                  max_size=None, format="csv", output=None)
+    with pytest.raises(BrokenPipeError if fault == "output" else ZeroDivisionError):
+        cli.cmd_hashset(args)
+    kept = knownbad.recall("kb")["0"]
+    assert (len(kept.files), kept.compared) == ((2, "live") if fault == "output" else (1, "part"))

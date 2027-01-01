@@ -216,8 +216,8 @@ class App:
         # {disk: how often its name was given up}
         self._known_bad_compared: dict[tuple[str, str], tuple] = {}
         self._forgotten: dict[str, int] = {}
-        # {disk: what its name stood for (knownbad.evidence) when its marks of an earlier run were read}
-        self._recalled: dict[str, str | None] = {}
+        # {disk: what its name stood for (knownbad.evidence) when its kept marks were read, and the file of them (knownbad.state)}
+        self._recalled: dict[str, tuple] = {}
         self._marks_unread: dict[str, str] = {}     # {disk: why its kept marks could not be read}: each file is asked about
         self._marks = threading.Lock()              # held around those files, and never taken under self.lock
 
@@ -229,40 +229,48 @@ class App:
             return self._forgotten.get(name, 0)
 
     def _recall(self, name: str) -> None:
-        """The marks that an earlier run of the GUI kept for this disk, taken in once; and again where its name stands for another disk
-        since (`cdexp add`, or a cloud disk closed and opened): what is held is then not that one's."""
-        if name in self._recalled:
+        """The marks that an earlier run of the GUI, or `cdexp hashset`, kept for this disk, taken in once, and again when another process
+        has written more. Where its name stands for another disk since (`cdexp add`, or a cloud disk closed and opened), or the disk was
+        removed there, what is held is not that one's."""
+        before = self._recalled.get(name)
+        if before is not None:
             try:
-                if knownbad.evidence(name) == self._recalled.get(name):
-                    return
+                now = knownbad.evidence(name), knownbad.state(name)
             except knownbad.Unread:         # not told now: as before
                 return
-            self.forget_known_bad(name, removed=False)
-        with self._marks:
-            if name in self._recalled:
+            if now == before:
                 return
-            source = None
+            if now[0] != before[0] or now[1] is None:
+                self.forget_known_bad(name, removed=False)
+        with self._marks:
+            if self._recalled.get(name) != before and name in self._recalled:       # (another request did it)
+                return
+            source, there = None, knownbad.state(name)
             try:
                 source = knownbad.evidence(name)
                 kept = knownbad.recall(name)
             except knownbad.Unread as exc:
                 self._marks_unread[name] = str(exc)
                 if exc.lasting:
-                    self._recalled[name] = source
+                    self._recalled[name] = source, there
                 return
             self._marks_unread.pop(name, None)
-            late = {}           # found by a job of this run while the kept ones could not be read
+            late = {}           # found by this run, as while the kept ones could not be read
             with self.lock:
                 for label in {label for disk, label in self._known_bad_compared if disk == name}:
-                    late[label] = self._marks_of(name, label)
+                    held = self._marks_of(name, label)
+                    # what another process wrote after this one had read is the later of the two: else each puts its own index build back
+                    late[label] = knownbad.joined(held, kept[label]) if before is not None and label in kept else knownbad.joined(kept.get(label), held)
                 for label in {*kept, *late}:
-                    marks = knownbad.joined(kept.get(label), late[label]) if label in late else kept[label]
+                    marks = late[label] if label in late else kept[label]
                     self._known_bad[name, label], self._known_bad_contents[name, label] = marks.files, marks.contents
                     self._known_bad_compared[name, label] = (marks.build, marks.compared)
-                self._recalled[name] = source
+                self._recalled[name] = source, there
             for label, marks in late.items():
+                if marks == kept.get(label):
+                    continue
                 try:
-                    knownbad.keep(name, label, marks, source)
+                    self._recalled[name] = source, knownbad.keep(name, label, marks, source, self._recalled[name][1])
                 except (OSError, knownbad.Unread):      # (its job has said that they were not saved)
                     pass
 
@@ -283,17 +291,17 @@ class App:
         """A finished hash-set job's rows: each file it matched to a known-bad set, by path (a deleted file and a
         live one at the same path are both asked about: the cautious reading). `at`: times_forgotten when the job started. If the
         name was given up since, the rows are another disk's, and nothing is noted. Returns what to tell where they could not be kept."""
-        rows = [r for r in rows if r.get("verdict") == "known-bad" and r.get("path")]
-        found = {str(r["path"]): str(r.get("sets") or "a known-bad hash set") for r in rows}
-        contents = {r["sha256"]: str(r.get("sets") or "a known-bad hash set") for r in rows if r.get("sha256")}
+        found = knownbad.Found()
+        for _ in found.seen(rows):
+            pass
         self._recall(name)
         with self._marks:
             with self.lock:
                 if at is not None and at != self._forgotten.get(name, 0):
                     return None
-                if found:
-                    self._known_bad.setdefault((name, label), {}).update(found)
-                    self._known_bad_contents.setdefault((name, label), {}).update(contents)
+                if found.files:
+                    self._known_bad.setdefault((name, label), {}).update(found.files)
+                    self._known_bad_contents.setdefault((name, label), {}).update(found.contents)
                 read, before = self._known_bad_compared.get((name, label), (None, "no"))
                 most = max(before if read == build else "no", compared, key=knownbad.COMPARED.index)
                 self._known_bad_compared[name, label] = (build, most)
@@ -302,7 +310,8 @@ class App:
                 try:
                     if name not in self._recalled:
                         raise knownbad.Unread(self._marks_unread.get(name, "the disk was removed"), lasting=False)
-                    knownbad.keep(name, label, marks, self._recalled[name])
+                    source, seen = self._recalled[name]
+                    self._recalled[name] = source, knownbad.keep(name, label, marks, source, seen)
                 except (OSError, knownbad.Unread) as exc:
                     return (f"the known-bad marks were not saved ({getattr(exc, 'strerror', None) or exc}): after a restart of the GUI it "
                             f"does not ask before such a file is shown or downloaded, until the hash sets are run again")

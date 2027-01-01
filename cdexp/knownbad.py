@@ -1,4 +1,4 @@
-"""The files of a saved disk that the GUI's hash-set jobs matched to a known-bad set, kept over a restart of the GUI.
+"""The files of a saved disk that a hash-set job of the GUI, or `cdexp hashset`, matched to a known-bad set, kept for the GUI.
 
 The GUI asks before it shows or downloads such a file. In memory alone, the marks were gone with the server, and a person who opened
 the disk again was shown the file with no question. One file for each saved disk, CONFIG/known-bad/DIGEST.json: for each volume the
@@ -38,6 +38,34 @@ class Unread(Exception):
     def __init__(self, why: str, lasting: bool):
         super().__init__(why)
         self.lasting = lasting
+
+
+class Found:
+    """What the rows of a hash-set run mark: gathered while they pass, as a run is read once."""
+
+    def __init__(self):
+        self.files: dict[str, str] = {}
+        self.contents: dict[str, str] = {}
+        self.whole = False              # every row was seen
+
+    def seen(self, rows):
+        for row in rows:
+            if row.get("verdict") == "known-bad" and row.get("path"):
+                sets = str(row.get("sets") or "a known-bad hash set")
+                self.files[str(row["path"])] = sets
+                if row.get("sha256"):
+                    self.contents[row["sha256"]] = sets
+            yield row
+        self.whole = True
+
+
+def state(name: str) -> tuple[int, int, int] | None:
+    """What tells that another process has written a disk's marks since; None where there are none."""
+    try:
+        held = _file(name).stat()
+    except OSError:
+        return None
+    return held.st_mtime_ns, held.st_size, held.st_ino
 
 
 def evidence(name: str) -> str | None:
@@ -82,20 +110,23 @@ def recall(name: str) -> dict[str, Marks]:
         raise Unread("the file is damaged", lasting=True) from None
 
 
-def keep(name: str, label: str, marks: Marks, source: str | None) -> None:
+def keep(name: str, label: str, marks: Marks, source: str | None,
+         seen: tuple[int, int, int] | None = None) -> tuple[int, int, int] | None:
     """Keep a volume's marks, with those that another GUI kept since. `source`: the evidence() that they were found in. OSError where they
     cannot be written, and Unread where those that are there cannot be read (they are not written over), or the name stands for another
-    disk now."""
+    disk now. `seen`: the state() of what the caller has read. Returns the state() that it can take as read: the new one, or still `seen`
+    where another process had written more since, which the caller has not read."""
     if source is None:
-        return
+        return seen
     path = _file(name)
     private.mkdir(path.parent)
     with private._one_at_a_time(path.parent):           # another GUI's marks, kept between the reading and the writing, would be lost
         if source != evidence(name):
             raise Unread("the disk's name was given to another one", lasting=False)
-        others = recall(name)
+        there, others = state(name), recall(name)
         others[label] = joined(others.get(label), marks)
         private.write_text(path, json.dumps({"source": source, "volumes": {one: _packed(held) for one, held in others.items()}}))
+        return state(name) if there == seen else seen
 
 
 def joined(before: Marks | None, marks: Marks) -> Marks:
