@@ -22,6 +22,22 @@ server's side (2027-01-01), for the command line, the API and the GUI alike.
 7. **Limits:** one line of a session file can have many megabytes. What is cut is given with its full size, and a file that was not read whole, or whose last line
    has no end, says so.
 
+## Both ways to install on Windows
+
+Many of these apps can be installed for one account or for all (the owner's requirement, 2027-01-01). Each app's places are listed, looked for and collected for both:
+
+| | For one account | For all accounts |
+|---|---|---|
+| Program | `AppData\Local\Programs`, `AppData\Local`, `.local\bin`, npm's folder in `AppData\Roaming` | `Program Files`, `Program Files (x86)`, `ProgramData` |
+| Installed list | `NTUSER.DAT`, `Software\Microsoft\Windows\CurrentVersion\Uninstall` | the same key in the `SOFTWARE` hive, and `WOW6432Node` |
+| Starts by itself | the `Run` key in `NTUSER.DAT`, the account's Startup folder, its tasks | the `Run` key in `SOFTWARE`, services, tasks |
+| Settings set by an administrator | the account's `Software\Policies` | `Software\Policies`, `ProgramData`, `Program Files` |
+| Store package | data in the account's `AppData\Local\Packages` | the program in `Program Files\WindowsApps` |
+
+- An app says for which account it is installed, or for all. The data is in the accounts' profiles in both cases, so an app installed for all can have been used by some only.
+- Both can be there at once, in two versions: both are given.
+- A data folder with no program found says that, and no more: the app was removed, is a portable copy, or another app made the folder.
+
 ## Keys and sign-ins
 
 A row names the kind, the place and the length of a key, and never the key. That is a rule for the rows alone, and no promise about cdexp: reading, searching or
