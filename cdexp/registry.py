@@ -807,7 +807,10 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
     found, first, others = Values(), {}, {}
     quoted = repr if max_bytes is None else _short_repr
     skipped, skipped_bytes = Capped(8), 0
+    given, problems = 0, getattr(key, "problems", ())
+    known = len(problems)
     for i, value in enumerate(key.values()):
+        given += 1
         if i >= limit:
             _note(key, notes, f"key {quoted(key.name)}: more than {limit} values, the rest not read")
             found.whole = False
@@ -842,6 +845,10 @@ def values(key, notes: list | None = None, unreadable: list | None = None, limit
                 unreadable.append(name)
         for text in getattr(value, "notes", ()):         # also on the hive already (hivecells.KeyValue.value)
             _note(key, notes, text)
+    counted = getattr(getattr(getattr(key, "cell", None), "ValueList", None), "Count", given)
+    # what the hive reader could not read is not among them: it raises nothing, and puts it in the key's problems
+    if given < counted or len(problems) > known:
+        found.whole = False
     for folded, names in others.items():
         _note(key, notes, f"key {quoted(key.name)}: {len(names) + 1} values whose names differ only in case "
                           f"({', '.join(quoted(n) for n in [first[folded], *names][:8])}); the first, "

@@ -321,6 +321,8 @@ class Finder:
             self.not_whole[path] = None
         for text in said[:MAX_ALIKE]:
             self._tell(path, "values", text)
+        if not values.whole and len(key.problems):
+            self._tell(path, "values", f"key {key.name[:255]!r}: not read whole: {'; '.join(list(key.problems)[:3])[:500]}")
         if unreadable:
             self._tell(path, "values", f"key {key.name[:255]!r}: not read: {len(unreadable)} value(s) ({', '.join(repr(n[:100]) for n in unreadable[:5])})")
         return values

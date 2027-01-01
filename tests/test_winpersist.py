@@ -203,6 +203,14 @@ def test_a_folder_that_could_not_be_read_ends_the_search(tmp_path, monkeypatch):
     assert _one(rows, "service")["target_state"] == "not known: / could not be read"
 
 
+def test_a_deleted_file_is_named_before_a_folder_that_could_not_be_read(tmp_path, monkeypatch):
+    from cdexp import index as index_
+
+    monkeypatch.setattr(index_.Index, "unread_above", lambda self, path: ("/Program Files", "x") if path.startswith("/Program Files/") else None)
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program.exe": b"MZ"}, deleted=["/Program.exe"])
+    assert _one(rows, "service")["target_state"] == "deleted"
+
+
 def test_the_system_hive_s_other_places_and_its_control_sets(tmp_path, monkeypatch):
     control = {"Control\\Session Manager": {"BootExecute": ["autocheck autochk *", "evil"]}, "Control\\Lsa": {"Security Packages": ["kerberos", "mimilib"]},
                "Control\\Print\\Monitors\\Mon": {"Driver": "mon.dll"}, "Control\\Session Manager\\AppCertDlls": {"x": "C:\\c.dll"}}
@@ -409,6 +417,31 @@ def test_other_values_take_no_room_from_those_that_matter(tmp_path, monkeypatch)
         SYSTEM: _system({"one": {**fat, **svc}, "one\\Parameters": {**fat, "ServiceDll": "C:\\bad.dll"}})})
     assert _one(rows, "image file debugger")["program"] == "C:\\d.exe" and _one(rows, "service")["library"] == "C:\\bad.dll"
     assert _one(rows, "service")["note"] is None and result.summary["not_whole"] == []
+
+
+@pytest.mark.parametrize("damage", ["cells", "list", "count", "name"])
+def test_a_service_whose_values_are_damaged_is_listed(tmp_path, monkeypatch, damage):
+    """The commit security review of 36629368: the hive reader leaves out a value whose cell it cannot read, and raises nothing."""
+    hive = bytearray(_system({"evil": {"Type": 16, "ImagePath": "C:\\evil.exe"}, "good": SERVICES["web"]}))
+    key = hive.index(b"evil") - 76                          # the key's record: "nk", then its fields
+    assert hive[key:key + 2] == b"nk"
+    count, listed = struct.unpack_from("<Ii", hive, key + 36)
+    assert count == 2
+    cells = 4096 + listed + 4
+    if damage == "cells":
+        struct.pack_into("<2i", hive, cells, 0x7FFFFF0, 0x7FFFFF8)
+    elif damage == "list":
+        struct.pack_into("<i", hive, key + 40, 0x7FFFFF0)
+    elif damage == "count":
+        struct.pack_into("<I", hive, key + 36, 0)
+    else:
+        for at in struct.unpack_from("<2i", hive, cells):
+            hive[4096 + at + 4 + 20:4096 + at + 4 + 23] = b"???"            # other names: whole, and no service
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: bytes(hive)})
+    services = [r["label"] for r in rows if r["kind"] == "service"]
+    assert services == (["good"] if damage == "name" else ["evil", "good"])
+    assert result.summary["not_whole"] == ([] if damage == "name" else [SYSTEM])
+    assert damage == "name" or "whether it is a service is not known" in next(r["note"] for r in rows if r["label"] == "evil")
 
 
 def test_a_library_that_was_not_read_is_said_on_its_row(tmp_path, monkeypatch):
