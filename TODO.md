@@ -299,9 +299,9 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
 
 From the engineering review of the commits of January 1. The first two were run here on made-up data; the others are as reported, not yet run:
 
-- [ ] `evtx`: a record past the end of a chunk's records is said to follow on from them by its number alone, also where other bytes lie between. It
+- [x] `evtx`: a record past the end of a chunk's records is said to follow on from them by its number alone, also where other bytes lie between. It
   can then be an earlier use's. The place has to be right too (`chunk_records`, `follows`). 0.1.1 passes such a record by with no word.
-- [ ] `crypto-inventory`: a planted `/etc/passwd` that spells a Windows home in another case (`/users/alice`) gives that account's SSH key a second
+- [x] `crypto-inventory`: a planted `/etc/passwd` that spells a Windows home in another case (`/users/alice`) gives that account's SSH key a second
   row, with the wrong user. 0.1.1 gives no row, or the wrong user alone.
 - [ ] `launched`: `..` in an install folder or a program's path is not resolved before it is compared with the account's own folders; a folder two levels
   below `AppData\Local` that programs share is taken as a program's own.

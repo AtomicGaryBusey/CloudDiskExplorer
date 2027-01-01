@@ -161,6 +161,17 @@ def test_a_planted_passwd_changes_nothing_of_a_windows_account(tmp_path, monkeyp
     assert [(r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key"] == [("/Users/ann/.ssh/Authorized_Keys:1", "user ann")]
 
 
+@pytest.mark.parametrize("home", ["/users/ann", "/Users/ANN/", "//Users/ann"])
+def test_nor_does_one_that_writes_the_folder_in_another_way(tmp_path, monkeypatch, home):
+    """The engineering review of 2027-01-01: in other letters, the key had a second row, with the planted file's user."""
+    key = f"ssh-rsa {_ssh_rsa(2048)}\n".encode()
+    rows, _ = cryptoinv.find(None, None, _volume(tmp_path, monkeypatch, {
+        "/Users/ann/.ssh/authorized_keys": key, "/Users/ann/work/.ssh/authorized_keys": key,
+        "/etc/passwd": f"kim:x:1000:1000::{home}:/bin/sh\nsvc:x:1001:1001::/Users/ann/work:/bin/sh\n".encode()}))
+    assert sorted((r["source"], r["detail"]) for r in rows if r["kind"] == "ssh-authorized-key") == [
+        ("/Users/ann/.ssh/authorized_keys:1", "user ann"), ("/Users/ann/work/.ssh/authorized_keys:1", "user svc")]
+
+
 def test_the_table_itself():
     c = cryptoinv.classify
     assert c("RSA", 4096) == "quantum-vulnerable" and c("RSA", 1024) == "broken now" and c("DSA", 2048) == "broken now"

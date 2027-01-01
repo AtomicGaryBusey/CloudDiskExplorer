@@ -301,8 +301,11 @@ def ssh(inv: Inventory, homes: list) -> None:
                     _ssh_config(inv, inner["path"], inv.reader.text(inner) or "")
     others = dict(_other_homes(inv))            # what /etc/passwd says of one of these (a file can be planted) changes nothing of it
     linux = {home for home, _ in homes} - set(others)
+    told = {home.lower() for home in others}
     for home, user in {**dict(homes), **others}.items():
         for row in inv.reader.children(f"{home}/.ssh") or _any_case(inv, f"{home}/.ssh"):
+            if home in linux and row["path"].lower().rsplit("/", 2)[0] in told:
+                continue                        # one of theirs, written in other letters there
             name = named(row, home in linux)
             if row["kind"] != "file":
                 continue
