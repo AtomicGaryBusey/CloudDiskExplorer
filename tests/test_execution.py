@@ -915,7 +915,10 @@ def test_launched_names_the_store_package_a_program_is_in():
     held, registered = winruns._packages_of, {photos: {"bob", "ann"}}
     assert held([f"C:\\Program Files\\WindowsApps\\{old}\\Microsoft.Photos.exe", f"c:\\program files\\windowsapps\\{photos}\\microsoft.photos.exe"], registered) == (
         f"{old.lower()} (not registered for an account now: an earlier version, or removed) | {photos} (registered for ann, bob)")
-    assert held([f"\\Device\\HarddiskVolume3\\Program Files\\WindowsApps\\{photos}\\x.exe"], registered) == f"{photos} (registered for ann, bob)"
+    assert held([f"\\Device\\HarddiskVolume3\\Program Files\\WindowsApps\\{photos}\\x.exe"], registered) == (
+        f"{photos} (registered for ann, bob; its path names a device, not a drive, so which volume was not checked)")
+    both = [f"\\Device\\HarddiskVolume3\\Program Files\\WindowsApps\\{photos}\\x.exe", f"C:\\Program Files\\WindowsApps\\{photos}\\x.exe"]
+    assert held(both, registered) == held(both[::-1], registered) == f"{photos} (registered for ann, bob)"
     for other in (f"D:\\Program Files\\WindowsApps\\{photos}\\x.exe", f"C:\\Users\\ann\\Program Files\\WindowsApps\\{photos}\\x.exe",
                   f"C:\\Program Files\\WindowsApps\\{photos}\\..\\..\\..\\Temp\\x.exe", "C:\\Program Files\\WindowsApps\\x.exe", "x.exe"):
         assert held([other], registered) is None, other
@@ -943,11 +946,14 @@ def test_launched_says_which_packages_it_does_not_know(monkeypatch):
     monkeypatch.setattr(ops, "run_prefetch", lambda s, o, l: types.SimpleNamespace(rows=[]))
     monkeypatch.setattr(ops, "run_jumplists", lambda s, o, l: types.SimpleNamespace(rows=[]))
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
-        {"programs": [{"name": "Nmap 7.91"}], "store_packages": [{"package": full, "user": "ann"}], "store_packages_not_read": ["kim"],
+        {"programs": [{"name": "Nmap 7.91"}], "store_packages": [
+            {"package": full, "user": "ann", "profile": "\\users\\ann", "hive": "/Users/ann/x/UsrClass.dat"},
+            {"package": full, "user": "bob", "profile": None, "hive": "/made/bob/UsrClass.dat"}], "store_packages_not_read": ["kim"],
          "store_packages_accounts_left_out": True}])
     got = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
     row, = got.rows
-    assert row["store_package"] == f"{full.lower()} (registered for ann)"
+    assert row["store_package"] == (f"{full.lower()} (registered for an account unknown, in /made/bob/UsrClass.dat, ann; "
+                                    "its path names a device, not a drive, so which volume was not checked)")
     assert got.summary["ran_not_installed"] == ["Skype.exe"]        # the account can write its registration: nothing leaves the list for it
     assert any("the packages registered for 1 account(s) could not be read, or not in full (kim)" in n for n in got.notes)
     assert any(n.startswith("more UsrClass.dat files than are read") for n in got.notes)

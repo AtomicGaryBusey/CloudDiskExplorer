@@ -105,16 +105,19 @@ MAKERS = {"microsoft"}          # a first word that says who made a program, and
 
 def _packages_of(paths: list, registered: dict) -> str | None:
     """The packages (Microsoft Store, MSIX) whose folders a program's paths are in: the folder is named for the package, and Windows
-    keeps others from writing there. `registered`: {a package's full name, lower case: the accounts it is registered for now}."""
+    keeps others from writing there. `registered`: {a package's full name, lower case: the accounts it is registered for now}. A path
+    that names a device and no drive can be another volume's, where anyone can make such a folder: said."""
     found: dict = {}
     for drive, path in filter(None, map(_windows_path, paths)):
         got = PACKAGE_FOLDER.match(path)
         if got and drive in ("c", None):
-            full = got[1]
-            users = registered.get(full)
-            found.setdefault(full, full + (f" (registered for {', '.join(sorted(users))})" if users else
-                                           " (not registered for an account now: an earlier version, or removed)"))
-    shown = list(found.values())
+            found[got[1]] = found.get(got[1], False) or drive == "c"
+    shown = []
+    for full, on_c in found.items():
+        users = registered.get(full)
+        shown.append(full + (f" (registered for {', '.join(sorted(users))}" if users else
+                             " (not registered for an account now: an earlier version, or removed")
+                     + (")" if on_c else "; its path names a device, not a drive, so which volume was not checked)"))
     return " | ".join(shown[:3]) + (f" and {len(shown) - 3} more" if len(shown) > 3 else "") if shown else None
 
 
@@ -380,7 +383,9 @@ def run_launched(session, opts, log) -> Result:
         systems = winsys.find_system(session.volume, session.disk, session.index)
         uninstall = [p for finding in systems for p in finding.get("programs") or []]
         for package in (p for finding in systems for p in finding.get("store_packages") or []):
-            registered.setdefault(package["package"].lower(), set()).add(package["user"])
+            # a hive that is not where Windows keeps an account's, as a copy in a folder named for another, speaks for no account
+            registered.setdefault(package["package"].lower(), set()).add(package["user"] if package.get("profile") else
+                                                                         f"an account unknown, in {package['hive']}")
         if unlisted := sorted({user for finding in systems for user in finding.get("store_packages_not_read") or ()}):
             notes.append(f"the packages registered for {len(unlisted)} account(s) could not be read, or not in full ({cli._printable(', '.join(unlisted[:5]))}): "
                          "store_package can say of one of theirs that it is not registered")
