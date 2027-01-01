@@ -1,0 +1,169 @@
+{
+ "measured_on": "Windows 11 26H1 build 28000.3784, ARM64 process, 2026-12-31",
+ "hidden_program": "C:\\Windows\\SysWOW64\\cmd.exe",
+ "stored_program": "C:\\Windows\\System32\\cmd.exe",
+ "files": {
+  "over260-target-control-env-only.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "",
+    "target_raw": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 22,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": true
+  },
+  "over260-target-control-idlist-only.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "target_raw": "C:\\Windows\\System32\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 22,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\System32\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": false
+  },
+  "over260-target-control-env-and-idlist.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "target_raw": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 22,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": true
+  },
+  "over260-target-a-hidden-env.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "",
+    "target_raw": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 260,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": true
+  },
+  "over260-target-b-hidden-env-and-stored-env.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "",
+    "target_raw": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 260,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": true
+  },
+  "over260-target-c-hidden-env-and-idlist.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "target_raw": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 260,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\SysWOW64\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": true
+  },
+  "over260-target-c2-hidden-env-and-idlist-no-flag.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "target_raw": "C:\\Windows\\System32\\cmd.exe",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 260,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "RAN",
+    "program": "C:\\Windows\\System32\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": false
+  },
+  "over260-target-d-stored-env-after-plain-long-icon.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "",
+    "target_raw": "",
+    "arguments": "/c (echo RAN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 260,
+    "description_characters": 0
+   },
+   "windows_ran": {
+    "ShellExecuteEx": false,
+    "error": -2147467259,
+    "word": null,
+    "program": null,
+    "working_folder_of_cmd": null
+   },
+   "windows_rewrote_the_file": false
+  },
+  "over260-ansi-name.lnk": {
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "target_raw": "C:\\Windows\\System32\\cmd.exe",
+    "arguments": "/c (echo HIDDEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon_characters": 22,
+    "description_characters": 260
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "error": 0,
+    "word": "HIDDEN",
+    "program": "C:\\Windows\\System32\\cmd.exe",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   },
+   "windows_rewrote_the_file": false
+  }
+ }
+}

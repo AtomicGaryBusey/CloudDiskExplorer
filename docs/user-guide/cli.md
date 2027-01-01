@@ -3556,7 +3556,10 @@ languages. The column `note` says what is damaged, or when two parts of a shortc
 working folder, and the icon. It reads the next texts from that position, not from the end of the long text. Thus a shortcut
 can show one command to many programs, and run a different one. Attackers used this in 2025 ([HarfangLab](https://harfanglab.io/insidethelab/sadfuture-xdspy-latest-evolution/)).
 For such a file, cdexp shows what Windows reads and runs, and `note` gives the texts that other programs can show. This was compared with
-Windows 11 on six files made for the test. `jumplists` does the same.
+Windows 11 on files made for the test. `jumplists` does the same.
+
+A shortcut can also name its program in two places. If `note` says that the environment variable block names another target, Windows 11
+runs that one, unless the note says that it does not.
 
 > **Warning.** Version 0.1.1 and earlier show the other command, the one that does not run. Their note says only that a text is too long
 > and that other programs can show the shortcut differently.

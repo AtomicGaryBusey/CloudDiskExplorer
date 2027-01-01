@@ -426,13 +426,15 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
         at, windows_at = _string_data(data, at, flags, link)
     else:
         windows_at = None
+    unused = None                   # a target that only readers that go by the stored lengths come to
     if at is not None:
         _extra_data(data, at, link, whole)
     if windows_at is not None:      # blocks there count before the others, and what else is there is no fault: it is the rest of a text
         hidden = Shortcut()
         count = _extra_data(data, windows_at, hidden, whole)
         unread = [p for p in hidden.problems if "after its end mark" not in p]
-        if count and unread:
+        kind = int.from_bytes(data[windows_at + 4:windows_at + 8], "little")
+        if unread and (count or 0xA0000001 <= kind <= 0xA000000C or MAX_LNK <= len(data)):      # else the rest of an ordinary text
             link.problems.append(f"Windows reads on from inside the overlong text, where {count} blocks of extra data were read, not all of them "
                                  f"whole: the target and the computer's name can be others than shown ({'; '.join(unread[:3])}"
                                  + (f"; and {len(unread) - 3} more)" if len(unread) > 3 else ")"))
@@ -441,19 +443,24 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
         if blocks:
             link.problems.append("Windows reads on from inside the overlong text, and blocks of extra data are there too: they are shown here. By the "
                                  "lengths that are stored: " + _said({name: (str(value), 0) for name in blocks if (value := getattr(link, name)) is not None}, list(blocks)))
+        unused = link.environment_path if hidden.environment_path is None else None
         for name, value in blocks.items():
             setattr(link, name, value)
     if link.target_path is None:
         link.target_path = link.id_list_path
     named = link.environment_path
-    if named and link.target_path is None:
+    if unused:
+        link.problems.append(f"its environment variable block names {unused}, but Windows does not read that block: it reads on from inside the "
+                             "overlong text (Windows 11, measured)" + ("" if link.target_path else ". No other target was found"))
+    elif named and link.target_path is None:
         link.target_path = named
         if not flags & 0x200:
             link.problems.append("its target is its environment variable block's; the header's flag for that block is "
                                  "not set")
     elif named and not any(_same_target(named, path) for path in (link.target_path, link.id_list_path) if path):
         link.problems.append(f"its environment variable block names another target: {named}"
-                             + ("" if flags & 0x200 else " (the header's flag for that block is not set)"))
+                             + (". Windows 11 ran that one in a test" if flags & 0x200 else
+                                " (the header's flag for that block is not set). Windows 11 did not run that one in a test"))
     return link
 
 

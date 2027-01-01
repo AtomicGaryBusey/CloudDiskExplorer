@@ -19,4 +19,12 @@ The target is `C:\Windows\System32\cmd.exe`. Its command writes one word (WRITTE
 `C:\Users\Public\lnk-fx\ran.txt`. The files hold no LinkInfo and no extra data blocks, so no volume serial, computer name,
 network card address or account.
 
-`maker/` has the script that made them (`python make_fixtures.py C:\Users\Public\lnk-fx`, Windows only; it opens each file once).
+## Which program runs (`over260-target-*.lnk`, `over260-ansi-name.lnk`, `expected-target.json`)
+
+An EnvironmentVariableDataBlock inside the overlong icon, from character 260 on, names `C:\Windows\SysWOW64\cmd.exe`; the block
+stored after the strings, or the ID list, names `C:\Windows\System32\cmd.exe`. The program that ran was asked of Windows by its
+process handle. The three `target-control-*` files have nothing over the limit.
+
+Windows rewrites a shortcut when it opens it and the target came from an environment block (`windows_rewrote_the_file`), and then
+adds a tracker block with this computer's name and a property store with the account's SID. The files here are the ones as made.
+Never commit a file after opening it on Windows.

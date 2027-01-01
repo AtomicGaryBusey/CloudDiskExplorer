@@ -477,6 +477,34 @@ def test_blocks_in_an_overlong_text_that_are_not_all_read_are_said(filler, said)
     assert said in note
 
 
+@pytest.mark.parametrize("first, cut", [(struct.pack("<II", 1 << 30, 0xA0000001), False), (struct.pack("<II", 1 << 30, 0x00200020), True)])
+def test_a_first_block_that_cannot_be_read_is_said(monkeypatch, first, cut):
+    """The security review's case: with no block read at all, nothing was said. A kind that Windows knows is no text, and where only the
+    start of the data was read, the rest of it can be there."""
+    raw = _lnk_with(_hiding(first + b"  " * 500, b""), 0x40 | 0x80)
+    if cut:
+        monkeypatch.setattr(shortcuts, "MAX_LNK", len(raw) - 100)
+    link = shortcuts.parse_lnk(raw)
+    assert sum("where 0 blocks of extra data were read, not all of them whole" in p for p in link.problems) == 1
+
+
+TARGETS = json.loads((OVER / "expected-target.json").read_text(encoding="utf-8"))["files"]
+
+
+@pytest.mark.parametrize("name", TARGETS)
+def test_the_target_that_windows_ran_is_shown_or_said(name):
+    """Windows 11 was asked which program it started for each of these files."""
+    link, ran = shortcuts.parse_lnk((OVER / name).read_bytes()), TARGETS[name]["windows_ran"]
+    said = [p for p in link.problems if p.startswith("its environment variable block names another target: ")]
+    if ran["program"] is None:                          # a block that only the stored lengths lead to: nothing ran
+        assert link.target_path is None and "names C:\\Windows\\System32\\cmd.exe, but Windows does not read that block" in " ".join(link.problems)
+    elif any(p.endswith(". Windows 11 ran that one in a test") for p in said):
+        assert f"target: {ran['program']}. Windows" in said[0]
+    else:
+        assert link.target_path.removeprefix("My Computer\\").lower() == ran["program"].lower()
+    assert ran["program"] is None or f"(echo {ran['word']}&cd)" in link.arguments
+
+
 def test_the_rest_of_an_ordinary_long_text_is_no_damage():
     link = shortcuts.parse_lnk(_lnk_with(_wstring("an icon " * 50), 0x40 | 0x80))
     assert link.problems == [_over_limit("icon", 400)]
@@ -533,7 +561,7 @@ def test_an_environment_blocks_path_against_the_shell_items(named, same):
     ids = root_item() + volume_item() + b"".join(file_item(n.upper(), n) for n in ("Users", "bob", "a.exe")) + b"\0\0"
     link = shortcuts.parse_lnk(_lnk_with(struct.pack("<H", len(ids)) + ids, 0x281, _environment(named) + bytes(4)))
     assert link.target_path == "My Computer\\C:\\Users\\bob\\a.exe"
-    assert link.problems == ([] if same else [f"its environment variable block names another target: {named}"])
+    assert link.problems == ([] if same else [f"its environment variable block names another target: {named}. Windows 11 ran that one in a test"])
 
 
 @pytest.mark.parametrize("named, note", [
@@ -544,7 +572,7 @@ def test_an_environment_block_that_names_another_target_is_said(named, note):
     link = shortcuts.parse_lnk(data)
     assert link.target_path == "C:\\Users\\x\\secret.docx" and link.machine_id == "desktop-7"
     assert link.problems == ([] if note is None else [
-        f"its environment variable block names another target: {named} (the header's flag for that block is not set)"])
+        f"its environment variable block names another target: {named} (the header's flag for that block is not set). Windows 11 did not run that one in a test"])
 
 
 def test_a_shortcut_cut_anywhere_says_so():
