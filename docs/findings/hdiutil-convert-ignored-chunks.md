@@ -104,8 +104,7 @@ correctness (integrity) bug, not a security vulnerability.
 
 Not tested: **encrypted sources.** On macOS 27.0.1, `hdiutil convert` asks for an encrypted source's passphrase in
 the system password window (SecurityAgent) and ignores `-stdinpass` and `-passphrase` for it, so it cannot be
-scripted. Network destinations (SMB) were not tried either. Not reported to Apple yet: whether to report it is the
-owner's call.
+scripted. Network destinations (SMB) were not tried either. Reported to Apple on 2026-12-31.
 
 ## Consequences
 
