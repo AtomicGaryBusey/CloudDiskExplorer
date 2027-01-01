@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import struct
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 from . import execution, files, registry, shortcuts, timezone, wmirepo
@@ -811,8 +811,13 @@ class Finder:
             usual = section in POLICY_WHEN and (number == "0" or not number.startswith("0"))
             for count, command in enumerate(c for c in found.get("cmdline", ()) if c):
                 (rest if count or not usual else runs).append((section, number, count, command, found.get("parameters", [])))
-        rooms: dict = {}
+        rooms: dict = defaultdict(lambda: [MAX_SCRIPTS])
+        left: Counter = Counter()
         for i, (section, number, count, command, parameters) in enumerate(runs + rest):
+            room = rooms[section if i < len(runs) else None]
+            if room[0] <= 0:                    # before its file is looked for
+                left["of an event" if i < len(runs) else "that Windows passes over"] += 1
+                continue
             note = ["a PowerShell script"] if row["name"].lower() == "psscripts.ini" else []
             if count:
                 note.append(f"its number ({number[:40]}) is there more than once: Windows takes the first")
@@ -822,11 +827,11 @@ class Finder:
                 note.append("there is more than one line of parameters for its number: the first is given")
             target, state = self._script(command, row["parent_path"], section, here)
             when = POLICY_WHEN.get(section) or f"not known: it is in a section [{section[:200]}], which is none of Windows' events"
-            room = rooms.setdefault(section if i < len(runs) else None, [MAX_SCRIPTS])
-            if not self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
-                            p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section[:200],
-                            **self._times(row), note="; ".join(note) or None):
-                self._tell(path, "rows", f"not read: more than {MAX_SCRIPTS} scripts of one event: the rest is not listed")
+            self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
+                     p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section[:200],
+                     **self._times(row), note="; ".join(note) or None)
+        for what, count in left.items():
+            self._tell(path, "rows", f"not listed: {count} more scripts {what}, after the first {MAX_SCRIPTS}")
 
     def _script(self, command: str, folder: str, section: str, here: Windows) -> tuple[str | None, str | None]:
         """(a script's file, whether it is there). A bare name is in the folder of its event, or else where Windows looks for programs."""

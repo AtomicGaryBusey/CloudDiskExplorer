@@ -638,3 +638,16 @@ def test_what_windows_passes_over_takes_no_room_from_what_it_runs(tmp_path, monk
         patch.setattr(winpersist, "MAX_SCRIPTS", 1)
         rows, result = _run(tmp_path / "b", monkeypatch, contents)
     assert [r["label"] for r in rows if r["kind"] == "Group Policy script"] == [long, "a.bat", "cmd.exe", "up.bat"] and path in result.summary["not_whole"]
+    assert [n for n in result.notes if "not listed" in n] == [f"{path}: not listed: 5 more scripts that Windows passes over, after the first 1"]
+
+
+def test_a_script_that_is_not_listed_is_not_looked_for(tmp_path, monkeypatch):
+    """The commit security review of 8a3b9b10."""
+    monkeypatch.setattr(winpersist, "MAX_SCRIPTS", 2)
+    asked = []
+    look = winpersist.Finder._look
+    monkeypatch.setattr(winpersist.Finder, "_look", lambda self, path: asked.append(path) or look(self, path))
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({}), "/Windows/System32/GroupPolicy/User/Scripts/scripts.ini":
+                                                b"[Logon]\n" + b"".join(b"%dCmdLine=n%d.cmd\n" % (i, i) for i in range(9))})
+    assert {p.rpartition("/")[2] for p in asked if p.endswith(".cmd")} == {"n0.cmd", "n1.cmd"}
+    assert any("7 more scripts of an event, after the first 2" in n for n in result.notes)
