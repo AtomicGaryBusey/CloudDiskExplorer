@@ -1430,7 +1430,7 @@ def test_a_name_of_many_values_is_counted_part_by_part(element, kind, value):
         patched.setattr(binxml, "MAX_TEXT", 200_000)
         records, problems = _read(log.bytes())
     assert records == [] and evtx.UNDECODED_MARK in problems[0] and "ValueError" in problems[0]
-    assert 1 < len(made_of) < 120           # of 1,000
+    assert 1 < len(made_of) < (120 if isinstance(value, str) else 10)       # of 1,000: a number's text is counted as up to 32 characters
 
 
 def test_the_parts_of_a_name_that_are_null_are_counted(monkeypatch):
