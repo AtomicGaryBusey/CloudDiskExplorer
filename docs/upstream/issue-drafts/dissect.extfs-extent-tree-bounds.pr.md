@@ -1,6 +1,6 @@
 `_parse_extents` recursed into every index entry of an extent tree node without checking the child's depth, the entry count against the node, or blocks it had already read. A node whose index entry points at its own block recursed until `RecursionError`, and index blocks that all name one child fanned out geometrically: with 4 KiB blocks, three such blocks give 4 x 340^3 = 157 million extents, which `INode.dataruns` collected into one list.
 
-Each node is now checked as Linux's `ext4_ext_check` does (`fs/ext4/extents.c`):
+Each node is now checked. The first two checks are those of Linux's `ext4_ext_check` (`fs/ext4/extents.c`); the third is an addition:
 - the root's depth is at most `EXT4_MAX_EXTENT_DEPTH` (5), and each child's is one less than its parent's;
 - `eh_entries` is at most `eh_max`, and `eh_max` at most what the node holds: 4 in the inode's 60-byte `i_block`, `(block_size - 12) / 12` in a block;
 - no block is read twice in one tree.
