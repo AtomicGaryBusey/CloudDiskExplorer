@@ -1467,7 +1467,8 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 | dissect.xfs #55; dissect.ntfs #59; dissect.fve #30 | #60; #70; #34 |
 | dissect.target #1950 | #2015 |
 
-dissect.fat's exFAT reader was written anew (#37, merged 2026-12-02), so our staged fixes for #46 and #47 have to be checked against it and made again if they are still needed.
+dissect.fat's reader was written anew (#37, merged 2026-12-02). Checked against its main (1b9144c, 2027-01-01): a cluster chain that loops is still followed forever (#45, #46: exFAT uses the same code now); an exFAT folder that points back at the root no longer stops the volume from opening (#47).
+The rewrite also counts a FAT12 table's entries as two bytes each, so clusters in the last quarter of the table are refused ("Cluster exceeds FAT entry count"). The released 3.13 that cdexp uses does not do this. Check it before taking the next dissect.fat.
 Not filed and in no list before: dissect.ntfs gives the last part of some compressed files still compressed (docs/findings/dissect-ntfs-compressed-end.md).
 
 | Project | What | Evidence | Status |

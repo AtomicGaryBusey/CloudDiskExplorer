@@ -1,4 +1,4 @@
-# Replies drafted for libyal/libfshfs#16 and #17 (not posted)
+# Replies drafted for libyal/libfshfs#16 and #17 (posted 2027-01-01)
 
 Joachim Metz replied to both on 2026-10-25 (05:37-05:42 UTC, about 40 minutes after filing), asking for test data or a
 scenario for dfirlabs/hfs-specimens, "so it can be tested against native Mac OS versions as well", and noting GitHub
