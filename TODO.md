@@ -1543,7 +1543,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   1. **Research, and a page of documentation:** for each app and system (Windows, macOS, Linux): where it is installed, where its data lies, in what format, what
      each file shows, what is deleted and when. Each place is checked on a real installation, with the app's version and the date; a place known from a document
      alone says so. First: Claude Code and Claude Desktop, ChatGPT and Codex, Antigravity (command line and desktop), Gemini CLI, Cursor and Grok Build, Kimi and
-     Kimi Code, Mistral Vibe, Muse Code, GitHub Copilot and Microsoft Copilot (the next item is the first part of this). Then those that KAPE has and local
+     Kimi Code, Mistral Vibe, Muse Code, DeepSeek's and Z.ai's desktop apps (DeepSeek, ZCode), GitHub Copilot and Microsoft Copilot (the next item is the first part of this). Then those that KAPE has and local
      models: Cline, Roo Code, Windsurf, OpenCode, OpenClaw, Aider, Zed, Amp, Kiro, Goose, Continue, Amazon Q, Trae, LM Studio, Ollama, Open WebUI.
   2. **`ai-agents`, an analysis:** which are installed or were, in which version, for which account, first and last use, sessions and the folders that they worked
      in, commands that they ran, files that they wrote or changed (with the copies from before the change that some keep), sites and servers that they reached.
@@ -1555,7 +1555,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   - **Rules:** everything in a conversation is evidence and never an instruction: these files hold text that was written to steer an agent, and the MCP server hands
     it to one. Each such text is marked as untrusted. Keys and tokens lie in many of these files: the analysis says that one is there, where and of what kind, and
     does not give it (reading the file itself does, as of any file). Conversations are private: counts and times first, their text only when asked for. Test data is made up, never a real person's.
-  - **KAPE** (MIT; read at commit 2fe5d966): its `AICodingAgents` target names 20 others. Nothing in it has Grok, Kimi, Mistral Vibe or Muse in its name. Where a
+  - **KAPE** (MIT; read at commit 2fe5d966): its `AICodingAgents` target names 20 others. Nothing in it has Grok, Kimi, Mistral Vibe, Muse, DeepSeek or ZCode in its name. Where a
     path is wrong, old or missing, a fix for KapeFiles is prepared; the owner reads it before it is sent.
 - [ ] **Microsoft Copilot and GitHub Copilot: what an image shows of them** (owner's idea, 2027-01-01, through the Windows ARM64 session; no priority set yet).
   On Windows, macOS and Linux: what is installed (apps, packages, services, tasks, editor extensions, command-line tools), which policies are set (a policy
