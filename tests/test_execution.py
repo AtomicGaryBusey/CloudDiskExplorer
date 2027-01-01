@@ -890,8 +890,15 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"programs_accounts_left_out": True, "programs": [
         {"name": "Eraser", "install_location": None, "user": "u", "profile": "\\program files"}]}])
     own = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
-    list(own.rows)
+    own_rows = {r["program"]: r for r in own.rows}
     assert own.summary["ran_installed_by_account"] == ["Eraser.exe"] and "Eraser.exe" not in own.summary["ran_not_installed"]
+    # the same for a program that only a jump list says ran (the commit security review of 979f3812)
+    monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"programs": [
+        {"name": "CCleaner", "install_location": None, "user": "u", "profile": "\\program files"}]}])
+    assert own_rows["CCleaner64.exe"]["sources"] == "jumplists shimcache" and "CCleaner64.exe" in own.summary["ran_not_installed"]
+    jumped = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
+    list(jumped.rows)
+    assert jumped.summary["ran_installed_by_account"] == ["CCleaner64.exe"]
     assert own.summary["programs_accounts_left_out"] and any("match only an Uninstall key of one account" in n for n in own.notes)
 
 

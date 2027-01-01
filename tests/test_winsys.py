@@ -557,6 +557,44 @@ def test_an_account_not_read_on_one_side_is_not_compared(monkeypatch):
     assert now[0]["programs_against"]["added"] == [] and "left out there" in now[0]["programs_against"]["not_compared"][0]["why"]
 
 
+def test_an_account_read_in_part_is_named_as_not_read(monkeypatch):
+    """The commit security review of 979f3812: a damaged key, or one not looked for to the end, left the account as fully read."""
+    from cdexp import registry
+
+    files = {"/Windows/System32/config/SOFTWARE": _xp_software(), "/Users/ann/NTUSER.DAT": _account(("A", "1", None))}
+    assert _windows(monkeypatch, files)[0]["programs_not_read"] == []            # no WOW6432Node there: nothing is missing
+    real = registry.open_path
+
+    def broken(hive, path, notes=None):
+        if path.startswith("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"):
+            raise ValueError("damaged")
+        return real(hive, path, notes)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "open_path", broken)
+        found, = _windows(patch, files)
+    assert found["programs_not_read"] == ["ann"] and any("Uninstall: the key cannot be read: ValueError" in n for n in found["notes"])
+
+    class Broken:
+        def subkeys(self):
+            raise ValueError("damaged")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "open_path", lambda hive, path, notes=None: Broken() if path in winsys.USER_UNINSTALL else real(hive, path, notes))
+        found, = _windows(patch, files)
+    assert found["programs_not_read"] == ["ann"] and any("the subkey list cannot be read" in n for n in found["notes"])
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "MAX_SIBLINGS", 0)
+        hive, _ = registry.open_hive(files["/Users/ann/NTUSER.DAT"])
+        assert winsys._programs(hive, winsys.USER_UNINSTALL, "ann", "x")[0] == [] and registry.lookups_capped(hive)
+    hive, _ = registry.open_hive(files["/Users/ann/NTUSER.DAT"])
+    assert winsys._programs(hive, winsys.USER_UNINSTALL, "ann", "x")[0] and not registry.lookups_capped(hive)
+    with monkeypatch.context() as patch:
+        patch.setattr(registry, "lookups_capped", lambda *hives: True)
+        found, = _windows(patch, files)
+    assert found["programs_not_read"] == ["ann"]
+
+
 def test_a_hive_outside_a_profile_speaks_for_no_account(monkeypatch):
     """The commit security review of c806b67f: an NTUSER.DAT put into a folder called ann, anywhere, was taken as ann's."""
     found, = _windows(monkeypatch, {
@@ -565,8 +603,8 @@ def test_a_hive_outside_a_profile_speaks_for_no_account(monkeypatch):
     assert {p["name"]: (p["user"], p["profile"]) for p in found["programs"] if p["user"]} == {
         "Real": ("ann", "\\users\\ann"), "Planted": ("ann", None)}
     assert any(n.startswith("1 of the programs are in an NTUSER.DAT that is not where Windows keeps an account's") for n in found["notes"])
-    for path, profile in (("/Documents and Settings/Ann/NTUSER.DAT", "\\documents and settings\\ann"), ("/Windows.old/Users/ann/ntuser.dat",
-                          "\\users\\ann"), ("/Users/NTUSER.DAT", None), ("/x/Users/ann/NTUSER.DAT", None), ("/Users/a/b/NTUSER.DAT", None)):
+    for path, profile in (("/Documents and Settings/Ann/NTUSER.DAT", "\\documents and settings\\ann"), ("/Windows.old/Users/ann/ntuser.dat", None),
+                          ("/Users/NTUSER.DAT", None), ("/x/Users/ann/NTUSER.DAT", None), ("/Users/a/b/NTUSER.DAT", None)):
         assert winsys._profile_of(path) == profile, path
 
 

@@ -444,16 +444,26 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
     """The installed programs in the Uninstall keys: (programs, notes, subkeys with no DisplayName). Such a subkey (an
     update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out. `user` and `hive`: the
     account whose NTUSER.DAT this is, and its path; None for SOFTWARE, whose programs are for all accounts. `profile`:
-    _profile_of's answer. `cut`: a list that gets an item when there are more programs than `room`."""
+    _profile_of's answer. `cut`: a list that gets an item when the programs are not all here: more than `room`, or a key that
+    cannot be read."""
     programs, notes, unnamed_total = [], [], 0
     room = MAX_PROGRAMS if room is None else room
     of = f"{hive}: " if hive else ""
+    cut = [] if cut is None else cut
     for base in bases:
-        key = _open(software, base, notes)
         unnamed = 0
+        try:
+            key = registry.open_path(software, base, notes)
+        except KeyError:            # no such key: the usual case of a 32-bit or an account's one
+            key = None
+        except Exception as exc:
+            cut.append(base)
+            notes.append(f"{of}{base}: the key cannot be read: {type(exc).__name__}")
+            continue
         try:
             subkeys = list(key.subkeys()) if key is not None else []
         except Exception as exc:
+            cut.append(base)
             notes.append(f"{of}{base}: the subkey list cannot be read: {type(exc).__name__}")
             continue
         for sub in subkeys:
@@ -464,8 +474,7 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
                 continue
             if len(programs) >= room:
                 notes.append(f"{of}more than {room} installed programs: only the first {room} are listed")
-                if cut is not None:
-                    cut.append(base)
+                cut.append(base)
                 return programs, notes, unnamed_total + unnamed
             date = values.get("InstallDate")
             programs.append({"name": name, "version": _text(values, "DisplayVersion"),
@@ -875,9 +884,10 @@ def find_file_transfer(volume, disk, index) -> list[dict]:
 
 def _profile_of(path: str) -> str | None:
     """The profile folder, as Windows' paths name it in lower case (\\users\\ann), of an NTUSER.DAT that is where Windows keeps an
-    account's: in Users or Documents and Settings at the volume's root, or in Windows.old. None for a hive anywhere else: a copy
-    that anyone can make in a folder named for another account, whose programs are listed but say nothing of that account."""
-    got = re.fullmatch(r"(?:/windows\.old)?/(users|documents and settings)/([^/]+)/ntuser\.dat", path.lower())
+    account's: in Users or Documents and Settings at the volume's root. None for a hive anywhere else: a copy that anyone can
+    make in a folder named for another account, or an older installation's (Windows.old, a folder that can be made too). Its
+    programs are listed, but say nothing of that account today."""
+    got = re.fullmatch(r"/(users|documents and settings)/([^/]+)/ntuser\.dat", path.lower())
     return f"\\{got[1]}\\{got[2]}" if got else None
 
 
@@ -896,6 +906,8 @@ def _accounts_programs(volume, disk, index) -> tuple[list, bool]:
             cut: list = []
             got = _programs(hive, USER_UNINSTALL, user, row["path"], _profile_of(row["path"]), MAX_ACCOUNT_PROGRAMS, cut)
             registry.add_lookup_notes(got[1], hive)
+            if registry.lookups_capped(hive):
+                cut.append("lookup")
             found.append((user, (row["path"], got, not cut), row["path"]))
         except Exception as exc:
             found.append((user, (row["path"], _hive_error(row["path"], exc), False), row["path"]))
@@ -922,8 +934,8 @@ def _add_accounts_programs(finding: dict, its: list, more: bool) -> None:
         own += len(programs)
         elsewhere += sum(1 for p in programs if p["profile"] is None)
     if elsewhere:
-        finding["notes"].append(f"{elsewhere} of the programs are in an NTUSER.DAT that is not where Windows keeps an account's (hive): a copy, or a "
-                                "profile on another path; user is only the name of the folder it is in")
+        finding["notes"].append(f"{elsewhere} of the programs are in an NTUSER.DAT that is not where Windows keeps an account's (hive): a copy, an older "
+                                "installation's, or a profile on another path; user is only the name of the folder it is in")
     if not its:
         finding["notes"].append("no NTUSER.DAT of this installation was found: programs installed for one account alone are not here")
     elif own:

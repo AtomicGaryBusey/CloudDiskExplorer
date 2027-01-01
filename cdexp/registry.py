@@ -657,6 +657,14 @@ def add_lookup_notes(notes: list, *hives) -> list:
     return notes
 
 
+def lookups_capped(*hives) -> bool:
+    """Whether a key was looked for in these hives among more subkeys than are looked through: "not there" is then not certain."""
+    return any(n.endswith(_NOT_LOOKED_THROUGH) for n in lookup_notes(*hives))
+
+
+_NOT_LOOKED_THROUGH = "the rest not looked through"
+
+
 def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = False):
     """The subkey `name` of `key`, from the subkeys themselves. dissect.regf's subkey() goes by the list's hash or
     name hint and caches by the lower-cased name, so a crafted hive holding both Run and RUN showed the first one's
@@ -670,7 +678,7 @@ def _child(key, name: str, shown: str, notes: list | None, exact_first: bool = F
     name = escape_lone_surrogates(name)         # as names are given (hivecells): half a surrogate pair as \\uD83D
     matches = by_fold.get(fold(name), [])
     if capped:
-        _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, the rest not looked through")
+        _note(key, notes, f"{shown}: more than {MAX_SIBLINGS} subkeys beside it, {_NOT_LOOKED_THROUGH}")
     if not matches:
         raise KeyError(name)
     exact = by_name.get(name, [])

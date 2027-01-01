@@ -332,7 +332,7 @@ def run_launched(session, opts, log) -> Result:
     except SystemExit as exc:
         notes.append(f"Prefetch not read: {exc}")
         silent.append(("not read", notes[-1]))
-    unread, accounts_left_out, by_account = [], False, []
+    unread, accounts_left_out, by_account = [], False, set()
     log(f"read {sum(LAUNCHED_SHARES[:2])} of 100 (source 3 of 4); reading the installed programs (Uninstall keys)")
     try:
         from .. import winsys
@@ -398,8 +398,8 @@ def run_launched(session, opts, log) -> Result:
                     after.append(gap)
                     why = _prefetch_made_after(last, got["prefetch_first"], got["first_modified"], clock_changes)
             entry, how = _uninstall_of(got["paths"], got["program"], uninstall)
-            if ran and entry and _uninstall_of(got["paths"], got["program"], for_all)[0] is None:
-                by_account.append(got["program"])
+            if entry and _uninstall_of(got["paths"], got["program"], for_all)[0] is None:
+                by_account.add(got["program"])          # run or not: a jump list read below can still say that it ran
             made.append({"program": got["program"], "ran": "yes" if ran else "no run recorded",
                          "uninstall_entry": entry, "uninstall_match": how,
                          "last_run": last, "last_run_from": came, "prefetch_runs": got["prefetch_runs"],
@@ -451,11 +451,12 @@ def run_launched(session, opts, log) -> Result:
             result.summary["programs_not_read"] = unread        # accounts whose own programs can be in that list
             result.summary["programs_accounts_left_out"] = accounts_left_out
             # the account, and what ran as it, can write such an entry: it takes a program out of ran_not_installed, never out of sight
-            result.summary["ran_installed_by_account"] = sorted(by_account)[:MAX_RAN_NOT_INSTALLED]
-            if by_account:
+            claimed = sorted(r["program"] for r in made if r["ran"] == "yes" and r["program"] in by_account)
+            result.summary["ran_installed_by_account"] = claimed[:MAX_RAN_NOT_INSTALLED]
+            if claimed:
                 result.notes.append(
-                    f"{len(by_account)} program(s) ran and match only an Uninstall key of one account (summary.ran_installed_by_account"
-                    + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(by_account) > MAX_RAN_NOT_INSTALLED else "")
+                    f"{len(claimed)} program(s) ran and match only an Uninstall key of one account (summary.ran_installed_by_account"
+                    + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(claimed) > MAX_RAN_NOT_INSTALLED else "")
                     + "), not in ran_not_installed: that account, and any program that ran as it, can write such a key, so it is no proof of an installer")
             if loose:
                 result.notes.append(
