@@ -200,7 +200,7 @@ def run_explorer(session, opts, log) -> Result:
                              ("key_written", "opened"), "the hive", _ops.REGISTRY_ELSEWHERE)
     return norows.explained(session, result, lambda: [
         Looked("users' NTUSER.DAT hives, live", len(found), problems, missing=missing, places=opts.path or None)],
-        beside=lambda: norows.elsewhere(session, opts, "users' hives", shortcuts.USER_HIVES))
+        beside=lambda: norows.elsewhere(session, opts, "users' NTUSER.DAT hives", shortcuts.USER_HIVES, (key[0] for key in found), ends=("/ntuser.dat",)))
 
 
 def run_owner(session, opts, log) -> Result:

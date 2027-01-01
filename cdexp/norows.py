@@ -187,38 +187,49 @@ def reasons_for(session, looked: list[Looked]) -> list[tuple[str, str]]:
 
 
 NOT_USUAL = "not read, as that is not the usual place"
-_INSTALLATION = re.compile(r"(?i)^(.*)/(?:(?:windows|winnt)/(?:system32|appcompat|serviceprofiles)|users|documents and settings)/")
+_WINDOWS_FILE = re.compile(r"(?is)^(.*)/(windows|winnt)/(?:system32/config|appcompat|serviceprofiles)/")
+_PROFILE_HIVE = re.compile(r"(?is)^(.*)/(?:users|documents and settings)/[^/]+/ntuser\.dat$")
 
 
-def installation(path: str) -> str:
-    """The folder that holds the Windows, or the copy of one, which a hive or a cache file is of: "" for the root of the volume."""
-    found = _INSTALLATION.match(path)
-    return found.group(1) if found else path.rpartition("/")[0]
+def installations(paths: Iterable[str]) -> list[str]:
+    """The folders that hold the Windows, or the copies of one, which these hives and cache files are of, in order: "/" for the root of the
+    volume. Two Windows folders side by side are given by their own paths; a file at no place of Windows is of the folder it is in."""
+    roots: dict = {}            # the folder: its Windows folders that a file was of, by name in any case (a collection's zip can mix them)
+    for path in paths:
+        if found := _WINDOWS_FILE.match(path):
+            roots.setdefault(found.group(1), {}).setdefault(found.group(2).lower(), found.group(2))
+        elif found := _PROFILE_HIVE.match(path):
+            roots.setdefault(found.group(1), {})
+        else:
+            roots.setdefault(path.rpartition("/")[0], {})
+    return [place for root, windows in roots.items() for place in ([f"{root}/{name}" for name in windows.values()] if len(windows) > 1 else [root or "/"])]
 
 
-def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None, ends: tuple = (),
+def elsewhere(session, opts, what: str, usual, read: Iterable[str], wide: re.Pattern | None = None, ends: tuple = (),
               then: str = "Give a path to read them") -> tuple[list[str], str] | None:
     """(the live paths of the kind that an analysis does not look at, the words for them), where no path was given: its usual
-    places (paths, or the pattern of its files from the root) below another folder, such as Windows.old or a copy of a disk's files, and what `wide` has at the root beside the usual. A pattern with more than one open end would take a time that grows with the
+    places (paths, or the pattern of its files from the root) at the root or below another folder, such as Windows.old or a copy of a disk's
+    files, and those of `wide` in place of the usual. `read` has the paths that it did look at, so that a second folder of one name in
+    another case is not taken for read. A pattern with more than one open end would take a time that grows with the
     square of a path's length, on paths that the disk's writer chose: `ends` has the ends of the files' names instead."""
     if getattr(opts, "path", None):
         return None
-    db, found = session.index.db, []
+    db, found, looked_at = session.index.db, [], set(read)
     if isinstance(usual, re.Pattern):
         begins = "(?i)^"
         if not usual.pattern.startswith(begins):
             raise ValueError("the pattern must be from the root")
-        below = re.compile("(?i)/.+" + usual.pattern[len(begins):] if wide is None else "(?i)(?:/.+)?" + wide.pattern[len(begins):])
+        below = re.compile("(?is)(?:/.+)?" + (wide or usual).pattern[len(begins):])          # s: a name can hold a line end
         found = [r["path"] for r in db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 ORDER BY path")
-                 if (not ends or r["path"].lower().endswith(ends)) and below.match(r["path"]) and not usual.match(r["path"])]
+                 if (not ends or r["path"].lower().endswith(ends)) and r["path"] not in looked_at and below.match(r["path"])]
     else:
-        tails = [path.lower() for path in usual]
-        for tail in tails:
-            found += [r["path"] for r in db.execute("SELECT path FROM entries WHERE deleted = 0 AND name = ? COLLATE NOCASE ORDER BY path",
+        for tail in {path.lower() for path in usual}:
+            found += [r["path"] for r in db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 AND name = ? COLLATE NOCASE ORDER BY path",
                                                     (tail.rpartition("/")[2],))
-                      if (low := r["path"].lower()).endswith(tail) and low not in tails]
+                      if r["path"].lower().endswith(tail) and r["path"] not in looked_at]
     if not found:
         return None
+    found.sort()
     places = found if len(found) <= 3 else list(dict.fromkeys(path.rpartition("/")[0] or "/" for path in found))
     shown = ", ".join(cli._printable(path) for path in places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
     return found, (f"{what} are also at {shown}: {NOT_USUAL} (an older installation in Windows.old, another Windows folder, or a copy). "
@@ -243,7 +254,7 @@ def explained(session, result, looked: Callable[[], list[Looked]], said: Iterabl
             result.notes.extend([other[1]] if other else [])
             return
         reasons = [*said, *reasons_for(session, looked())]
-        if other and not any(cli._printable(other[0][0].rpartition("/")[0]) in words for _, words in reasons):     # said already as of a system in a folder
+        if other:           # also where a reason names one of the places: another one can be beside it
             reasons.append(("not read", other[1]))
         no_rows(result, reasons)
     result.rows = rows()

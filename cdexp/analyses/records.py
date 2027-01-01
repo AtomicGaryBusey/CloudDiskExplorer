@@ -188,7 +188,7 @@ def _evtx_ranges(session, found: dict, missing: list, places: list, default: boo
     if not rows:
         norows.no_rows(result, norows.reasons_for(session, [
             Looked("event log files", missing=missing, places=places)]))
-    other = norows.elsewhere(session, types.SimpleNamespace(path=not default), "event logs", EVTX_USUAL, EVTX_WIDE, EVTX_ENDS)
+    other = norows.elsewhere(session, types.SimpleNamespace(path=not default), "event logs", EVTX_USUAL, found, EVTX_WIDE, EVTX_ENDS)
     if other:
         result.summary["elsewhere"] = len(other[0])
         result.notes.append(other[1])
@@ -415,7 +415,7 @@ def run_evtx(session, opts, log) -> Result:
     return norows.explained(session, result, lambda: [
         Looked("event log files" + (", and free space" if getattr(opts, "free", False) else ""), len(found), problems,
                counts["records"], missing=missing, places=places, asked="the filters given")],
-        beside=lambda: norows.elsewhere(session, opts, "event logs", EVTX_USUAL, EVTX_WIDE, EVTX_ENDS))
+        beside=lambda: norows.elsewhere(session, opts, "event logs", EVTX_USUAL, found, EVTX_WIDE, EVTX_ENDS))
 
 
 def _gap_words(ns: int) -> str:

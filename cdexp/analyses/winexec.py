@@ -51,6 +51,7 @@ def run_prefetch(session, opts, log) -> Result:
             found.setdefault(entry["path"], entry)
         else:
             missing.append(path)
+    looked_at = set(found)          # those that --name leaves out included
     wanted = [n.lower() for n in getattr(opts, "names", None) or []]
     skipped = 0
     if wanted:          # by the executable's name in the file's (NAME.EXE-HASH.pf): nothing else is read
@@ -125,7 +126,7 @@ def run_prefetch(session, opts, log) -> Result:
                 f"--name (API name), without --list")
             result.notes.extend(_ops.not_read_paths(session, missing))
         return norows.explained(session, _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed), looked,
-                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES, ends=(".pf",)))
+                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES, looked_at, ends=(".pf",)))
     log(f"reading {len(found)} prefetch file(s)")
 
     with_files = bool(getattr(opts, "files", False))
@@ -274,7 +275,7 @@ def run_prefetch(session, opts, log) -> Result:
                    if corrected else rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return norows.explained(session, result, looked,
-                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES, ends=(".pf",)))
+                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES, looked_at, ends=(".pf",)))
 
 
 def _userassist_count_note(entry: dict) -> str | None:
@@ -300,7 +301,7 @@ def run_execution(session, opts, log) -> Result:
     sources = [s for s in EXECUTION_SOURCES if s in (opts.sources or EXECUTION_SOURCES)]
     problems, counts = [], {s: 0 for s in sources}
     looked: list[Looked] = []       # what each source was looked for in, as it is read
-    places: dict = {}               # the folder of each Windows, or copy of one, that gave a row: in order, as a set
+    artifacts: dict = {}            # the files that gave a row: in order, as a set
 
     def looking(source, what, found, more=False, places=None):
         looked.append(Looked(f"{what} ({source})", len(found), ["more of them are here, not read"] if more else [],
@@ -317,7 +318,7 @@ def run_execution(session, opts, log) -> Result:
         counts[source] += 1
         out = dict.fromkeys(EXECUTION_COLUMNS)
         out.update(source=source, path=path, **fields)
-        places[norows.installation(fields["artifact"])] = True
+        artifacts[fields["artifact"]] = True
         return out
 
     def when(ns):
@@ -420,10 +421,10 @@ def run_execution(session, opts, log) -> Result:
                             "position 0 is the most recent entry; UserAssist counts what Explorer started; a BAM "
                             "path names a volume as Windows numbered it (\\Device\\HarddiskVolumeN), and its user is "
                             "a SID (cdexp accounts names them)")
-        if len(places) > 1:
-            result.summary["installations"] = [place or "/" for place in places]
+        if len(places := norows.installations(artifacts)) > 1:
+            result.summary["installations"] = places
             result.notes.append(f"the rows are of {len(places)} Windows installations or copies of one: "
-                                + ", ".join(cli._printable(place or "/") for place in list(places)[:5])
+                                + ", ".join(cli._printable(place) for place in places[:5])
                                 + (f" and {len(places) - 5} more" if len(places) > 5 else "") + "; a row's artifact says which")
         result.notes.extend(informed)
         result.notes.extend(problems)

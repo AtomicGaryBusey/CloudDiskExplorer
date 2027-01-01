@@ -375,7 +375,7 @@ def run_jumplists(session, opts, log) -> Result:
                                               "they are the target's, which another computer can have written")
     return norows.explained(session, result, lambda: [
         Looked("jump list files", len(found), problems, missing=missing, places=opts.path or None)],
-        beside=lambda: norows.elsewhere(session, opts, 'jump list files', shortcuts.JUMPLISTS))
+        beside=lambda: norows.elsewhere(session, opts, 'jump list files', shortcuts.JUMPLISTS, (key[0] for key in found)))
 
 
 def run_shellbags(session, opts, log) -> Result:
@@ -448,4 +448,4 @@ def run_shellbags(session, opts, log) -> Result:
     return norows.explained(session, result, lambda: [
         Looked("users' NTUSER.DAT and UsrClass.dat hives, live", len(found), unread, missing=missing,
                places=opts.path or None)],
-        beside=lambda: norows.elsewhere(session, opts, "users' hives", shortcuts.USER_HIVES))
+        beside=lambda: norows.elsewhere(session, opts, "users' hives", shortcuts.USER_HIVES, (key[0] for key in found)))

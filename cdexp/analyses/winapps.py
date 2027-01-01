@@ -178,7 +178,7 @@ def run_search_index(session, opts, log) -> Result:
     return norows.explained(session, result, lambda: [
         Looked("Windows Search databases", len(found), unread, result.summary.get("items", 0), missing=missing,
                places=opts.path or [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE], asked="the stores or the text given")],
-        beside=lambda: norows.elsewhere(session, opts, 'Windows Search databases', [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE]))
+        beside=lambda: norows.elsewhere(session, opts, 'Windows Search databases', [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE], found))
 
 
 def run_tasks(session, opts, log) -> Result:
@@ -341,7 +341,7 @@ def run_srum(session, opts, log) -> Result:
     return norows.explained(session, result, lambda: [
         Looked("SRUM databases", len(found), unread, missing=missing, places=opts.path or [srum.DEFAULT],
                asked=f"only {', '.join(wanted)}", uncounted=len(wanted) < len(srum.TABLES))],
-        beside=lambda: norows.elsewhere(session, opts, 'SRUM databases', [srum.DEFAULT]))
+        beside=lambda: norows.elsewhere(session, opts, 'SRUM databases', [srum.DEFAULT], found))
 
 
 def run_forte_agent(session, opts, log) -> Result:
@@ -610,7 +610,7 @@ def run_google_drive(session, opts, log) -> Result:
         Looked("Google Drive account folders", len(folders), unread, missing=missing, places=opts.path or None),
         *([Looked("Drive for desktop (DriveFS) folders", n, ["google-drive does not read them"])]
           if (n := result.summary.get("drivefs_folders")) else [])],
-        beside=lambda: norows.elsewhere(session, opts, 'Google Drive account files', GDRIVE_FILES))
+        beside=lambda: norows.elsewhere(session, opts, 'Google Drive account files', GDRIVE_FILES, (key[0] for key in found)))
 
 
 def run_sticky_notes(session, opts, log) -> Result:
@@ -645,4 +645,4 @@ def run_sticky_notes(session, opts, log) -> Result:
 
     return norows.explained(session, _simple_result("sticky-notes", STICKY_COLUMNS, rows), lambda: [
         Looked("StickyNotes.snt files", len(found), problems, missing=missing, places=opts.path or None)],
-        beside=lambda: norows.elsewhere(session, opts, 'StickyNotes.snt files', STICKY_FILES))
+        beside=lambda: norows.elsewhere(session, opts, 'StickyNotes.snt files', STICKY_FILES, (key[0] for key in found)))

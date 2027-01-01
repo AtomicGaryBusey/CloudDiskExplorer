@@ -1883,7 +1883,7 @@ def run_clock_changes(session, opts, log) -> Result:
         result.notes.append(f"{found} clock change(s), {large} of more than {CLOCK_JUMP} s; times are UTC; "
                             f"jump_seconds is new minus old: a guest clock set wrong at boot, or by hand, jumps by "
                             f"hours; Windows Time's corrections are seconds")
-        other = None if opts is None else norows.elsewhere(session, None, "System and Security event logs", CLOCK_LOGS, ends=CLOCK_LOG_NAMES,
+        other = None if opts is None else norows.elsewhere(session, None, "System and Security event logs", CLOCK_LOGS, (row["path"] for row in logs), ends=CLOCK_LOG_NAMES,
                                                            then="`evtx` reads them where a path is given")
         if other:
             result.summary["elsewhere"] = len(other[0])

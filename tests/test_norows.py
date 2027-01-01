@@ -10,7 +10,7 @@ import zipfile
 
 import pytest
 
-from cdexp import files, norows, ops
+from cdexp import cli, files, norows, ops
 from cdexp.gui.analysis import KINDS
 from cdexp.index import Index
 from cdexp.norows import Looked
@@ -574,9 +574,9 @@ def test_where_the_usual_places_are_not(tmp_path, monkeypatch):
 
     paths = ["/Windows/System32/config/SysEvent.Evt", "/Windows.old/Windows/System32/config/SYSTEM", "/WINNT/system32/config/AppEvent.Evt"]
     session = _session(tmp_path, monkeypatch, dict.fromkeys(paths, b"x"))
-    assert norows.elsewhere(session, types.SimpleNamespace(), "event logs", EVTX_USUAL, EVTX_WIDE, EVTX_ENDS)[0] == ["/WINNT/system32/config/AppEvent.Evt"]
+    assert norows.elsewhere(session, types.SimpleNamespace(), "event logs", EVTX_USUAL, [paths[0]], EVTX_WIDE, EVTX_ENDS)[0] == ["/WINNT/system32/config/AppEvent.Evt"]
     many = [f"/c/{n}/Windows/System32/winevt/Logs/{m}.evtx" for n in range(5) for m in range(3)]
-    found, said = norows.elsewhere(_session(tmp_path, monkeypatch, dict.fromkeys(many, b"x")), types.SimpleNamespace(), "event logs", EVTX_USUAL)
+    found, said = norows.elsewhere(_session(tmp_path, monkeypatch, dict.fromkeys(many, b"x")), types.SimpleNamespace(), "event logs", EVTX_USUAL, ())
     assert len(found) == 15 and "/c/2/Windows/System32/winevt/Logs and 2 more: not read" in said
 
 
@@ -618,12 +618,47 @@ def test_clock_changes_says_which_logs_it_leaves(tmp_path, monkeypatch):
     assert result.summary["elsewhere"] == 1 and any(log in n and "`evtx` reads them" in n for n in result.notes)
 
 
-@pytest.mark.parametrize("path,folder", [
-    ("/Windows/System32/config/SYSTEM", ""), ("/Users/a/NTUSER.DAT", ""), ("/Windows.old/Users/a/NTUSER.DAT", "/Windows.old"),
-    ("/Users/bob/case/Windows/System32/config/SYSTEM", "/Users/bob/case"), ("/C/Windows/appcompat/Programs/Amcache.hve", "/C"),
-    ("/hives/Amcache.hve", "/hives")])
-def test_the_installation_a_file_is_of(path, folder):
-    assert norows.installation(path) == folder
+@pytest.mark.parametrize("paths,folders", [
+    (["/Windows/System32/config/SYSTEM", "/Users/a/NTUSER.DAT", "/Windows/appcompat/Programs/Amcache.hve"], ["/"]),
+    (["/WINNT/System32/config/SYSTEM", "/Documents and Settings/a/NTUSER.DAT"], ["/"]),
+    (["/Windows/System32/config/SYSTEM", "/WINNT/system32/config/SYSTEM", "/Users/a/NTUSER.DAT"], ["/Windows", "/WINNT"]),
+    (["/WINDOWS/system32/config/SYSTEM", "/Windows/appcompat/Programs/Amcache.hve"], ["/"]),
+    (["/Users/a/NTUSER.DAT", "/Windows.old/Users/a/NTUSER.DAT"], ["/", "/Windows.old"]),
+    (["/Users/bob/case/Windows/System32/config/SYSTEM"], ["/Users/bob/case"]), (["/C/Windows/appcompat/Programs/Amcache.hve"], ["/C"]),
+    (["/Windows/System32/config/SYSTEM", "/Users/bob/copy/RecentFileCache.bcf"], ["/", "/Users/bob/copy"]),
+    (["/x\ny/Windows/AppCompat/Programs/Amcache.hve"], ["/x\ny"]), (["/Amcache.hve"], ["/"])])
+def test_the_installations_that_files_are_of(paths, folders):
+    assert norows.installations(paths) == folders
+
+
+def test_no_other_reason_hides_a_copy(tmp_path, monkeypatch):
+    """The security review of 7275e23d: a folder that could not be listed beside it, or a decoy of a system in a folder, took the note away."""
+    result, _ = _result(_session(tmp_path, monkeypatch, {"/Windows.old/Users/a/NTUSER.DAT": b"x", "/Windows.old/Users/a/Pictures/a": b""},
+                                 unread={"/Windows.old/Users/a/Pictures": "damaged"}), "explorer")
+    assert "/Windows.old/Users/a/NTUSER.DAT" in result.notes[0]
+    decoy = {"/A/Windows/System32/config/x": b"", "/A/Windows/Prefetch/A.pf": b"", "/Windows.old/Windows/Prefetch/EVIL.pf": b""}
+    result, _ = _result(_session(tmp_path, monkeypatch, decoy), "prefetch")
+    assert "/Windows.old/Windows/Prefetch/EVIL.pf" in result.notes[0] and result.summary["elsewhere"] == 2
+    here = {"/Windows/AppCompat/Programs/RecentFileCache.bcf": _bcf("c:\\a.exe"), "/Windows.old/Windows/System32/config/x": b""}
+    result, rows = _result(_session(tmp_path, monkeypatch, {**here, "/Windows.old/Windows/Prefetch/A.pf": b""}), "launched")
+    assert rows and any(n.startswith("prefetch: ") and "/Windows.old/Windows/Prefetch/A.pf" in n for n in result.notes)
+
+
+def test_names_made_to_hide_a_copy(tmp_path, monkeypatch):
+    """The same review: a line end in a folder's name, a second folder of one name in another case, and a folder named as the file."""
+    odd = {"/Win\ndows.old/Windows/Prefetch/B.pf": b"", "/Windows/Prefetch/A.pf": b"", "/WINDOWS/Prefetch/C.pf": b""}
+    session = _session(tmp_path, monkeypatch, odd)
+    result, _ = _result(session, "prefetch")
+    read = {r["path"] for r in session.index.walk(session.index.lookup_all("/Windows/Prefetch", case_insensitive=True)[0]["path"]) if r["kind"] == "file"}
+    assert len(read) == 1 and result.summary["elsewhere"] == 2
+    assert all(cli._printable(path) in " ".join(result.notes) for path in set(odd) - read)
+    result, _ = _result(_session(tmp_path, monkeypatch, {"/c/Windows/System32/sru/SRUDB.dat/x": b""}), "srum")
+    assert "elsewhere" not in result.summary
+    # a file that --name leaves out was looked at, and the other hive of an account is none that explorer reads
+    result, _ = _result(_session(tmp_path, monkeypatch, {"/Windows/Prefetch/A.EXE-1.pf": b""}), "prefetch", names=["B.EXE"])
+    assert "elsewhere" not in result.summary
+    result, _ = _result(_session(tmp_path, monkeypatch, {"/Users/a/AppData/Local/Microsoft/Windows/UsrClass.dat": b""}), "explorer")
+    assert "elsewhere" not in result.summary
 
 
 def test_a_deep_made_up_path_costs_no_more_than_its_length(tmp_path, monkeypatch):
@@ -635,6 +670,6 @@ def test_a_deep_made_up_path_costs_no_more_than_its_length(tmp_path, monkeypatch
     deep = {f"/x{'/windows/system32/config' * 1200}/{n}.txt": b"" for n in range(40)} | {f"/x{'/windows/prefetch' * 1700}/{n}.txt": b"" for n in range(40)}
     session = _session(tmp_path, monkeypatch, deep)
     began = time.process_time()
-    assert norows.elsewhere(session, None, "x", records.EVTX_USUAL, records.EVTX_WIDE, records.EVTX_ENDS) is None
-    assert norows.elsewhere(session, None, "x", winexec.PREFETCH_FILES, ends=(".pf",)) is None
+    assert norows.elsewhere(session, None, "x", records.EVTX_USUAL, (), records.EVTX_WIDE, records.EVTX_ENDS) is None
+    assert norows.elsewhere(session, None, "x", winexec.PREFETCH_FILES, (), ends=(".pf",)) is None
     assert time.process_time() - began < 1
