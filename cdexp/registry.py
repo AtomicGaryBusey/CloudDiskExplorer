@@ -137,7 +137,8 @@ def _base_from_logs(logs: list[bytes]) -> bytes | None:
 def replay(primary: bytes, logs: list[bytes], out_of_sequence: bool = False) -> tuple[bytes | bytearray, Replay]:
     """The hive with its transaction logs applied (`logs`: the contents of .LOG, .LOG1 and .LOG2, in any order;
     empty ones are ignored), and what was done. `out_of_sequence`: new-format entries that do not follow the hive's
-    secondary sequence number are applied too, from the first of them, and the report says so."""
+    secondary sequence number are applied too, from the first of them, and the report says so. Where some follow it, a gap comes, and
+    others after it, this gives the ones of the two that are left out without it."""
     logs = [log for log in logs if len(log) > LOG_HEADER and log[:4] == b"regf"]
     rebuilt = None
     if BASE_BLOCK < len(primary) <= MAX_HIVE and primary[:4] != b"regf" and primary[BASE_BLOCK:BASE_BLOCK + 4] == b"hbin":
@@ -223,18 +224,20 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
     hive, report.applied = _apply(primary, entries, expected, limit, report)
     expected += report.applied
     later = sorted(seq for seq in entries if seq > expected)
-    if later and report.applied and report.dirty and not out_of_sequence:
+    left_out = ""                       # what is said of later entries that are newer than what is shown
+    if later and report.applied and report.dirty and not report.out_of_sequence:
         # After a log was started again, entries that the hive has long had can be left in the other one: those that its number
         # leads to, and then a gap. Applied, they would put back what they changed as it was, and the newest would be left out. Told from
         # the keys that they change, each against itself: another key's time, which anyone can set, does not count.
-        before, after = _key_times(primary), _key_times(hive)
-        # A key that only the entries have is a deleted one put back, or a new one: new if it was written after the key it is in.
-        moved, only = [1], {}
-        if before and after:
-            moved = [after[at][0] - time for at, (time, _) in before.items() if at in after]
-            only = {at: key for at, key in after.items() if at not in before}
-            moved += [time - before[parent][0] for time, parent in only.values() if parent in before and time > before[parent][0]]
-        if max(moved, default=1) <= 0:
+        shown = _key_times(hive)
+        moved, only = _moves(_key_times(primary), shown)
+        older = max(moved, default=1) <= 0
+        if older and out_of_sequence:
+            report.out_of_sequence = True
+            report.warn(f"applied as asked: the changes of {_span(first, expected - 1)} follow the hive's secondary sequence number ({sequence[1]}), but set the "
+                        f"time of no key forward and of {sum(change < 0 for change in moved)} back, so they are taken as older than the hive: "
+                        f"without the option they are left out. What is shown can be older than the hive")
+        elif older:
             followed, report.applied, report.sequence = (report.applied, report.sequence), 0, sequence
             if (newer := _newer(primary, entries, later, limit, report, (first, expected - 1))) is not None:
                 return newer, report
@@ -242,6 +245,18 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
                 report.older = (first, later[-1], expected - 1, back, len(only))
                 return primary, report
             report.applied, report.sequence = followed
+        elif (run := _last_run(primary, entries, later, limit, sequence)) is not None and max(_moves(shown, _key_times(run[0]))[0], default=0) > 0:
+            # Windows 11 (26200) uses the last run without a gap alone, and not the entries that follow the hive's number. Both are real
+            # changes, and the two are not put together: what came between is not known.
+            newest, trial, since = run
+            if out_of_sequence:
+                report.applied, report.sequence, report.out_of_sequence = trial.applied, trial.sequence, True
+                report.warn(f"applied as asked: the newer changes of {_span(since, later[-1])}, which do not follow the hive's secondary sequence number "
+                            f"({sequence[1]}), in place of the changes of {_span(first, expected - 1)}, which follow it and are not shown. "
+                            f"Windows 11 did so in a test")
+                return newest, report
+            left_out = (f". Changes newer than what is shown here are in {_span(since, later[-1])}: in a test Windows 11 showed those, and not the "
+                        f"changes of {_span(first, expected - 1)}. `reg --apply-unordered-logs`, or the API's out_of_sequence, shows the hive so")
     if later and not report.applied and report.dirty and _adds_nothing(primary, entries, later):
         report.held = (later[0], later[-1])
     elif later and not report.applied and report.dirty and (newer := _newer(primary, entries, later, limit, report)) is not None:
@@ -254,8 +269,8 @@ def _replay_new(primary: bytes, logs: list[bytes], report: Replay, limit: int,
                             + ("; Windows itself does apply such entries when it loads a hive whose last write did "
                                "not finish, as this one's" if report.dirty else ""))
     elif later:
-        report.notes.append(f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing "
-                            f"or damaged")
+        (report.warn if left_out else report.notes.append)(
+            f"log entries {later[0]} to {later[-1]} were not applied: entry {expected} is missing or damaged{left_out}")
     return hive, report
 
 
@@ -284,6 +299,32 @@ def _apply(primary: bytes, entries: dict, first: int, limit: int, report: Replay
     return hive, expected - first
 
 
+def _span(first: int, last: int) -> str:
+    return f"entry {first}" if first == last else f"entries {first} to {last}"
+
+
+def _moves(before: dict | None, after: dict | None) -> tuple[list[int], dict]:
+    """(by how much the time of each key is another in the second of two hives, the keys that only the second has). A key that only
+    it has is a deleted one put back, or a new one: new, and with the others, if it was written after the key it is in. [1] where the
+    keys of one are not known."""
+    if not before or not after:
+        return [1], {}
+    only = {at: key for at, key in after.items() if at not in before}
+    return ([after[at][0] - time for at, (time, _) in before.items() if at in after]
+            + [time - before[parent][0] for time, parent in only.values() if parent in before and time > before[parent][0]]), only
+
+
+def _last_run(primary: bytes, entries: dict, order: list[int], limit: int, sequence: tuple[int, int]) -> tuple[bytearray, Replay, int] | None:
+    """(the hive with the last of these entries that have no gap between them applied, what was done, the first of them). A log that was
+    started again can still have older entries after its new ones: only the last run is used. None where not all of it can be applied."""
+    first = last = order[-1]
+    while first - 1 in entries and first - 1 >= order[0]:
+        first -= 1
+    trial = Replay(dirty=True, sequence=sequence)
+    hive, trial.applied = _apply(primary, entries, first, limit, trial)
+    return (hive, trial, first) if trial.applied == last - first + 1 else None
+
+
 def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: Replay,
            passed: tuple[int, int] | None = None) -> bytearray | None:
     """The hive with the entries applied that do not follow it, where they are shown to be newer than all of it; else None.
@@ -296,25 +337,22 @@ def _newer(primary: bytes, entries: dict, order: list[int], limit: int, report: 
     key is as new as before is not enough: it can be on a page that no log has, and is then still there after a roll back.
 
     `passed`: the first and last of the entries that do follow the hive and bring nothing newer, which are left out."""
-    first = last = order[-1]
-    while first - 1 in entries and first - 1 >= order[0]:       # a log that was started again can still have older entries after
-        first -= 1                                              # its new ones: only the last run without a gap is used
-    report_from, trial = report.sequence[1], Replay(dirty=True)
-    hive, applied = _apply(primary, entries, first, limit, trial)
-    if applied != last - first + 1:
+    last, report_from = order[-1], report.sequence[1]
+    if (run := _last_run(primary, entries, order, limit, report.sequence)) is None:
         return None
+    hive, trial, first = run
     alone, logged = _newest_key(primary), _newest_key(hive)
     if alone is None or logged is None or logged <= alone:
         return None
-    report.applied, report.sequence, report.out_of_sequence = applied, trial.sequence, True
+    report.applied, report.sequence, report.out_of_sequence = trial.applied, trial.sequence, True
     lost = passed[1] + 1 if passed else report_from, first - 1
     report.warn(f"the hive's last write did not finish, and its logs' entries {first} to {last} do not follow the hive's secondary "
                 f"sequence number ({report_from}). They are applied, because they are newer than the hive: their newest key was written "
                 f"{_filetime_text(logged)}, and the newest key of the hive alone {_filetime_text(alone)}. "
                 + (f"Entries {passed[0]} to {passed[1]} follow the number, but bring nothing newer than the hive: they are not applied, as "
                    f"they can put back older contents. This is told from the keys' times, which can be set by hand: `reg --apply-unordered-logs`, "
-                   f"or the API's out_of_sequence, applies those instead. " if passed else "Windows applies such entries too. ") + "The logs do not have " + (f"entry {lost[0]}" if lost[0] == lost[1] else f"entries {lost[0]} to {lost[1]}") +
-                ": Windows writes them to the hive before it uses a log again, but the files do not show that it did")
+                   f"or the API's out_of_sequence, applies those instead. " if passed else "") + f"Windows applies such entries too. The logs do not have {_span(*lost)}"
+                + ": Windows writes them to the hive before it uses a log again, but the files do not show that it did")
     return hive
 
 

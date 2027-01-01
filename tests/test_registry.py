@@ -274,13 +274,21 @@ def test_an_old_entry_that_follows_the_hive_does_not_keep_the_newer_ones_out(flu
         assert found == good, report
         assert report.applied == (applied or 0)
         text = " ".join(report.warnings)
-        assert ("--apply-unordered-logs" in text) == (applied in (2, None))
-        asked = registry.open_hive(primary, given, True)[1]                     # and they can be applied all the same
-        assert asked.applied == (7 if applied == 7 else 3) and asked.sequence[1] == (16 if applied == 7 else 12)
+        assert ("--apply-unordered-logs" in text) == (applied != 7)
+        other, asked = registry.open_hive(primary, given, True)                 # and the ones left out can be applied all the same
+        values = {key.name: {v.name: v.value for v in key.values()}["N"] for key in other.root().subkeys()}
+        said = " ".join(asked.warnings)
+        if applied == 3:                                                        # the last run alone, as Windows 11 shows this very case
+            assert values == {"K0": 16, "K1": 9, "K2": 6, "K3": 15} and asked.applied == 2 and asked.sequence == (16, 16) and asked.out_of_sequence
+            assert "changes of entries 15 to 16, which do not follow" in said and "in place of the changes of entries 10 to 12" in said
+            assert report.warnings == [n for n in report.notes if "entries 15 to 16 were not applied: entry 13 is missing" in n] and "Windows 11 showed those" in text
+        else:
+            assert asked.applied == (7 if applied == 7 else 3) and asked.sequence[1] == (16 if applied == 7 else 12)
+            assert asked.out_of_sequence == (applied != 7) == ("as older than the hive" in said and "entries 10 to 12 follow" in said)
         if want == 16 and applied == 2:
             assert report.sequence == (16, 16) and report.out_of_sequence
             assert "entries 15 to 16 do not follow" in text and "number (10)" in text and "because they are newer than the hive" in text
-            assert "Entries 10 to 12 follow the number" in text and "do not have entries 13 to 14:" in text and "Windows applies" not in text
+            assert "Entries 10 to 12 follow the number" in text and "do not have entries 13 to 14:" in text and "Windows applies such entries too" in text
         elif applied is None:
             assert report.sequence == (11, 10) and "None of its logs' entries 10 to 16 is applied" in text and "entries 10 to 12, which" in text and "3 key(s) back" in text and len(report.warnings) == 1
         else:
@@ -294,7 +302,9 @@ def test_a_key_with_a_time_of_the_future_keeps_no_entry_out():
     struct.pack_into("<Q", primary, at, 2 * 10**17)
     size = len(primary) - 4096
     report = registry.open_hive(bytes(primary), [hw.new_log(10, [_change(n) for n in (10, 11, 12)], size), hw.new_log(15, [_change(15)], size)])[1]
-    assert report.applied == 3 and report.sequence == (12, 12) and not report.warnings
+    assert report.applied == 3 and report.sequence == (12, 12)
+    warning, = report.warnings                                                  # another key's: what entry 15 changes is newer
+    assert "Changes newer than what is shown here are in entry 15:" in warning
 
 
 @pytest.mark.parametrize("later, shown", [(-1, "the hive's"), (0, "the log's"), (1, "the log's")])
@@ -343,7 +353,7 @@ def test_two_hives_with_no_key_in_common_are_not_compared(monkeypatch):
     """There is nothing to tell old from new by: the entries are used in their order."""
     primary = _turns(12, 10)
     size = len(primary) - 4096
-    answers = iter([{32: (5, 0)}, {64: (5, 0)}])
+    answers = iter([{32: (5, 0)}, {64: (5, 0)}, None])
     monkeypatch.setattr(registry, "_key_times", lambda data: next(answers))
     assert registry.replay(primary, [hw.new_log(10, [_change(10)], size), hw.new_log(15, [_change(15)], size)])[1].applied == 1
 

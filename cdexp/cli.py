@@ -8682,9 +8682,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     which.add_argument("--without-logs", action="store_true",
                        help="show the hive file alone, with none of its transaction logs applied, to compare the two")
     which.add_argument("--apply-unordered-logs", action="store_true",
-                   help="also apply transaction log entries that do not follow the hive's sequence number and are not shown to be "
-                        "newer than it (Windows may have rewritten the hive since): shown flagged as unverified, as they can be older than "
-                        "the hive; nothing is written to the evidence")
+                   help="apply the transaction log entries that are left out otherwise, as they do not follow the hive's sequence number or "
+                        "are not shown to be newer than it (Windows may have rewritten the hive since): shown flagged as unverified, as they "
+                        "can be older than the hive; nothing is written to the evidence")
     p.add_argument("--segment", dest="segments", action="append", metavar="NAME",
                    help="instead of KEY, each key's name from the root, as it is (repeat it); for a name that holds "
                         "/ or \\, such as Java preferences' /I/P/Scan")

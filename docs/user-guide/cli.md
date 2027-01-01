@@ -1389,14 +1389,17 @@ do not continue the hive. In a test on a running Windows 11, its own SOFTWARE an
 - The logs can also hold old entries that do continue the hive, then a gap, then newer ones. If the old entries bring nothing newer
   than the hive, cdexp does not apply them, because they would put older contents back. It applies the newer ones by the same rule.
   A note gives the numbers. This is told from the times of the keys that the entries change. Anyone who can write to a registry
-  file can set these times. `--apply-unordered-logs` applies the old entries all the same. This was tested on made-up hives only, not compared with Windows.
+  file can set these times. `--apply-unordered-logs` applies the old entries all the same. Windows 11 showed the same in a test.
+- If the entries that continue the hive do bring something newer, cdexp applies them, up to the gap. A warning says when entries after the
+  gap are newer still. In a test, Windows 11 showed only the entries after the gap. `--apply-unordered-logs` shows the hive in that way.
+  Read both, because each has changes that the other does not show.
 
 > **Warning.** Version 0.1.1 and earlier never apply such logs. For a computer that was on, or that lost its power, they can thus
 > show old values. Their note says that the newest changes are missing. Read the hive again with a later version.
 
-`reg --apply-unordered-logs` applies such logs also when they are not shown to be newer. It starts at the
-first entry that the logs have, applies only entries with correct hashes, and stops at the first gap. The result is unverified,
-and can be older than the hive.
+`reg --apply-unordered-logs` applies the entries that cdexp leaves out by these rules. If no entry continues the hive, it starts at the
+first entry that the logs have, and stops at the first gap. It applies only entries with correct hashes. The result is unverified,
+and can be older than the hive. A note says what was applied.
 
 To see what came from the logs, read the key again with `reg --without-logs`, and compare the two.
 
