@@ -1,6 +1,6 @@
 # QNX6: a crafted block tree makes opening the volume read without end
 
-**dissect.qnxfs `main`** (b3a0f3e)
+**dissect.qnxfs `main`** (c889450)
 
 `_generate_dataruns` walks a QNX6 block tree (a file's, and the superblock's inode table and long-name file) by
 reading every pointer of every indirect block and walking each one down, with nothing that bounds the walk:
@@ -56,10 +56,10 @@ for levels in (1, 2, 3, 4):
         print(levels, len(fs._inodes.runlist), fh.reads, f"{time.monotonic() - began:.1f}s")
     except RuntimeError as exc:
         print(levels, exc, f"{time.monotonic() - began:.1f}s")
-# 1 8 11 0.0s
-# 2 2048 267 0.0s
-# 3 524288 65803 0.2s
-# 4 stopped after 1,000,000 reads 3.3s
+# 1 8 3 0.0s
+# 2 2048 259 0.0s
+# 3 524288 65795 0.2s
+# 4 stopped after 1,000,000 reads 3.6s
 ```
 
 The inode table is 8 KiB, 8 blocks: at 3 levels its run list holds 524,288 entries, and at 4 the open has not

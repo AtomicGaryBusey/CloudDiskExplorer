@@ -1455,6 +1455,8 @@ filed yet, and the longer notes.
   Python decoder; cdexp/lzfsepy.py keeps one buffer and reads all six. Not checked on dissect.util's main, nor
   whether the "bvxn" (LZVN) block has the same limit. A report, or a pull request with the fixture's chunk as its
   test, is the owner's decision (upstream filing is on hold).
+  **Fixed on dissect.util's main (#161), checked 2027-01-01:** all six chunks and our five streams decode there. Not in 3.24, so our
+  decoder stays until a release has it.
 
 Cross-checked 2026-11-22 against each repository's main before filing anything not yet filed. dissect.util's
 timestamp bug (#160) and dissect.cstruct's expression thread safety (#190) were already fixed there, unreleased.
@@ -1483,6 +1485,7 @@ merged. The other 29 are open; no commit since they were filed is linked to them
 
 dissect.fat's reader was written anew (#37, merged 2026-12-02). Checked against its main (1b9144c, 2027-01-01): a cluster chain that loops is still followed forever (#45, #46: exFAT uses the same code now); an exFAT folder that points back at the root no longer stops the volume from opening (#47).
 The rewrite also counts a FAT12 table's entries as two bytes each, so clusters in the last quarter of the table are refused ("Cluster exceeds FAT entry count"). The released 3.13 that cdexp uses does not do this. Check it before taking the next dissect.fat. A fix is ready and the owner has approved it (2027-01-01); it is offered after [PR #53](https://github.com/fox-it/dissect.fat/pull/53), because both change the same test file.
+dissect.util's LZBITMAP decoder on main no longer fails at the end of a chunk or gives too much (#161): 6,249 streams that Apple's encoder wrote all decode right (2027-01-01). It still refuses version 12, and a damaged chunk is still read forever.
 Not filed and in no list before: dissect.ntfs gives the last part of some compressed files still compressed (docs/findings/dissect-ntfs-compressed-end.md).
 
 | Project | What | Evidence | Status |

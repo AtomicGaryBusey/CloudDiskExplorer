@@ -1,6 +1,6 @@
 # QNX6: a directory listing stops at the first cleared entry
 
-**dissect.qnxfs `main`** (b3a0f3e)
+**dissect.qnxfs `main`** (c889450)
 
 `INode6.iterdir` ends the listing at the first entry whose inode number or name length is 0:
 

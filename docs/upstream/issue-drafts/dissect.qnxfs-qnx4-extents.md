@@ -1,6 +1,6 @@
 # QNX4: a file of more than one extent cannot be read
 
-**dissect.qnxfs `main`** (b3a0f3e)
+**dissect.qnxfs `main`** (c889450)
 
 `INode4._iter_chain`, which `dataruns()`, `open()` and `iterdir()` use, fails for any QNX4 file or directory whose
 data is in more than one extent, that is, whose extents continue in an extent block (`xblk`). Two problems in the
