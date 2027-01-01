@@ -15,6 +15,8 @@ import json
 import re
 from ..ops import (EXECUTION_COLUMNS, EXECUTION_SOURCES, PREFETCH_CANDIDATES, PREFETCH_COLUMNS, PREFETCH_DEFAULT, PREFETCH_LIST_COLUMNS, PREFETCH_NO_CREATED, PREFETCH_ONLY_HERE, Result, _csv_line, _jsonl, _simple_result, clock_corrected)
 
+PREFETCH_FILES = re.compile(r"(?i)^/windows/prefetch/.+\.pf$")
+
 
 def _json_cells(row: dict, columns: list[str]) -> list:
     """CSV cells of a row whose lists are written as compact JSON."""
@@ -122,7 +124,8 @@ def run_prefetch(session, opts, log) -> Result:
                 f"the last run are read with --run-counts (API run_counts); all run times and loaded files with "
                 f"--name (API name), without --list")
             result.notes.extend(_ops.not_read_paths(session, missing))
-        return norows.explained(session, _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed), looked)
+        return norows.explained(session, _simple_result("prefetch", PREFETCH_LIST_COLUMNS, listed), looked,
+                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES))
     log(f"reading {len(found)} prefetch file(s)")
 
     with_files = bool(getattr(opts, "files", False))
@@ -270,7 +273,8 @@ def run_prefetch(session, opts, log) -> Result:
     result.rows = (clock_corrected(session, rows(), ("last_run", "run_times"), result, log, "the prefetch file")
                    if corrected else rows())
     result.renderers = {"csv": as_csv, "json": _jsonl}
-    return norows.explained(session, result, looked)
+    return norows.explained(session, result, looked,
+                            beside=lambda: norows.elsewhere(session, opts, "prefetch files", PREFETCH_FILES))
 
 
 def _userassist_count_note(entry: dict) -> str | None:

@@ -732,6 +732,16 @@ When an analysis gives no row, the first note starts `0 rows:` and the summary's
 **`not found` and `empty` describe the volume now. They do not mean that something was never there.** When several reasons
 apply, the first one in the table is given.
 
+#### More than one Windows on a volume
+
+With no path, `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes`, and `google-drive`
+read the usual places of the Windows at the root. When the volume has such files in another place, for example in `Windows.old`,
+a note says where, and that they were not read. Give that path to read them:
+
+```sh
+cdexp prefetch web01 /Windows.old/Windows/Prefetch
+```
+
 ### Timestamps
 
 cdexp shows times in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `-` means none, `?` out of range.

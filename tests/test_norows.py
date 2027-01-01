@@ -89,6 +89,12 @@ def _run(session, kind, **options):
     return result.summary.get("no_rows"), result.notes[0]
 
 
+def _result(session, kind, **options):
+    result = getattr(ops, "run_" + kind.replace("-", "_"))(
+        session, types.SimpleNamespace(**{"path": None, **KINDS[kind][1], **options}), lambda m: None)
+    return result, list(result.rows)
+
+
 @pytest.mark.parametrize("kind", KINDS_SAID)
 def test_a_volume_with_nothing_of_the_kind(kind, tmp_path, monkeypatch):
     what, said = _run(_session(tmp_path, monkeypatch, {"/x/other.bin": b"x"}), kind)
@@ -539,3 +545,44 @@ def test_no_number_of_made_up_folders_hides_a_system(tmp_path, monkeypatch):
     assert "Linux in /z" in norows.unix_below(index)
     assert norows.here_below(index, "/var/log/wtmp", below) == "/z/var/log/wtmp" and norows.here_below(index, "VAR/log/wtmp/", below)
     assert norows.here_below(index, "/log/wtmp", below) is None is norows.here_below(index, "/", below)
+
+
+OLD = {"prefetch": "/Windows/Prefetch/A.EXE-00000001.pf", "srum": "/Windows/System32/sru/SRUDB.dat",
+       "evtx": "/Windows/System32/winevt/Logs/System.evtx", "search-index": READS["search-index"], "jumplists": READS["jumplists"],
+       "shellbags": "/Users/a/NTUSER.DAT", "explorer": "/Users/a/NTUSER.DAT", "sticky-notes": READS["sticky-notes"], "google-drive": READS["google-drive"]}
+
+
+@pytest.mark.parametrize("kind", OLD)
+def test_an_older_installation_that_is_not_read_is_said(tmp_path, monkeypatch, kind):
+    """The audit of 2027-01-01: these read the usual place alone, with no word of Windows.old, beside rows or with none."""
+    old = "/Windows.old" + OLD[kind]
+    what, said = _run(_session(tmp_path, monkeypatch, {old: b"x"}), kind)
+    assert what == "not read" and (old in said or old.rpartition("/")[0] in said or "/Windows.old/Windows/Prefetch" in said), said
+    # beside what was read
+    result, rows = _result(_session(tmp_path, monkeypatch, {old: b"x", OLD[kind]: b"x"}), kind)
+    told = [n for n in result.notes if "not the usual place" in n]
+    assert len(told) == 1 and "/Windows.old/" in told[0] and result.summary["elsewhere"] == 1
+    # no word of it where a path was given, nor where there is none
+    result, _ = _result(_session(tmp_path, monkeypatch, {old: b"x", OLD[kind]: b"x"}), kind, path=[OLD[kind]])
+    assert "elsewhere" not in result.summary
+    result, _ = _result(_session(tmp_path, monkeypatch, {OLD[kind]: b"x"}), kind)
+    assert "elsewhere" not in result.summary and not any("not the usual place" in n for n in result.notes)
+
+
+def test_where_the_usual_places_are_not(tmp_path, monkeypatch):
+    from cdexp.analyses.records import EVTX_USUAL, EVTX_WIDE
+
+    paths = ["/Windows/System32/config/SysEvent.Evt", "/Windows.old/Windows/System32/config/SYSTEM", "/WINNT/system32/config/AppEvent.Evt"]
+    session = _session(tmp_path, monkeypatch, dict.fromkeys(paths, b"x"))
+    assert norows.elsewhere(session, types.SimpleNamespace(), "event logs", EVTX_USUAL, EVTX_WIDE)[0] == ["/WINNT/system32/config/AppEvent.Evt"]
+    many = [f"/c/{n}/Windows/System32/winevt/Logs/{m}.evtx" for n in range(5) for m in range(3)]
+    found, said = norows.elsewhere(_session(tmp_path, monkeypatch, dict.fromkeys(many, b"x")), types.SimpleNamespace(), "event logs", EVTX_USUAL)
+    assert len(found) == 15 and "/c/2/Windows/System32/winevt/Logs and 2 more: not read" in said
+
+
+def test_what_is_elsewhere_is_a_note_beside_rows(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/a": b""})
+    for rows, notes in (([{"a": 1}], ["there"]), ([], ["0 rows: n: none found; there"])):
+        result = types.SimpleNamespace(rows=iter(rows), notes=[], summary={})
+        assert list(norows.explained(session, result, lambda: [Looked("n")], beside=lambda: (["/p/q"], "there")).rows) == rows
+        assert result.notes == notes and result.summary["elsewhere"] == 1

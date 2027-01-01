@@ -349,10 +349,11 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [ ] `collect`, set `windows`: XP's user hives, `.Evt` and RECYCLER, Windows.old, SYSTEM's PowerShell history and the SSH keys are
   not taken, and it does not say which of its patterns matched nothing. Browsers: the packaged Firefox, Chrome Beta, Brave, Opera,
   Vivaldi, and the `-wal` files. Also the Remote Desktop client's cache and `Default.rdp`.
-- [ ] `shellbags`, `explorer`, `jumplists`, `sticky-notes` and `google-drive` read profiles at the root only: not Windows.old's, nor
-  those elsewhere, and do not say so.
-- [ ] `evtx`, `prefetch`, `srum`, `search-index` and `clock-changes` read one Windows folder, while the hives of an older
+- [x] (2027-01-01: said, and not read) `shellbags`, `explorer`, `jumplists`, `sticky-notes` and `google-drive` read profiles at the root only:
+  not Windows.old's, nor those elsewhere, and do not say so.
+- [x] (2027-01-01: said, and not read) `evtx`, `prefetch`, `srum` and `search-index` read one Windows folder, while the hives of an older
   installation are read: say what was left out, or read it.
+- [ ] The same for `clock-changes`, and for the rows of `execution` and `launched`.
 - [ ] `lnk` and the Desktop that OneDrive moved (`OneDrive/Desktop`): it says that the Desktops were read.
 - [ ] Windows Search's index of each account (`SID.edb`, `SID.db`).
 - [ ] SYSTEM's own hive (`System32/config/DEFAULT`) in `system`, `usb`, `execution` and the certificate stores; the policy stores of

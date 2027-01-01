@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where |
 | `systems-in-folders` | what a command looks for at the root of a volume, and that is there in the folder of a system (a collection's zip), is `not read` with its path, and not `not found`; `not_read` of `accounts`, `network`, `system` and `timezone` |
 | `phone-places` | `browser-history` reads the browsers of Android and says who used them (`user`: `Android user N`, or `mobile` on iOS), and counts the databases at unknown places in `other_places`; `tcc` reads the `TCC.db` of iOS; `biome` has `device` and `other_devices` |
 | `fscrypt-said` | An entry of ext4 or F2FS that fscrypt encrypts has that in `entry_note`, its contents' hashes have it in their notes, ext4 names are the ones that Linux shows without the key, and `find` has the filter `encrypted` (NTFS and ReFS too) |

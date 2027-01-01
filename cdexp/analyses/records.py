@@ -18,7 +18,11 @@ import json
 import re
 import struct
 import time
+import types
 from ..ops import (BROWSER_COLUMNS, CLEARING_PROVIDERS, DHCP_ADAPTER_WINDOW_NS, EVTX_CHUNK_SIGNATURE, EVTX_COLUMNS, EVTX_DEFAULT, EVTX_RANGE_COLUMNS, EVT_DEFAULT, HISTORY_REACH_NS, IE_SAME_VISIT_NS, MAX_ADAPTERS_KEPT, MAX_LOGGED_ADDRESSES, MAX_LOGGED_TIMES, MAX_PCAP_AGENTS, MAX_SNIFFED, PCAP_COLUMNS, PCAP_SUFFIXES, Result, _MSHIST_DATES, _csv_line, _ext_layout, _jsonl, clock_corrected, evtx_pairs)
+
+EVTX_USUAL = re.compile(r"(?i)^/windows/system32/(?:winevt/logs/.+\.evtx?|config/.+\.evt)$")       # where evtx looks with no path given
+EVTX_WIDE = re.compile(r"(?i)^/(?:windows|winnt)/system32/(?:winevt/logs/.+\.evtx?|config/.+\.evt)$")
 
 
 def _dhcp_adapter(adapters: list, ns: int) -> str:
@@ -183,6 +187,10 @@ def _evtx_ranges(session, found: dict, missing: list, places: list, default: boo
     if not rows:
         norows.no_rows(result, norows.reasons_for(session, [
             Looked("event log files", missing=missing, places=places)]))
+    other = norows.elsewhere(session, types.SimpleNamespace(path=not default), "event logs", EVTX_USUAL, EVTX_WIDE)
+    if other:
+        result.summary["elsewhere"] = len(other[0])
+        result.notes.append(other[1])
 
     def as_csv(rows, _summary):
         yield _csv_line(EVTX_RANGE_COLUMNS)
@@ -405,7 +413,8 @@ def run_evtx(session, opts, log) -> Result:
     result.renderers = {"csv": as_csv, "json": _jsonl}
     return norows.explained(session, result, lambda: [
         Looked("event log files" + (", and free space" if getattr(opts, "free", False) else ""), len(found), problems,
-               counts["records"], missing=missing, places=places, asked="the filters given")])
+               counts["records"], missing=missing, places=places, asked="the filters given")],
+        beside=lambda: norows.elsewhere(session, opts, "event logs", EVTX_USUAL, EVTX_WIDE))
 
 
 def _gap_words(ns: int) -> str:

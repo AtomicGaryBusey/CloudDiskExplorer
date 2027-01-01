@@ -186,9 +186,37 @@ def reasons_for(session, looked: list[Looked]) -> list[tuple[str, str]]:
     return reasons + of_folders(session, None if everywhere else places)
 
 
-def explained(session, result, looked: Callable[[], list[Looked]], said: Iterable = ()):
+def elsewhere(session, opts, what: str, usual, wide: re.Pattern | None = None) -> tuple[list[str], str] | None:
+    """(the live paths of the kind that an analysis does not look at, the words for them), where no path was given: its usual
+    places (paths, or the pattern of its files from the root) below another folder, such as Windows.old or a copy of a disk's files, and what `wide` has at the root beside the usual."""
+    if getattr(opts, "path", None):
+        return None
+    db, found = session.index.db, []
+    if isinstance(usual, re.Pattern):
+        begins = "(?i)^"
+        if not usual.pattern.startswith(begins):
+            raise ValueError("the pattern must be from the root")
+        below = re.compile("(?i)/.+" + usual.pattern[len(begins):] if wide is None else "(?i)(?:/.+)?" + wide.pattern[len(begins):])
+        found = [r["path"] for r in db.execute("SELECT path FROM entries WHERE kind = 'file' AND deleted = 0 ORDER BY path")
+                 if below.match(r["path"]) and not usual.match(r["path"])]
+    else:
+        tails = [path.lower() for path in usual]
+        for tail in tails:
+            found += [r["path"] for r in db.execute("SELECT path FROM entries WHERE deleted = 0 AND name = ? COLLATE NOCASE ORDER BY path",
+                                                    (tail.rpartition("/")[2],))
+                      if (low := r["path"].lower()).endswith(tail) and low not in tails]
+    if not found:
+        return None
+    places = found if len(found) <= 3 else list(dict.fromkeys(path.rpartition("/")[0] or "/" for path in found))
+    shown = ", ".join(cli._printable(path) for path in places[:3]) + (f" and {len(places) - 3} more" if len(places) > 3 else "")
+    return found, (f"{what} are also at {shown}: not read, as that is not the usual place (an older installation in Windows.old, another Windows folder, or a copy). "
+                   f"Give a path to read them")
+
+
+def explained(session, result, looked: Callable[[], list[Looked]], said: Iterable = (), beside: Callable = lambda: None):
     """`result`, which says why when its rows turn out to be none. `looked` is asked once they are read; `said` is the
-    reasons known apart from it, as no_rows takes them."""
+    reasons known apart from it, as no_rows takes them; `beside` is asked then too, for what was not read (elsewhere): a note
+    beside the rows, and one of the reasons when there are none."""
     source = result.rows
 
     def rows():
@@ -196,8 +224,16 @@ def explained(session, result, looked: Callable[[], list[Looked]], said: Iterabl
         for row in source:
             given = True
             yield row
-        if not given:
-            no_rows(result, [*said, *reasons_for(session, looked())])
+        other = beside()
+        if other is not None:
+            result.summary["elsewhere"] = len(other[0])
+        if given:
+            result.notes.extend([other[1]] if other else [])
+            return
+        reasons = [*said, *reasons_for(session, looked())]
+        if other and not any(cli._printable(other[0][0].rpartition("/")[0]) in words for _, words in reasons):     # said already as of a system in a folder
+            reasons.append(("not read", other[1]))
+        no_rows(result, reasons)
     result.rows = rows()
     return result
 

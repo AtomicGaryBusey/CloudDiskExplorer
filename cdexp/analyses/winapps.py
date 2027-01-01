@@ -177,7 +177,8 @@ def run_search_index(session, opts, log) -> Result:
     result = _simple_result("search-index", SEARCH_INDEX_COLUMNS, rows)
     return norows.explained(session, result, lambda: [
         Looked("Windows Search databases", len(found), unread, result.summary.get("items", 0), missing=missing,
-               places=opts.path or [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE], asked="the stores or the text given")])
+               places=opts.path or [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE], asked="the stores or the text given")],
+        beside=lambda: norows.elsewhere(session, opts, 'Windows Search databases', [winsearch.DEFAULT, winsearch.DEFAULT_SQLITE]))
 
 
 def run_tasks(session, opts, log) -> Result:
@@ -339,7 +340,8 @@ def run_srum(session, opts, log) -> Result:
                              "part of it was used on the other clock")
     return norows.explained(session, result, lambda: [
         Looked("SRUM databases", len(found), unread, missing=missing, places=opts.path or [srum.DEFAULT],
-               asked=f"only {', '.join(wanted)}", uncounted=len(wanted) < len(srum.TABLES))])
+               asked=f"only {', '.join(wanted)}", uncounted=len(wanted) < len(srum.TABLES))],
+        beside=lambda: norows.elsewhere(session, opts, 'SRUM databases', [srum.DEFAULT]))
 
 
 def run_forte_agent(session, opts, log) -> Result:
@@ -607,7 +609,8 @@ def run_google_drive(session, opts, log) -> Result:
     return norows.explained(session, result, lambda: [
         Looked("Google Drive account folders", len(folders), unread, missing=missing, places=opts.path or None),
         *([Looked("Drive for desktop (DriveFS) folders", n, ["google-drive does not read them"])]
-          if (n := result.summary.get("drivefs_folders")) else [])])
+          if (n := result.summary.get("drivefs_folders")) else [])],
+        beside=lambda: norows.elsewhere(session, opts, 'Google Drive account files', GDRIVE_FILES))
 
 
 def run_sticky_notes(session, opts, log) -> Result:
@@ -641,4 +644,5 @@ def run_sticky_notes(session, opts, log) -> Result:
         result.notes.extend(problems)
 
     return norows.explained(session, _simple_result("sticky-notes", STICKY_COLUMNS, rows), lambda: [
-        Looked("StickyNotes.snt files", len(found), problems, missing=missing, places=opts.path or None)])
+        Looked("StickyNotes.snt files", len(found), problems, missing=missing, places=opts.path or None)],
+        beside=lambda: norows.elsewhere(session, opts, 'StickyNotes.snt files', STICKY_FILES))
