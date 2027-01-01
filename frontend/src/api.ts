@@ -1006,6 +1006,21 @@ export const settingsApi = {
   save: async (changes: Partial<Settings>) => (await call<Settings>("POST", "/api/settings", changes)).data,
 };
 
+/** The cache's folders of local images that are of one state. */
+export interface CacheState {
+  state: string;
+  meaning: string;
+  folders: number;
+  bytes: number;
+  can_be_cleared: boolean;
+}
+
+export const cacheApi = {
+  get: async () => (await call<{ cache: string; states: CacheState[] }>("GET", "/api/cache")).data,
+  clear: async (state: string) =>
+    (await call<{ deleted: number; deleted_bytes: number; left: number; states: CacheState[] }>("POST", "/api/cache/clear", { state })).data,
+};
+
 /** A file matched to a known-bad set, and whether it is asked for to be shown here, not to be downloaded. */
 export interface KnownBadFile {
   name: string;

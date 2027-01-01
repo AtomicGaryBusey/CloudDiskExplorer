@@ -351,7 +351,7 @@ The owner: "I do want carving available in the GUI."
 - [x] The page cache keeps a folder for each local image it ever opened, also when the image is long gone: one Mac had 29,671 of them, nearly
   all from one night's damage tests on small made-up images. Since 2026-12-31 `cdexp cache` says how many are of files that are not there, and
   clears those when asked; a folder made before that is told only by its indexes' version.
-- [ ] The same in the GUI (Settings) and the API.
+- [x] The same in the GUI (Settings) and the API (2026-12-31).
 
 ## The product's new icon (the owner's, 2026-12-30)
 

@@ -15,6 +15,7 @@ from pathlib import Path
 
 RECORD = "image.json"
 PREFIX = "local-"
+GOING = "deleting-"                         # before the name of a folder being deleted
 STATES = {
     "present": "its image is there, unchanged",
     "missing": "a file of its image is not there: deleted, moved, or on a drive that is not connected now",
@@ -102,18 +103,35 @@ def survey(root: Path) -> list[dict]:
     return sorted(found, key=lambda row: (-row["bytes"], row["folder"]))
 
 
+def totals(rows: list[dict]) -> list[dict]:
+    """How many folders of a survey are of each state, and their size."""
+    return [{"state": state, "meaning": meaning, "folders": sum(row["state"] == state for row in rows),
+             "bytes": sum(row["bytes"] for row in rows if row["state"] == state), "can_be_cleared": state in CLEARED}
+            for state, meaning in STATES.items()]
+
+
 def clear(root: Path, rows: list[dict], now: float | None = None) -> tuple[list[dict], list[dict]]:
     """Delete these folders of a survey; (deleted, left). Each is looked at again first: an image can be back since. One written to
-    within RECENT is left."""
+    within RECENT is left. A folder takes another name before it is deleted: Windows refuses that while a file in it is open, so that none
+    is deleted in part."""
     from .winpath import remove_tree
 
     now = time.time() if now is None else now
     gone, left = [], []
+    for cut_short in Path(root).glob(f"{GOING}{PREFIX}*"):           # by a cdexp that was stopped in the middle
+        remove_tree(cut_short)
     for row in rows:
         folder = Path(root) / row["folder"]
         again = _state(folder)[0] if folder.is_dir() and not folder.is_symlink() else None
         if again != row["state"] or again not in CLEARED or now - row["written"] < RECENT:
             left.append(row)
             continue
-        (left if remove_tree(folder) else gone).append(row)
+        going = folder.with_name(GOING + folder.name)
+        try:
+            os.rename(folder, going)
+        except OSError:
+            left.append(row)
+            continue
+        remove_tree(going)
+        gone.append(row)
     return gone, left

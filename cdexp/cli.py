@@ -5665,11 +5665,11 @@ def cmd_cache(args):
         of = ", ".join(row["files"][:3]) or row["source"] or "-"
         _out(f"{row['folder']}  {row['state']:8} {_size(row['bytes']):>9}  {when}  {_printable(of)}")
     if args.yes:
-        log(f"deleted {len(gone)} folders, {_size(sum(row['bytes'] for row in gone))}"
+        log(f"deleted {len(gone)} folder{'s' * (len(gone) != 1)}, {_size(sum(row['bytes'] for row in gone))}"
             + (f"; {len(left)} left: written to within the last hour, changed since they were listed, or in use" if left else ""))
         return 1 if left else 0
     if args.clear:
-        log(f"nothing was deleted: add --yes to delete these {len(chosen)} folders")
+        log(f"nothing was deleted: add --yes to delete {len(chosen)} folder{'s' * (len(chosen) != 1)}")
     return 0
 
 

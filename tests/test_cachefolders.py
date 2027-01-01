@@ -63,7 +63,7 @@ def test_only_what_was_named_is_deleted_and_only_with_yes(images, capsys):
     assert (done["deleted"], done["left"], done["status"]) == ([folders["missing"].name], [], 0)
     assert not folders["missing"].exists() and folders["changed"].exists() and folders["present"].exists() and remote.exists()
     cli.main(["cache", "--clear", "changed", "--yes"])
-    assert "deleted 1 folders" in capsys.readouterr().err and not folders["changed"].exists()
+    assert "deleted 1 folder, " in capsys.readouterr().err and not folders["changed"].exists()
     for wrong in (["--yes"], ["--clear", "present"], ["--clear", "unknown"]):
         with pytest.raises(SystemExit):
             cli.main(["cache", *wrong])
@@ -84,6 +84,20 @@ def test_a_folder_in_use_or_whose_image_is_back_is_left(images, capsys):
     os.utime(path, ns=(when, when))
     assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
     assert cachefolders.clear(images / "cache", [rows["present"] | {"written": 0}])[0] == []
+
+
+def test_a_folder_with_an_open_file_is_left_whole_on_windows(images, capsys, monkeypatch):
+    """Windows refuses the folder another name then, here it is a stand-in that refuses; and what an earlier stop left goes."""
+    _age(images / "cache")
+    rows = cachefolders.survey(images / "cache")
+    with monkeypatch.context() as patch:
+        patch.setattr(cachefolders.os, "rename", lambda *_: (_ for _ in ()).throw(PermissionError("in use")))
+        gone, left = cachefolders.clear(images / "cache", [row for row in rows if row["state"] == "missing"])
+    assert gone == [] and list((images / "cache" / left[0]["folder"]).glob("index-*.sqlite"))
+    half = images / "cache" / "deleting-local-1"
+    half.mkdir()
+    assert cachefolders.clear(images / "cache", left) == (left, []) and not half.exists()
+    assert [row["state"] for row in cachefolders.survey(images / "cache")].count("missing") == 0
 
 
 def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):

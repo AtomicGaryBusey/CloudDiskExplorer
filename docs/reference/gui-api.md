@@ -841,6 +841,7 @@ A flag says that this server has something that the first API did not have. Read
 | `info-build` | `build` in this answer |
 | `usb-mount-paired-by` | `usb`'s volumes carry `mount_paired_by`, and a label pairing says it is not proven |
 | `limits` | `GET /api/limits` |
+| `cache-folders` | `GET /api/cache`, `POST /api/cache/clear` |
 | `validation` | `GET /api/validation` |
 | `nonzero-not-stored` | `nonzero-map`'s `bytes_not_stored` |
 | `case-status` | `GET /api/case` |
@@ -1715,6 +1716,16 @@ The settings of the graphical interface.
 Changes settings: `{"confirm_known_bad": false}`. The response has all of them. A wrong setting or value gives `400 bad_request`.
 With a case open, the change is recorded.
 
+### GET /api/cache and POST /api/cache/clear
+
+The folders that the cache keeps for local images, as [`cdexp cache`](../user-guide/cli.md#cache) gives them (feature
+`cache-folders`). `GET` gives `cache`, the folder of the cache, and `states`: for each state its `meaning`, the number of `folders`,
+their `bytes`, and `can_be_cleared`. It changes nothing.
+
+`POST /api/cache/clear` with `{"state": "missing"}` deletes the folders of one state: `missing`, `changed`, or `old`. The response
+has `deleted`, `deleted_bytes`, the new `states`, and `left`: the number of folders that are in use or were written to in the last
+hour. Another state gives `400 bad_request`. With a case open, the deletion is recorded.
+
 ### GET /api/disks/{disk}/volumes/{label}/view
 
 The first bytes of a file, for a viewer (feature `file-viewer`). It takes `path`, `ref`, `stream`, `deleted`, and
@@ -1981,6 +1992,7 @@ line, and save the same files. `—` means that there is none.
 | `check-disk`, `check-image` | Check disk…, Check image… | Analyses for the whole disk |
 | `about` | About (title bar) | `GET /api/info` |
 | `limits` | — | `GET /api/limits` |
+| `cache` | `--clear STATE --yes`: `state` | `GET /api/cache`, `POST /api/cache/clear` |
 | `validation` | — | `GET /api/validation` |
 | `gui`, `--version` | The title bar shows the version | `GET /api/info` |
 | `case open`, `authority`, `close`, `verify`, `report` | The case button (title bar) | `/api/case/...` |

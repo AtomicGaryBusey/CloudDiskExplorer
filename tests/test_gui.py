@@ -1506,3 +1506,27 @@ def test_finds_answer_says_which_build_of_the_index_it_is_of(server, env, fat_im
     assert response.headers["X-Cdexp-Truncated"] == "1"
     server.json("GET", vol_url("t", label, "find", pattern="*", offset=1, index_build="0" * 32), expect=409)
     assert server.json("GET", vol_url("t", label, "find", pattern="*", offset=1, index_build=build))
+
+
+def test_the_caches_folders_are_listed_and_cleared_when_asked(server, env):
+    """Feature cache-folders, as `cdexp cache` does; its rules are in tests/test_cachefolders.py."""
+    from cdexp import case
+
+    assert "cache-folders" in server.json("GET", "/api/info")["features"]
+    gone = cli.CACHE / "local-0123456789abcdef01234567"
+    gone.mkdir(parents=True)
+    (gone / "image.json").write_text(json.dumps({"source": "/gone.img", "files": [["/gone.img", 1, 1]]}), encoding="utf-8")
+    os.utime(gone / "image.json", (1, 1))
+    found = server.json("GET", "/api/cache")
+    assert found["cache"] == str(cli.CACHE)
+    missing, = [one for one in found["states"] if one["state"] == "missing"]
+    assert missing["folders"] == 1 and missing["bytes"] > 10 and missing["can_be_cleared"]
+    for wrong in ({}, {"state": "present"}, {"state": ["missing"]}):
+        server.json("POST", "/api/cache/clear", wrong, expect=400)
+    assert gone.exists()
+    folder = env / "cache-case"
+    case.open_case(cli.CONFIG, folder, "cache", None)
+    done = server.json("POST", "/api/cache/clear", {"state": "missing"})
+    assert (done["deleted"], done["left"]) == (1, 0) and done["deleted_bytes"] == missing["bytes"] and not gone.exists()
+    assert all(one["folders"] == 0 for one in done["states"] if one["state"] == "missing")
+    assert "POST cache clear" in (folder / case.RECORD).read_text(encoding="utf-8")

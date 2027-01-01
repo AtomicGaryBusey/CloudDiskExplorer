@@ -2947,6 +2947,29 @@ class Sweep:
                     not reuse.is_checked() and page.get_by_role("dialog").get_by_text(
                         "Warning: on or off, such a source cannot be tied to one version").count() == 1)
         self.shot(page, "settings")
+        # the cache's folders: one of an image that is gone, last written to long ago, and those of the disks open here
+        gone = Path(self.env["CDEXP_CACHE"]) / "local-0123456789abcdef01234567"
+        gone.mkdir()
+        (gone / "image.json").write_text(json.dumps({"source": "/gone.img", "files": [["/gone.img", 1, 1]]}), encoding="utf-8")
+        os.utime(gone / "image.json", (1, 1))
+        page.get_by_role("button", name="Look at the cache").click()
+        held = page.get_by_test_id("cache-folders")
+        held.get_by_text("missing").first.wait_for(timeout=20000)
+        self.record("known_bad", "Settings tells the cache's folders by their state, and offers no deletion of those in use",
+                    held.get_by_text("present").count() == 1 and held.get_by_role("button").count() == 1)
+        held.get_by_role("button", name="Delete the folders that are missing").click()
+        question = page.get_by_role("alertdialog")
+        warned = question.get_by_text("a drive that is not connected now").count() == 1
+        self.shot(page, "settings-cache-delete")
+        question.get_by_role("button", name="Cancel").click()
+        page.wait_for_timeout(400)
+        kept = gone.exists()
+        held.get_by_role("button", name="Delete the folders that are missing").click()
+        page.get_by_role("alertdialog").get_by_role("button", name="Delete").click()
+        page.get_by_role("alertdialog").wait_for(state="detached", timeout=20000)
+        self.record("known_bad", "a deletion is asked about first, with its warning, and is done only then",
+                    warned and kept and not gone.exists() and held.get_by_text("missing").count() == 0)
+        self.shot(page, "settings-cache")
         page.get_by_role("dialog").get_by_role("button", name="Close").click()
         page.wait_for_timeout(400)
         with page.expect_download(timeout=20000) as info:

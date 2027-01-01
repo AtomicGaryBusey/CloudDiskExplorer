@@ -1095,6 +1095,16 @@ To see the settings, click **Settings** in the title bar. Cloud Disk Explorer sa
 | **The file viewer shows at most (MiB)** | 8 | You can set a value from 1 to 100. If a file is larger, the text view and the hex view show only the start of the file, and tell you. The viewer does not show a larger picture (see [Viewing a file](#viewing-a-file)) |
 | **Reuse bytes already read from a web source that has no strong version marker** | Off | See [Web sources without a strong ETag](#web-sources-without-a-strong-etag) |
 
+### The cache's folders of local images
+
+Cloud Disk Explorer keeps a folder with the indexes of each local image that you open, and does not delete it by itself. To see how
+many there are, click **Look at the cache** in Settings. The list shows how many folders are of an image that is there, missing, or
+changed, and how many an earlier version made.
+
+To delete the folders of one kind, click **Delete** beside it, and confirm. Only indexes are deleted, never an image.
+**An image on a drive that is not connected is also shown as missing.** If an image is gone, its index can be all that is left of
+the names and times in it. [`cdexp cache --all`](cli.md#cache) lists each folder with its image.
+
 ### Web sources without a strong ETag
 
 An ETag is a mark that a web server gives to one version of a file. If the server does not give a strong ETag, Cloud

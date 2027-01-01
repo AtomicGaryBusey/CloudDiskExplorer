@@ -13,8 +13,8 @@ import {
   SpinButton,
   Switch,
 } from "@fluentui/react-components";
-import { settingsApi, type KnownBadFile, type Settings } from "./api";
-import { printable } from "./format";
+import { cacheApi, settingsApi, type CacheState, type KnownBadFile, type Settings } from "./api";
+import { formatBytes, formatCount, printable } from "./format";
 
 export function KnownBadDialog({ entry, message, onAnswer }: { entry: KnownBadFile; message: string; onAnswer: (yes: boolean) => void }) {
   return (
@@ -44,6 +44,90 @@ export function KnownBadDialog({ entry, message, onAnswer }: { entry: KnownBadFi
         </DialogBody>
       </DialogSurface>
     </Dialog>
+  );
+}
+
+const foldersOf = (n: number) => `${formatCount(n)} ${n === 1 ? "folder" : "folders"}`;
+
+/** The cache's folders of local images: how many of each state, and those of no more use deleted when asked. */
+function CacheFolders({ notify }: { notify: (text: string, kind: "error" | "info") => void }) {
+  const [found, setFound] = useState<{ cache: string; states: CacheState[] } | null>(null);
+  const [asked, setAsked] = useState<CacheState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (what: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await what();
+    } catch (e) {
+      notify(`The cache: ${e instanceof Error ? e.message : e}`, "error");
+    }
+    setBusy(false);
+  };
+  const clear = (one: CacheState) =>
+    run(async () => {
+      const done = await cacheApi.clear(one.state);
+      setFound((was) => was && { ...was, states: done.states });
+      setAsked(null);
+      notify(`Deleted ${foldersOf(done.deleted)}, ${formatBytes(done.deleted_bytes)}`
+        + (done.left ? `. Not deleted: ${foldersOf(done.left)} in use, or written to in the last hour` : ""), "info");
+    });
+  const there = found?.states.filter((one) => one.folders) ?? [];
+  return (
+    <>
+      <span>
+        <Button disabled={busy} onClick={() => run(async () => setFound(await cacheApi.get()))}>
+          Look at the cache
+        </Button>
+      </span>
+      <span style={{ color: "var(--colorNeutralForeground3)" }}>
+        The cache keeps a folder with the indexes of each local image that was opened, and deletes none by itself.
+      </span>
+      {found && (
+        <div data-testid="cache-folders" role="group" aria-label="The cache's folders of local images" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span>{there.length ? `In ${printable(found.cache)}:` : `No folder of a local image in ${printable(found.cache)}.`}</span>
+          {there.map((one) => (
+            <div key={one.state} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ flex: 1 }}>
+                <b>{one.state}</b>: {foldersOf(one.folders)}, {formatBytes(one.bytes)} ({one.meaning})
+              </span>
+              {one.can_be_cleared && (
+                <Button size="small" disabled={busy} aria-label={`Delete the folders that are ${one.state}`} onClick={() => setAsked(one)}>
+                  Delete
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {asked && (
+        <Dialog open onOpenChange={(_, d) => !d.open && setAsked(null)} modalType="alert">
+          <DialogSurface style={{ maxWidth: 520 }}>
+            <DialogBody>
+              <DialogTitle>Delete {foldersOf(asked.folders)} of the cache?</DialogTitle>
+              <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <span>
+                  This deletes indexes ({formatBytes(asked.bytes)}), and no image. This cannot be undone.
+                </span>
+                {asked.state === "missing" && (
+                  <strong>
+                    Warning: an image on a drive that is not connected now also counts as missing. If an image is gone, its
+                    index can be all that is left of the names and times in it.
+                  </strong>
+                )}
+              </DialogContent>
+              <DialogActions>
+                <Button appearance="secondary" disabled={busy} onClick={() => setAsked(null)}>
+                  Cancel
+                </Button>
+                <Button appearance="primary" disabled={busy} onClick={() => clear(asked)}>
+                  Delete
+                </Button>
+              </DialogActions>
+            </DialogBody>
+          </DialogSurface>
+        </Dialog>
+      )}
+    </>
   );
 }
 
@@ -109,6 +193,7 @@ export function SettingsDialog({ onClose, notify }: { onClose: () => void; notif
               Applies to disks opened after the change, and to the cdexp commands. Azure, AWS and Google Cloud
               sources, and web servers that give a strong ETag, are not affected.
             </span>
+            <CacheFolders notify={notify} />
           </DialogContent>
           <DialogActions>
             <Button appearance="primary" onClick={onClose}>

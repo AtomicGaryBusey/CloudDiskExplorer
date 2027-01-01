@@ -114,7 +114,7 @@ API_GROUPS = [
     ("server-and-cases", "Server, settings and cases", [
         ("GET /api/info", "Server information"), ("GET /api/limits", "List the known limits"),
         ("GET /api/validation", "List the validation tests"), ("GET /api/settings", "Read the settings"),
-        ("POST /api/settings", "Change the settings"), ("GET /api/case", "Show the open case"),
+        ("POST /api/settings", "Change the settings"), ("GET /api/cache*", "The cache's folders"), ("GET /api/case", "Show the open case"),
         ("POST /api/case/open*", "Open, close and check a case"), ("POST /api/case/note*", "Case notes and bookmarks")]),
     ("disks", "Disks", [
         ("GET /api/disks", "List disks"), ("POST /api/disks", "Save a disk"), ("GET /api/disks/{disk}", "Open a disk"),
