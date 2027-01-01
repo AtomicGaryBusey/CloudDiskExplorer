@@ -145,6 +145,77 @@ Newest first. Each record is written when the build is named, and tier 2's resul
 Not verified: what no run covered (for example the cloud commands against live accounts).
 -->
 
+### stable-20261231b: 0e294f17 (named 2026-12-31, tag object `72c85239`)
+
+The fifty-second named build, named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20261231`:
+
+- **Fixed, can affect results:** of a message in an mbox, a `.dbx` or a mail folder of Thunderbird, `mail` gave only the first text part, and did not say that there were more. Every text part is given now, with
+  the text that goes on after an attachment and, under a line that says so, text outside the message's parts. Words that only the HTML form of a text has are named. Releases up to 0.1.1 have this fault: **read such a mailbox again.**
+- **Fixed, can affect results:** no header made to be strange, no name of a character set and no wrong encoding costs a message, its text or a file in it.
+- **Fixed, can affect results:** the newest changes of a registry that Windows was using, which are only in its logs, are shown, with a note that gives both times. A hive that has all that its logs hold
+  is no longer said to lack changes.
+- **Fixed, can affect results:** EROFS files whose data other files have too are read. They could be refused. A compressed file whose whole index is zeros is said to give bytes that are not its own.
+- **Fixed, can affect results:** a resource fork in a `._NAME` file that only has the words of macOS's empty one in it is shown.
+- Binary data that begins with a byte order mark is seldom called text.
+- New: `mail` reads Maildir folders, `.eml` and `.emlx` files and Eudora's mailboxes. The readers of `.emlx` and Eudora were checked on made-up files only, as none of the research images has a real one.
+- New in the GUI: pictures can be carved with PhotoRec, and looked at from the results. The Change journal dialog has every filter that the server takes.
+- The command and API pages are written again in simple words.
+
+**Known in it.** Those marked * are fixed after it, on the development branch.
+
+- \* **Can affect results:** registry log entries that are older than the hive, but follow its sequence number, are applied, and put older contents back.
+- \* **Can affect results:** a compressed EROFS file whose own record gives too low a number of blocks can be refused, on a volume that is not marked as sharing data.
+- \* The GUI forgets at a restart which files matched a known-bad set, and then shows or downloads them without the question. It does not know of those that `cdexp hashset` found.
+- \* An ext4 volume with the `bigalloc` option that lost its superblock is not recognised, though there is a copy.
+- \* Text in UTF-16 with no byte order mark is not called text, and the GUI's viewer shows it as bytes.
+- \* `containers` does not follow the `imports` of containerd's settings.
+- \* The GUI server closes each connection after one answer, so a client that asks often uses many of Windows' local ports.
+- Carving from the GUI was tried with the real PhotoRec on macOS, not on Windows. Two of its tests are skipped there, as their stand-in for PhotoRec is a shell script.
+- Six random EROFS images were not compared with Linux, as the comparison ran out of time.
+- **Can affect results:** no file or folder that iCloud itself emptied has been tested.
+- The reason given for a refused file says "it has no block". On Btrfs, where the tree block that lists its blocks is damaged, it is only so that none is recorded.
+- The GUI's details of a file that is refused do not say so until one opens it. `stat` says that its contents cannot be read.
+- XFS quota records in a metadata folder are not looked for.
+- A UFS volume's copy of the superblock is looked for in the first MiB only.
+- `journal` still says that there is none where somebody edited the folder `$Extend` so that it reads as whole, and the journal's own record too.
+- Somebody who may restart VMs in the project can restart a reader in the seconds between its last check and the attaching of a disk. The disk is then
+  attached, read-only, to a VM that is refused a moment later; `gcp open` says so.
+- A program on a reader VM, or somebody who may delete and make VMs in the project, can still put another certificate in the reader's place.
+- The download limit counts the bytes of disk blocks asked for, not headers, lists of blocks or what a server sends beyond them.
+- The indexes of images inside are not held by `expect_builds`.
+- **Can affect results:** most deleted files' contents in `xfs-log` that are not the file's last ones have only the standing words, as nothing on the
+  disk tells of them.
+- **Can affect results:** not every file on sectors nobody read says so: not one inside a solid 7z or cab archive, one whose own record or
+  place is on such a sector, nor one read through APFS nodes kept in memory.
+- In a view of an XFS volume, a block map update that the log had begun and that needs a new block of the file's list of extents is not finished, nor is an
+  attribute update. The view says how many, and names the inodes.
+- On FAT and exFAT a deleted file's name that was lost with the last sector of its folder is not told of. On a volume of more than 16,777,216 clusters nothing
+  says whether names are missing at the end of a folder but that this was not compared.
+- In a view of an ext4 volume with fast commits, folders whose names are inside their inode, and files without extents, are not brought up to date by them.
+  There is then no view, and the reason is given.
+- **Can affect results:** contents that `ext-deleted` recovers can be another file's where nothing on the volume shows it: the row then has a hash and
+  only the standing words.
+- **Can affect results:** a hash that `xfs-deleted` gives can be of other data than the file's where `note` says that the log does not hold the file's list of
+  extents.
+- On Windows cdexp's own configuration and cache folders are not handled at paths of 260 characters and more.
+
+The automatic security review of each commit is a program's, not an independent review. What it and the engineering review found in these commits was corrected before this commit.
+
+Commit `0e294f17703e6b8b1fd735a171f62fc295353b3f`. Every whole run was at this commit.
+
+| Platform | Tier | Run | Suite | Validation | GUI sweep | Pythons and install | Time |
+|---|---|---|---|---|---|---|---|
+| macOS ARM64 (MacBook, Python 3.13.9) | 1 | `tools/ci.py run --jobs 2` | 10,675 passed, 0 failed; the two test files that need `unrar` were run apart, and passed (32) | 15 reports, all met or partly met | 998 of 998 | four Pythons: 192 passed each; both installs | 69 min |
+| Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 10,690 passed, 173 skipped, 0 failed | 15 reports, all met | 998 of 998 | four Pythons: 190 each; both installs | 150 min |
+| Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 10,694 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 998 of 998 | four Pythons: 191 each; both installs | 142 min |
+| Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 10,710 passed, 153 skipped, 0 failed | 15 reports, all met or partly met | 998 of 998 | four Pythons; both installs | 64 min |
+| Linux x64, Azure VM | 2 | `tools/ci.py run` | under way when the build was named | | | | |
+
+Not verified: the whole runs on Linux x64 had not ended when this build was named. No command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
+`install.wim` or `install.esd`.
+
+The MCP server's build for it is `6a7b4846` (`mcp-stable-20261231b`), whose suite passed against it on macOS (13,016 passed), Linux ARM64 (13,006 passed), Windows x64 (12,978 passed) and Windows ARM64 (13,007 passed).
+
 ### stable-20261231: 5c343d33 (named 2026-12-31, tag object `8dce95bd`)
 
 The fifty-first named build, named on my own judgment under the owner's standing word of 2026-12-19. What changed since `stable-20261230e` (release 0.1.1):
