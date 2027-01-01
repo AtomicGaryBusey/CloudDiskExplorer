@@ -9,6 +9,7 @@ import io
 import struct
 from types import SimpleNamespace
 
+import pytest
 from dissect.volume import vss
 
 from cdexp import vssfix
@@ -106,3 +107,21 @@ def test_a_shadow_copy_index_from_the_old_reader_is_built_again(tmp_path):
     assert not index("1@vss1", vss_reader="1").complete
     assert index("1@vss1", vss_reader=VSS_READER).complete
     assert index("1").complete and index("0:apfs1@snap2").complete
+
+
+def test_a_chain_of_blocks_that_overlap_is_refused():
+    """Headers 48 bytes apart: each gave its 16 KiB, 340 times what the volume holds (found in a review, 2027-01-01)."""
+    vssfix.patch()
+    def header(at, following):
+        return vss.c_vss.store_header(identifier=vss.VSS_IDENTIFIER, version=1, record_type=vss.RECORD_TYPE.STORE_INDEX, offset=at, next_offset=following).dumps()
+    def volume(*chain):
+        data = bytearray(64 * B)
+        for at, following in zip(chain, [*chain[1:], 0]):
+            data[at:at + 48] = header(at, following)[:48]
+        return io.BytesIO(bytes(data))
+    for chain in ((B, B + 48, B + 96), (4 * B, 6 * B + 48, 5 * B + 49), (4 * B, 6 * B, 4 * B + 48), (4 * B, 6 * B, 5 * B + 1)):
+        with pytest.raises(vss.Error, match="comes back to a block"):
+            vss.read_block(volume(*chain), chain[0], vss.c_vss.store_header)
+    size = len(vss.read_block(volume(B), B, vss.c_vss.store_header)[1])
+    for chain in ((B, 2 * B, 5 * B), (5 * B + 48, 4 * B + 48, 6 * B + 48)):          # side by side, in any order, is right
+        assert len(vss.read_block(volume(*chain), chain[0], vss.c_vss.store_header)[1]) == 3 * size

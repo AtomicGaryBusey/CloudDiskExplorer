@@ -34,7 +34,8 @@ as fox-it/dissect.volume#70.
 
 It also bounds `read_block`, which follows a chain of 16 KiB blocks (catalog, block list, range list, bitmap) by
 each block's next_offset with no record of where it has been: a block naming itself loops forever, appending 16 KiB
-a turn. Each block is now read once; a chain that comes back to a block, or runs past the end of the volume, raises
+a turn. Each block is now read once; a chain that comes back to a block or overlaps one (headers 48 bytes apart gave 340
+times the volume's own bytes), or runs past the end of the volume, raises
 dissect's VSS error, which the callers already treat as "no shadow copies".
 """
 
@@ -66,14 +67,15 @@ def patch() -> None:
         # dissect.volume.vss.read_block, each block read once
         end = _size(fh)
         first, buf = vss.read_block_data(fh, offset, struct)
-        parts, seen = [buf], {offset}
+        parts, seen = [buf], {offset // vss.BLOCK_SIZE: offset}
         offset = first.next_offset
         while offset != 0:
-            if offset in seen:
-                raise vss.Error(f"VSS block chain comes back to the block at {offset}")
+            at = offset // vss.BLOCK_SIZE
+            if any(near in seen and abs(seen[near] - offset) < vss.BLOCK_SIZE for near in (at - 1, at, at + 1)):
+                raise vss.Error(f"VSS block chain comes back to a block that it has had, at {offset}")      # or to a part of one
             if end is not None and offset + vss.BLOCK_SIZE > end:
                 raise vss.Error(f"VSS block chain points past the end of the volume ({offset})")
-            seen.add(offset)
+            seen[at] = offset
             header, buf = vss.read_block_data(fh, offset, struct)
             offset = header.next_offset
             parts.append(buf)
