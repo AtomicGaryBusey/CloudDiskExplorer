@@ -341,7 +341,8 @@ def test_recovered_documents_are_read_from_their_data_runs(monkeypatch):
     rows.append({"path": "/tr/none", "size": 10, "data_runs": None})
     monkeypatch.setattr(ops, "run_udf_history", lambda session, opts, log: types.SimpleNamespace(rows=iter(rows)))
     monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({}, []))
-    index = types.SimpleNamespace(unreadable=dict, unread_unnamed=int, unread_above=lambda path: None)
+    index = types.SimpleNamespace(unreadable=dict, unread_unnamed=int, unread_above=lambda path: None,
+                                  db=types.SimpleNamespace(execute=lambda *_: []))
     session = types.SimpleNamespace(index=index, volume=types.SimpleNamespace(fs_type="udf", fh=io.BytesIO(volume)))
     result = ops.run_doc_meta(session, types.SimpleNamespace(path=None, recovered=True), lambda m: None)
     found = {r["file"]: r for r in result.rows}
