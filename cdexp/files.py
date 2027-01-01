@@ -637,8 +637,11 @@ def not_checked_said(volume, entry) -> str:
 
 
 EROFS_NO_INDEX = ("the index that tells where its compressed contents are is all zeros (mkfs.erofs 1.7.1 can leave one so with "
-                  "blocks of 512 bytes): what is read by it is the volume's first blocks and not what the file held, and so is "
-                  "its hash")
+                  "blocks of 512 bytes): what is read by it is the volume's first blocks, which need not be what the file held: "
+                  "its hash need not be the file's either")
+EROFS_INTO_SUPERBLOCK = ("the index that tells where its compressed contents are leads into the volume's superblock, where no "
+                         "file's contents are (mkfs.erofs 1.7.1 can write one so with blocks of 512 bytes or 1 KiB): what is "
+                         "read by it need not be what the file held: its hash need not be the file's either")
 
 
 def place_damage_said(volume, entry) -> str:
@@ -669,7 +672,9 @@ def place_damage_said(volume, entry) -> str:
             return ""
     if volume.fs_type == "erofs" and entry["kind"] == "file" and entry["ref"] is not None:
         try:
-            return EROFS_NO_INDEX if volume.fs.index_never_written(entry["ref"]) else ""
+            if volume.fs.index_never_written(entry["ref"]):
+                return EROFS_NO_INDEX
+            return EROFS_INTO_SUPERBLOCK if volume.fs.leads_into_superblock(entry["ref"]) else ""
         except Exception:       # noqa: BLE001 - as above
             return ""
     if volume.fs_type == "jffs2":       # (a deleted file's lost nodes are said as of a deleted file)

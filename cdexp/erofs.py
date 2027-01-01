@@ -346,7 +346,9 @@ class ErofsFS:
         """Whether a compressed file's map header and whole index are zeros, and so say nothing of where its contents are:
         mkfs.erofs 1.7.1 can leave one so with blocks of 512 bytes. What is read by it is the volume's first blocks. Zeros
         alone are not enough: a compact index of one or two clusters can truly say blocks 1 and 2. They are nobody's place
-        where they lead into the superblock, or to one block twice."""
+        where they lead into the superblock. Where they lead to one block twice they most often are not true, but can be: with
+        dedupe, a file that repeats its first two blocks is these blocks again and again. So what is said of it is no more
+        than that its contents need not be right."""
         ino = self.inode(nid)
         if ino["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT) or not ino["size"]:
             return False
@@ -369,6 +371,29 @@ class ErofsFS:
             at, left = at + len(piece), left - len(piece)
         places = [where for _, _, _, where, _, _ in self._extents(ino)]
         return min(places) < SUPER_END or len(set(places)) < len(places)
+
+    def leads_into_superblock(self, nid: int) -> bool:
+        """Whether a part of a compressed file is, by its index, before the end of the superblock, where no file's contents
+        are: in its own extents, or in those of the packed inode that its fragments need. mkfs.erofs 1.7.1 can leave the
+        packed inode's index as zeros that go on as garbage, with blocks of 512 bytes and 1 KiB."""
+        import bisect
+
+        ino = self.inode(nid)
+        if ino["layout"] not in (COMPRESSED_FULL, COMPRESSED_COMPACT):
+            return False
+        for _, length, how, where, _, _ in self._extents(ino):
+            if how != "fragment":
+                if where < SUPER_END:
+                    return True
+                continue
+            self._packed()
+            packed = self._packed_extents or []         # (none: it is stored flat, with no index)
+            for start, _, _, at, _, _ in packed[max(0, bisect.bisect_right(packed, where, key=lambda e: e[0]) - 1):]:
+                if start >= where + length:
+                    break
+                if at < SUPER_END:
+                    return True
+        return False
 
     def _full(self, header_at: int, total: int) -> list[tuple]:
         """Full (legacy) indexes: (type, offset in the lcluster, head's block, block count a non-head carries,

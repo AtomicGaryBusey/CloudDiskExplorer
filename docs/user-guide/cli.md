@@ -281,7 +281,7 @@ saved with [`unlock`](#unlock). If there are only locked volumes, the command te
 | Btrfs | All subvolumes. Damaged copies are replaced by good ones; where none is good, cdexp says which files and sectors |
 | ZFS | Each dataset and snapshot is a volume. dRAID needs an OpenZFS on this computer. The checksums of gang block headers are not checked (the joined data is); a volume with gang blocks says so |
 | ReiserFS 3.6 and 3.5 | 3.5 is checked only on empty volumes and test data |
-| F2FS, EROFS, SquashFS, CramFS | [Folders that fscrypt encrypts](#encrypted-folders-of-ext4-and-f2fs-fscrypt) on F2FS. EROFS extra devices are not read. `mkfs.erofs` 1.7.1 with 512-byte blocks can leave the index of a compressed file as zeros. **What is read of such a file is not its contents**, and `stat`, `cat`, exports, `hashset`, and the graphical interface say so |
+| F2FS, EROFS, SquashFS, CramFS | [Folders that fscrypt encrypts](#encrypted-folders-of-ext4-and-f2fs-fscrypt) on F2FS. EROFS extra devices are not read. `mkfs.erofs` 1.7.1 with 512-byte blocks can leave the index of a compressed file as zeros, or, with blocks of 512 bytes or 1 KiB, write one that leads into the superblock. **What is read of such a file need not be its contents**, and `stat`, `cat`, exports, `hashset`, and the graphical interface say so |
 | JFFS2 | Deleted files can have a name and no contents. A damaged file can read older data or zeros, and cdexp says so |
 | VMFS 5 and 6, UFS1 and UFS2 | |
 | QNX4, QNX6 | Checked only on test images, not on a volume from a real device. Deleted files go back one snapshot at most |
@@ -293,8 +293,9 @@ Checksums are checked only for what is read; [`check-volume --integrity`](#on-bt
 
 #### Compressed EROFS files
 
-**Versions 1.7.1, 1.8.10, and 1.9.4 of `mkfs.erofs` write some compressed files wrongly, and cdexp cannot tell.** Nothing in the
-image marks such a file, the tool's own `fsck.erofs` can find no fault, and Linux gives wrong bytes too. **Thus, a hash that differs
+**Versions 1.7.1, 1.8.10, and 1.9.4 of `mkfs.erofs` write some compressed files wrongly, and cdexp cannot always tell.** It gives
+a warning for two faults of 1.7.1 (an index of zeros, and one that leads into the superblock). Nothing in the image marks the other
+files, the tool's own `fsck.erofs` can find no fault, and Linux gives wrong bytes too. **Thus, a hash that differs
 from the hash of the original file does not prove that somebody changed the file.**
 
 We made small random images with each version and read them with Linux 7.0. The table counts the images in which `fsck.erofs` found

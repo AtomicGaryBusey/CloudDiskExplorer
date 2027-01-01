@@ -524,6 +524,63 @@ def test_a_file_whose_index_is_all_zeros_says_so(env, capsys):
     assert files.EROFS_NO_INDEX not in capsys.readouterr().out
 
 
+def test_an_index_of_zeros_that_is_true_is_not_said_to_be_wrong(env, capsys):
+    """erofs-zeros-true.img.gz is by mkfs.erofs 1.7.1 (-b 2048 -z lz4 -C 65536 -E dedupe,noinline_data) of made-up bytes: /g0 is
+    its first two blocks five times over, so its true index is blocks 1, 2, 1, 2, ..., which are zeros. Linux reads it right, and so
+    does this. Nothing tells it from an index that was never written: what is said may not claim that the bytes are wrong."""
+    path = env / "zeros-true.img"
+    path.write_bytes(_image("zeros-true"))
+    fs = ErofsFS(io.BytesIO(path.read_bytes()))
+    [g0] = [e for e in fs.entries() if e.path == "/g0"]
+    assert hashlib.sha256(fs.read_all(fs.inode(g0.ref))).hexdigest() == "8f6a2a0b1a21316e01e8e964fb153a7a56eb167fd43e981f38da08f199a37841"
+    assert fs.index_never_written(g0.ref)
+    cli.main(["stat", str(path), "/g0"])
+    said = " ".join(capsys.readouterr().out.split())
+    assert "is all zeros" in said and "which need not be what the file held" in said and "not what the file" not in said
+
+
+def test_a_file_whose_part_of_the_packed_inode_leads_into_the_superblock_says_so(env, capsys):
+    """erofs-into-superblock.img.gz is by mkfs.erofs 1.7.1 (-b 512 -z lz4 -E fragments,force-inode-compact) of three files of made-up
+    bytes. The packed inode's index begins as zeros and goes on as garbage: /f0 reads as what is beside the superblock. Linux
+    gives wrong bytes too; it was given with no word of it."""
+    from cdexp import files
+
+    path = env / "into-superblock.img"
+    path.write_bytes(_image("into-superblock"))
+    fs = ErofsFS(io.BytesIO(path.read_bytes()))
+    [f0] = [e for e in fs.entries() if e.path == "/f0"]
+    given = fs.read_all(fs.inode(f0.ref))
+    assert len(given) == 300 and hashlib.sha256(given).hexdigest() != "cc422bd3baa6efba1b7d8112169b85deecb9a10201b88ef8a0bf4c5b2aab402d"
+    assert fs.leads_into_superblock(f0.ref) and not fs.index_never_written(f0.ref)
+    cli.main(["stat", str(path), "/f0"])
+    assert files.EROFS_INTO_SUPERBLOCK in capsys.readouterr().out
+    cli.main(["cp", str(path), "/f0", "-o", str(env / "out")])
+    assert any(files.EROFS_INTO_SUPERBLOCK in p.read_text(errors="replace") for p in (env / "out").rglob("*") if p.is_file() and p.name != "f0")
+
+
+@pytest.mark.parametrize("name", [*KINDS, "dedupe", "interlaced", "inline-tail", "newer-all", "newer-fragments", "newer-ztailpacking",
+                                  "newer-bigpcluster", "newer-lzma", "newer-deflate", "zstd", "zstd-all"])
+def test_no_sound_file_is_said_to_lead_into_the_superblock(name):
+    fs = ErofsFS(io.BytesIO(_image(name)))
+    found = [e for e in fs.entries() if e.kind == "file"]
+    assert found and not [e.path for e in found if fs.leads_into_superblock(e.ref)]
+
+
+@pytest.mark.parametrize("own, warned", [
+    ([(0, 512, "z", 1151, 512, 0)], True), ([(0, 512, "z", 1152, 512, 0)], False),          # its own extent: the superblock ends at 1152
+    ([(0, 512, "z", 4096, 512, 0), (512, 90, "plain", 512, 512, None)], True),
+    ([(0, 100, "fragment", 412, 100, None)], False), ([(0, 101, "fragment", 412, 101, None)], True),   # up to the bad part, and into it
+    ([(0, 9, "fragment", 1023, 9, None)], True), ([(0, 9, "fragment", 1024, 9, None)], False)])        # its last byte, and past it
+def test_only_a_file_that_needs_the_part_in_the_superblock_is_said_to_lead_there(own, warned):
+    """The packed inode's bytes 512 to 1023 lie there: a file with its fragment elsewhere is none of it."""
+    fs = ErofsFS(io.BytesIO(_image("inline-tail")))
+    [nid] = [e.ref for e in fs.entries() if e.path == "/last.bin"]
+    fs._packed()
+    fs._packed_extents = [(0, 512, "z", 4096, 512, 0), (512, 512, "plain", 1024, 512, None), (1024, 512, "z", 4608, 512, 0)]
+    fs._extents = lambda ino: own
+    assert fs.leads_into_superblock(nid) is warned
+
+
 @pytest.mark.parametrize("name", KINDS + ["dedupe"])
 def test_no_sound_file_is_said_to_have_no_index(name):
     fs = ErofsFS(io.BytesIO(_image(name)))
