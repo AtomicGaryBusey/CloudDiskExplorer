@@ -119,7 +119,7 @@ def test_a_chain_of_blocks_that_overlap_is_refused():
         for at, following in zip(chain, [*chain[1:], 0]):
             data[at:at + 48] = header(at, following)[:48]
         return io.BytesIO(bytes(data))
-    for chain in ((B, B + 48, B + 96), (4 * B, 6 * B + 48, 5 * B + 49), (4 * B, 6 * B, 4 * B + 48), (4 * B, 6 * B, 5 * B + 1)):
+    for chain in ((B, B + 48, B + 96), (4 * B, 6 * B + 48, 5 * B + 49), (4 * B, 6 * B, 4 * B + 48), (4 * B, 6 * B, 5 * B + 1), (4 * B + 48, 5 * B)):
         with pytest.raises(vss.Error, match="comes back to a block"):
             vss.read_block(volume(*chain), chain[0], vss.c_vss.store_header)
     size = len(vss.read_block(volume(B), B, vss.c_vss.store_header)[1])
