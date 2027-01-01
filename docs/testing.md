@@ -205,6 +205,9 @@ no GitHub CI). One command runs every check a change should pass, and keeps a re
 .venv/bin/python tools/ci.py last           # the last run's summary
 ```
 
+The environment must have this checkout installed, not another one: the black-box tests start `python -m cdexp` in other
+folders. In a second worktree, make an environment of its own. `ci.py` does not start without it.
+
 1. **The suite**, in four parts and the black-box tests, each part with its own temporary folder deleted after it.
    The test files are dealt by the latest earlier run's test times (its `suite-N.xml`), heaviest first to the part
    with the least time so far, so the parts take about as long as each other; the files that unpack the most are

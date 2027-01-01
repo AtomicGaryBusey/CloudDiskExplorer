@@ -34,10 +34,12 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -682,6 +684,20 @@ def describe(folder: Path) -> str:
     return "\n".join(lines)
 
 
+def other_cdexp(root: Path = ROOT, python: Path = PYTHON) -> str | None:
+    """Why the programs that tests start would not be this checkout's cdexp; None where they are. The tests themselves import it from the
+    current folder, but the black-box tests start `python -m cdexp` in another one: in a second worktree they tested the code of the first
+    one, which the environment has installed (found 2026-12-31, by a new option that it did not know)."""
+    asked = subprocess.run([str(python), "-I", "-c", "import cdexp; print(cdexp.__file__)"], capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", cwd=tempfile.gettempdir())
+    if asked.returncode:
+        return f"{python} has no cdexp installed, and tests start it in other folders: install this checkout (pip install -e .)"
+    found = Path(asked.stdout.strip())
+    if found.parent.is_dir() and os.path.samefile(found.parent, root / "cdexp"):
+        return None
+    return f"{python} has another cdexp installed, {found.parent}, and tests would start that one: use an environment with this checkout ({root})"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -699,6 +715,8 @@ def main() -> int:
         unknown = {s for s in args.skip.split(",") if s} - {"suite", "validation", "sweep", "docs", "pythons", "install"}
         if unknown:
             raise SystemExit(f"no step {', '.join(sorted(unknown))}")
+        if wrong := other_cdexp():
+            raise SystemExit(f"not started: {wrong}")
         return run(args.runs, {s for s in args.skip.split(",") if s}, max(1, args.keep), max(1, args.jobs))
     done = sorted(p for p in args.runs.iterdir() if (p / "summary.json").is_file()) if args.runs.is_dir() else []
     if not done:

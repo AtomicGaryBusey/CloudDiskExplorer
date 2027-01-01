@@ -2,6 +2,8 @@
 from pytest's and the sweep's output."""
 
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -400,3 +402,23 @@ def test_no_workflow_line_is_one_github_cannot_read():
              for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
              if (value := re.match(r"\s*(?:- )?[\w-]+: (?!['\"|>#])(.*)", line)) and ": " in value.group(1).split(" #")[0]]
     assert found == []
+
+
+def test_a_run_is_not_started_where_tests_would_start_another_checkouts_cdexp(tmp_path, monkeypatch):
+    """A whole run in a second worktree: its black-box tests ran the first one's code, which the environment had installed."""
+    def python(said, code=0):
+        monkeypatch.setattr(ci.subprocess, "run", lambda args, **how: asked.append((args, how)) or subprocess.CompletedProcess(args, code, said, ""))
+    asked = []
+    for name in ("this", "other"):
+        (tmp_path / name / "cdexp").mkdir(parents=True)
+    python(f"{tmp_path / 'this' / 'cdexp' / '__init__.py'}\n")
+    assert ci.other_cdexp(tmp_path / "this") is None
+    assert "-I" in asked[0][0] and not Path(asked[0][1]["cwd"]).samefile(ci.ROOT)        # as a test's program would find it
+    python(f"{tmp_path / 'other' / 'cdexp' / '__init__.py'}\n")
+    assert "another cdexp installed" in ci.other_cdexp(tmp_path / "this") and str(tmp_path / "other") in ci.other_cdexp(tmp_path / "this")
+    monkeypatch.setattr(ci, "ROOT", tmp_path / "this")
+    monkeypatch.setattr(ci, "run", lambda *_: pytest.fail("started"))
+    monkeypatch.setattr(ci, "other_cdexp", lambda: "another one")
+    monkeypatch.setattr(sys, "argv", ["ci.py", "run"])
+    with pytest.raises(SystemExit, match="not started: another one"):
+        ci.main()
