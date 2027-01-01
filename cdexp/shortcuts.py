@@ -288,34 +288,71 @@ def _link_info(data: bytes, at: int, link: Shortcut) -> int:
 STRING_DATA = ((0x04, "description"), (0x08, "relative_path"), (0x10, "working_dir"), (0x20, "arguments"),
                (0x40, "icon"))
 STRING_LIMIT = 260      # MS-SHLLINK 2.4: the most characters in each of these but the arguments, which have no limit
+SAID = 400              # characters of each string that a note gives
 
 
-def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> int | None:
-    """The string data at `at` (MS-SHLLINK 2.4: a character count, then the characters, for each of the header's flags)
-    into `link`; returns where it ends, None when the file ends in it: that is kept
-    as far as it goes, and said. A string whose count is over STRING_LIMIT is said, and kept whole."""
-    width = 2 if flags & 0x80 else 1
+def _strings(data: bytes, at: int, flags: int, as_windows: bool) -> tuple[dict[str, tuple[str, int]], list[str], int | None]:
+    """({string: (its text, its stored count)}, problems, where they end: None when the file ends in them) of the string data at `at`:
+    MS-SHLLINK 2.4, a character count, then the characters, for each of the header's flags. By their counts, or `as_windows`: it takes
+    STRING_LIMIT characters of a longer string, and reads the next one from there."""
+    width, found, problems = 2 if flags & 0x80 else 1, {}, []
     for flag, attr in STRING_DATA:
         if not flags & flag:
             continue
         name = attr.replace("_", " ")
         if at + 2 > len(data):
-            link.problems.append(f"the file ends before its {name}")
-            return None
+            problems.append(f"the file ends before its {name}")
+            return found, problems, None
         chars = struct.unpack_from("<H", data, at)[0]
-        end = at + 2 + chars * width
-        raw = bytes(data[at + 2:end])
-        if chars > STRING_LIMIT and attr != "arguments":
-            link.problems.append(f"{name} is {chars} characters long; the format allows {STRING_LIMIT}, so other "
-                                 f"programs may show this shortcut differently")
+        raw = bytes(data[at + 2:at + 2 + chars * width])
+        end = at + 2 + (min(chars, STRING_LIMIT) if as_windows and attr != "arguments" else chars) * width
         if end > len(data):
-            link.problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
+            problems.append(f"the file ends in its {name} ({len(raw) // width} of {chars} characters)")
         # UTF-16LE whatever its first character is: the format has no byte order mark
-        setattr(link, attr, decode_utf16(raw[:len(raw) & ~1]) if width == 2 else shellitems.ansi(raw))
+        found[attr] = decode_utf16(raw[:len(raw) & ~1]) if width == 2 else shellitems.ansi(raw), chars
         if end > len(data):
-            return None
+            return found, problems, None
         at = end
-    return at
+    return found, problems, at
+
+
+def _said(strings: dict[str, tuple[str, int]], names: list[str]) -> str:
+    """These strings for a note, each cut to SAID characters."""
+    said = []
+    for name in names:
+        text = strings[name][0] if name in strings else None
+        shown = "not found" if text is None else '"' + repr(text[:SAID])[1:-1].replace("\\\\", "\\") + '"' + (
+            f"... ({len(text)} characters)" if len(text) > SAID else "")
+        said.append(f"{name.replace('_', ' ')} {shown}")
+    return "; ".join(said)
+
+
+def _string_data(data: bytes, at: int, flags: int, link: Shortcut) -> list[int]:
+    """The string data at `at` into `link`; returns where the extra data can start: none when the file ends before it, two where Windows
+    reads the strings another way than their counts say (its own first).
+
+    Windows takes 260 characters of a longer description, relative path, working folder or icon, and reads the next string from inside
+    the rest of it. So one file can show one command by its counts, and run another (HarfangLab on XDSpy, 2025-06; measured on Windows 11
+    build 28000, 2026-12-31). What it runs is what `link` gets, and a note gives the other. A string over the limit is kept whole."""
+    counted, problems, end = _strings(data, at, flags, False)
+    over = {attr: chars for attr, (_, chars) in counted.items() if chars > STRING_LIMIT and attr != "arguments"}
+    seen, seen_problems, seen_end = _strings(data, at, flags, True) if over else (counted, problems, end)
+    other = [attr for flag, attr in STRING_DATA if flags & flag and (seen.get(attr) or ("",))[0] != (counted.get(attr) or ("",))[0]]
+    notes = [f"{attr.replace('_', ' ')} is {chars} characters long; the format allows {STRING_LIMIT}, so other programs may show this "
+             f"shortcut differently" for attr, chars in over.items()]
+    ends = [end]
+    if other and seen_end is not None:
+        notes.append(f"Windows takes {STRING_LIMIT} characters of such a string and reads the next ones from inside the rest: what is shown here is "
+                     f"what it reads and runs. By the lengths that are stored, which other programs can go by: {_said(counted, other)}")
+        counted, problems, ends = seen, [], [seen_end, end]
+    elif other:
+        notes.append(f"Windows takes {STRING_LIMIT} characters of such a string and reads the next ones from inside the rest, where the file ends "
+                     f"before they do: what it then runs is not known. Shown here is what the stored lengths give. Read as Windows does: "
+                     f"{_said(seen, other)}")
+    link.problems += notes + problems
+    for attr, (text, _) in counted.items():
+        setattr(link, attr, text)
+    return [one for one in ends if one is not None]
 
 
 def _extra_data(data: bytes, at: int, link: Shortcut, whole: bool = True) -> None:
@@ -385,9 +422,17 @@ def parse_lnk(data: bytes, whole: bool = True) -> Shortcut:
     if flags & 0x2:     # LinkInfo
         at += _link_info(data, at, link)
     if flags & 0x7C:    # string data (description, relative path, working folder, arguments, icon)
-        at = _string_data(data, at, flags, link)
-    if at is not None:
-        _extra_data(data, at, link, whole)
+        starts = _string_data(data, at, flags, link)
+    else:
+        starts = [at]
+    for start in starts[-1:]:
+        _extra_data(data, start, link, whole)
+    for start in starts[:-1]:       # where Windows comes to: blocks there count before the others, and what else is there is no fault
+        hidden = Shortcut()
+        _extra_data(data, start, hidden, whole)
+        for name in ("environment_path", "machine_id", "droid_volume", "droid_file", "droid_mac"):
+            if (value := getattr(hidden, name)) is not None:
+                setattr(link, name, value)
     if link.target_path is None:
         link.target_path = link.id_list_path
     named = link.environment_path

@@ -1,0 +1,186 @@
+{
+ "measured_on": "Windows 11 26H1 build 28000.3784, ARM64 process, 2026-12-31",
+ "caller_folder": "C:\\Users\\Public\\lnk-fx",
+ "how": "working_folder_of_cmd equal to caller_folder means that Windows did not use the working folder it read. windows_read: IShellLinkW after IPersistFile::Load. windows_ran: ShellExecuteEx 'open' on the file; cmd.exe wrote the word and its working folder.",
+ "files": {
+  "over260-control.lnk": {
+   "over_the_limit": [],
+   "by_the_counts": {
+    "description": "cdexp test shortcut",
+    "relative path": "..\\..\\..\\Windows\\System32\\cmd.exe",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": "cdexp test shortcut",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "WRITTEN",
+    "working_folder_of_cmd": "C:\\Windows"
+   }
+  },
+  "over260-name.lnk": {
+   "over_the_limit": [
+    "description"
+   ],
+   "by_the_counts": {
+    "description": {
+     "characters": 385,
+     "starts": "cdexp test shortcut....................."
+    },
+    "relative path": "..\\..\\..\\Windows\\System32\\cmd.exe",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": {
+     "characters": 260,
+     "starts": "cdexp test shortcut....................."
+    },
+    "working folder": "C:\\Users\\Public",
+    "arguments": "/c (echo HIDDEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\explorer.exe"
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "HIDDEN",
+    "working_folder_of_cmd": "C:\\Users\\Public"
+   }
+  },
+  "over260-relative-path.lnk": {
+   "over_the_limit": [
+    "relative path"
+   ],
+   "by_the_counts": {
+    "description": "cdexp test shortcut",
+    "relative path": {
+     "characters": 351,
+     "starts": "..\\..\\..\\Windows\\System32\\cmd.exe_______"
+    },
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": "cdexp test shortcut",
+    "working folder": "C:\\Users\\Public",
+    "arguments": "/c (echo HIDDEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\explorer.exe"
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "HIDDEN",
+    "working_folder_of_cmd": "C:\\Users\\Public"
+   }
+  },
+  "over260-working-folder.lnk": {
+   "over_the_limit": [
+    "working folder"
+   ],
+   "by_the_counts": {
+    "description": "cdexp test shortcut",
+    "relative path": "..\\..\\..\\Windows\\System32\\cmd.exe",
+    "working folder": {
+     "characters": 335,
+     "starts": "C:\\Windows\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\."
+    },
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": "cdexp test shortcut",
+    "working folder": {
+     "characters": 260,
+     "starts": "C:\\Windows\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\."
+    },
+    "arguments": "/c (echo HIDDEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\explorer.exe"
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "HIDDEN",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   }
+  },
+  "over260-icon.lnk": {
+   "over_the_limit": [
+    "icon"
+   ],
+   "by_the_counts": {
+    "description": "cdexp test shortcut",
+    "relative path": "..\\..\\..\\Windows\\System32\\cmd.exe",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": {
+     "characters": 300,
+     "starts": "C:\\Windows\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\."
+    }
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": "cdexp test shortcut",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": {
+     "characters": 260,
+     "starts": "C:\\Windows\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.",
+     "ends": "\\.\\.\\.\\.\\notepad.exe"
+    }
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "WRITTEN",
+    "working_folder_of_cmd": "C:\\Windows"
+   }
+  },
+  "over260-nested.lnk": {
+   "over_the_limit": [
+    "description"
+   ],
+   "by_the_counts": {
+    "description": {
+     "characters": 632,
+     "starts": "cdexp test shortcut....................."
+    },
+    "relative path": "..\\..\\..\\Windows\\System32\\cmd.exe",
+    "working folder": "C:\\Windows",
+    "arguments": "/c (echo WRITTEN&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\notepad.exe"
+   },
+   "windows_read": {
+    "Load": "0x00000000",
+    "target": "C:\\Windows\\System32\\cmd.exe",
+    "description": {
+     "characters": 260,
+     "starts": "cdexp test shortcut....................."
+    },
+    "working folder": {
+     "characters": 260,
+     "starts": "C:\\Windows\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\.\\."
+    },
+    "arguments": "/c (echo HIDDEN-2&cd)>C:\\Users\\Public\\lnk-fx\\ran.txt",
+    "icon": "C:\\Windows\\explorer.exe"
+   },
+   "windows_ran": {
+    "ShellExecuteEx": true,
+    "word": "HIDDEN-2",
+    "working_folder_of_cmd": "C:\\Users\\Public\\lnk-fx"
+   }
+  }
+ }
+}

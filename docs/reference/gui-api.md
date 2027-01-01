@@ -550,6 +550,7 @@ A flag says that this server has something that the first API did not have. Read
 | `archive-cut-short` | `cut_short` on a file its archive ends inside |
 | `export-cut-short` | an export's message and log count such copies |
 | `check-disk-not-readable` | `check-disk` gives what cannot be read as rows `not readable: ...` with `nonzero` null, and says it in the summary |
+| `lnk-as-windows` | `lnk` and `jumplists` give the arguments, folder and icon that Windows reads where a string before them is longer than it takes; `note` gives the ones by the stored lengths |
 | `lnk-string-limit` | `lnk` and `jumplists` say in `note` when a string is longer than the format allows |
 | `ntfs-damaged-records` | an NTFS index lists what is left around damaged MFT records and counts what is lost |
 | `no-rows-everywhere` | every analysis that reads records gives `summary.no_rows` when it has no row |

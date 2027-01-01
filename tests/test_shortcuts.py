@@ -10,6 +10,7 @@ import random
 import struct
 import types
 import uuid
+from pathlib import Path
 
 import pytest
 from workcount import at_most
@@ -392,8 +393,67 @@ def test_the_length_said_is_the_count_the_file_gives():
 def test_each_string_over_the_limit_has_its_own_note():
     strings = b"".join(_wstring("a" * n) for n in (261, 262, 263, 264, 265))
     link = shortcuts.parse_lnk(_lnk_with(strings, 0x7C | 0x80))
-    assert link.problems == [_over_limit(name, chars) for name, chars in
-                             (("description", 261), ("relative path", 262), ("working dir", 263), ("icon", 265))]
+    *notes, other = link.problems
+    assert notes == [_over_limit(name, chars) for name, chars in
+                     (("description", 261), ("relative path", 262), ("working dir", 263), ("icon", 265))]
+    assert other.startswith("Windows takes 260 characters of such a string")
+
+
+OVER = Path(__file__).parent / "fixtures" / "lnk-over-260"
+MEASURED = json.loads((OVER / "expected.json").read_text(encoding="utf-8"))["files"]
+NAMES = {"description": "description", "working folder": "working_dir", "arguments": "arguments", "icon": "icon"}
+
+
+@pytest.mark.parametrize("name", MEASURED)
+def test_what_a_shortcut_with_a_string_over_the_limit_runs_is_shown_as_windows_ran_it(name):
+    """Files made for it, and what Windows 11 read and ran of them: the command that a reader goes by the counts for is another one."""
+    link, made = shortcuts.parse_lnk((OVER / name).read_bytes()), MEASURED[name]
+    for said, attr in NAMES.items():
+        shown, want = getattr(link, attr), made["windows_read"][said]
+        if isinstance(want, dict):                                  # a string over the limit: kept whole
+            assert len(shown) > 260 == want["characters"] and shown.startswith(want["starts"])
+        else:
+            assert shown == want
+    word = made["windows_ran"]["word"]
+    assert f"(echo {word}&cd)" in link.arguments
+    counted = made["by_the_counts"]["arguments"]
+    notes = [n for n in link.problems if f'arguments "{counted}"' in n and "what it reads and runs" in n]
+    assert len(notes) == (word != "WRITTEN") and len(link.problems) == len(made["over_the_limit"]) + len(notes)
+
+
+def _hiding(hidden: bytes, after: bytes, *, wide: bool = True) -> bytes:
+    """A description of over 260 characters with `hidden` from its 261st on, then `after`."""
+    width = 2 if wide else 1
+    inside = b"d\0" * 260 if wide else b"d" * 260
+    return struct.pack("<H", 260 + len(hidden) // width) + inside + hidden + after
+
+
+def test_strings_that_end_before_they_are_read_as_windows_does_are_shown_by_their_counts():
+    hidden = _wstring("/c hidden") + struct.pack("<H", 9000)                    # an icon that the file has no room for
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("/c shown") + _wstring("x.ico")), 0x4 | 0x20 | 0x40 | 0x80))
+    assert (link.arguments, link.icon) == ("/c shown", "x.ico")
+    assert 'what it then runs is not known' in link.problems[1] and 'arguments "/c hidden"' in link.problems[1]
+    assert len(link.problems) == 2
+
+
+def test_ansi_strings_are_cut_at_the_same_number_of_characters():
+    hidden = struct.pack("<H", 9) + b"/c hidden"
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, struct.pack("<H", 8) + b"/c shown", wide=False), 0x4 | 0x20))
+    assert link.arguments == "/c hidden" and 'arguments "/c shown"' in link.problems[1]
+
+
+def test_what_a_note_gives_of_a_string_is_cut():
+    hidden = _wstring("/c hidden")
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("C:\\" + "s" * 5000 + "\n")), 0x4 | 0x20 | 0x80))
+    assert len(link.problems[1]) < 1000 and 'arguments "C:\\sss' in link.problems[1] and "(5004 characters)" in link.problems[1]
+
+
+def test_blocks_where_windows_comes_to_count_and_the_others_are_kept():
+    target = b"C:\\hidden.exe"
+    block = struct.pack("<II", 0x314, 0xA0000001) + target.ljust(260, b"\0") + target.decode().encode("utf-16-le").ljust(520, b"\0")
+    hidden = _wstring("/c hidden") + block + b"\0\0\0\0"
+    link = shortcuts.parse_lnk(_lnk_with(_hiding(hidden, _wstring("/c shown")), 0x4 | 0x20 | 0x80, make_lnk()[-0x64:]))
+    assert link.target_path == "C:\\hidden.exe" and link.machine_id == shortcuts.parse_lnk(make_lnk()).machine_id is not None
 
 
 def test_the_analyses_rows_carry_the_note_of_a_string_over_the_limit(tmp_path, monkeypatch):
