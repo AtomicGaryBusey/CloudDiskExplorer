@@ -279,6 +279,32 @@ def test_what_was_deleted_with_its_folder_is_listed_in_it(whole, tmp_path):
         assert all(r["path"].startswith("/$Orphan/") for ref in here for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (ref,)))
 
 
+def test_a_folder_whose_number_began_again_keeps_what_was_deleted_with_it(whole, tmp_path):
+    """After sequence 65,535 comes 1, as 0 says that a record was never used."""
+    within: dict = {}
+    for r in whole["paths"].values():
+        if r["parent_path"] and r["parent_path"] != "/" and not r["parent_path"].startswith("/$") and r["kind"] == "file" and not r["deleted"]:
+            within.setdefault(r["parent_path"], set()).add(r["ref"])
+    folder = max(within, key=lambda path: len(within[path]))
+    record = whole["paths"][folder]["ref"]
+    data = bytearray(_image())
+    at = MFT + record * 1024
+    named = struct.pack("<IHH", record, 0, struct.unpack_from("<H", data, at + 16)[0])       # the folder, as its files name it
+    for ref in within[folder]:
+        start = MFT + ref * 1024
+        held = bytes(data[start:start + 1024])
+        assert named in held
+        data[start:start + 1024] = held.replace(named, struct.pack("<IHH", record, 0, 0xFFFF))
+        _freed(data, ref, 1)
+    _freed(data, record, 0)
+    for sequence, kept in ((1, True), (2, False), (0, False)):
+        struct.pack_into("<H", data, at + 16, sequence)
+        (tmp_path / str(sequence)).mkdir()
+        _, idx, _ = _built(BadDisk(bytes(data)), tmp_path / str(sequence))
+        found = [r["path"] for ref in within[folder] for r in idx.db.execute("SELECT path FROM entries WHERE ref = ?", (ref,))]
+        assert found and all(path.startswith(folder + "/") == kept for path in found), (sequence, found[:3])
+
+
 def test_an_index_that_left_out_what_lay_beside_damage_is_built_again(whole, tmp_path):
     at = MFT + whole["record"] * 1024
     _, idx, _ = _built(BadDisk(_image(), range(at, at + 512)), tmp_path)
