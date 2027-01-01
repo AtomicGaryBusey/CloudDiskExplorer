@@ -297,6 +297,21 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
   streams of other devices (`remote`) and does not count them.
 - [ ] What is said of a system in a folder (a collection's zip) by the commands beside `persistence`.
 
+From the engineering review of the commits of January 1. The first two were run here on made-up data; the others are as reported, not yet run:
+
+- [ ] `evtx`: a record past the end of a chunk's records is said to follow on from them by its number alone, also where other bytes lie between. It
+  can then be an earlier use's. The place has to be right too (`chunk_records`, `follows`). 0.1.1 passes such a record by with no word.
+- [ ] `crypto-inventory`: a planted `/etc/passwd` that spells a Windows home in another case (`/users/alice`) gives that account's SSH key a second
+  row, with the wrong user. 0.1.1 gives no row, or the wrong user alone.
+- [ ] `launched`: `..` in an install folder or a program's path is not resolved before it is compared with the account's own folders; a folder two levels
+  below `AppData\Local` that programs share is taken as a program's own.
+- [ ] `persistence`: a file named `config`, or a folder named `passwd`, is taken for a sign of a system in a folder; nothing is said of a Windows or Linux
+  system in a folder of a Mac's volume.
+- [ ] `tasks`: deleted `.job` files are counted with no word that they are deleted. `cache --format json` lists no leftovers unless it clears.
+- [ ] `linuxaudit`: `node=` takes control characters, and the names after 0x1D are not checked for typed text (`DATA=`) in records of other types (both run
+  here, on made-up lines); decoded control characters in `comm` reach the API. `vssfix.read_block` with a first place past 2^63.
+- [ ] Small: a junction in `cachefolders`, `$` for `\Z` in `pshistory`, records of the same 100 ns in `Left.newer`, `+00:00` in forwarded times.
+
 ## Guide pages: export with cdexp, then use another tool (the owner's request, 2027-01-01)
 
 Two pages in docs/user-guide. Both tools are separate programs that the examiner installs: cdexp contains no part of them and starts neither.
