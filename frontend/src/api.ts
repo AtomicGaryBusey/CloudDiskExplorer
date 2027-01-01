@@ -368,6 +368,7 @@ export type AnalysisKind =
   | "packages"
   | "webapps"
   | "containers"
+  | "linuxaudit"
   | "clock-changes"
   | "burns"
   | "forte-agent"

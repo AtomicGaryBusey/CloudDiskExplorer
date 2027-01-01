@@ -90,6 +90,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   logins: "Login records",
   pcap: "Packet captures",
   "text-logs": "Text logs",
+  linuxaudit: "Linux audit log",
   "systemd-journal": "systemd journal",
   zipscan: "ZIP records",
   "search-index": "Search index",
@@ -206,6 +207,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Any volume", kind: "pcap", label: "Packet captures…", icon: <DocumentSearch16Regular />, hint: "cdexp pcap: conversations in .pcap and .pcapng captures, and the DNS names, HTTP hosts and TLS server names in them" },
   { group: "Linux", kind: "logins", label: "Login records…", icon: <History16Regular />, hint: "cdexp logins: utmp, wtmp, btmp and lastlog: who logged in, from where and when" },
   { group: "Linux", kind: "text-logs", label: "Text logs…", icon: <DocumentSearch16Regular />, hint: "cdexp text-logs: syslog, auth.log and Apache's logs (and mIRC's), each line's time in UTC" },
+  { group: "Linux", kind: "linuxaudit", label: "Audit log…", icon: <DocumentSearch16Regular />, hint: "cdexp linuxaudit: the audit daemon's log (/var/log/audit): one row per event, with who signed in and who it ran as, and the serial numbers that are not in the log" },
   { group: "Linux", kind: "systemd-journal", label: "systemd journal…", icon: <History16Regular />, hint: "cdexp systemd-journal: systemd's journal files, one row per entry with its time in UTC, boot, unit, sender and message" },
   { group: "Any volume", kind: "sqlite", label: "SQLite records…", icon: <DocumentSearch16Regular />, hint: "cdexp sqlite: any SQLite database's records without SQLite, live, older copies in its -wal, and deleted ones, the file read even when deleted or written over" },
   { group: "Windows artifacts", kind: "launched", label: "Programs run…", icon: <History16Regular />, hint: "cdexp launched: every program Windows recorded as run, one row each: Prefetch's run counts, UserAssist, BAM, the Shimcache and Amcache (seen, not run) and jump lists, joined by file name" },
@@ -301,6 +303,7 @@ const PATH_HINTS: Partial<Record<AnalysisKind, string>> = {
   logins: "Empty: /var/log/wtmp*, btmp*, utmp, lastlog and lastlog2.",
   pcap: "Empty: every .pcap, .pcapng, .cap and .dmp capture on the volume.",
   "text-logs": "Empty: the usual logs in /var/log and its apache2, httpd and nginx folders, and every mIRC/logs folder.",
+  linuxaudit: "Empty: audit.log and its old files in /var/log/audit.",
   "systemd-journal": "Empty: /var/log/journal and /run/log/journal (.journal and .journal~).",
   "search-index": "Empty: /ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb.",
   srum: "Empty: /Windows/System32/sru/SRUDB.dat.",
@@ -318,6 +321,7 @@ const REASONS = [
   "ENCRYPTION_CHANGE", "OBJECT_ID_CHANGE", "REPARSE_POINT_CHANGE", "STREAM_CHANGE", "TRANSACTED_CHANGE",
   "INTEGRITY_CHANGE", "DESIRED_STORAGE_CLASS_CHANGE", "CLOSE",
 ];
+const AUDIT_KINDS = ["typed input", "denied", "audit settings", "command", "login", "logout", "sign-in check", "session", "account change", "service", "boot or shutdown", "software", "kernel module", "clock", "network", "file", "anomaly", "integrity", "virtual machine", "security policy", "lost records", "other"] as const;     // cdexp/linuxaudit.py KIND_NAMES
 const DIFF_ONLY = ["added", "removed", "modified", "moved", "deleted"] as const;
 
 const lines = (text: string) =>
@@ -377,6 +381,9 @@ export function AnalysisDialog({
   const [offsets, setOffsets] = useState("");
   const [clockTimes, setClockTimes] = useState("");
   const [containerRoots, setContainerRoots] = useState("");
+  const [auditKinds, setAuditKinds] = useState<string[]>([]);
+  const [auditAll, setAuditAll] = useState(false);
+  const [auditRecords, setAuditRecords] = useState(false);
   const [address, setAddress] = useState("");
   const [diskOffset, setDiskOffset] = useState(false);
   // index-slack
@@ -578,6 +585,9 @@ export function AnalysisDialog({
     setOffsets("");
     setClockTimes("");
     setContainerRoots("");
+    setAuditKinds([]);
+    setAuditAll(false);
+    setAuditRecords(false);
     setAddress("");
     setOldPages(false);
     setRamSlack(false);
@@ -864,6 +874,9 @@ export function AnalysisDialog({
       case "text-logs":
         return { ...withPaths(), ...(address.trim() ? { address: address.trim() } : {}),
                  ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
+      case "linuxaudit":
+        return { ...withPaths(), ...(auditKinds.length ? { kind: auditKinds } : {}), ...(auditAll ? { all: true } : {}),
+                 ...(auditRecords ? { records: true } : {}), ...(grep.trim() ? { grep: grep.trim() } : {}), ...times() };
       case "systemd-journal": {
         const most = limit.trim();
         if (most && !/^0*[1-9]\d*$/.test(most)) return "The limit is a whole number of entries, 1 or more.";
@@ -1285,7 +1298,7 @@ export function AnalysisDialog({
                   <Textarea className="mono" value={paths} onChange={(_, d) => setPaths(d.value)} rows={2} resize="vertical" />
                 </Field>
               )}
-              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "ext-deleted" ||
+              {(kind === "evtx" || kind === "browser-history" || kind === "text-logs" || kind === "linuxaudit" || kind === "ext-deleted" ||
                 kind === "systemd-journal" || kind === "unified-log") && (
                 <div style={{ display: "flex", gap: 8 }}>
                   <Field label="After (--after)" hint="ISO 8601; UTC unless it says otherwise" style={{ flex: 1 }}>
@@ -1488,6 +1501,21 @@ export function AnalysisDialog({
                   <Field label="Lines matching (--grep)" hint="A regular expression">
                     <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
                   </Field>
+                </>
+              )}
+              {kind === "linuxaudit" && (
+                <>
+                  <Field label="Kinds (--kind)" hint="Empty: every kind but file and other, which are counted and left out.">
+                    <Dropdown multiselect selectedOptions={auditKinds} value={auditKinds.join(", ")} placeholder="Every kind but file and other"
+                              onOptionSelect={(_, d) => setAuditKinds(d.selectedOptions)}>
+                      {AUDIT_KINDS.map((k) => <Option key={k} value={k}>{k}</Option>)}
+                    </Dropdown>
+                  </Field>
+                  <Field label="Events matching (--grep)" hint="A regular expression">
+                    <Input className="mono" value={grep} onChange={(_, d) => setGrep(d.value)} />
+                  </Field>
+                  <Checkbox checked={auditAll} onChange={(_, d) => setAuditAll(!!d.checked)} label="The kinds file and other too (--all)" />
+                  <Checkbox checked={auditRecords} onChange={(_, d) => setAuditRecords(!!d.checked)} label="One row per record of the log (--records)" />
                 </>
               )}
               {(kind === "ext-deleted" || kind === "xfs-deleted" || kind === "xfs-log") && (

@@ -89,6 +89,8 @@ KINDS = {
     "google-drive": (None, {"path": None, "format": "csv", "output": None}),
     "packages": (None, {"format": "csv", "output": None}),
     "webapps": (None, {"format": "csv", "output": None}),
+    "linuxaudit": (None, {"path": None, "kinds": None, "all": False, "records": False, "grep": None, "after": None, "before": None, "format": "csv",
+                          "output": None}),
     "containers": (None, {"root": None, "format": "csv", "output": None}),
     "crypto-inventory": (None, {"format": "csv", "output": None}),
     "zfs-history": (("zfs",), {"format": "csv", "output": None}),
@@ -939,6 +941,33 @@ class Analyses:
             if not isinstance(body.get("fast", False), bool):
                 raise ApiError(400, "fast must be true or false", "bad_request")
             opts["fast"] = body.get("fast") is True
+        elif kind == "linuxaudit":
+            from ..linuxaudit import KIND_NAMES
+
+            for key in ("path", "kind"):
+                if isinstance(body.get(key), str):
+                    body = dict(body, **{key: [body[key]] if body[key] else None})
+            grep = text("grep")
+            if grep is not None:
+                try:
+                    if len(grep) > ops.MAX_GREP:
+                        raise ValueError(f"at most {ops.MAX_GREP} characters")
+                    _regex_allowed(grep)
+                except (ValueError, re.error) as exc:
+                    raise ApiError(400, f"grep: {exc}", "bad_request")
+            for key in ("after", "before"):
+                try:
+                    cli._when(text(key))
+                except SystemExit as exc:
+                    raise ApiError(400, f"{key}: {exc}", "bad_request")
+            for key in ("all", "records"):
+                if not isinstance(body.get(key, False), bool):
+                    raise ApiError(400, f"{key} must be true or false", "bad_request")
+            kinds = strings("kind")
+            if set(kinds or ()) - set(KIND_NAMES):
+                raise ApiError(400, f"kind: each is one of {', '.join(KIND_NAMES)}", "bad_request")
+            opts.update(path=strings("path"), kinds=kinds, grep=grep, after=text("after"), before=text("before"), all=body.get("all") is True,
+                        records=body.get("records") is True)
         elif kind == "containers":
             from ..containers import ENGINES
 
@@ -1165,7 +1194,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "containers": "Containers", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
+                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "linuxaudit": "Linux audit log", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "containers": "Containers", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
             + f" {inner_title(name, state.disk_state.source)} / {label}"    # an inner disk by its file, not its hash
 
         if kind in ("diff", "mail-diff"):
@@ -1301,6 +1330,8 @@ class Analyses:
                 return ops.run_sqlite(session, opts, log)
             if kind == "packages":
                 return ops.run_packages(session, opts, log)
+            if kind == "linuxaudit":
+                return ops.run_linuxaudit(session, opts, log)
             if kind == "containers":
                 return ops.run_containers(session, opts, log)
             if kind == "webapps":

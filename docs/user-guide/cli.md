@@ -3107,6 +3107,79 @@ when it is not sure. With `time_from` = `previous line`, the time shown is that 
 - A line "message repeated N times" stands for N events. Count it as N.
 - A program can write any text to a log, including a line that looks like a kernel line.
 
+### linuxaudit
+
+Lists the events of the Linux audit log: sign-ins, commands, changes of accounts, refusals, and services. The kernel and programs such
+as `sudo` and `sshd` write this log, if the audit daemon (auditd) is installed.
+
+```
+cdexp linuxaudit [-v LABEL] [--kind NAME ...] [--all] [--records] [--grep REGEX] [--after TIME] [--before TIME]
+                 [--format csv|json] [-o FILE] DISK [PATH ...]
+```
+
+#### Examples of linuxaudit
+
+```sh
+cdexp linuxaudit web01
+cdexp linuxaudit web01 --kind command --kind login -o commands.csv
+cdexp linuxaudit web01 --grep "192.168.56.104" --all
+```
+
+#### Options of linuxaudit
+
+| Option | Meaning |
+|---|---|
+| `PATH` | Log files or folders. Default: `audit.log` and its old files in `/var/log/audit`, also `.gz`, `.xz`, and `.zst` |
+| `--kind NAME` | Only events of this kind, such as `command`, `login`, `denied`, or `"lost records"`. Can be repeated |
+| `--all` | Also the kinds `file` and `other` |
+| `--records` | One row for each record of the log, not for each event |
+| `--grep REGEX` | Events whose row matches |
+| `--after TIME`, `--before TIME` | Events in this time window |
+| `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
+| `-v`, `--volume LABEL` | The volume |
+
+#### What linuxaudit shows
+
+One row for each event, with its time in UTC. One event can be many lines of the log: the row puts them together. `kind` is a word of
+cdexp, and `types` has the names that the log uses. `message` has what the other columns do not have.
+
+Events of the kinds `file` and `other` can be millions. They are left out, and a note says how many. `--all` shows them.
+
+#### Who did it
+
+- `auid` is the account that signed in. It stays the same after `sudo` and `su`. `uid` is the account that the program ran as.
+- **`not set` does not mean that nobody signed in.** Services have no `auid`. Some systems do not set it for real sign-ins.
+- `auid_name` and `uid_name` are the names that the machine itself wrote in the log. They are empty if it wrote only numbers.
+
+#### Commands
+
+`command_from` says where the command comes from. `EXECVE` is what the kernel started. `USER_CMD` is what `sudo` recorded. `PROCTITLE`
+is how the program named itself: it can be cut short, and the program can change it.
+
+**Commands can hold passwords.** They are shown as they are in the log.
+
+#### Typed text is not shown
+
+Some systems record every key that a person types, passwords too. cdexp does not show this text. The row says that it is there, how long it
+is, and in which file and line. To read it, export the log.
+
+#### Records that are not there
+
+The kernel numbers the events. A row of the kind `lost records` shows numbers that are not in the log, and the times between which they
+are missing. **It does not say why.** The kernel can have dropped them, a rule can leave events out, or a person removed them.
+
+The numbers start again when the machine starts. The note of that event says so.
+
+#### What to watch for
+
+- **A person with root can write, change, or remove any line.** A note says when the order of times and numbers is not possible.
+- `result`, `account`, and `address` are often what a program says of itself.
+- Deleted log files are not read. A note gives their paths, if the folder still has their names. Often it does not. Use [`ext-deleted`](#ext-deleted) or [`xfs-deleted`](#xfs-deleted) to see what
+  can be recovered.
+- The log has only what its rules ask for. No commands in it does not mean that no commands ran.
+- Without auditd, the kernel writes its audit lines to the kernel log. Use [`systemd-journal`](#systemd-journal) or
+  [`text-logs`](#text-logs) for them.
+
 ### logins
 
 Lists the login records of Linux: who logged in, from where and when, startups and shutdowns, failed logins, and the last

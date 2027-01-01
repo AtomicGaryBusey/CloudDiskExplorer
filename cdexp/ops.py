@@ -2278,6 +2278,7 @@ from .analyses.winshell import (run_jumplists, run_lnk, run_recent, run_shellbag
 from .analyses.linuxfs import (_XfsLogBlocks, _XfsLogClaims, _earlier_name, _ext_time, _live_overlap, _read_pieces, run_ext_deleted, run_ext_journal, run_f2fs_deleted, run_reiserfs_deleted, run_xfs_deleted, run_xfs_log)  # noqa: E402,F401
 from .analyses.mail import (_cross_reference_search_index, _indexed_messages, _indexed_only, _indexed_only_row, run_mail, run_mail_diff)  # noqa: E402,F401
 from .analyses.winapps import (_OnVolume, run_forte_agent, run_google_drive, run_search_index, run_srum, run_sticky_notes, run_tasks)  # noqa: E402,F401
+from .analyses.linuxaudit import run_linuxaudit  # noqa: E402,F401
 from .analyses.linuxsys import (_collapsed, run_installs, run_logins, run_persistence, run_systemd_journal, run_text_logs)  # noqa: E402,F401
 from .analyses.records import (_dhcp_adapter, _state_in_utc, run_browser_history, run_evtx, run_pcap)  # noqa: E402,F401
 from .analyses.recovery import (_udf_removal, run_burns, run_fat_orphans, run_recycle_bin, run_udf_history)  # noqa: E402,F401

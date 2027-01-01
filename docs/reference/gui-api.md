@@ -963,6 +963,7 @@ A flag says that this server has something that the first API did not have. Read
 | `zfs-edonr` | ZFS Edon-R block checksums are checked |
 | `fat-entries` | `GET .../bytes` takes `decode` |
 | `containers` | the `containers` analysis |
+| `linuxaudit` | the `linuxaudit` analysis |
 
 ### GET /api/case
 
@@ -2021,7 +2022,7 @@ and its first note starts `INCOMPLETE:`.
 |---|---|
 | Windows | [`burns`](#burns), [`clock-changes`](#clock-changes), [`evtx`](#evtx), [`execution`](#execution), [`explorer`](#explorer), [`jumplists`](#jumplists), [`launched`](#launched), [`lnk`](#lnk), [`prefetch`](#prefetch), [`ps-history`](#ps-history), [`recycle-bin`](#recycle-bin), [`search-index`](#search-index), [`shellbags`](#shellbags), [`srum`](#srum), [`sticky-notes`](#sticky-notes), [`tasks`](#tasks) |
 | NTFS and ReFS | [`check-times`](#check-times), [`check-volume`](#check-volume), [`dedup`](#dedup), [`index-slack`](#index-slack), [`journal`](#journal), [`logfile`](#logfile), [`mft-search`](#mft-search), [`mlog`](#mlog) |
-| Linux and servers | [`containers`](#containers), [`logins`](#logins), [`packages`](#packages), [`systemd-journal`](#systemd-journal), [`text-logs`](#text-logs), [`webapps`](#webapps) |
+| Linux and servers | [`containers`](#containers), [`linuxaudit`](#linuxaudit), [`logins`](#logins), [`packages`](#packages), [`systemd-journal`](#systemd-journal), [`text-logs`](#text-logs), [`webapps`](#webapps) |
 | macOS | [`biome`](#biome), [`ds-store`](#ds-store), [`fsevents`](#fsevents), [`installs`](#installs), [`persistence`](#persistence), [`quarantine`](#quarantine), [`recent`](#recent), [`spotlight`](#spotlight), [`tcc`](#tcc), [`unified-log`](#unified-log) |
 | Deleted data on other file systems | [`ext-deleted`](#ext-deleted), [`ext-journal`](#ext-journal), [`f2fs-deleted`](#f2fs-deleted), [`fat-orphans`](#fat-orphans), [`free-search`](#free-search), [`reiserfs-deleted`](#reiserfs-deleted), [`udf-history`](#udf-history), [`xfs-deleted`](#xfs-deleted), [`xfs-log`](#xfs-log), [`zfs-history`](#zfs-history) |
 | Mail, browsers, and programs | [`browser-history`](#browser-history), [`forte-agent`](#forte-agent), [`google-drive`](#google-drive), [`mail`](#mail), [`pcap`](#pcap), [`sqlite`](#sqlite) |
@@ -2597,6 +2598,27 @@ Its notes name each database and table that could not be read, and each log that
 **Rows:** One row per entry: `file`, `offset`, `sequence`, `time`, `monotonic`, `boot_id`, `source_time`, `host`, `unit`, `user_unit`, `about_unit`, `transport`, `identifier`, `command`, `pid`, `uid`, `priority`, `level`, `message`, `listed`, `fields`, `note`
 
 - summary: `files`, `entries`, `shown`, `unlisted`, `entries_with_problems`, `problems`, `journal_files`
+
+**Formats:** `csv`, `json`
+
+#### linuxaudit
+
+**Options:**
+
+- `path`: a path or a list of them (audit logs, or folders for those in them; default `/var/log/audit`)
+- `kind`: a name or a list of them, of `typed input`, `denied`, `audit settings`, `command`, `login`, `logout`, `sign-in check`, `session`, `account change`, `service`, `boot or shutdown`, `software`, `kernel module`, `clock`, `network`, `file`, `anomaly`, `integrity`, `virtual machine`, `security policy`, `lost records`, `other`
+- `all`: true for the kinds `file` and `other` too, which are left out otherwise and counted in `summary.left_out`
+- `records`: true for one row per record of the log
+- `grep`: a regular expression on the row (any case, at most 500 characters)
+- `after` (included), `before` (not included): ISO 8601 times
+- Works on any file system
+
+**Rows:** One row per event: `time`, `serial`, `node`, `kind`, `types`, `result`, `auid`, `auid_name`, `uid`, `uid_name`, `euid`, `account`, `session`, `tty`, `address`, `pid`, `ppid`, `comm`, `exe`, `command`, `command_from`, `cwd`, `paths`, `syscall`, `exit`, `key`, `message`, `records`, `source`, `line`, `note`. With `records`, one per record: `time`, `serial`, `node`, `type`, `fields`, `source`, `line`, `note`
+
+- `time` is UTC. `auid` and `session` can be `not set`
+- Typed text (the records TTY and USER_TTY) is never in a row, only its length
+- A row of the kind `lost records` stands for serial numbers that are not in the log: `serial` is the first of them, and `records` is 0
+- summary: `files`, `lines`, `events`, `not_records`, `again`, `restarts`, `lost_records`, `deleted_not_read`, `kinds`, `left_out`, `problems`
 
 **Formats:** `csv`, `json`
 

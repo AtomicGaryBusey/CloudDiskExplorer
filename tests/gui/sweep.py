@@ -213,6 +213,7 @@ class Sweep:
         damaged = test_fat_damage._fat32()          # /BIG/F61's chain needs a sector of the first FAT that is zeros
         damaged[test_fat_damage.FAT1 + 512:test_fat_damage.FAT1 + 1024] = bytes(512)
         (img / "fat-damaged.img").write_bytes(damaged)
+        (img / "audit.img").write_bytes(lzma.decompress((FIXTURES / "linuxaudit.img.xz").read_bytes()))
         shutil.copyfile(img / "ntfs-meta.img", img / "reused.img")
         test_allocation.patch_record(img / "reused.img", test_allocation.FILE, lambda raw: struct.pack_into(
             "<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1))
@@ -225,7 +226,7 @@ class Sweep:
                 "mac": str(img / "apfs-encrypted.sparseimage"), "mac-xattrs": str(img / "hfs.dmg"), "linux-xattrs": str(img / "xattrs-xfs5.img"),
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
-                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "worn": str(img / "worn.imd"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
+                "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "audit": str(img / "audit.img"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "worn": str(img / "worn.imd"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
                 "fat-damaged": str(img / "fat-damaged.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
@@ -283,7 +284,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("audit", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("btrfs-check", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -2466,6 +2467,37 @@ class Sweep:
         self.record("systemd_journal", "the job's rows are the entries asked for",
                     page.get_by_text("Accepted publickey").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
 
+    def step_linux_audit(self, page):
+        """Analyze > Linux > Audit log: its options go to the job as the command takes them, and its rows come."""
+        self.open_volume(page, "audit")
+        self.open_analyze(page)
+        self.submenu(page, "Linux")
+        item = page.get_by_role("menuitem", name="Audit log…")
+        self.record("linux_audit", "the Linux analyses offer the audit log", item.count() == 1)
+        if not item.count():
+            return
+        item.click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("combobox", name=re.compile(r"\(--kind\)")).click()
+        for kind in ("command", "login"):
+            page.get_by_role("menuitemcheckbox", name=kind, exact=True).click()
+        page.keyboard.press("Escape")
+        dialog.get_by_role("textbox", name="Events matching (--grep)").fill("shadow")
+        dialog.get_by_role("textbox", name="After (--after)").fill("2026-01-01")
+        dialog.get_by_role("checkbox", name=re.compile(r"\(--all\)")).check()
+        self.shot(page, "linux-audit-dialog")
+        with page.expect_request(lambda r: r.method == "POST" and "linuxaudit" in r.url) as sent:
+            dialog.get_by_role("button", name="Run").click()
+        body = sent.value.post_data_json
+        want = {"kind": ["command", "login"], "grep": "shadow", "after": "2026-01-01", "all": True}
+        self.record("linux_audit", "every option goes to the job", all(body.get(k) == v for k, v in want.items()) and "records" not in body,
+                    json.dumps(body))
+        self.wait_jobs("linuxaudit")
+        page.wait_for_timeout(2000)
+        self.shot(page, "linux-audit-results")
+        self.record("linux_audit", "the job's rows are the events asked for, with the command that ran",
+                    page.get_by_text("cat /etc/shadow").count() > 0 and page.get_by_text(re.compile(r"\b2 row\(s\)")).count() > 0)
+
     def step_check_sample(self, page):
         """Check image: a sample of the chunks, with its seed, offered beside the whole check."""
         self.open_disk(page, "e01")
@@ -3097,7 +3129,7 @@ class Sweep:
             self.record("cloud_search", f"{panel}: cleared, all {total} are listed again",
                         nav.locator(".azure-row .name").count() == total)
 
-    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "linux_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "source_changed", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
+    STEPS = ["folder", "problems", "viewer", "search", "cloud_search", "export_dialog", "analyses", "results", "unlocks", "zfs_unlock", "zfs_history", "mft_search", "apfs_unlock", "mac_xattrs", "linux_xattrs", "mac_times", "exfat_times", "zone_control", "accessibility", "text_spacing", "reflow", "tree", "systemd_journal", "linux_audit", "check_sample", "diff_estimate", "clock_corrected", "recovery_props", "fat_check", "aff4_check", "dmg_check", "fast_job", "unread_dirs", "source_changed", "fat_deleted", "owner", "recycle_bin", "udf_history", "xfs_log", "jffs2_xattrs", "ext_journal", "yara", "artifact_forms", "parallels", "mac_real", "mac_snapshots", "disks", "downloads", "export",
              "add_forms", "menus", "case", "about", "known_bad"]
 
     def run(self, sizes: list[tuple[int, int]], only: set[str] | None):

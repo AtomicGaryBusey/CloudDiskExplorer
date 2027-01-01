@@ -72,6 +72,11 @@ KNOWN: list[Limit] = [
           "tests/test_containers.py::test_what_is_not_read_is_said"),
     Limit("containers-freed-pages", "containers", "what a database of Docker or containerd held in pages that it freed since is not read",
           "in the store's note: \"metadata.db has N freed page(s)\"", "tests/test_containers.py::test_what_is_not_read_is_said"),
+    Limit("linuxaudit-kernel-log", "linuxaudit", "the audit lines that the kernel writes to its own log or the journal, as it does with no "
+          "auditd, are not put together as events", "with no audit log: \"without auditd the kernel's audit lines are in the kernel log and the "
+          "journal\"", "tests/test_linuxaudit.py::test_no_log_is_said"),
+    Limit("linuxaudit-typed-text", "linuxaudit", "text that a person typed, which the log can hold with passwords in it, is not shown",
+          "in the event's note: \"N bytes of typed text are in this log\"", "tests/test_linuxaudit.py::test_typed_text_is_never_given"),
     Limit("cdi-not-read", "optical images", "DiscJuggler CDI images are not read",
           "refused by its trailer: \"a DiscJuggler CDI image (version N): CDI images are not read\"",
           "tests/test_rawcd.py::test_a_discjuggler_cdi_image_is_refused_by_name"),

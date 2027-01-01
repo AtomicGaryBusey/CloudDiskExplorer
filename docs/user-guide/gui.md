@@ -834,6 +834,7 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | Windows artifacts ▸ Sticky Notes… | [`sticky-notes`](cli.md#sticky-notes), its options as there | CSV, JSON |
 | Windows artifacts ▸ Compare mail with… | [`mail-diff`](cli.md#mail-diff), its options as there | CSV, JSON |
 | Linux ▸ Packages… | [`packages`](cli.md#packages), its options as there | CSV, JSON |
+| Linux ▸ Audit log… | [`linuxaudit`](cli.md#linuxaudit), its options as there | CSV, JSON |
 | Linux ▸ Containers… | [`containers`](cli.md#containers), its options as there | CSV, JSON |
 | Linux ▸ Web applications… | [`webapps`](cli.md#webapps), its options as there | CSV, JSON |
 | Linux ▸ XFS log… (XFS) | [`xfs-log`](cli.md#xfs-log), its options as there | CSV, JSON |

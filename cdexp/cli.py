@@ -5787,6 +5787,15 @@ def cmd_text_logs(args):
     session.close()
 
 
+def cmd_linuxaudit(args):
+    """The Linux audit log (see ops.run_linuxaudit)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_linuxaudit(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_systemd_journal(args):
     """systemd's journal files (see ops.run_systemd_journal)."""
     from . import ops
@@ -9380,6 +9389,21 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--no-kernel", action="store_true",
                    help="leave out the kernel's own lines (syslog's \"kernel:\"), counted in the summary as "
                         "kernel_left_out")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("linuxaudit", cmd_linuxaudit,
+                     "the Linux audit log (/var/log/audit/audit.log and its old files, .gz, .xz and .zst too): one row per event "
+                     "(sign-in, command, account change, refusal, service), with who signed in and who it ran as, its time in UTC, "
+                     "and the serial numbers that are not in the log")
+    p.add_argument("path", nargs="*", metavar="PATH", help="an audit log, or a folder for those in it (default /var/log/audit)")
+    p.add_argument("--kind", dest="kinds", action="append", metavar="NAME", help="only events of this kind, such as command, login, denied or "
+                   "\"lost records\" (repeatable)")
+    p.add_argument("--all", action="store_true", help="the kinds file and other too, which are left out, and counted, otherwise")
+    p.add_argument("--records", action="store_true", help="one row per record of the log in place of one per event")
+    p.add_argument("--grep", metavar="REGEX", help="only events whose row matches this (any case)")
+    p.add_argument("--after", metavar="TIME", help="only events at or after this ISO 8601 time (UTC unless it says)")
+    p.add_argument("--before", metavar="TIME", help="only events before this ISO 8601 time")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
