@@ -496,7 +496,7 @@ def test_a_deleted_file_is_named_before_what_is_not_known(tmp_path, monkeypatch,
 
 
 CLASSES = "/Users/ann/AppData/Local/Microsoft/Windows/UsrClass.dat"
-ONE, TWO = "{ABCDEF11-0000-0000-0000-000000000001}", "{22222222-0000-0000-0000-000000000002}"
+ONE, TWO = "{aBcDEF11-0000-0000-0000-000000000001}", "{22222222-0000-0000-0000-000000000002}"
 
 
 def test_the_com_classes_of_an_account(tmp_path, monkeypatch):
