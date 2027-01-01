@@ -470,3 +470,10 @@ def test_no_message_cdexp_prints_names_a_datasets_answer():
                     and answer.search(node.value)):
                 found.append(f"{path.relative_to(ROOT)}:{node.lineno}")
     assert not found, "output text naming a dataset's answer: " + ", ".join(found)
+
+
+def test_the_upstream_issues_are_in_order():
+    """By project, A to Z, then by the issue's number (the owner's request of 2027-01-01)."""
+    rows = [line for line in (ROOT / "UPSTREAM_ISSUES.md").read_text(encoding="utf-8").splitlines() if line.startswith("| [")]
+    keys = [(re.match(r"\| \[([^\]]+)", row).group(1).lower(), int(re.search(r"\[#(\d+)\]", row).group(1))) for row in rows]
+    assert len(rows) >= 38 and keys == sorted(keys) and len(set(keys)) == len(keys)
