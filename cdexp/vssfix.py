@@ -66,6 +66,7 @@ def patch() -> None:
     def read_block(fh, offset, struct):
         # dissect.volume.vss.read_block, each block read once
         end = _size(fh)
+        end = 1 << 63 if end is None else end         # no file has a place past that, and seek() refuses it in its own words
         first, buf = vss.read_block_data(fh, offset, struct)
         parts, seen = [buf], {offset // vss.BLOCK_SIZE: offset}
         offset = first.next_offset
@@ -73,7 +74,7 @@ def patch() -> None:
             at = offset // vss.BLOCK_SIZE
             if any(near in seen and abs(seen[near] - offset) < vss.BLOCK_SIZE for near in (at - 1, at, at + 1)):
                 raise vss.Error(f"VSS block chain comes back to a block that it has had, at {offset}")      # or to a part of one
-            if end is not None and offset + vss.BLOCK_SIZE > end:
+            if offset + vss.BLOCK_SIZE > end:
                 raise vss.Error(f"VSS block chain points past the end of the volume ({offset})")
             seen[at] = offset
             header, buf = vss.read_block_data(fh, offset, struct)

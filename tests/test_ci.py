@@ -254,7 +254,7 @@ def test_a_validation_that_gave_no_report_is_no_pass_and_says_so(tmp_path):
     assert line(exit=0, ok=True, verdicts={"a": "met", "b": "partly met: c"}, compared_with="20261230-1", same_as_before=True
                 ) == "validation: 2 reports, all met or partly met; the same as 20261230-1"
     assert line(exit=1, ok=False, verdicts={"a": "met"}
-                ) == "validation: 1 reports, all met or partly met, but the step FAILED (exit 1); nothing earlier to compare with"
+                ) == "validation: 1 report, all met or partly met, but the step FAILED (exit 1); nothing earlier to compare with"
     assert line(exit=0, ok=False, verdicts={"a": "met", "b": "not met"}
                 ) == "validation: 2 reports, not met: b; nothing earlier to compare with"
     assert ci.validated(0, {"a": "met", "b": "partly met: c"})
@@ -450,3 +450,24 @@ def test_a_run_is_not_started_where_tests_would_start_another_checkouts_cdexp(tm
     monkeypatch.setattr(sys, "argv", ["ci.py", "run"])
     with pytest.raises(SystemExit, match="not started: another one"):
         ci.main()
+
+
+@pytest.mark.parametrize("how, killed", [("waits for ever", 1), ("refused", 1), ("done", 0)])
+def test_a_process_that_taskkill_does_not_end_is_ended_all_the_same(monkeypatch, how, killed):
+    """taskkill waited for ever in a sandbox of Windows, and the run with it (the engineering review, 2027-01-01)."""
+    def run(command, **options):
+        assert command[0] == "taskkill" and options["timeout"] <= 60
+        if how == "waits for ever":
+            raise subprocess.TimeoutExpired(command, options["timeout"])
+        return subprocess.CompletedProcess(command, 1 if how == "refused" else 0)
+
+    class Process:
+        pid, kills = 1, 0
+        def kill(self):
+            self.kills += 1
+    process = Process()
+    with monkeypatch.context() as patch:
+        patch.setattr(sys, "platform", "win32")
+        patch.setattr(subprocess, "run", run)
+        ci.kill_tree(process)
+    assert process.kills == killed

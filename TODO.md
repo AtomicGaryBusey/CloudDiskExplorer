@@ -281,6 +281,9 @@ Fixed the same day: typed text in `linuxaudit`, an address held in memory only i
   only the last run of them was compared. Tell the MCP server's session before these words change.
 - [ ] `cache --clear`: a file (no folder) whose name begins like a folder left by a stopped deletion stays, and nothing says so.
 - [ ] Known-bad marks that another process writes during an export are seen at the next request only.
+- [ ] `cache --clear`: a folder in which only a new empty folder was made is not taken as in use again: the times of files alone are compared.
+- [ ] An address that is held in memory only (`blob.never_written`) is known again by its host, port and path. The same address written in another way (`:0443`,
+  a dot at the host's end, `%6d` for `m`, `x/../`) is not known again, so its host and path are recorded. Nothing in cdexp is known to write it so.
 
 ## The owner's GUI requests of 2026-12-18: a file viewer, and expansion into archives and images
 

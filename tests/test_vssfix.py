@@ -125,3 +125,17 @@ def test_a_chain_of_blocks_that_overlap_is_refused():
     size = len(vss.read_block(volume(B), B, vss.c_vss.store_header)[1])
     for chain in ((B, 2 * B, 5 * B), (5 * B + 48, 4 * B + 48, 6 * B + 48)):          # side by side, in any order, is right
         assert len(vss.read_block(volume(*chain), chain[0], vss.c_vss.store_header)[1]) == 3 * size
+
+
+def test_a_block_past_every_possible_place_is_refused_where_the_size_is_not_known():
+    """`seek` refused it with an OverflowError, which no caller takes for a damaged shadow copy (the engineering review, 2027-01-01)."""
+    vssfix.patch()
+    header = vss.c_vss.store_header(identifier=vss.VSS_IDENTIFIER, version=1, record_type=vss.RECORD_TYPE.STORE_INDEX, offset=B, next_offset=(1 << 64) - 1)
+
+    class Unsized(io.BytesIO):
+        def seek(self, to, whence=0):
+            if whence == 2:
+                raise OSError("no end")
+            return super().seek(to, whence)
+    with pytest.raises(vss.Error, match="past the end of the volume"):
+        vss.read_block(Unsized(bytes(B) + header.dumps().ljust(B, b"\0")), B, vss.c_vss.store_header)

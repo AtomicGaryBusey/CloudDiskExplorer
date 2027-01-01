@@ -207,10 +207,12 @@ def kill_tree(proc: subprocess.Popen) -> None:
 
     try:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False)
+            done = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, check=False, timeout=30)
+            if done.returncode:
+                proc.kill()
         else:
             os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, ProcessLookupError):
+    except (OSError, subprocess.TimeoutExpired):       # taskkill can wait for ever in a sandbox
         proc.kill()
 
 
@@ -641,7 +643,7 @@ def _validation_line(r: dict) -> str:
     if not verdicts:
         return f"  validation: NO REPORTS: nothing was validated (exit {r.get('exit', '?')}; see validation.log)"
     bad = [f for f, v in verdicts.items() if not v.startswith(("met", "partly met"))]
-    return (f"  validation: {len(verdicts)} reports" + (f", not met: {', '.join(bad)}" if bad else ", all met or partly met")
+    return (f"  validation: {len(verdicts)} report{'s' if len(verdicts) != 1 else ''}" + (f", not met: {', '.join(bad)}" if bad else ", all met or partly met")
             + (f", but the step FAILED (exit {r['exit']})" if r.get("exit") else "")
             + (f"; the same as {r['compared_with']}" if r.get("same_as_before") else
                f"; differs from {r['compared_with']} (validation-compare.log)" if r.get("compared_with")
