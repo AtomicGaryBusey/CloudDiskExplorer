@@ -244,3 +244,9 @@ def test_the_copies_of_a_repository_and_their_number(tmp_path, monkeypatch):
         patch.setattr(winpersist, "MAX_SERVICE_ROWS", 1)
         rows, result = rows_of(tmp_path / "c", monkeypatch, page(EVENT, EVIL, BOUND, record("LogFileEventConsumer", Name="idle")))
     assert len(rows) == 1 and any("more than 1 subscriptions" in n for n in result.notes)
+
+
+def test_a_subscription_that_was_removed_whole_keeps_its_event(tmp_path, monkeypatch):
+    """As a clean-up leaves it: the consumer, the filter and the binding, none of them in use."""
+    (row,), _ = rows_of(tmp_path, monkeypatch, page(EVENT, EVIL, BOUND, listed=0))
+    assert (row["label"], row["disabled"], row["schedule"]) == ("evil", "no longer in use", "at a WMI event: SELECT * FROM X")
