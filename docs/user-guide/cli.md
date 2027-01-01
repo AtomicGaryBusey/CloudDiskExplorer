@@ -6339,7 +6339,8 @@ range. It never holds a URL token. Requests made before a disk could be opened a
 
 - **Storage Spaces:** a mirror imaged during a repair is read from the lowest-numbered copy given, which can be the old one.
   `check-disk` compares the copies.
-- **EFS** files are exported encrypted. cdexp does not decrypt them.
+- **EFS** files are exported encrypted. cdexp does not decrypt them. `cat`, `hashset`, a bookmark's hash, and the viewer of the GUI say
+  that the bytes are the encrypted ones. A search in such a file finds nothing.
 - **ReFS:** compressed data (3.9 and later) is not decoded. Changes that are only in the metadata log are not applied; `mlog`
   lists them.
 - **Cloud placeholder** files cannot be read, because their data is elsewhere.

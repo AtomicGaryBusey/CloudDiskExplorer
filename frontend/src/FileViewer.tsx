@@ -187,6 +187,12 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
                       : `Deleted file: ${viewed.recovery.inUse} of its ${viewed.recovery.clusters} clusters are in use again, so this is most likely a later file's data, in whole or in part.`}
                   </span>
                 )}
+                {viewed.encrypted && (
+                  <span data-testid="viewer-encrypted" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
+                    {`This file is encrypted (${viewed.encrypted === "efs" ? "EFS" : viewed.encrypted}): what you see are its encrypted bytes, as they are stored.`}
+                  </span>
+                )}
                 {viewed.secondFat && (
                   <span data-testid="viewer-second-fat" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
                     <Warning16Regular className="warn-icon" aria-label="Warning" />

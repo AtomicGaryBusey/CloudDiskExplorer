@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `encrypted-said` | a download or `view` of a file that is encrypted by EFS or fscrypt has the header `X-Cdexp-Encrypted`; the notes of an export, a hash-set match and a bookmark's hash say it for EFS too |
 | `program-system-component` | `system_component`, `parent_key` and `release_type` of the programs that `system` lists; the `uninstall_entry` of `launched` says when Windows leaves the entry out of its own list |
 | `elsewhere` | `elsewhere` in the summary of an `evtx`, `prefetch`, `srum`, `search-index`, `jumplists`, `shellbags`, `explorer`, `sticky-notes` or `google-drive` job with no `path`, or of a `clock-changes` job: how many files of the kind are not at the usual place (`Windows.old`, a copy) and were not read; a note says where. Also `installations` in the summary of `execution` and `launched`: the folders of the Windows installations that gave rows, where there are more than one |
 | `systems-in-folders` | what a command looks for at the root of a volume, and that is there in the folder of a system (a collection's zip), is `not read` with its path, and not `not found`; `system_in_folder` of `accounts`, `network`, `system` and `timezone` |
@@ -1803,6 +1804,7 @@ file that only looks complete.
 | Header | When | Meaning |
 |---|---|---|
 | `X-Cdexp-Kind`, `X-Cdexp-Link`, `X-Cdexp-Link-Cut` | A link | For a symbolic link, the download is the text of the target, not a file's contents. The target is given up to 4,000 characters |
+| `X-Cdexp-Encrypted` | A file that is encrypted | `efs` (NTFS and ReFS) or `fscrypt` (ext4 and F2FS). **The bytes are the encrypted ones, as they are stored.** A hash of them is not the hash of the file's own contents, and a search in them finds nothing. Not given for `slack`, `record-slack`, and `ea` (feature `encrypted-said`) |
 | `X-Cdexp-Cut-Short` | A cut archive | How much of the file is there. A download is broken off there: the connection is cut. `view` ends normally |
 | `X-Cdexp-Never-Read` | Sectors that could not be read at acquisition | How many bytes, and where. **A hash of the download is not the file's.** For a file over 16 MiB it can say that this is not known yet. Not given for `slack`, `record-slack`, and `ea` |
 | `X-Cdexp-Damage-Passed` | Damage on the volume | The file was found or read past damage, or it is a compressed EROFS file whose whole index is zeros. **Its bytes and hash can be wrong.** For a large file on Btrfs, read the entry again after the download (feature `damage-passed`) |

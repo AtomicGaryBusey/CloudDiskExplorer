@@ -5258,7 +5258,7 @@ def _bookmark_item(args) -> dict:
         except files.NeverRead as exc:
             raise SystemExit(f"{_printable(args.path)}: {exc}") from None
         doubt = files.recovery_said(files.deleted_clusters(session.volume, row), "SHA-256") or \
-            "; ".join(filter(None, (files.encrypted_said(row), files.damage_passed_said(session.volume, row))))
+            "; ".join(filter(None, (files.encrypted_said(session.volume, row), files.damage_passed_said(session.volume, row))))
     return case.bookmark_item(args.disk, session.volume.label, session.volume.fs_type, row, sha256, doubt)
 
 
@@ -6054,7 +6054,7 @@ def cmd_cat(args):
                   zeros)
     if look.gap:
         log(f"warning: {_printable(args.path)}: {look.gap.said()}")
-    for said in filter(None, (files.encrypted_said(entry), files.damage_passed_said(session.volume, entry))):
+    for said in filter(None, (files.encrypted_said(session.volume, entry, ads) if attr_type is None else "", files.damage_passed_said(session.volume, entry))):
         log(f"  note: {_printable(entry['path'])}: {said}")
     log(str(session.disk.stats))
     session.close()

@@ -43,7 +43,8 @@ _UNTRACED = "before bf61be93 (the package rename)"
 KNOWN: list[Limit] = [
     # What a reader does not read
     Limit("efs-ciphertext", "NTFS, ReFS", "EFS-encrypted files are exported as their ciphertext: they are not decrypted",
-          "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"",
+          "the export's notes: \"EFS-encrypted: contents are ciphertext (the user's EFS key is needed to decrypt)\"; cat, hashset: "
+          "\"encrypted (EFS): its contents are given as they are stored\"; the GUI's viewer",
           "tests/test_regressions.py::test_efs_files_are_flagged", _UNTRACED),
     Limit("fscrypt-ciphertext", "ext4, F2FS", "files that fscrypt encrypts (Android) are read and exported as they are stored: they are not decrypted, and "
           "their names are as Linux shows them without the key",

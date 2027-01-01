@@ -213,6 +213,7 @@ class Sweep:
         damaged = test_fat_damage._fat32()          # /BIG/F61's chain needs a sector of the first FAT that is zeros
         damaged[test_fat_damage.FAT1 + 512:test_fat_damage.FAT1 + 1024] = bytes(512)
         (img / "fat-damaged.img").write_bytes(damaged)
+        (img / "encrypted.img").write_bytes(lzma.decompress((FIXTURES / "fscrypt-ext4.img.xz").read_bytes()))
         (img / "audit.img").write_bytes(lzma.decompress((FIXTURES / "linuxaudit.img.xz").read_bytes()))
         shutil.copyfile(img / "ntfs-meta.img", img / "reused.img")
         test_allocation.patch_record(img / "reused.img", test_allocation.FILE, lambda raw: struct.pack_into(
@@ -227,7 +228,7 @@ class Sweep:
                 "mac-snaps": str(img / "apfs-snapshots.dmg"), "mac-times": str(img / "apfs-times.dmg"),
                 "parallels": str(img / "prl-fixture.hdd"), "exfat": str(img / "exfat.img"),
                 "viewer": str(img / "viewer.zip"), "journal": str(img / "journal.zip"), "audit": str(img / "audit.img"), "claims": str(img / "claims" / "over.img"), "ntfs-claims": str(img / "ntfs-claims.img"), "lost": str(img / "lost.E01"), "worn": str(img / "worn.imd"), "mft-lost": str(img / "mft-lost.img"), "e01": str(img / "encase6-best.E01"), "reused": str(img / "reused.img"),
-                "fat-damaged": str(img / "fat-damaged.img"),
+                "fat-damaged": str(img / "fat-damaged.img"), "encrypted": str(img / "encrypted.img"),
                 "win-exfat": str(img / "exfat-win.vhd"),
                 "fat-win": str(img / "fatdel" / "windel-FAT32.vhd"), "fat-orphan": str(img / "fatdel" / "winorph.vhd"),
                 "udf-rm3": str(img / "udf-rm3.img"), "xfs-log": str(img / "xfs-log.img"), "xfs-cut": str(img / "xfs-cut.img"), "btrfs-check": str(img / "btrfs-check.img"), "replay-made": str(img / "ext4-cut.img"), "replay-none": str(img / "ext4-fast.img"), "jffs2": str(img / "jffs2-xattr.img"), "ext-xjournal": str(img / "ext-xjournal.img"), "aff4": str(img / "zlib.aff4"), "mac-dmg": str(FIXTURES / "dmg-hfs-zlib.dmg"), "luks-qcow": str(img / "luks.qcow2"), "zfs-enc": str(img / "zfs-enc.img"),
@@ -284,7 +285,7 @@ class Sweep:
         for name, source in disks.items():
             status, _ = self.api("POST", "/api/disks", {"name": name, "url": source})
             self.record("setup", f"add {name}", status == 201, f"HTTP {status}")
-        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("audit", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
+        for disk, volume in (("meta", "0"), ("viewer", "0"), ("journal", "0"), ("audit", "0"), ("claims", "0"), ("ntfs-claims", "0"), ("lost", "0"), ("worn", "0"), ("reused", "0"), ("fat-damaged", "0"), ("encrypted", "0"), ("history", "0"), ("history", "0@vss1"), ("emoji", "2"), ("mac-xattrs", "0"), ("linux-xattrs", "0"),
                              ("mac-snaps", "0:apfs0"), ("mac-snaps", "0:apfs0@snap1"), ("mac-snaps", "0:apfs0@snap2"),
                              ("mac-times", "0:apfs0"), ("parallels", "0"), ("exfat", "0"), ("fat-win", "0"),
                              ("fat-orphan", "0"), ("udf-rm3", "0"), ("win-exfat", "0"), ("xfs-log", "0"), ("xfs-cut", "0"), ("btrfs-check", "0"), ("jffs2", "0"), ("ext-xjournal", "0"),
@@ -370,6 +371,18 @@ class Sweep:
         self.record("viewer", "a live file has no such warning",
                     dialog.get_by_test_id("viewer-status").count() == 1
                     and dialog.get_by_test_id("viewer-recovery").count() == 0)
+        dialog.get_by_role("button", name="Close").click()
+        # an encrypted file, and one that is not
+        self.open_volume(page, "encrypted")
+        page.get_by_text("secret", exact=True).first.dblclick()
+        page.wait_for_timeout(1000)
+        names = json.loads((FIXTURES / "fscrypt-ext4.json").read_text(encoding="utf-8"))["without_key"]
+        dialog = view(next(path for path, was in names.items() if path.startswith("secret/") and was["size"] == 4800).partition("/")[2])
+        told = dialog.get_by_test_id("viewer-encrypted")
+        self.record("viewer", "encrypted bytes are said to be that",
+                    told.count() == 1 and "encrypted (fscrypt)" in told.inner_text()
+                    and told.get_by_role("img", name="Warning", exact=True).count() == 1)
+        self.shot(page, "viewer-encrypted")
         dialog.get_by_role("button", name="Close").click()
         # a file whose cluster chain was read from the second FAT, and one that needs none
         self.open_volume(page, "fat-damaged")

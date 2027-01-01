@@ -1052,6 +1052,8 @@ export interface Viewed {
   recovery: { clusters: number; inUse: number } | "unknown" | null;
   /** Of a file on a damaged FAT volume: how many links of its cluster chain were read from the second FAT, of how many. */
   secondFat: { used: number; links: number } | null;
+  /** "efs" or "fscrypt" when the bytes are encrypted ones, as they are stored. "" for any other file. */
+  encrypted: string;
   /** Of a member of an archive that is cut short inside it: how much of the file is there. "" for any other. */
   cutShort: string;
   /** How much of what was read lies on sectors the image's acquisition could not read, and where. "" for none. */
@@ -1128,6 +1130,7 @@ async function fetchViewed(url: string): Promise<Viewed> {
     openableAs: decodeURIComponent(response.headers.get("X-Cdexp-Openable") ?? ""),
     recovery: recoveryOf(response.headers.get("X-Cdexp-Recovery")),
     secondFat: secondFatOf(response.headers.get("X-Cdexp-Second-Fat")),
+    encrypted: response.headers.get("X-Cdexp-Encrypted") ?? "",
     cutShort: decodeURIComponent(response.headers.get("X-Cdexp-Cut-Short") ?? ""),
     neverRead: decodeURIComponent(response.headers.get("X-Cdexp-Never-Read") ?? ""),
     dataErrors: decodeURIComponent(response.headers.get("X-Cdexp-Data-Errors") ?? ""),

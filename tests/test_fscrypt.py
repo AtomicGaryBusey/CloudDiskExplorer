@@ -10,11 +10,13 @@ import io
 import json
 import lzma
 import pathlib
+import types
 
 import pytest
 from dissect.extfs import extfs
 
 from cdexp import cli, extfix, files, fscrypt
+from test_gui import env, server, vol_url  # noqa: F401
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 LINUX = json.loads((FIXTURES / "fscrypt-ext4.json").read_text())["without_key"]
@@ -145,5 +147,45 @@ def test_names_of_all_lengths():
 
 def test_only_a_file_has_contents_to_speak_of():
     row = {"kind": "file", "ntfs": '{"encrypted": "fscrypt"}'}
-    assert files.encrypted_said(row) == fscrypt.CONTENTS
-    assert files.encrypted_said({**row, "kind": "dir"}) == files.encrypted_said({**row, "ntfs": None}) == files.encrypted_said({"kind": "file"}) == ""
+    ext = types.SimpleNamespace(fs_type="ext")
+    assert files.encrypted_said(ext, row) == fscrypt.CONTENTS
+    assert [files.encrypted_said(ext, other) for other in ({**row, "kind": "dir"}, {**row, "ntfs": None}, {"kind": "file"})] == [""] * 3
+    assert files.encrypted_said(ext, row, "user.note") == ""            # an extended attribute of it is not encrypted
+    assert files.encryption(ext, {"kind": "file", "attributes": 0x4000}) == ""      # a mode there, not EFS's attribute
+
+
+def _ntfs(*streams):
+    """An NTFS volume whose every record has $DATA attributes of these (name, flags)."""
+    data = [types.SimpleNamespace(name=name, header=types.SimpleNamespace(flags=flags)) for name, flags in streams]
+    record = types.SimpleNamespace(attributes=types.SimpleNamespace(DATA=data))
+    return types.SimpleNamespace(fs_type="ntfs", fs=types.SimpleNamespace(mft=types.SimpleNamespace(get=lambda _: record)))
+
+
+def test_each_ntfs_stream_says_itself_whether_it_is_encrypted():
+    """The MCP server, 2027-01-01: a hash of an encrypted file's bytes was given as of any file. EFS marks each stream's own attribute."""
+    entry = {"kind": "file", "ref": 40, "attributes": 0x20}
+    volume = _ntfs(("", 0x4000), ("zone", 0), ("secret", 0x4000))
+    assert [files.encryption(volume, entry, name) for name in ("", "zone", "secret")] == ["efs", "", "efs"]
+    assert files.encrypted_said(volume, entry) == files.EFS_CONTENTS
+    marked = {**entry, "attributes": 0x4020}
+    assert files.encryption(_ntfs(("", 0)), marked) == ""                # the file's attributes say so, its contents' own do not
+    assert files.encryption(_ntfs(), marked) == "efs" and files.encryption(_ntfs(), marked, "zone") == ""
+    assert files.encryption(types.SimpleNamespace(fs_type="ntfs", fs=None), marked) == "efs"        # a record that cannot be read
+    assert files.encryption(volume, {**entry, "kind": "dir"}) == ""
+
+
+@pytest.mark.parametrize("image,folder,secret,plain,how", [
+    ("fscrypt-ext4.img.xz", "", None, "/plain.txt", "fscrypt"), ("refs-efs.vhd.xz", "/efs", "/efs/secret-small.txt", None, "efs")])
+def test_a_download_says_that_its_bytes_are_encrypted(server, env, image, folder, secret, plain, how):
+    path = env / "image.bin"
+    path.write_bytes(lzma.open(FIXTURES / image).read())
+    secret = secret or "/" + next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
+    server.json("POST", "/api/disks", {"name": "t", "url": str(path)}, expect=201)
+    label = next(v["label"] for v in server.json("GET", "/api/disks/t")["volumes"] if v["fs_type"] in ("ext", "refs"))
+    job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
+    assert job is None or server.wait_job(job["id"])["status"] == "done"
+    if plain is None:
+        plain = next(f["path"] for f in json.loads((FIXTURES / "refs-2025-efs.json").read_text())["refs_efs"]["files"] if not f["path"].startswith("/efs"))
+    for route in ("download", "view"):
+        assert server.request("GET", vol_url("t", label, route, path=secret))[0].getheader("X-Cdexp-Encrypted") == how
+        assert server.request("GET", vol_url("t", label, route, path=plain))[0].getheader("X-Cdexp-Encrypted") is None

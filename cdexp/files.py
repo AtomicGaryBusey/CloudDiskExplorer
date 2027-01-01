@@ -619,13 +619,37 @@ def damage_passed_said(volume, entry) -> str:
     return "; ".join(filter(None, (place_damage_said(volume, entry), data_errors_said(volume, entry))))
 
 
-def encrypted_said(entry) -> str:
-    """That a file is encrypted by fscrypt (ext4, F2FS), as the index has it, for cat's line on stderr, an export's notes and a hash's:
-    what is read of it is as it is stored. "" for any other."""
+EFS_CONTENTS = "encrypted (EFS): its contents are given as they are stored, encrypted, and so are their hashes"
+ENCRYPTED = 0x4000              # of a $DATA attribute's flags, and of a file's attributes
+
+
+def encryption(volume, entry, stream: str = "") -> str:
+    """What a file's contents are encrypted with, so that what is read of them is ciphertext: "fscrypt" (ext4, F2FS: its data, not its
+    extended attributes), "efs" (NTFS and ReFS), or "". On NTFS each stream's own attribute says it: the file's attributes, which
+    anyone can set, are asked where the record gives no such attribute, and for the main stream alone."""
+    keys = entry.keys()
+    if "kind" not in keys or entry["kind"] != "file":
+        return ""
+    said = entry["ntfs"] if "ntfs" in keys else None
+    if said and not stream and json.loads(said).get("encrypted") == "fscrypt":
+        return "fscrypt"
+    fs_type = getattr(volume, "fs_type", None)
+    if fs_type == "ntfs" and entry["ref"] is not None:
+        try:
+            flags = [attr.header.flags for attr in ntfs_record(volume.fs, entry["ref"]).attributes.DATA if attr.name == stream]
+        except Exception:       # a crafted record can fail anywhere in the parser
+            flags = []
+        if flags:
+            return "efs" if any(flag & ENCRYPTED for flag in flags) else ""
+    attributes = entry["attributes"] if "attributes" in keys else None
+    return "efs" if fs_type in ("ntfs", "refs") and not stream and attributes and attributes & ENCRYPTED else ""
+
+
+def encrypted_said(volume, entry, stream: str = "") -> str:
+    """That a file's contents are encrypted (encryption), for cat's line on stderr, an export's notes and a hash's. "" for any other."""
     from . import fscrypt
 
-    said = entry["ntfs"] if "ntfs" in entry.keys() else None
-    return fscrypt.CONTENTS if said and entry["kind"] == "file" and json.loads(said).get("encrypted") == "fscrypt" else ""
+    return {"fscrypt": fscrypt.CONTENTS, "efs": EFS_CONTENTS}.get(encryption(volume, entry, stream), "")
 
 
 def not_checked_said(volume, entry) -> str:
@@ -1718,7 +1742,8 @@ def extract(volume: Volume, disk, entry, out: BinaryIO, size: int | None = None,
                      else "Interix symlink: its stored bytes, not the target")
     from .replayed import rests_on
 
-    notes += filter(None, (encrypted_said(entry), rests_on(volume, entry), damage_passed_said(volume, entry),
+    efs_said = any(n.startswith("EFS-encrypted") for n in notes)
+    notes += filter(None, ("" if efs_said else encrypted_said(volume, entry, ads), rests_on(volume, entry), damage_passed_said(volume, entry),
                            not_checked_said(volume, entry)) if volume is not None else ())
     return {"size": total, "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "sha256": sha256.hexdigest(),
             "sha384": sha384.hexdigest(), "notes": "; ".join(notes), "cut_short": cut,

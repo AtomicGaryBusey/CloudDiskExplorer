@@ -296,8 +296,8 @@ From the reviews of other tools and the MCP server. Each is run on a made-up fil
   no note. Not known here: which time the header of a forwarded event has (no such log to hand).
 - [x] (2027-01-01) ext4: a file that is encrypted (fscrypt, Android) is exported and hashed as it lies on the disk, with no word of it. It is said
   now, on F2FS for each file too, and ext4's names are the ones Linux shows without the key (141 of 141, against Linux 6.8).
-- [ ] fscrypt, what is left: `ext-deleted` and the journal's folder copies give the encrypted names as raw bytes; the GUI's viewer says of neither
-  fscrypt nor EFS that the bytes it shows are encrypted (the details do); an export ends at the file's size, and the last block's encrypted
+- [ ] fscrypt, what is left: `ext-deleted` and the journal's folder copies give the encrypted names as raw bytes; (done 2027-01-01: the viewer, a download's
+  header, `cat`, and the hashes of a hash set and a bookmark say it of fscrypt and EFS); an export ends at the file's size, and the last block's encrypted
   bytes past it are needed to decrypt the end.
 - [x] (2027-01-01) `browser-history` says "none found" of Chrome and Samsung Internet on Android, `tcc` of an iOS volume; `biome` passes by the
   streams of other devices (`remote`) and does not count them. Tested with made-up files at the real places: no phone image is to hand here.
