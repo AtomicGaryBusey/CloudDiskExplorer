@@ -237,6 +237,33 @@ def test_log_entries_that_do_not_follow_are_not_applied_unless_shown_to_be_newer
     assert applied(bytes(clean), numbered(entry3, 9)).applied == 0
 
 
+def _windows_turns() -> dict:
+    import tarfile
+
+    with tarfile.open(Path(__file__).parent / "fixtures" / "registry-turns-win11.tar.xz") as tar:
+        cases = json.loads(tar.extractfile("windows.json").read())["cases"]
+        return {name: (case, [tar.extractfile(f"{name}/HIVE{end}").read() for end in ("", ".LOG1", ".LOG2")]) for name, case in cases.items()}
+
+
+@pytest.mark.parametrize("name, both", _windows_turns().items())
+def test_logs_that_were_started_again_are_shown_as_windows_shows_them_or_the_difference_is_said(name, both):
+    """Hives that Windows 11 wrote, each with two logs made from the pages that it changed, and what it showed of them. Where it shows older
+    contents (c7), or newer ones after a gap in place of those that follow (c3), cdexp says so, and shows the same when asked."""
+    case, (primary, *logs) = both
+
+    def shown(asked: bool):
+        hive, report = registry.open_hive(primary, logs, asked)
+        found = {key.name: {v.name: v.value for v in key.values()}["N"] for key in hive.root().subkeys()}
+        return [found[f"K{k}"] for k in range(4)], " ".join(report.warnings)
+    values, said = shown(False)
+    if name[:2] not in ("c3", "c7"):
+        assert values == case["windows"]
+        return
+    assert values == ([12, 9, 10, 11] if name[:2] == "c3" else case["hive_alone"]) != case["windows"]
+    assert ("in a test Windows 11 showed those" if name[:2] == "c3" else "showed the older contents") in said
+    assert shown(True)[0] == case["windows"]
+
+
 def _turns(number: int, sequence: int = 0) -> bytes:
     """A hive of four keys, each on a page of its own, after `number` changes: change N is to key K(N % 4) and its time."""
     root = hw.Key("ROOT", 1)
