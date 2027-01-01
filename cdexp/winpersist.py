@@ -877,8 +877,6 @@ class Finder:
         found = wmirepo.read(source, row["size"] or 0, maps)
         for text in found.notes:
             self._tell(path, "part", text)
-        if not found.whole:
-            self.not_whole[path] = None
         if not found.mapped and found.things:
             self.notes.append(f"{path}: no mapping file of it was read: which of its pages are in use is not known, so what is listed of it can be out of use")
         room = [MAX_SERVICE_ROWS]
