@@ -162,20 +162,19 @@ EXT_CHECKSUM = 0x400                    # s_feature_ro_compat: metadata_csum
 
 
 def ext(fh, size: int) -> Iterator[tuple[int, bytes, int]]:
-    """The copies in block groups 1 and 3, where the groups are as long as mke2fs makes them: 8 blocks for each byte of one."""
+    """The copies in block groups 1 and 3, where the groups are as long as mke2fs makes them: 8 blocks for each byte of one, or as many
+    clusters (bigalloc: 2, 4, 8 or more blocks each). A group is then a power of two long, so a few places do for all sizes. One is taken
+    where its own numbers place it there."""
     from .refs.minstore import crc32c
 
     wrong = []
-    for shift in range(7):
-        block = 1024 << shift
-        first, per_group = int(shift == 0), 8 * block
-        for group in (1, 3):
-            at = (first + group * per_group) * block
-            if at + 1024 > size:
-                break
-            copy = _read(fh, at, 1024)
-            if len(copy) < 1024 or copy[56:58] != b"\x53\xef" or struct.unpack_from("<H", copy, 90)[0] != group \
-                    or struct.unpack_from("<II", copy, 20) != (first, shift) or struct.unpack_from("<I", copy, 32)[0] != per_group:
+    bits = size.bit_length()                # a group of 2**23 bytes has blocks of 1024, the first of which is not in it
+    for at in [(group << length) + 1024 * (length == 23) for length in (*range(23, bits, 2), *range(24, bits, 2)) for group in (1, 3)]:
+        copy = _read(fh, at, 1024) if at + 1024 <= size else b""
+        if len(copy) == 1024 and copy[56:58] == b"\x53\xef":
+            first, shift = struct.unpack_from("<II", copy, 20)
+            per_group, group = struct.unpack_from("<I", copy, 32)[0], struct.unpack_from("<H", copy, 90)[0]
+            if group not in (1, 3) or shift > 6 or first > 1 or at != (first + group * per_group) * (1024 << shift):
                 continue
             if struct.unpack_from("<I", copy, 100)[0] & EXT_CHECKSUM \
                     and struct.unpack_from("<I", copy, 1020)[0] != crc32c(copy[:1020]) ^ 0xFFFFFFFF:

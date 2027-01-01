@@ -1,6 +1,7 @@
 """ext2, ext3 and ext4 volumes that lost their superblock or their first group descriptors, read by the copies in other block groups
 (2026-12-29: such a volume did not open, or listed nothing)."""
 
+import io
 import json
 import lzma
 import struct
@@ -15,7 +16,8 @@ from cdexp.refs.minstore import crc32c
 
 FIXTURES = Path(__file__).parent / "fixtures"
 #          fixture, bytes of a block, where the first two copies of the superblock are
-VOLUMES = {"prealloc-ext4": (4096, [32768 * 4096]), "ext4-metabg": (1024, [8193 * 1024, 24577 * 1024])}
+VOLUMES = {"prealloc-ext4": (4096, [32768 * 4096]), "ext4-metabg": (1024, [8193 * 1024, 24577 * 1024]),
+           "ext4-bigalloc-groups": (1024, [16384 * 1024])}
 
 
 @pytest.fixture(scope="module")
@@ -210,3 +212,39 @@ def test_a_volume_that_claims_many_groups_does_not_have_a_copy_looked_for_each_t
     fs = types.SimpleNamespace(groups_count=100, groups_offset=0, _group_desc_size=32, sb=sb, block_size=1024, last_block=100,
                                fh=io.BytesIO(bytes(8192)), _group_desc_struct=c_ext.ext2_group_desc)
     assert not any(ExtFS._read_group_desc(fs, group).bg_inode_table_lo for group in range(10)) and looked == [0, 1, 2]
+
+
+class _Sparse(io.BytesIO):
+    """A volume of zeros but for what is given, {where: bytes}."""
+
+    def __init__(self, held):
+        super().__init__()
+        self.held, self.at, self.asked = held, 0, []
+
+    def seek(self, at, whence=0):
+        self.at = at
+        return at
+
+    def read(self, size=-1):
+        self.asked.append(self.at)
+        return self.held.get(self.at, bytes(size))[:size]
+
+
+@pytest.mark.parametrize("group", [1, 3])
+@pytest.mark.parametrize("first, shift, ratio", [(1, 0, 1), (0, 0, 2), (0, 1, 1), (0, 1, 2), (0, 2, 1), (0, 2, 4), (0, 2, 16), (0, 2, 256), (0, 6, 1), (0, 6, 16)])
+def test_the_copies_are_found_for_each_length_of_group(images, first, shift, ratio, group):
+    """Blocks of 1024 << shift, and clusters of `ratio` of them (bigalloc): only those of one block each were looked for."""
+    per_group = 8 * (1024 << shift) * ratio
+    at = (first + group * per_group) * (1024 << shift)
+    with open(images / "prealloc-ext4.img", "rb") as fh:
+        fh.seek(1024)
+        copy = bytearray(fh.read(1024))
+    struct.pack_into("<II", copy, 20, first, shift)
+    struct.pack_into("<I", copy, 32, per_group)
+    struct.pack_into("<H", copy, 90, group)
+    struct.pack_into("<I", copy, 100, 0)            # (no checksum)
+    volume = _Sparse({at: bytes(copy)})
+    assert [(one[0], one[1]) for one in bootcopy.ext(volume, at + 1024)] == [(at, bytes(copy))]
+    assert len(volume.asked) < 80 and list(bootcopy.ext(volume, at + 1023)) == []
+    struct.pack_into("<I", copy, 32, per_group * 2)        # one whose own numbers place it elsewhere
+    assert list(bootcopy.ext(_Sparse({at: bytes(copy)}), 1 << 50)) == []
