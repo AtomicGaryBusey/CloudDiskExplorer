@@ -355,7 +355,7 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
   installation are read: say what was left out, or read it.
 - [x] (2027-01-01) The same for `clock-changes`, and for the rows of `execution` and `launched`.
 - [x] (2027-01-01: read, and a Desktop moved to any other place is named as not read) `lnk` and the Desktop that OneDrive moved (`OneDrive/Desktop`).
-- [ ] Windows Search's index of each account (`SID.edb`, `SID.db`).
+- [x] (2027-01-01) Windows Search's index of each account (`SID.edb`, `SID.db`).
 - [x] (2027-01-01) SYSTEM's own hive (`System32/config/DEFAULT`) in `system`, `usb`, `execution` and the certificate stores; the policy stores of
   an account and the stores of a service.
 - [x] (2027-01-01: read, by the folders of a Chromium profile; one at any other place is named) `browser-history`: Chromium databases of makers that are not known are passed by without a word.

@@ -72,7 +72,10 @@ def _indexed_messages(session, log) -> dict:
     from .. import files, winsearch
 
     messages, other, read, notes, gone = [], Counter(), [], [], []
-    for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE):
+    accounts, more = winsearch.of_accounts(session.index)
+    if more:
+        notes.append(f"Windows Search's index: more than {winsearch.MAX_ACCOUNTS} accounts have one of their own: the rest are not read")
+    for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE, *(row["path"] for row in accounts)):
         rows = [e for e in session.index.lookup_all(place, case_insensitive=session.case_insensitive)
                 if e["kind"] == "file"]
         row = next((e for e in rows if not e["deleted"]), None)
@@ -110,7 +113,7 @@ def _indexed_messages(session, log) -> dict:
         notes += [f"Windows Search's index {cli._printable(path)}: {cli._printable(t)}" for t in told]
     if not notes:
         notes.append("Windows Search's index: none found (Windows.edb, or Windows 11's Windows.db, in "
-                     + winsearch.DEFAULT.rsplit("/", 1)[0] + ")"
+                     + winsearch.DEFAULT.rsplit("/", 1)[0] + ", or an account's own in its profile)"
                      + (f", but a deleted entry, not read here: {', '.join(gone)}" if gone else "")
                      + ", so no message was compared with it")
     return {"path": ", ".join(read) or None, "messages": messages, "other": dict(other.most_common(20)), "notes": notes}
@@ -121,7 +124,8 @@ def _index_there(session) -> str | None:
     from .. import winsearch
 
     try:
-        return ", ".join(cli._printable(e["path"]) for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE)
+        return ", ".join(cli._printable(e["path"]) for place in (winsearch.DEFAULT, winsearch.DEFAULT_SQLITE,
+                                                                 *(row["path"] for row in winsearch.of_accounts(session.index)[0][:20]))
                          for e in session.index.lookup_all(place, case_insensitive=session.case_insensitive)[:1]
                          if e["kind"] == "file" and not e["deleted"]) or None
     except Exception:

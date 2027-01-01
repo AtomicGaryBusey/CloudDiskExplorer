@@ -42,7 +42,7 @@ def _carved(**kw):
 
 def _session(monkeypatch, present=True):
     row = {"kind": "file", "deleted": 0, "path": winsearch.DEFAULT}
-    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=True: [row] if present and path == row["path"]
+    index = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *_: []), lookup_all=lambda path, case_insensitive=True: [row] if present and path == row["path"]
                                   else [])
     monkeypatch.setattr(files, "open_entry", lambda volume, entry: (io.BytesIO(bytes(16)), None, None))
     monkeypatch.setattr(winsearch, "read", lambda fh, notes, with_text=True: iter(INDEXED))
@@ -99,7 +99,7 @@ def test_a_whole_recovered_message_keeps_its_attachment_count():
 def test_a_failing_cross_reference_costs_no_messages(monkeypatch):
     def broken(path, case_insensitive=True):
         raise OSError("the index could not be read")
-    session = types.SimpleNamespace(index=types.SimpleNamespace(lookup_all=broken), case_insensitive=True, volume=None)
+    session = types.SimpleNamespace(index=types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *_: []), lookup_all=broken), case_insensitive=True, volume=None)
     (m,) = carved = _carved()
     told = []
     ops._cross_reference_search_index(session, carved, {}, told.append)
@@ -247,7 +247,7 @@ def test_windows_11s_index_gives_its_messages_too(monkeypatch, tmp_path):
 def test_a_recovered_message_is_filled_from_windows_db(monkeypatch, tmp_path):
     data = _windows_db(tmp_path / "w.db", items=[("RE: Good job, buddy.", SENT, "plan.zip")])
     row = {"kind": "file", "deleted": 0, "path": winsearch.DEFAULT_SQLITE, "size": len(data)}
-    index = types.SimpleNamespace(lookup_all=lambda path, case_insensitive=True: [row] if path == row["path"] else [])
+    index = types.SimpleNamespace(db=types.SimpleNamespace(execute=lambda *_: []), lookup_all=lambda path, case_insensitive=True: [row] if path == row["path"] else [])
     monkeypatch.setattr(files, "open_entry", lambda volume, entry: (io.BytesIO(data), None, None))
     (m,) = carved = _carved()
     ops._cross_reference_search_index(types.SimpleNamespace(index=index, case_insensitive=True, volume=None), carved, {},

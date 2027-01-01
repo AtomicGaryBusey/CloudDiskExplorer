@@ -263,6 +263,47 @@ def test_windows_11s_sqlite_index(tmp_path, without_rowid):
         assert [i["text"] for i in winsearch.read_sqlite(fh, [], with_text=False)] == [None, None]
 
 
+def test_the_index_of_each_account_is_read(tmp_path, monkeypatch):
+    """The Windows audit of 2027-01-01: Server 2019 and later keep one index for each account in its profile, which was not read."""
+    from cdexp.index import Index
+
+    db = tmp_path / "Windows.db"
+    _windows_db(db)
+    apps = "/Users/%s/AppData/Roaming/Microsoft/Search/Data/Applications/%s/%s"
+    mine, his = apps % ("ann", "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1001.db"), apps % ("bob", "S-1-5-21-1-2-3-1002", "S-1-5-21-1-2-3-1002.edb")
+    others = [apps % ("kim", "S-1-5-21-1-2-3-1003", "S-1-5-21-1-2-3-1004.db"), "/Backup/S-1-5-21-1-2-3-1001.db", apps % ("old", "S-1-5-9", "S-1-5-9.db")]
+    ix = Index(tmp_path / "i")
+    ix._reset()
+    made = {"/": ("/", None, "", "dir", 0, 5, 0)}
+    for path in [mine, his, *others]:
+        parts = path.strip("/").split("/")
+        for n in range(1, len(parts) + 1):
+            at = "/" + "/".join(parts[:n])
+            last = n == len(parts)
+            made.setdefault(at, (at, "/" + "/".join(parts[:n - 1]) if n > 1 else "/", parts[n - 1], "file" if last else "dir",
+                                 db.stat().st_size if last else 0, 10 + len(made), 0))
+    ix._insert(list(made.values()))
+    ix._finish({})
+    ix.db.execute("UPDATE entries SET deleted = 1 WHERE path = ?", (others[2],))
+    monkeypatch.setattr(files, "open_entry", lambda volume, row: (io.BytesIO(db.read_bytes()), None, None))
+    session = types.SimpleNamespace(index=ix, case_insensitive=True, matcher=lambda regex: regex, volume=None)
+
+    def run(path=None):
+        result = ops.run_search_index(session, types.SimpleNamespace(path=path), lambda m: None)
+        return {row["database"] for row in result.rows}, result
+
+    databases, result = run()
+    assert databases == {mine, his} and not any(n.startswith("not found:") for n in result.notes)
+    assert run(["/Users/ann"])[0] == {mine} and run(["/Backup"])[0] == {others[1]}         # a folder that is named: by the file's name
+    monkeypatch.setattr(winsearch, "MAX_ACCOUNTS", 1)
+    databases, result = run()
+    assert databases == {mine} and "more than 1 accounts have an index of their own: the rest are not read" in result.notes
+    from cdexp.analyses import mail
+    assert mail._index_there(session) == mine
+    monkeypatch.setattr(winsearch, "MAX_ACCOUNTS", 256)
+    assert mail._indexed_messages(session, lambda m: None)["path"] == f"{mine}, {his}"
+
+
 def test_the_command_reads_windows_db_where_windows_edb_is_not(tmp_path, monkeypatch):
     from cdexp.index import Index
 

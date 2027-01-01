@@ -453,6 +453,7 @@ A flag says that this server has something that the first API did not have. Read
 | Flag | What it adds |
 | --- | --- |
 | `evtx-header-time` | `header_time` of an `evtx` row, and `header_times_other` in the summary |
+| `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
@@ -2600,7 +2601,7 @@ Its notes name each database and table that could not be read, and each log that
 
 **Options:**
 
-- `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb`)
+- `path`: a path or a list of them (Windows.edb files, or folders for every one under them; default `/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb` or `Windows.db`, and the index of each account, `SID.edb` or `SID.db` in its profile)
 - `stores`: a list (`file`, `mapi15`, `iehistory`, `StickyNotes`, `csc`)
 - `grep`: a regular expression on path, URL, subject and text
 - `text`: true for the whole indexed text

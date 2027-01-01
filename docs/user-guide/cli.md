@@ -2556,7 +2556,7 @@ cdexp search-index web01 --text --format json -o index.json
 
 | Option | Meaning |
 |---|---|
-| `PATH` | Index files (`Windows.edb` or `Windows.db`) or a folder. Default: the usual location |
+| `PATH` | Index files (`Windows.edb` or `Windows.db`) or a folder. Default: the usual location, and the index of each account |
 | `--store NAME` | Only items of this store, for example `file` or `mapi15` (Outlook). Can be repeated |
 | `--grep REGEX` | Only items whose path, address, subject, or text matches |
 | `--text` | Also the whole indexed text |
@@ -2567,6 +2567,9 @@ cdexp search-index web01 --text --format json -o index.json
 
 Path or address, type, size, dates, owner, mail fields (subject, from, to, sent, received), web history, and the first
 characters of the indexed text. Times are UTC.
+
+Windows Server 2019 and later, and Windows with many sessions (Azure Virtual Desktop), keep one index for each account, in its profile
+(`SID.edb` or `SID.db`). Those are read too: `database` has the path.
 
 The column `on_volume` says whether a file item is still there: `live`, `deleted` (only a deleted entry remains),
 `missing` (deleted, moved, or renamed), or empty (another drive).

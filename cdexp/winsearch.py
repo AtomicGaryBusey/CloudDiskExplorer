@@ -36,6 +36,9 @@ FILETIME_EPOCH = 116_444_736_000_000_000
 TABLES = (("SystemIndex_0A", ">"), ("SystemIndex_PropertyStore", "<"))   # (table, byte order of dates and sizes)
 DEFAULT = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.edb"
 DEFAULT_SQLITE = "/ProgramData/Microsoft/Search/Data/Applications/Windows/Windows.db"     # Windows 11
+# Where Windows keeps one index for each account (Server 2019 and later, and Windows 10 and 11 with many sessions): SID/SID.edb or .db
+ACCOUNT = re.compile(r"(?is).*/appdata/roaming/microsoft/search/data/applications/(s-1-[0-9-]+)/\1\.(?:edb|db)")
+MAX_ACCOUNTS = 256
 SQLITE_MAGIC = b"SQLite format 3\x00"
 
 # The properties listed, by column: (column, output name, kind); kind: text, date, size, list, int, bool
@@ -189,6 +192,24 @@ def read(fh, notes: list, with_text: bool = True):
         yield row
     if undecoded:
         notes.append(f"{undecoded} item(s)' indexed text could not be decoded")
+
+
+def is_index(row) -> bool:
+    """Whether a file of a folder that is looked through is an index, by its name."""
+    name = row["name"].lower()
+    return name in ("windows.edb", "windows.db") or re.fullmatch(r"s-1-[0-9-]+\.(?:edb|db)", name) is not None
+
+
+def of_accounts(index) -> tuple[list, bool]:
+    """(the live indexes that Windows keeps for one account each, in its roaming profile, whether more were left out)."""
+    found = []
+    for row in index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND (name LIKE 's-1-%.edb' OR name LIKE 's-1-%.db') "
+                                "ORDER BY path"):
+        if ACCOUNT.fullmatch(row["path"]):
+            if len(found) == MAX_ACCOUNTS:
+                return found, True
+            found.append(row)
+    return found, False
 
 
 def read_entry(files_module, volume, index, row, notes: list):

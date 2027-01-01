@@ -93,13 +93,16 @@ def run_search_index(session, opts, log) -> Result:
         entry = entries[0]          # a live entry before a deleted one at the same path
         if entry["kind"] == "dir":
             for row in index.walk(entry["path"]):
-                if row["kind"] == "file" and not row["deleted"] and row["name"].lower() in ("windows.edb",
-                                                                                           "windows.db"):
+                if row["kind"] == "file" and not row["deleted"] and winsearch.is_index(row):
                     found.setdefault(row["path"], row)
         elif entry["kind"] == "file":
             found.setdefault(entry["path"], entry)
         else:
             missing.append(path)
+    more = False
+    if not opts.path:
+        accounts, more = winsearch.of_accounts(index)
+        found.update((row["path"], row) for row in accounts)
     if not opts.path and found:
         missing = []                # one of the two is expected: Windows.edb to Windows 10, Windows.db on 11
     stores = {s.lower() for s in getattr(opts, "stores", None) or []}
@@ -110,6 +113,9 @@ def run_search_index(session, opts, log) -> Result:
     whole = bool(getattr(opts, "text", False))
     log(f"reading {len(found)} Windows Search database(s)")
     notes, unread = [], []      # unread: of the notes, those that leave something unread
+    if more:
+        notes.append(f"more than {winsearch.MAX_ACCOUNTS} accounts have an index of their own: the rest are not read")
+        unread.append(notes[0])
 
     person = _search_person
     placed = _OnVolume(session)
