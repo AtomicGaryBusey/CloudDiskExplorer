@@ -1430,7 +1430,30 @@ def test_a_name_of_many_values_is_counted_part_by_part(element, kind, value):
         patched.setattr(binxml, "MAX_TEXT", 200_000)
         records, problems = _read(log.bytes())
     assert records == [] and evtx.UNDECODED_MARK in problems[0] and "ValueError" in problems[0]
-    assert 3 < len(made_of) < 120           # of 1,000
+    assert 1 < len(made_of) < 120           # of 1,000
+
+
+def test_the_parts_of_a_name_that_are_null_are_counted(monkeypatch):
+    """The commit security review of 2e3a2186: nulls in a name cost nothing, and work all the same."""
+    log = made.Log()
+    log.add([("EventData", [], [("Data", [("Name", [made.sub(4, made.STRING)] * 1000)], ["1"]) for _ in range(12)])], [(made.STRING, None)])
+    whole, problems = _read(log.bytes())
+    assert len(whole) == 1 and problems == []
+    names = _calls(monkeypatch, evtx, "_own_name")
+    monkeypatch.setattr(binxml, "MAX_NODES", 5000)
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0] and names[0] <= 6
+
+
+@pytest.mark.parametrize("kind, value", [(made.UINT64, b"\xff" * 8), (made.FILETIME, struct.pack("<Q", made.WRITTEN))])
+def test_a_number_or_time_in_a_name_is_counted_by_its_text(monkeypatch, kind, value):
+    """The same review: each counted as one character, whatever its text."""
+    log = made.Log()
+    log.add([("EventData", [], [("Data", [("Name", [made.sub(4, kind)] * 1000)], ["1"])])], [(kind, value)])
+    values = _calls(monkeypatch, evtx, "_value")
+    monkeypatch.setattr(binxml, "MAX_TEXT", 9_000)         # (looked at after every 10,000)
+    records, problems = _read(log.bytes())
+    assert records == [] and evtx.UNDECODED_MARK in problems[0] and 500 < values[0] < 1000     # two for each part
 
 
 @pytest.mark.parametrize("code, said", [

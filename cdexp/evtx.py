@@ -576,8 +576,7 @@ def _collect(node, values: list, path: list, out: _Names, group: tuple[str, int]
                 _collect(child, values, [*path, node], out, group)
         for key, parts in node.attributes.items():
             if key != "Name" or node.name not in ("Data", "ComplexData"):
-                for value in _attribute(parts, values):
-                    out.nodes += 1
+                for value in _attribute(parts, values, out):
                     out.put(f"{node.name}_{key}", value)
     elif not path:
         out.put("Event", node)              # text straight under the root element
@@ -596,17 +595,26 @@ def _own_name(tag, values: list, out: _Names) -> str | None:
     """What the Name attribute of an element says, or None without one. Each part is counted before they are put together: a name can be
     thousands of uses of one long value (the commit security review of 258dd2a3)."""
     parts = []
-    for value in _attribute(tag.attributes["Name"], values) if "Name" in tag.attributes else ():
+    for value in _attribute(tag.attributes["Name"], values, out) if "Name" in tag.attributes else ():
+        if isinstance(value, list):
+            out.named(_length(value) * 32)              # (a time's text, its quotes, a comma and a space)
+        elif isinstance(value, str):
+            out.named(len(value) + 1)
+        elif value is not None:
+            out.named(len(str(_value(value))) + 1)      # a number or a time: short
         if value is not None:
-            out.named(_length(value) * (22 if isinstance(value, list) else 1) + 1)      # (a number of 64 bits, a comma and a space)
             parts.append(str(_value(value)))
     return "".join(parts) if parts else None
 
 
-def _attribute(parts: list, values: list) -> list:
-    """The values an attribute is made of, nearly always one: its literal text, or a value; "" for none."""
+def _attribute(parts: list, values: list, names: _Names) -> list:
+    """The values an attribute is made of, nearly always one: its literal text, or a value; "" for none. Each part is counted in `names`
+    first, a null one as well."""
     from . import binxml
 
+    names.nodes += len(parts)
+    if names.nodes > 1000:
+        names.count()
     out = []
     for text, group in itertools.groupby(parts, lambda part: isinstance(part, str)):
         out += ["".join(group)] if text else [_given_value(part, values) for part in group]
