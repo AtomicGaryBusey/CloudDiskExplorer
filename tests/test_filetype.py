@@ -373,3 +373,20 @@ def test_binary_data_after_a_byte_order_mark_is_no_text_and_short_real_texts_are
                  "日本\u3000語", "👩\u200d💻", "ᎠᏂᏴᏫ", "می\u200cخواهم"):
         for coding in ("utf-16-le", "utf-16-be", "utf-32-le", "utf-32-be"):
             assert textual(("\ufeff" + text).encode(coding)), (text, coding)
+
+
+def test_utf16_with_no_byte_order_mark_is_told_by_its_zero_bytes():
+    for coding in ("utf-16-le", "utf-16-be"):
+        for text in ("Report of 3 May:\r\n\tcafé", "a windows string\0", "name = 보고서 (final)", "x" * 5000):
+            found = filetype.describe("notes.txt", lambda at, length, data=text.encode(coding): data[at:at + length])
+            assert found == {"file_type": "text", "type_mismatch": None}, (coding, text)
+        # a picture's name on it: said
+        assert "text" in filetype.describe("a.jpg", lambda at, length: "not a picture".encode(coding)[at:at + length])["type_mismatch"]
+        for other in ("seven77",                            # too short to tell
+                      "안녕하세요, 보고서입니다",                    # no sign of it
+                      "".join(map(chr, range(1, 99))),      # numbers of two bytes
+                      "numbers \x90 too", "a \ue001 private use", "two strings\0one file",
+                      "low byte \u0100 zero"):
+            assert not filetype.textual(other.encode(coding)), (coding, other)
+    assert not filetype.textual("half a pair: ".encode("utf-16-le") + b"\x00\xdcx\x00") and not filetype.textual(bytes(64))
+    assert not filetype.textual(b"A\0" * 20 + b"\x01\xd8" + b"B\0" * 20)          # half of a surrogate pair

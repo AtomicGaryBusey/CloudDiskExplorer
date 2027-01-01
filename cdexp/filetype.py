@@ -254,10 +254,24 @@ def _no_writing(char: str) -> bool:
     return 0xE000 <= code <= 0xF8FF or code >= 0xF0000 or code == 0xFEFF or 0xFDD0 <= code <= 0xFDEF or code & 0xFFFE == 0xFFFE
 
 
+def _unmarked_utf16(sample: bytes) -> bool:
+    """Text in UTF-16 with no byte order mark, of which at least half is Latin letters, digits and the like: every second byte of those is
+    zero, and none of the others. Eight characters at least, and no control character but tabs and line ends, as numbers of two bytes
+    have zeros there too. (Text in other scripts has no such sign.)"""
+    sample = sample[:len(sample) & ~1]
+    sample = sample[:-2] if sample.endswith(b"\0\0") else sample          # Windows' own end
+    first, second = sample[::2], sample[1::2]
+    for zeros, others, coding in ((second, first, "utf-16-le"), (first, second, "utf-16-be")):
+        if len(zeros) >= 8 and zeros.count(0) * 2 >= len(zeros) and 0 not in others:
+            text = codecs.getincrementaldecoder(coding)("replace").decode(sample)
+            return "\ufffd" not in text and not any(ord(c) < 32 and c not in "\t\r\n" or 127 <= ord(c) < 160 or _no_writing(c) for c in text)
+    return False
+
+
 def textual(head: bytes) -> bool:
-    """Whether the first bytes read as text (UTF-8, or UTF-16 or UTF-32 with a byte order mark): few control
-    characters, and in UTF-8 no NUL. A byte order mark alone proves nothing: what follows must decode (the
-    engineering review's D-902)."""
+    """Whether the first bytes read as text (UTF-8, UTF-32 with a byte order mark, or UTF-16 with one or with the sign of
+    Latin letters): few control characters, and in UTF-8 no NUL. A byte order mark alone proves nothing: what follows must
+    decode (the engineering review's D-902)."""
     sample = head[:4096]
     if sample.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
         coding = "utf-32" if sample.startswith((b"\xff\xfe\x00\x00", b"\x00\x00\xfe\xff")) else "utf-16"
@@ -270,7 +284,7 @@ def textual(head: bytes) -> bool:
         if not text or sum(map(_no_writing, text)) > max(1, len(text) // 20):
             return False
     elif not sample or b"\x00" in sample:
-        return False
+        return _unmarked_utf16(sample)
     else:
         try:
             text = sample.decode("utf-8")

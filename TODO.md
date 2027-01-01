@@ -342,7 +342,8 @@ The owner: "I do want carving available in the GUI."
   in part, with the flag as the only word of it.
 - [x] UTF-16 text with no byte order mark (any platform): the GUI's file viewer showed it wrongly. Since 2026-12-31 it tells Latin text by its zero
   bytes, and the reader can choose the encoding of any text.
-- [ ] `file type` says "not recognized" of such a text.
+- [x] `file type` said "not recognized" of such a text. Since 2026-12-31 Latin text is told by its zero bytes (of 275,317 system files of a Mac, none
+  was called text wrongly). Text in other scripts has no such sign.
 - [ ] The `macos` set of `collect` leaves out Apple Mail and Messages and Spotlight's stores: large, and the first two very private. A set of its own that
   is taken only when it is named could hold them. (Edge, Brave, Vivaldi, Opera and the `.DS_Store` files: in the set since 2026-12-30.)
 - [ ] The Mac package beside the MCP server: the server finds and starts the packaged cdexp. The macOS 14 minimum is not tested.
