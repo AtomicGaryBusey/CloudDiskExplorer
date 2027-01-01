@@ -234,6 +234,32 @@ def test_a_windows_is_said_to_be_not_read_and_not_to_hold_none(tmp_path, monkeyp
     assert not any("none found" in n or "launchd" in n for n in result.notes)
 
 
+@pytest.mark.parametrize("files_, said", [
+    (["/uploads/auto/C%3A/Windows/System32/config/SOFTWARE", "/uploads/auto/C%3A/Users/ann/NTUSER.DAT"], "Windows in /uploads/auto/C%3A)"),
+    (["/C/WINNT/system32/config/software"], "Windows in /C)"),
+    (["/uploads/auto/etc/crontab", "/uploads/auto/etc/passwd"], "Linux in /uploads/auto)"),
+    (["/mac/private/etc/passwd", "/mac/Library/LaunchDaemons/a.plist", "/mac/System/Library/LaunchDaemons/b.plist"], "macOS in /mac)")])
+def test_a_system_in_a_folder_is_said_to_be_not_looked_at(tmp_path, monkeypatch, files_, said):
+    """A collection's zip has a system in a folder: the answer was "none found", of what was never looked at."""
+    rows, result = _persistence_of(tmp_path, monkeypatch, dict.fromkeys(files_, b"x"), "zip")
+    assert rows == [] and result.summary["no_rows"] == "not read" and said in result.notes[0]
+    assert ("`tasks` has the scheduled tasks" in result.notes[0]) == said.startswith("Windows")
+    assert not any("none found" in n or "no launchd jobs" in n for n in result.notes)
+    assert sum("looks at the root" in n for n in result.notes) == 1 == sum("is not read by this command" in n for n in result.notes) + (
+        not said.startswith("Windows"))
+
+
+def test_a_system_in_a_folder_is_said_beside_rows_too(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {
+        "/Users/ann/Library/LaunchAgents/a.plist": XML_DAEMON, "/C/Windows/System32/config/SOFTWARE": b"x"}, "zip")
+    assert [r["kind"] for r in rows] == ["launch agent"] and any("Windows in /C)" in n for n in result.notes)
+
+
+def test_a_disk_with_no_system_in_it_is_still_said_to_hold_none(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {"/work/config/a.txt": b"x", "/work/passwd": b"x"})
+    assert rows == [] and "none found" in result.notes[0] and not any("looks at the root" in n for n in result.notes)
+
+
 def test_a_windows_beside_a_mac_is_said_too(tmp_path, monkeypatch):
     rows, result = _persistence_of(tmp_path, monkeypatch, {
         "/Library/LaunchDaemons/org.cdexp.test.daemon.plist": XML_DAEMON, "/Windows/System32/config/SOFTWARE": b"x"}, "hfs+")

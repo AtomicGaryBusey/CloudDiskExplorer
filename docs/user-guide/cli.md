@@ -2246,6 +2246,9 @@ Shows what starts by itself on a macOS or Linux system, and who can log in witho
 **It does not read what starts by itself on Windows** (Run keys, services, Startup folders, WMI), and its result says so. Use
 [`tasks`](#tasks) for the scheduled tasks, and [`reg`](#reg) for a registry key.
 
+**It looks at the root of the volume only.** In the zip file of a collection tool, the files of the system are in a folder, for
+example `/C/Windows`. The result then says that cdexp did not look there, and names the folder.
+
 ```
 cdexp persistence [-v LABEL] [--all] [--format csv|json] [-o FILE] DISK
 ```
