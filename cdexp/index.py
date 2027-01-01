@@ -176,6 +176,7 @@ FOLDER_READ = ("reiserfs", "erofs", "f2fs")
 NTFS_READER = "5"
 MAX_CLAIMED_RUNS = 2_000_000         # runs of deleted NTFS files compared with each other
 MOST_DECODED = 4                     # times that many are looked at: with the sparse ones, and those of no cluster
+MAX_FOLDED = 500_000                 # names of folders kept upper-cased (_folder_names)
 MAX_SHARED_STREAMS = 64              # streams of one deleted file said to share clusters
 MAX_ATTRIBUTE_HISTORY = 256          # earlier extended attributes kept for one entry (JFFS2)
 # readers whose entries' notes are indexed (`recovery_note`); ext's and XFS's are LINK_UNREAD
@@ -333,6 +334,8 @@ class Index:
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
         self.stays = False              # kept beside the index whose place it could not take (_put_or_keep)
         self.kept_before = ""           # build_index gave the index made before, not the new one: why (_before)
+        self._folded: dict = {}         # {(folder, length): {upper-cased: names}} for _lookup_folded
+        self._folded_held, self._folded_at = 0, -1
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self._add_exact()
@@ -519,10 +522,7 @@ class Index:
             wanted = _upper_one_to_one(part)
             found = []
             for parent in parents:
-                for (name,) in self.db.execute("SELECT DISTINCT name FROM entries WHERE parent_path = ? AND "
-                                               "length(name) = ?", (parent, len(part))):
-                    if _upper_one_to_one(name) == wanted:
-                        found.append(parent.rstrip("/") + "/" + name)
+                found += [parent.rstrip("/") + "/" + name for name in self._folder_names(parent, len(part)).get(wanted, ())]
             parents = sorted(set(found))
             if not parents:
                 return []
@@ -530,6 +530,18 @@ class Index:
         for found_path in parents:
             rows += self.db.execute("SELECT * FROM entries WHERE path = ?", (found_path,)).fetchall()
         return sorted(rows, key=lambda row: (row["deleted"], row["ref"]))   # as the other lookups order them
+
+    def _folder_names(self, parent: str, length: int) -> dict[str, list]:
+        """{upper-cased: the names} of a folder, of one length. Kept, as a list of commands can ask for thousands of names in one folder,
+        each of which read them all: up to MAX_FOLDED names, and until the index is written to."""
+        if self._folded_at != self.db.total_changes or self._folded_held > MAX_FOLDED:
+            self._folded, self._folded_held, self._folded_at = {}, 0, self.db.total_changes
+        if (names := self._folded.get((parent, length))) is None:
+            names = self._folded[parent, length] = {}
+            for (name,) in self.db.execute("SELECT DISTINCT name FROM entries WHERE parent_path = ? AND length(name) = ?", (parent, length)):
+                names.setdefault(_upper_one_to_one(name), []).append(name)
+                self._folded_held += 1
+        return names
 
     def lookup_ref(self, ref: int):
         # past SQLite's 64-bit integers no entry has the ref: not found, never an OverflowError (the engineering

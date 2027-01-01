@@ -2321,7 +2321,7 @@ It reads each Windows on the volume: the one at the root, an older one (`Windows
 | PowerShell profiles | Yes | Yes |
 | Group Policy scripts: at boot, at shutdown, at sign-in and at sign-out | Yes | Yes |
 | COM classes that the account registered for itself | | Yes |
-| The command that opens a program (`exefile` and others), and Settings (`ms-settings`): also of the verb that the type names, and the COM class that Windows asks before the command (`DelegateExecute`, `DropTarget`) | Yes | Yes |
+| The command that opens a program (`exefile` and others), and Settings (`ms-settings`): also of the verb that the type names, of the type that its `CurVer` names, and the COM class that Windows asks before the command (`DelegateExecute`, `DropTarget`) | Yes | Yes |
 | WMI event subscriptions: a command or a script that an event of Windows starts | Yes | |
 | `AutoRun` of the command prompt | Yes | Yes |
 | Logon script, screen saver, and the `Load` and `Run` values | | Yes |
@@ -2331,7 +2331,7 @@ These columns are for Windows:
 | Column | Meaning |
 |---|---|
 | `program` | The command, as the registry has it |
-| `target` | The file that the command starts. For a command without quotes, cdexp tries the names in the sequence that Windows uses |
+| `target` | The file that the command starts. For a command without quotes, cdexp tries the names in the sequence that Windows uses. It also finds a named stream (`a.txt:b.exe`) and a short name (`PROGRA~1`) |
 | `target_state` | If that file is on the volume: `there`, `not there`, `deleted`, or why cdexp does not know |
 | `disabled` | If Task Manager or Settings set it to off, and when. For a service: if it is disabled. For a WMI subscription: `no longer in use` if it was deleted |
 | `key_written` | When the registry key was last changed. The change can be to a different value of the key. For a WMI subscription: when Windows wrote the consumer |

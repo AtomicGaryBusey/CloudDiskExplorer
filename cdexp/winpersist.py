@@ -13,12 +13,14 @@ Not read here, and said in a note: see NOT_READ."""
 
 from __future__ import annotations
 
+import itertools
+import json
 import re
 import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from . import execution, files, registry, shortcuts, timezone, wmirepo
+from . import bounded, execution, files, registry, shortcuts, timezone, wmirepo
 from .unread import Notes, failed_because
 
 # Limits are each place's own, and a key's: what fills one of them must not end the reading of the others
@@ -38,8 +40,8 @@ MAX_TRIES = 24                  # spaces of a command without quotes at which it
 MAX_LINK = 1 << 20              # bytes of a shortcut read
 MAX_SCRIPT_LIST = 1 << 20       # bytes of one list of Group Policy scripts
 MAX_SCRIPTS = 1_000             # scripts of one event in one list, and as many again of what Windows passes over
-MAX_POLICY_LISTS = 1_000        # lists of scripts on one volume
-MAX_POLICY_ROWS = 20_000        # and the scripts in all of them
+MAX_POLICY_LISTS = 500          # lists of scripts of one kind (the computer's, of accounts, of a domain)
+MAX_POLICY_ROWS = 24_000        # and the scripts in all of them: each list has an equal part, and in it each event
 MAX_NAME = 255                  # characters of the name of a file or folder
 MAX_STORES = 20                 # WMI repositories of one volume
 
@@ -136,6 +138,8 @@ COM_SERVERS = ("InprocServer32", "InprocHandler32", "LocalServer32", "LocalServe
 COM_BASES = ("CLSID", "Wow6432Node\\CLSID")
 SETTINGS_CLASS = "{4ed3a719-cea8-4bd9-910d-e252f997afc2}"       # what Windows has in DelegateExecute of ms-settings
 MAX_VERBS = 100                 # verbs of one type
+MAX_TYPES = 200                 # types of programs of one volume
+MAX_TYPE_ROUNDS = 4             # how often the hives are asked for types that another hive has named
 MAX_TYPE_NAME = 1_024           # characters of the name of a type (Windows' own have under 40): it is a path of keys, each part of which is looked for
 MAX_CLASSES = 20_000            # COM classes of one account, or of the machine (Windows 10 has under 7,000)
 MAX_CLASS_ROWS = 20_000
@@ -152,8 +156,12 @@ ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+
 
 
 # where Windows keeps the lists of Group Policy scripts: the computer's own policy, one for an account (by SID), and a domain's, kept here
-KERNEL_PATH = re.compile(r'(?i)("?)(\\\?\?\\|\\\\\?\\|\\systemroot\\)')     # \??\, \\?\ and \SystemRoot\: no name of such a path is changed
-POLICY_LIST = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/(?:grouppolicy(?:/datastore/.*)?|grouppolicyusers/([^/]+))/(machine|user)/scripts")
+# \??\, \\?\ and \SystemRoot\: no name of such a path is changed
+KERNEL_PATH = re.compile(r'(?i)("?)(\\\?\?\\|\\\\\?\\(?!unc\\)|\\systemroot\\)')
+LOCAL_PATH = re.compile(r'(?i)("?)\\\\(?:\.|(?:\?\\unc\\)?(?:localhost|127\.0\.0\.1))\\([a-z])[:$]\\')     # this computer's own drive, as a device or as a share
+ADDRESS = re.compile(r'(?i)"?[a-z][a-z0-9+.-]+://')
+POLICY_HOME = re.compile(r"(?i)/(?:windows|winnt)/system32(?=/)")
+POLICY_LIST = re.compile(r"(?is)/(?:grouppolicy(?:/datastore/.*)?|grouppolicyusers/([^/]+))/(?:machine|user)/scripts")
 POLICY_WHEN = {"startup": "at boot", "shutdown": "at shutdown", "logon": ANY_SIGN_IN, "logoff": "when any account signs out"}
 WMI_FOLDER = re.compile(r"(?is)(.*?)/(?:windows|winnt)/system32/wbem/repository(\.\d{1,3})?(?:/fs)?")
 # what Windows has itself: everything that the consumer says, its class too, and what its one filter says
@@ -169,6 +177,14 @@ WMI_DOES = {"ActiveScriptEventConsumer": "it runs a script", "NTEventLogEventCon
 SWITCHES = ("LoadAppInit_DLLs", "IsInstalled", "ScreenSaveActive")          # beside what they turn off (Finder._off)
 SERVICE_VALUES = ("Type", "Start", "ImagePath", "ServiceDll", "DisplayName", "DelayedAutostart", "ObjectName", "FailureCommand")
 NOTED = {"left": "keys", "values": "values", "subkeys": "lists of subkeys", "part": "parts", "rows": "rows", "gone": "files that were deleted", "type": "types of programs"}
+
+
+def policy_list(folder: str) -> tuple[str, str | None] | None:
+    """(the folder that a Windows is in, the account that it is for) of a folder with a list of scripts of Group Policy."""
+    for home in itertools.islice(POLICY_HOME.finditer(folder), 20):
+        if got := POLICY_LIST.fullmatch(folder, home.end()):
+            return folder[:home.start()], got[1]
+    return None
 
 
 def account_of(path: str) -> str | None:
@@ -205,7 +221,12 @@ class Finder:
         self.windows: dict[str, Windows] = {}
         self.seen: dict[str, tuple] = {}            # a path asked for: what was found
         self.approved: dict = {}                    # (hive path, "run" / "run32" / "startupfolder"): {name: (disabled, since)}
-        self.types = {registry.fold(name): (name, usual) for name, usual in OPENED_TYPES.items()}       # of programs: what opens them
+        # of programs: what opens them; an extension's own key can have a command too
+        self.types = bounded.Table(MAX_TYPES)
+        self.types.update((registry.fold(name), (name, usual)) for name, usual in {**OPENED_TYPES, **{ext: () for ext in PROGRAM_TYPES}}.items())
+        self.verbs: dict[str, set] = {}             # {a type: the verbs that any hive names for it}
+        self.short: dict[str, dict] = {}            # {a folder: {a short name in it: the name}}
+        self.now = ""                               # the hive or list that is being read
         self.class_hives: list = []                 # the UsrClass.dat files
         self.startup: dict[str, str | None] = {}    # other Startup folders that a hive names, on the volume: the account
         self.on_request = self.disabled = 0
@@ -216,6 +237,7 @@ class Finder:
         """"there", "not there" or why it is not known, of a path of the volume."""
         key = registry.fold(path)           # and not casefold, which joins names that NTFS keeps apart (ß and ss)
         if key not in self.seen:
+            path = self._long(path)
             rows = self.index.lookup_all(path, case_insensitive=True)
             if any(not r["deleted"] and r["kind"] != "dir" for r in rows):
                 said = "there"
@@ -224,9 +246,35 @@ class Finder:
             elif any(r["deleted"] and r["kind"] != "dir" for r in rows):
                 said = "deleted"
             else:
-                said = "not there"
+                said = self._look_stream(path) if ":" in path.rpartition("/")[2] else "not there"
             self.seen[key] = said
         return self.seen[key]
+
+    def _look_stream(self, path: str) -> str:
+        """Whether a file has the named stream that a path ends in: `a.txt:evil.exe`, and `:$DATA` after it."""
+        name, _, stream = re.sub(r"(?i):\$data$", "", path).rpartition(":")
+        for row in self.index.lookup_all(name, case_insensitive=True) if "/" in name else ():
+            if row["streams"] and registry.fold(stream) in map(registry.fold, json.loads(row["streams"])):
+                return "deleted" if row["deleted"] else "there"
+        return "not there"
+
+    def _long(self, path: str) -> str:
+        """The path with the long names of its short ones (PROGRA~1), where the folder has them."""
+        if not re.search(r"~[0-9]", path):
+            return path
+        done = ""
+        for part in path.strip("/").split("/"):
+            if re.search(r"~[0-9]", part) and not self.index.lookup_all(f"{done}/{part}", case_insensitive=True):
+                rows = self.index.lookup_all(done or "/", case_insensitive=True)
+                folder = rows[0]["path"] if rows else done or "/"
+                if folder not in self.short:
+                    self.short[folder] = {}
+                    for name, more in self.index.db.execute("SELECT name, ntfs FROM entries WHERE parent_path = ? AND ntfs LIKE '%~%' ORDER BY deleted DESC", (folder,)):
+                        if isinstance(short := json.loads(more).get("short"), str):
+                            self.short[folder][registry.fold(short)] = name         # one that is there, over a deleted one
+                part = self.short[folder].get(registry.fold(part), part)
+            done += "/" + part
+        return done
 
     def _expand(self, text: str, here: Windows, profile: str | None) -> str:
         """The command with the variables that this reader knows put in, and the forms of the kernel's paths made plain."""
@@ -244,20 +292,23 @@ class Finder:
         text = re.sub(r"%([^%]{1,40})%", lambda m: known.get(m[1].lower(), m[0]), text)
         if got := KERNEL_PATH.match(text):
             text = got[1] + (windows + "\\" if got[2].lower() == "\\systemroot\\" else "") + text[got.end():]
-        return text
+        return LOCAL_PATH.sub(lambda m: f"{m[1]}{m[2]}:\\", text, count=1) if text.lstrip('"').startswith("\\\\") else text
 
     def target(self, command: str, here: Windows, profile: str | None = None, ext: str = ".exe", wow: bool = False,
                driver: bool = False) -> tuple[str | None, str | None]:
         """(the file that a command starts, whether it is on the volume). Without quotes a program's name can end at each space:
         they are tried in Windows' order, the shortest first, so a C:\\Program.exe is found before what was meant."""
         raw = driver or KERNEL_PATH.match(command.strip()) is not None
-        text = self._expand(command.strip()[:MAX_TEXT], here, profile).replace("/", "\\") if "://" not in command else ""
+        command = command.lstrip() if raw else command.strip()          # a space at the end is part of a name of the kernel's
+        text = self._expand(command[:MAX_TEXT], here, profile).replace("/", "\\") if not ADDRESS.match(command) else ""
         if text.lstrip('"').startswith("%1"):           # what is opened is what starts
             return None, None
         if not text or command.lstrip().startswith("/"):            # an option, and no program: "/UserInstall" of Active Setup
             return None, None
         if text.startswith('"'):
             tries = [text[1:].split('"', 1)[0]]
+        elif driver:                                    # a driver has no options
+            tries = [text]
         else:
             cuts = [m.start() for m in re.finditer(r"\s+", text)][:MAX_TRIES]
             tries = [text[:at] for at in cuts] + [text]
@@ -265,7 +316,7 @@ class Finder:
         named = gone = None
         suffix = SUFFIX.search(text) if not text.startswith('"') else None
         for name in tries:
-            for full in self._places(name.strip().rstrip(","), here, ext, wow, driver, raw):
+            for full in self._places(name if raw else name.strip().rstrip(","), here, ext, wow, driver, raw):
                 if isinstance(full, str):
                     return gone or (name.strip(), full)
                 path, shown = full
@@ -274,7 +325,7 @@ class Finder:
                     gone = gone or (shown, said)
                 elif said == "there":
                     if gone:
-                        self._tell(gone[0], "gone", f"deleted, and Windows tries it before {shown}: it was started in its place, if it was there then", "the commands")
+                        self._tell(gone[0], "gone", f"deleted, and Windows tries it before {shown}: it was started in its place, if it was there then", self.now)
                     return shown, said
                 elif said != "not there":
                     return gone or (shown, said)
@@ -313,8 +364,10 @@ class Finder:
         else:
             bases = [system, here.folder]
         leaf = name.rpartition("\\")[2]
-        plain = "\\".join(p if p == ".." else p.rstrip(". ") for p in name.split("\\"))      # as Windows opens a path: but one of the kernel's as it is
-        for base, name in [(base, name) for name in ([name, plain] if raw and name != plain else [plain]) for base in bases]:
+        if not raw:                     # as Windows opens a path: dots and spaces at its end are no part of it, nor is one dot at the end of a folder's
+            *folders, last = name.split("\\")                # name; a space there is: "C:\\Windows \\System32" is another folder than Windows' own
+            name = "\\".join([*(p[:-1] if p.endswith(".") and not p.endswith("..") else p for p in folders), last if last == ".." else last.rstrip(". ")])
+        for base in bases:
             full = "\\" + "\\".join(p for p in f"{base}\\{name}".split("\\") if p and p != ".")
             if "\\..\\" in full:
                 yield "not known: its path goes up with .."
@@ -397,11 +450,14 @@ class Finder:
 
     def _part(self, path: str, what: str, read, *args, **more):
         """One part of a hive: a crafted one can fail anywhere, and must not take the other rows with it."""
+        before, self.now = self.now, path
         try:
             return read(*args, **more)
         except Exception as exc:
             self._tell(path, "part", f"{what}: not read: {failed_because(exc)}")
             return None
+        finally:
+            self.now = before
 
     def _keys_of(self, top, path: str, name: str, place: Place):
         """(key, its path, the program it is for) of each key that a place has."""
@@ -540,7 +596,7 @@ class Finder:
             held = self._values(parameters, left, path, ("ServiceDll",))
             library, unread = held.get("ServiceDll"), unread or not held.whole
         library = library if isinstance(library, str) and library.strip("\0 ") else None
-        image = image.strip("\0 ") if isinstance(image, str) else ""
+        image = "" if not isinstance(image, str) or not image.strip() else image if driver else image.strip()       # a driver's is a path, whole
         if not image and driver:
             target, state = self.target(f"system32\\drivers\\{sub.name}.sys", here, ext=".sys", driver=True)
         else:
@@ -622,22 +678,50 @@ class Finder:
         names = {registry.fold(sub.name) for sub in self._subkeys(key, path, f"Classes\\{base}", room)}
         here.classes[base] = names, self.alike[path, "subkeys"] == before and not key.problems.values
 
+    def _said(self, values, label: str, path: str, at: str) -> str:
+        """A value that Windows takes as one text; of another kind, it is said: Windows may pass it over, and may not."""
+        said = values.get(label)
+        if said is not None and not isinstance(said, str):
+            self._tell(path, "part", f"{at}: its value {label or '(default)'!r} is no text, and was not read: {ascii(said)[:200]}")
+        return said if isinstance(said, str) else ""
+
     def _types_of(self, hive, path: str, prefix: str) -> None:
-        """The types of programs that a hive names, where they are not Windows' own: into `types`, which every hive is asked for, as
-        one hive can name the type and another have its command."""
+        """The types of programs that a hive names, where they are not Windows' own, and the verbs of each: into `types` and `verbs`, which
+        every hive is asked for, as Windows puts the hives together: one can name the type or the verb and another have its command."""
+        def add(own: str, text: str) -> None:
+            if len(own) > MAX_TYPE_NAME:
+                self._tell(path, "type", f"not read: {text} whose name has {len(own)} characters ({_cut(own)[:60]}...): what opens it is not listed")
+            elif registry.fold(own) in self.types or self.types.put(registry.fold(own), (own, ())):
+                self.notes.append(f"{path}: {text} {own[:255]!r}: what opens that type opens it")
+            else:
+                self._tell(path, "type", f"not followed: {text} {own[:255]!r}: more than {MAX_TYPES} types")
+
         for ext, usual in PROGRAM_TYPES.items():
             key = self._open(hive, path, prefix + ext)
-            own = self._values(key, [MAX_PLACE_VALUES], path, ("",)).get("") if key is not None else None
-            own = own.partition("\0")[0] if isinstance(own, str) else ""         # as Windows reads it: spaces are part of it
-            if len(own) > MAX_TYPE_NAME:
-                self._tell(path, "type", f"not read: a {ext} file is of a type whose name has {len(own)} characters ({_cut(own)[:60]}...): what opens it is not listed")
-            elif own and own.lower() != usual:
-                self.types.setdefault(registry.fold(own), (own, ()))
-                self.notes.append(f"{path}: a {ext} file is of the type {own[:255]!r}, and not {usual}: what opens that type opens it")
+            own = self._said(self._values(key, [MAX_PLACE_VALUES], path, ("",)), "", path, prefix + ext) if key is not None else ""        # spaces are part of it
+            if own and own.lower() != usual:
+                add(own, f"a {ext} file is not of the type {usual}, but of the type")
+        for name, _ in list(self.types.values()):
+            key = self._open(hive, path, f"{prefix}{name}\\CurVer")
+            own = self._said(self._values(key, [MAX_PLACE_VALUES], path, ("",)), "", path, f"{prefix}{name}\\CurVer") if key is not None else ""
+            if own and registry.fold(own) != registry.fold(name):
+                add(own, f"the type {name} has in its CurVer the type")
+            shell = self._open(hive, path, f"{prefix}{name}\\shell")
+            if shell is not None:
+                self.verbs.setdefault(registry.fold(name), set()).update(map(registry.fold, self._verbs(shell, path, f"{prefix}{name}\\shell")))
 
-    def read_types(self, row) -> None:
+    def _verbs(self, shell, path: str, at: str) -> list[str]:
+        """The verbs that a type's `shell` key names: Windows takes them before `open`. A name can have a space, and so can a list."""
+        said = self._said(self._values(shell, [MAX_PLACE_VALUES], path, ("",)), "", path, at)
+        named = [said, *re.split(r"[ ,]+", said)]
+        if len(said) > MAX_TYPE_NAME or len(named) > MAX_VERBS:
+            self._tell(path, "part", f"{at}: not read: the verbs that it names: {len(said)} characters")
+            return []
+        return [verb for verb in named if verb]
+
+    def read_types(self, row, prefix: str) -> None:
         if (hive := self._load(row)) is not None:
-            self._types_of(hive, row["path"], "")
+            self._types_of(hive, row["path"], prefix)
 
     def read_opened(self, hive, path: str, prefix: str, here: Windows, scope: str, user: str | None = None, profile: str | None = None) -> None:
         """The command by which each kind of program is opened: with another one, every program starts that first."""
@@ -652,16 +736,12 @@ class Finder:
         if shell is None:
             return
         left, room = [MAX_PLACE_VALUES], [MAX_PLACE_ROWS]
-        said = self._values(shell, left, path, ("",)).get("")
-        said = said if isinstance(said, str) else ""
         there = [sub.name for sub in self._subkeys(shell, path, at, [MAX_VERBS], MAX_VERBS)]
-        named = [said, *re.split(r"[ ,]+", said)]
-        if len(said) > MAX_TYPE_NAME or len(named) > MAX_VERBS:
-            self._tell(path, "part", f"{at}: not read: the verbs that it names: {len(said)} characters")
-            named = []
+        anywhere = self.verbs.get(registry.fold(name), ())
+        named = [*self._verbs(shell, path, at), *(verb for verb in there if registry.fold(verb) in anywhere)]
         if "OPEN" not in map(registry.fold, there):
             named += there[:1]                  # with no verb named and no `open`, Windows takes the first
-        verbs = {registry.fold(verb): verb for verb in reversed(["open", "runas", *(v for v in named if v)])}
+        verbs = {registry.fold(verb): verb for verb in reversed(["open", "runas", *named])}
         for verb in reversed(verbs.values()):
             when = (f"when {'Settings are' if name == 'ms-settings' else f'a program ({name}) is'} opened"
                     + {"OPEN": "", "RUNAS": " as administrator"}.get(registry.fold(verb), f" with the verb {verb}") + (" by the account" if user else ""))
@@ -670,11 +750,10 @@ class Finder:
                 if key is None:
                     continue
                 values = self._values(key, left, path, labels)
-                asked = values.get("DelegateExecute")
-                asked = asked.strip("\0 ").lower() if isinstance(asked, str) else ""
+                asked = (texts := {label: self._said(values, label, path, f"{at}\\{verb}\\{below}") for label in labels}).get("DelegateExecute", "").strip().lower()
                 own = asked == (SETTINGS_CLASS if name == "ms-settings" else "")
                 for label in labels:
-                    for text, _ in self._programs(values.get(label), ""):
+                    for text, _ in self._programs(texts[label], ""):
                         com = label in ("DelegateExecute", "CLSID")
                         target, state = (None, None) if com else self.target(text, here, profile)
                         note = [f"{'the COM class that Windows asks to open it' if com else 'for a program that starts as administrator'} ({label})"] if label else []
@@ -842,49 +921,49 @@ class Finder:
 
     def read_policy_scripts(self) -> None:
         """scripts.ini (commands) and psscripts.ini (PowerShell) of Group Policy. A name without a folder is in the folder of its event."""
-        rows = self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ('scripts.ini', 'psscripts.ini') "
-                                     "ORDER BY path")
-        groups: dict = defaultdict(lambda: ([MAX_POLICY_ROWS], [MAX_POLICY_LISTS]))
-        for row in rows:
-            if got := POLICY_LIST.fullmatch(row["parent_path"]):
-                # each Windows has its own room, and in it the computer's lists, those of single accounts, and the copies of a domain's: what
-                # is put in one of them, or in a folder that no hive speaks for, takes nothing from another
-                here = self.windows.get(got[1].lower())
-                room, lists = groups[here and got[1].lower(), "accounts" if got[2] else "/datastore/" in row["path"].lower()]
-                lists[0] -= 1
-                if lists[0] < 0 or room[0] <= 0:
-                    self._tell(row["path"], "part", f"not read: more than {MAX_POLICY_LISTS} lists of scripts of its kind, or {MAX_POLICY_ROWS} scripts in them", "lists of scripts")
-                    self.not_whole[row["path"]] = None
-                    continue
-                self._part(row["path"], "its scripts", self._scripts_of, row, here or Windows(got[1]), got[2], room)
+        groups: dict = defaultdict(lambda: bounded.Capped(MAX_POLICY_LISTS))
+        for row in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ('scripts.ini', 'psscripts.ini') "
+                                         "ORDER BY path"):
+            if (got := policy_list(row["parent_path"])) is None:
+                continue
+            # each Windows has its own room, and in it the computer's lists, those of single accounts, and the copies of a domain's: what
+            # is put in one of them, or in a folder that no hive speaks for, takes nothing from another
+            root, sid = got
+            here = self.windows.get(root.lower())
+            lists = groups[here and root.lower(), "accounts" if sid else "/datastore/" in row["path"].lower()]
+            if not lists.add((row, here or Windows(root), sid)):
+                self._tell(row["path"], "part", f"not read: more than {MAX_POLICY_LISTS} lists of scripts of its kind", "lists of scripts")
+        for lists in groups.values():
+            most = min(MAX_SCRIPTS, max(MAX_POLICY_ROWS // (len(lists) * 6), 1))        # of each event, and of what Windows passes over
+            for row, here, sid in lists:
+                self._part(row["path"], "its scripts", self._scripts_of, row, here, sid, most)
 
-    def _scripts_of(self, row, here: Windows, sid: str | None, total: list) -> None:
+    def _scripts_of(self, row, here: Windows, sid: str | None, most: int) -> None:
         path = row["path"]
         if (row["size"] or 0) > MAX_SCRIPT_LIST:
             self._tell(path, "part", f"not read: {row['size']} bytes, more than {MAX_SCRIPT_LIST}")
             return
         data = b"".join(files.stream(self.volume, self.disk, row))
         taken = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(data[:2]) or ("utf-16-le" if data[1:2] == b"\0" else "latin-1")
-        runs, rest, other = [], [], False           # what Windows runs, and what it passes over: that must not take the room of the first
-        for form in (taken, *(f for f in ("utf-16-le", "utf-16-be", "latin-1") if f != taken)):
-            one, two = self._script_list(data.decode(form, "replace"))
-            if form == taken:
-                runs, rest = one, two
-            elif one or two:                # its form can be made to look like another: a script is listed in whichever it can be read
-                other = True
-                rest += [(*script[:5], form) for script in one + two]
-        if not runs and not rest and any(line.strip(" \t\0\ufeff")[:1] not in ("", "[") for line in re.split(r"[\r\n]+", data.decode(taken, "replace"))):
+        runs, rest, lost = self._script_list(data.decode(taken, "replace"))
+        # its form can be made to look like another: a script is listed in whichever it can be read
+        others = {form: [*one, *two] for form in ("utf-16-le", "utf-16-be", "latin-1") if form != taken for one, two, _ in [self._script_list(data.decode(form, "replace"))]}
+        if lost:
+            self._tell(path, "part", f"not read: {lost} line(s) that name a command in a way that cdexp does not know")
+        elif not runs and not rest and not any(others.values()) and any(
+                line.strip(" \t\0\ufeff")[:1] not in ("", "[") for line in re.split(r"[\r\n]+", data.decode(taken, "replace"))):
             self._tell(path, "part", "not read: it has text, and no script in it was found")
-        rooms: dict = defaultdict(lambda: [MAX_SCRIPTS])
+        rooms: dict = defaultdict(lambda: [most])           # of each event; of each other form of text; and of what Windows passes over
         left: Counter = Counter()
-        for i, (section, number, count, command, parameters, form) in enumerate(runs + rest):
-            room = rooms[section if i < len(runs) else None]
-            if room[0] <= 0 or total[0] <= 0:   # before its file is looked for
-                left["of an event" if i < len(runs) else "that Windows passes over"] += 1
+        for of, form, (section, number, count, command, parameters) in (
+                *(("of an event", None, script) for script in runs), *(("in another form of text", form, script) for form, found in others.items() for script in found),
+                *(("that Windows passes over", None, script) for script in rest)):
+            room = rooms[of, form or of == "of an event" and section]
+            if room[0] <= 0:                    # before its file is looked for
+                left[of] += 1
                 continue
-            total[0] -= 1
             note = ["a PowerShell script"] if row["name"].lower() == "psscripts.ini" else []
-            if other:
+            if any(others.values()):
                 note.append(f"the list can be read in more than one form of text: this is from it as {form or taken}, and cdexp takes it for {taken}")
             if count:
                 note.append(f"its number ({number[:40]}) is there more than once: Windows takes the first")
@@ -894,17 +973,19 @@ class Finder:
                 note.append("there is more than one line of parameters for its number: the first is given")
             target, state = self._script(command, row["parent_path"], section, here)
             when = POLICY_WHEN.get(section) or f"not known: it is in a section [{section[:200]}], which is none of Windows' events"
+            if sid:
+                when = when.replace("any account", "an account of the group" if sid.upper().startswith("S-1-5-32-") else "the account")
             self.add(room, kind="Group Policy script", scope="user" if sid else "machine", user=sid, label=command, program=" ".join(
                      p for p in (command, *parameters[:1]) if p), schedule=when, target=target, target_state=state, value=section[:200],
                      **self._times(row), note="; ".join(note) or None)
         for what, count in left.items():
-            self._tell(path, "rows", f"not listed: {count} more scripts {what}, after the first {MAX_SCRIPTS}, or after {MAX_POLICY_ROWS} in all lists")
+            self._tell(path, "rows", f"not listed: {count} more scripts {what}, after the first {most}")
 
     @staticmethod
-    def _script_list(text: str) -> tuple[list, list]:
-        """(what Windows runs of a list, what it passes over): (section, number, how many of that number are before it, command,
-        parameters, None) of each script."""
-        section, scripts = "", {}
+    def _script_list(text: str) -> tuple[list, list, int]:
+        """(what Windows runs of a list, what it passes over, how many lines name a command and were not understood): (section, number, how
+        many of that number are before it, command, parameters) of each script."""
+        section, scripts, lost = "", {}, 0
         for line in re.split(r"[\r\n]+", text):                     # Windows ends a line at these only: not at U+2028 and the like
             line = line.strip(" \t\0\ufeff")
             if line.startswith("["):
@@ -914,16 +995,22 @@ class Finder:
                 if len(said) > 1 and said[0] == said[-1] and said[0] in "\"'":
                     said = said[1:-1]
                 scripts.setdefault((section, got[1]), {}).setdefault(got[2].lower(), []).append(said)
+            elif "cmdline" in line.lower():
+                lost += 1
         runs, rest = [], []
         for (section, number), found in sorted(scripts.items(), key=lambda one: (one[0][0], len(one[0][1]), one[0][1])):
             usual = section in POLICY_WHEN and (number == "0" or not number.startswith("0"))
             for count, command in enumerate(c for c in found.get("cmdline", ()) if c):
-                (rest if count or not usual else runs).append((section, number, count, command, found.get("parameters", []), None))
-        return runs, rest
+                (rest if count or not usual else runs).append((section, number, count, command, found.get("parameters", [])))
+        return runs, rest, lost
 
     def _script(self, command: str, folder: str, section: str, here: Windows) -> tuple[str | None, str | None]:
         """(a script's file, whether it is there). A bare name is in the folder of its event, or else where Windows looks for programs."""
-        command = command.partition("\0")[0].rstrip(". ")       # as Windows opens a name
+        command = command.partition("\0")[0]
+        if got := re.match(r'"([^"]+)"', command):          # with options after it
+            command = got[1]
+        if not KERNEL_PATH.match(command):
+            command = command.rstrip(". ")                  # as Windows opens a name
         if re.search(r"[\\/%]|^[A-Za-z]:", command):
             return self.target('"' + command.replace("/", "\\") + '"', here, ext="")
         if len(command) > MAX_NAME or len(section) > MAX_NAME or re.search(r"[\\/]", section):
@@ -933,7 +1020,7 @@ class Finder:
         if state in ("not there", "deleted"):
             target, other = self.target(f'"{command}"', here)
             if other == "there" and state == "deleted":
-                self._tell(shown, "gone", f"deleted, and Windows tries it before {target}: it was started in its place, if it was there then", "the commands")
+                self._tell(shown, "gone", f"deleted, and Windows tries it before {target}: it was started in its place, if it was there then", self.now)
             if other == "there" or other not in ("there", "not there", None) and state == "not there":       # deleted, or why it is not known
                 return target, other
         return shown, state
@@ -1041,10 +1128,17 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     an older installation's, and one in a folder (a collection's zip)."""
     finder, over = Finder(volume, disk, index, every), False
     finder.class_hives, more_classes = execution.class_hives(index)
-    scout = Finder(volume, disk, index, every)          # an account can name a type whose command the machine has: found before SOFTWARE is read
-    for row in finder.class_hives:
-        scout._part(row["path"], "types of programs", scout.read_types, row)
-    finder.types = scout.types
+    scout = Finder(volume, disk, index, every)          # types and verbs that one hive names and another has the command of: found before any is read
+    naming = [*((row, "") for row in finder.class_hives), *((row, "Classes\\") for row in timezone.config_hives(index, "software")[0])]
+    for _ in range(MAX_TYPE_ROUNDS):
+        before = len(scout.types)
+        for row, prefix in naming:
+            scout._part(row["path"], "types of programs", scout.read_types, row, prefix)
+        if len(scout.types) == before:
+            break
+    else:
+        finder.notes.append(f"not followed: types of programs that one hive names after another, past the {MAX_TYPE_ROUNDS}th")
+    finder.types, finder.verbs = scout.types, scout.verbs
     for name, read in (("software", finder.read_software), ("system", finder.read_system)):
         hives, more = timezone.config_hives(index, name)
         for row in hives:

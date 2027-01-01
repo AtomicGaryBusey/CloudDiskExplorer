@@ -368,6 +368,8 @@ service accounts, Windows XP, and Windows.old. Its four untrue answers are fixed
 - [x] (2027-01-01: `persistence`) COM classes of an account (`UsrClass.dat` against SOFTWARE), and the commands that open programs.
 - [ ] What starts by itself on Windows, what is left: Office add-ins, browser extensions, Winsock and credential
   providers, Explorer's extensions. Deleted files in Startup folders. The signature of a program is not checked.
+  Small ones of Group Policy scripts and of what opens programs: a command without an extension (`0CmdLine=evil`, which Windows finds as `evil.cmd`)
+  is "not there"; a `scripts.ini` that is a link is passed over; a COM class with an `AppID` alone gives no row.
 - [x] (2027-01-01: `system_component`; the other two values are given, with no claim on what Windows does with them) `system`, `launched`: say which installed programs Windows leaves out of its own list (`SystemComponent` = 1), as a field of the row. They stay
   listed: a program can set the value to hide. On one Windows 11 laptop it was so for 148 of 283. Check `ParentKeyName`, `ReleaseType` and Microsoft's page.
 - [x] (2027-01-01: `store_packages` of `system`) Microsoft Store packages as installed programs of an account (the laptop had 161, and most AI apps
