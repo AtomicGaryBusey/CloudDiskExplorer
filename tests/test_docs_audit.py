@@ -477,3 +477,6 @@ def test_the_upstream_issues_are_in_order():
     rows = [line for line in (ROOT / "UPSTREAM_ISSUES.md").read_text(encoding="utf-8").splitlines() if line.startswith("| [")]
     keys = [(re.match(r"\| \[([^\]]+)", row).group(1).lower(), int(re.search(r"\[#(\d+)\]", row).group(1))) for row in rows]
     assert len(rows) >= 38 and keys == sorted(keys) and len(set(keys)) == len(keys)
+    day = r"\d{4}-\d\d-\d\d"                             # and each says when the issue was opened
+    undated = [row[:80] for row in rows if not re.match(rf"Open since {day}|Opened {day}, closed {day}", row.split(" | ")[3])]
+    assert not undated
