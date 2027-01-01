@@ -4,6 +4,7 @@ format's description; names as Dovecot writes them are made here."""
 import bz2
 import gzip
 import mailbox
+import os
 import types
 
 import pytest
@@ -67,8 +68,10 @@ def mail(session, path=None, **more):
     return list(result.rows), result
 
 
-def test_what_pythons_mailbox_writes_is_read(tmp_path, monkeypatch):
+@pytest.mark.parametrize("colon", ["!", pytest.param(":", marks=pytest.mark.skipif(os.name == "nt", reason="no file name on Windows has a colon"))])
+def test_what_pythons_mailbox_writes_is_read(colon, tmp_path, monkeypatch):
     box = mailbox.Maildir(tmp_path / "Maildir")
+    box.colon = colon               # what stands before the flags: Python's own setting, for Windows
     for subject, flags, where in (("read", "S", "cur"), ("answered", "RS", "cur"), ("thrown away", "ST", "cur"), ("just in", "", "new")):
         message = mailbox.MaildirMessage(text(subject))
         message.set_subdir(where)
