@@ -478,6 +478,7 @@ def test_blocks_where_windows_comes_to_count_and_the_others_are_kept(flag, hidde
 
 @pytest.mark.parametrize("filler, said", [
     (struct.pack("<II", 8, 0xA0000009) * 64, "more than 64 extra data blocks"),             # the target is after as many as are read
+    (struct.pack("<II", 8, 0xB0000009) * 64, "where 64 blocks of extra data were read"),     # of kinds that Windows does not know
     (struct.pack("<II", 8, 0xA0000009) + struct.pack("<II", 8, 0xA0000001), "environment variable block at offset"),
     (struct.pack("<II", 8, 0xA0000009) + struct.pack("<II", 9000, 0xA0000001), "runs past the end of the file")])
 def test_blocks_in_an_overlong_text_that_are_not_all_read_are_said(filler, said):
