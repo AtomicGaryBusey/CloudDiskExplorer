@@ -269,18 +269,26 @@ def _windows_persistence(session, every: bool, others: list, log) -> Result:
         Looked("programs that Windows starts by itself", trouble=told.troubles(), aside=on_request + disabled)])
 
 
-def _joined(results: list) -> Result:
-    """The rows of each system on a volume, as one result. `results`: (the system's name, its Result)."""
-    found = [(name, result, list(result.rows)) for name, result in results]
+def _joined(readers: list) -> Result:
+    """The rows of each system on a volume, as one result. `readers`: (the system's name, what gives its Result). One whose files
+    cannot be read is said, and does not take the others' rows with it."""
+    found, failed = [], []
+    for name, read in readers:
+        try:
+            result = read()
+            found.append((name, result, list(result.rows)))
+        except Exception as exc:            # a crafted file can fail anywhere
+            failed.append(f"{name}: not read: {failed_because(exc)}")
     every = [row for _, _, rows in found for row in rows]
     joined = _simple_result("persistence", PERSISTENCE_COLUMNS, lambda _: iter(every))
     for _, result, _ in reversed(found):
         joined.summary.update(result.summary)
-    joined.summary.update(system=" and ".join(name.lower() for name, _, _ in found), rows=len(every),
+    joined.summary.update(system=" and ".join(name.lower() for name, _ in readers), rows=len(every),
                           kinds=dict(sorted(Counter(row["kind"] for row in every).items())))
     joined.summary.pop("no_rows", None)
     if not every:
-        joined.summary["no_rows"] = min((result.summary["no_rows"] for _, result, _ in found), key=norows.NO_ROWS.index)
+        joined.summary["no_rows"] = "not read" if failed else min((result.summary["no_rows"] for _, result, _ in found), key=norows.NO_ROWS.index)
+    joined.notes.extend(failed)
     joined.notes.extend(f"{name}: {note}" for name, result, _ in found for note in result.notes)
     return joined
 
@@ -300,22 +308,22 @@ def run_persistence(session, opts, log) -> Result:
                    for row in index.lookup_all(path, case_insensitive=session.case_insensitive))
     below = norows.systems_below(index, mac_root)
     others = [b for b in below if b[0] != "Windows"]
-    results = []
+    readers = []
     # Windows, at the root or in a folder (Windows.old, a collection's zip). Until 2027-01-01 nothing was read there
     if len(others) < len(below) or execution.user_hives(index)[0] or any(
             not row["deleted"] and row["kind"] == "dir" for folder in ("/Windows/System32/config", "/WINNT/System32/config")
             for row in index.lookup_all(folder, case_insensitive=True)):
-        results.append(("Windows", _windows_persistence(session, every, others, log)))
-    told = bool(results)            # that `others` are not read: once is enough
+        readers.append(("Windows", lambda: _windows_persistence(session, every, others, log)))
+    told = bool(readers)            # that `others` are not read: once is enough
     # A Linux root: what it starts by itself, and who may log in without a password (the MCP server's round r1110c, item 3:
     # persistence was macOS only, and said nothing on Linux). A Mac's /etc is a link, and none of these files are in it
     found, notes, is_linux = linuxpersist.find(session.volume, session.disk, index, every)
     if is_linux:
-        results.append(("Linux", _linux_persistence(session, every, found, notes)))
-    if not results or mac_root or index.db.execute("SELECT 1 FROM entries WHERE deleted = 0 AND name COLLATE NOCASE = 'LaunchAgents' AND "
+        readers.append(("Linux", lambda: _linux_persistence(session, every, found, notes)))
+    if not readers or mac_root or index.db.execute("SELECT 1 FROM entries WHERE deleted = 0 AND name COLLATE NOCASE = 'LaunchAgents' AND "
                                                    "path LIKE '/Users/%/Library/LaunchAgents' LIMIT 1").fetchone():
-        results.append(("macOS", _mac_persistence(session, every, mac_root, [] if told else others, log)))
-    return results[0][1] if len(results) == 1 else _joined(results)
+        readers.append(("macOS", lambda: _mac_persistence(session, every, mac_root, [] if told else others, log)))
+    return readers[0][1]() if len(readers) == 1 else _joined(readers)
 
 
 def _linux_persistence(session, every: bool, found: list, linux_notes) -> Result:
@@ -392,9 +400,9 @@ def _mac_persistence(session, every: bool, mac_root: bool, below: list, log) -> 
             record, p = tcc.user_record(raw), P.load_plist(raw)
             if record:
                 users[record[0]] = record[1]
-                guid = p.get("generateduid", [None])[0] if isinstance(p, dict) else None
-                if isinstance(guid, str):
-                    guids[guid.upper()] = record[1]
+                guid = p.get("generateduid") if isinstance(p, dict) else None
+                if isinstance(guid, list) and guid and isinstance(guid[0], str):
+                    guids[guid[0].upper()] = record[1]
 
     jobs = []           # (kind, scope, user, row)
     skipped = 0

@@ -14,17 +14,23 @@ from __future__ import annotations
 
 import re
 import struct
+from collections import Counter
 from dataclasses import dataclass, field
 
 from . import execution, files, registry, shortcuts, timezone
 from .unread import Notes, failed_because
 
-MAX_HIVE_VALUES = 16 << 20      # bytes of values held from one hive: values can share one cell, so its size is no limit
-MAX_KEYS = 100_000              # subkeys looked at below one place (Windows has under 2,000 services and drivers)
+# Limits are each place's own, and a key's: what fills one of them must not end the reading of the others
+MAX_PLACE_VALUES = 4 << 20      # bytes of values read at one place: values can share one cell, so the hive's size is no limit
+MAX_SERVICE_VALUES = 16 << 20   # the same of all services and drivers of one hive
+MAX_KEY_VALUES = 1 << 20        # and of one key
 VALUE_COSTS = 64                # bytes that a value counts for at least, so that a million empty ones end too
-MAX_ACCOUNT_ROWS = 5_000        # of one account's hive, each its own: none can push another's out
-MAX_MACHINE_ROWS = 20_000       # of one SOFTWARE or SYSTEM hive (a Windows 11 laptop has about 800 services and drivers)
-MAX_FILE_ROWS = 10_000          # files of Startup folders and PowerShell profiles
+MAX_KEYS = 100_000              # subkeys looked at below one place (Windows has under 2,000 services and drivers)
+MAX_KEYS_BELOW = 500            # of those, below one program or service
+MAX_PLACE_ROWS = 1_000          # rows of one place
+MAX_SERVICE_ROWS = 20_000       # of one SYSTEM hive (a Windows 11 laptop has about 800 services and drivers)
+MAX_ALIKE = 20                  # notes of one kind on one hive
+MAX_FILE_ROWS = 1_000           # files of one Startup folder; ten times as many PowerShell profiles
 MAX_ITEMS = 100                 # programs of one value that holds a list
 MAX_TEXT = 4_096                # characters of one command given
 MAX_TRIES = 24                  # spaces of a command without quotes at which its program can end
@@ -126,6 +132,9 @@ PROFILE_FOLDER = re.compile(r"(?is).*/(?:(?P<user>documents|my documents)/(?:win
 ACCOUNT_FOLDER = re.compile(r"(?is)(.*?)/(?:users|documents and settings)/([^/]+)/.*")
 
 
+NOTED = {"left": "keys", "values": "values", "subkeys": "lists of subkeys", "part": "parts", "gone": "place in a command"}
+
+
 def account_of(path: str) -> str | None:
     """The account whose profile folder a path is in, at the volume's root or in the folder of an installation; None for the folder
     of all accounts."""
@@ -153,6 +162,7 @@ class Finder:
     def __init__(self, volume, disk, index, every: bool):
         self.volume, self.disk, self.index, self.every = volume, disk, index, every
         self.notes = Notes()
+        self.alike: Counter = Counter()             # (path, kind of note): how many
         self.rows: list[dict] = []
         self.windows: dict[str, Windows] = {}
         self.seen: dict[str, tuple] = {}            # a path asked for: what was found
@@ -214,13 +224,17 @@ class Finder:
         for name in tries:
             for full in self._places(name.strip().rstrip(","), here, ext, wow, driver):
                 if isinstance(full, str):
-                    return name.strip(), full
+                    return gone or (name.strip(), full)
                 path, shown = full
                 said = self._look(path)
                 if said == "deleted":           # what it started once: a file that is there, tried after it, is what starts now
                     gone = gone or (shown, said)
-                elif said != "not there":
+                elif said == "there":
+                    if gone:
+                        self._tell(gone[0], "gone", f"deleted, and Windows tries it before {shown}: it was started in its place, if it was there then")
                     return shown, said
+                elif said != "not there":
+                    return gone or (shown, said)
                 if named is None or suffix and len(name) <= suffix.end():
                     named = named if named and named[2] == name else (shown, said, name)
         return gone or (named[:2] if named else (None, None))
@@ -279,18 +293,26 @@ class Finder:
         self.rows.append(row)
         return True
 
+    def _tell(self, path: str, kind: str, text: str) -> None:
+        """A note, of which a crafted hive can need a hundred thousand alike: the first are given, the others counted."""
+        self.alike[path, kind] += 1
+        if self.alike[path, kind] <= MAX_ALIKE:
+            self.notes.append(f"{path}: {text}")
+
     def _values(self, key, left: list, path: str) -> registry.Values:
         said: list = []
         unreadable: list = []
         if left[0] <= 0:
-            self.notes.append(f"{path}: key {key.name[:255]!r}: not read: this hive's values are more than cdexp reads of one")
+            self._tell(path, "left", f"key {key.name[:255]!r}: not read: the values of the keys before it are more than cdexp reads at one place")
             return registry.Values()
-        values = registry.values(key, said, unreadable, max_bytes=left[0])
+        most = min(left[0], MAX_KEY_VALUES)
+        values = registry.values(key, said, unreadable, limit=most // VALUE_COSTS + 1, max_bytes=most)
         # each value counts, one that was not read too: a key can name one cell a hundred thousand times
-        left[0] -= values.held + VALUE_COSTS * min(key.cell.ValueList.Count, registry.MAX_VALUES)
-        self.notes.extend(f"{path}: {text}" for text in said[:20])
+        left[0] -= values.held + VALUE_COSTS * min(key.value_entries(), most // VALUE_COSTS + 1)
+        for text in said[:MAX_ALIKE]:
+            self._tell(path, "values", text)
         if unreadable:
-            self.notes.append(f"{path}: key {key.name[:255]!r}: not read: {len(unreadable)} value(s) ({', '.join(repr(n[:100]) for n in unreadable[:5])})")
+            self._tell(path, "values", f"key {key.name[:255]!r}: not read: {len(unreadable)} value(s) ({', '.join(repr(n[:100]) for n in unreadable[:5])})")
         return values
 
     def _open(self, hive, path: str, name: str):
@@ -305,26 +327,27 @@ class Finder:
             self.notes.append(f"{path}: {name}: not read, or not whole")
         return key
 
-    def _subkeys(self, key, path: str, name: str, room: list | None = None):
-        """A key's subkeys, one at a time. `room`: how many more to look at, shared by the keys below one place, as keys can
-        share one list of subkeys."""
-        room = [MAX_KEYS] if room is None else room
+    def _subkeys(self, key, path: str, name: str, room: list, most: int = MAX_KEYS):
+        """A key's subkeys, one at a time: `most` of them, and no more than are left in `room`, which the keys below one place
+        share, as keys can have one list of subkeys."""
+        count = 0
         try:
             for sub in key.subkeys():
-                if room[0] <= 0:
-                    self.notes.append(f"{path}: {name}: not read: more than {MAX_KEYS} subkeys; the rest is not listed")
+                if room[0] <= 0 or count >= most:
+                    self._tell(path, "subkeys", f"{name}: not read: more than {count} subkeys; the rest is not listed")
                     return
                 room[0] -= 1
+                count += 1
                 yield sub
         except Exception as exc:
-            self.notes.append(f"{path}: {name}: not read: its list of subkeys: {failed_because(exc)}")
+            self._tell(path, "subkeys", f"{name}: not read: its list of subkeys: {failed_because(exc)}")
 
     def _part(self, path: str, what: str, read, *args, **more):
         """One part of a hive: a crafted one can fail anywhere, and must not take the other rows with it."""
         try:
             return read(*args, **more)
         except Exception as exc:
-            self.notes.append(f"{path}: {what}: not read: {failed_because(exc)}")
+            self._tell(path, "part", f"{what}: not read: {failed_because(exc)}")
             return None
 
     def _keys_of(self, top, path: str, name: str, place: Place):
@@ -332,20 +355,22 @@ class Finder:
         if not place.each:
             yield top, name, None
             return
-        room = [MAX_KEYS]
-        for sub in self._subkeys(top, path, name, room):
-            at = f"{name}\\{sub.name}"
-            yield sub, at, sub.name
-            if place.kind.startswith("image file"):         # with a filter, the program is one level down, for one path of it
-                for below in self._subkeys(sub, path, at, room):
+        for sub in self._subkeys(top, path, name, [MAX_KEYS]):
+            yield sub, f"{name}\\{sub.name}", sub.name
+        if place.kind.startswith("image file"):         # with a filter, the program is one level down, for one path of it
+            room = [MAX_KEYS]                           # after all the others, which these must not push out
+            for sub in self._subkeys(top, path, name, [MAX_KEYS]):
+                at = f"{name}\\{sub.name}"
+                for below in self._subkeys(sub, path, at, room, MAX_KEYS_BELOW):
                     yield below, f"{at}\\{below.name}", sub.name
 
-    def read_place(self, hive, path: str, place: Place, prefix: str, here: Windows, room: list, left: list, scope: str,
+    def read_place(self, hive, path: str, place: Place, prefix: str, here: Windows, scope: str,
                    user: str | None = None, profile: str | None = None, wow: bool = False) -> None:
         name = prefix + place.key
         top = self._open(hive, path, name)
         if top is None:
             return
+        room, left = [MAX_PLACE_ROWS], [MAX_PLACE_VALUES]
         for key, at, of in self._keys_of(top, path, name, place):
             values = self._values(key, left, path)
             for label in [n for n in (values if place.names is None else place.names) if n in values]:
@@ -367,7 +392,7 @@ class Finder:
                            "disabled": self._off(place, path, label, values, wow), "windows_value": self._usual(place, self._expand(text, here, None), here) or None,
                            "note": "; ".join(note) or None}
                     if not self.add(room, **row):
-                        self.notes.append(f"{path}: not read: more rows than cdexp gives of one hive; the rest from {at} on is not listed")
+                        self.notes.append(f"{path}: not read: more rows than cdexp gives of one place; the rest from {at} on is not listed")
                         return
 
     @staticmethod
@@ -402,14 +427,14 @@ class Finder:
 
     # -- what Task Manager and Settings turned off ---------------------------------------------------------------------------
 
-    def read_approved(self, hive, path: str, prefix: str, left: list) -> None:
+    def read_approved(self, hive, path: str, prefix: str) -> None:
         for which in ("Run", "Run32", "StartupFolder"):
             key = self._open(hive, path, f"{prefix}{APPROVED}\\{which}")
             if key is None:
                 continue
             self.approved[path, which.lower()] = {
                 registry.fold(name): (data[0], struct.unpack_from("<Q", data, 4)[0] if len(data) >= 12 else 0)
-                for name, data in self._values(key, left, path).items() if isinstance(data, bytes) and data}
+                for name, data in self._values(key, [MAX_PLACE_VALUES], path).items() if isinstance(data, bytes) and data}
 
     def _said_off(self, path: str, which: str, name: str) -> str | None:
         from . import cli, winsys
@@ -424,27 +449,34 @@ class Finder:
 
     # -- services ---------------------------------------------------------------------------------------------------------
 
-    def read_services(self, hive, path: str, base: str, here: Windows, room: list, left: list) -> None:
+    def read_services(self, hive, path: str, base: str, here: Windows) -> None:
         name = f"{base}\\Services"
         top = self._open(hive, path, name)
-        room_below = [MAX_KEYS]
-        for sub in self._subkeys(top, path, name) if top is not None else ():
+        room, left, room_below = [MAX_SERVICE_ROWS], [MAX_SERVICE_VALUES], [MAX_KEYS]
+        for sub in self._subkeys(top, path, name, [MAX_KEYS]) if top is not None else ():
             at = f"{name}\\{sub.name}"
             if self._part(path, at, self._service, sub, path, at, here, room, left, room_below) is False:
-                self.notes.append(f"{path}: not read: more rows than cdexp gives of one hive; the rest from {at} on is not listed")
+                self.notes.append(f"{path}: not read: more services than cdexp gives of one hive; the rest from {at} on is not listed")
                 return
 
     def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list) -> bool:
         """One service or driver. False: there is no room for more rows."""
+        if left[0] <= 0:            # a name is more than nothing, where the keys before it had too much in them
+            return self.add(room, kind="service", scope="machine", label=sub.name, path=path, registry_key=at, key_written=registry.key_written_ns(sub),
+                            note="its values were not read: those of the keys before it are more than cdexp reads")
         values = self._values(sub, left, path)
         kind, start, image = values.get("Type"), values.get("Start"), values.get("ImagePath")
         if not isinstance(kind, int) and not isinstance(image, str):
             return True                     # no service: what programs keep here beside them
         kind = kind if isinstance(kind, int) else 0
         said, start = start, start if isinstance(start, int) else None      # a crafted one can be a list
-        below = {registry.fold(key.name): key for key in self._subkeys(sub, path, at, room_below)}
-        trigger = registry.fold("TriggerInfo") in below
-        if not self.every and (start == 4 or start == 3 and not trigger):
+        below, count = {}, 0
+        for count, key in enumerate(self._subkeys(sub, path, at, room_below, MAX_KEYS_BELOW), 1):
+            below.setdefault(registry.fold(key.name), key)          # the first of a name, as Windows takes it
+        whole = not sub.problems.values and room_below[0] > 0 and count < MAX_KEYS_BELOW
+        # None: not known, as its subkeys were not all read. It is then listed, and not taken as one that waits to be asked
+        trigger = True if registry.fold("TriggerInfo") in below else False if whole else None
+        if not self.every and (start == 4 or start == 3 and trigger is False):
             self.disabled += start == 4
             self.on_request += start == 3
             return True
@@ -459,6 +491,8 @@ class Finder:
         else:
             target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
         note = [] if start in STARTS else [f"its Start is {said!r:.200}"]
+        if not whole:
+            note.append("its subkeys were not all read: that it starts on a trigger, or runs a library, can be missing here")
         shown = values.get("DisplayName")
         if isinstance(shown, str) and shown.strip("\0 ") and not shown.startswith("@"):
             note.append(f"called {shown.strip(chr(0) + ' ')[:200]!r}")
@@ -499,7 +533,7 @@ class Finder:
         hive = self._load(row)
         if hive is None:
             return
-        left, room = [MAX_HIVE_VALUES], [MAX_MACHINE_ROWS]
+        left = [MAX_PLACE_VALUES]
         key = self._open(hive, path, CURRENT)
         root = self._values(key, left, path).get("SystemRoot") if key is not None else None
         if isinstance(root, str) and (got := re.fullmatch(r"([A-Za-z]):(\\[^\\]+)", root.strip("\0 "))):
@@ -511,11 +545,11 @@ class Finder:
                                ("commonprogramfiles", "CommonFilesDir")):
             if isinstance(text := values.get(name), str) and re.match(r"[A-Za-z]:\\", text):
                 here.names[variable] = text.strip("\0 ").rstrip("\\")[:MAX_TEXT]
-        self._part(path, "what was turned off", self.read_approved, hive, path, "", left)
+        self._part(path, "what was turned off", self.read_approved, hive, path, "")
         for place in MACHINE:
             for prefix in ("", "WOW6432Node\\"):
-                self._part(path, prefix + place.key, self.read_place, hive, path, place, prefix, here, room, left, "machine", wow=bool(prefix))
-        self._startup_of(hive, path, "Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Common Startup", here, None, None, left)
+                self._part(path, prefix + place.key, self.read_place, hive, path, place, prefix, here, "machine", wow=bool(prefix))
+        self._startup_of(hive, path, "Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders", "Common Startup", here, None, None)
 
     def read_system(self, row) -> None:
         path = row["path"]
@@ -523,19 +557,18 @@ class Finder:
         hive = self._load(row)
         if hive is None:
             return
-        left, room = [MAX_HIVE_VALUES], [MAX_MACHINE_ROWS]
         select = self._open(hive, path, "Select")
-        values = self._values(select, left, path) if select is not None else {}
+        values = self._values(select, [MAX_PLACE_VALUES], path) if select is not None else {}
         # the next boot takes Default; Current is the one that ran last. Where neither can be read, every one there is
         sets = list(dict.fromkeys(f"ControlSet{n:03}" for n in (values.get("Default"), values.get("Current")) if isinstance(n, int) and 0 < n < 1000))
-        there = [key.name for key in self._subkeys(hive.root(), path, "its root") if re.fullmatch(r"(?i)ControlSet\d{3}", key.name)]
+        there = [key.name for key in self._subkeys(hive.root(), path, "its root", [MAX_KEYS]) if re.fullmatch(r"(?i)ControlSet\d{3}", key.name)]
         chosen = [s for s in sets if s.lower() in {t.lower() for t in there}] or there[:4]
         if others := [t for t in there if t.lower() not in {c.lower() for c in chosen}]:
             self.notes.append(f"{path}: the services and settings of {', '.join(others[:10])} are not listed: Windows starts with {', '.join(chosen)}")
         for base in chosen:
             for place in SYSTEM:
-                self._part(path, f"{base}\\{place.key}", self.read_place, hive, path, place, base + "\\", here, room, left, "machine")
-            self.read_services(hive, path, base, here, room, left)
+                self._part(path, f"{base}\\{place.key}", self.read_place, hive, path, place, base + "\\", here, "machine")
+            self._part(path, f"{base}\\Services", self.read_services, hive, path, base, here)
 
     def read_account(self, row) -> None:
         from . import winsys
@@ -547,13 +580,12 @@ class Finder:
             return
         user = execution.hive_account(path) or path
         profile = winsys._profile_of(path[len(here.root):])
-        left, room = [MAX_HIVE_VALUES], [MAX_ACCOUNT_ROWS]
-        self._part(path, "what was turned off", self.read_approved, hive, path, "Software\\", left)
+        self._part(path, "what was turned off", self.read_approved, hive, path, "Software\\")
         for place in ACCOUNT:
-            self._part(path, place.key, self.read_place, hive, path, place, "", here, room, left, "user", user, profile)
+            self._part(path, place.key, self.read_place, hive, path, place, "", here, "user", user, profile)
         place = Place("Run key", "Software\\WOW6432Node\\" + RUN, SIGN_IN)
-        self._part(path, place.key, self.read_place, hive, path, place, "", here, room, left, "user", user, profile, True)
-        self._startup_of(hive, path, shortcuts.SHELL_FOLDERS, "Startup", here, user, profile, left)
+        self._part(path, place.key, self.read_place, hive, path, place, "", here, "user", user, profile, True)
+        self._startup_of(hive, path, shortcuts.SHELL_FOLDERS, "Startup", here, user, profile)
 
     def at(self, path: str) -> Windows:
         """The installation that a hive belongs to, by the folder that its Windows or its profiles are in."""
@@ -563,10 +595,10 @@ class Finder:
 
     # -- files ------------------------------------------------------------------------------------------------------------
 
-    def _startup_of(self, hive, path: str, name: str, value: str, here: Windows, user: str | None, profile: str | None, left: list) -> None:
+    def _startup_of(self, hive, path: str, name: str, value: str, here: Windows, user: str | None, profile: str | None) -> None:
         """Keep the Startup folder that a hive names, where it is not the usual one (or has its name in another language)."""
         key = self._open(hive, path, name)
-        place = self._values(key, left, path).get(value) if key is not None else None
+        place = self._values(key, [MAX_PLACE_VALUES], path).get(value) if key is not None else None
         if not isinstance(place, str) or not place.strip("\0 ") or len(place) > MAX_TEXT:
             return
         full = self._expand(place.strip("\0 "), here, profile).replace("/", "\\").rstrip("\\")
@@ -579,7 +611,6 @@ class Finder:
             self.startup[here.root + full[2:].replace("\\", "/")] = user
 
     def read_files(self) -> None:
-        room = [MAX_FILE_ROWS]
         folders: dict = {}
         for row in self.index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'dir' AND name COLLATE NOCASE = 'startup' ORDER BY path"):
             if row["path"].lower().endswith(STARTUP_TAIL):
@@ -590,15 +621,17 @@ class Finder:
                     folders.setdefault(row["path"].lower(), (row["path"], user))
         aside = 0
         for folder, user in folders.values():
+            room = [MAX_FILE_ROWS]                  # each its own: one account's files must not push another's out
             for row in self.index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND parent_path = ? ORDER BY path", (folder,)):
                 if row["name"].lower() == "desktop.ini" and not self.every:
                     aside += 1                      # the folder's own settings: it is hidden, and starts nothing
                     continue
                 if not self.add(room, **self._startup_row(row, user)):
-                    self.notes.append(f"not read: more than {MAX_FILE_ROWS} files in Startup folders: the rest is not listed")
-                    return
+                    self.notes.append(f"{folder}: not read: more than {MAX_FILE_ROWS} files: the rest is not listed")
+                    break
         if aside:
             self.notes.append(f"{aside} desktop.ini file(s) in Startup folders are not listed (the folder's own settings): --all lists them")
+        room = [MAX_FILE_ROWS * 10]
         marks = ",".join("?" * len(PROFILE_NAMES))
         for row in self.index.db.execute(f"SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name COLLATE NOCASE IN ({marks}) ORDER BY path",
                                          PROFILE_NAMES):
@@ -609,7 +642,7 @@ class Finder:
             if not self.add(room, kind="PowerShell profile", scope="user" if own else "machine", user=user if own else None, label=row["name"],
                             schedule="when the account starts PowerShell" if own else "when any account starts PowerShell", target_state="there",
                             **self._times(row)):
-                self.notes.append(f"not read: more than {MAX_FILE_ROWS} files: the rest of the PowerShell profiles is not listed")
+                self.notes.append(f"not read: more than {MAX_FILE_ROWS * 10} files: the rest of the PowerShell profiles is not listed")
                 return
 
     @staticmethod
@@ -656,5 +689,8 @@ def find(volume, disk, index, every: bool = False) -> tuple[list[dict], Notes, i
     if more:
         finder.notes.append("not read: more NTUSER.DAT files than cdexp reads on one volume")
     finder._part("Startup folders and PowerShell profiles", "the rest of them", finder.read_files)
+    for (path, kind), count in finder.alike.items():
+        if count > MAX_ALIKE:
+            finder.notes.append(f"{path}: {count - MAX_ALIKE} more notes on its {NOTED[kind]}, not listed")
     finder.rows.sort(key=lambda row: LAST.get(row["kind"], 0))       # what is hundreds of rows, after what is few
     return finder.rows, finder.notes, finder.on_request, finder.disabled

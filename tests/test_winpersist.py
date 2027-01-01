@@ -126,7 +126,7 @@ def test_programs_started_in_place_of_others(tmp_path, monkeypatch):
     assert [(r["kind"], r["label"], r["program"], r["schedule"]) for r in rows] == [
         ("AppInit DLL", "AppInit_DLLs", "one.dll", "in each program that has windows"), ("AppInit DLL", "AppInit_DLLs", "two.dll", "in each program that has windows"),
         ("Active Setup", "{1}", "/UserInstall", "once for each account, when it signs in"),
-        ("image file debugger", "note.exe", "C:\\d.exe", "in place of note.exe"), ("image file debugger", "sethc.exe", "cmd.exe", "in place of sethc.exe"),
+        ("image file debugger", "sethc.exe", "cmd.exe", "in place of sethc.exe"), ("image file debugger", "note.exe", "C:\\d.exe", "in place of note.exe"),
         ("silent exit monitor", "calc.exe", "C:\\m.exe", "when calc.exe ends")]
     assert rows[0]["disabled"] == "disabled (LoadAppInit_DLLs is 0)" and rows[2]["disabled"] == "disabled (IsInstalled is 0)"
     assert (rows[2]["target"], rows[2]["target_state"]) == (None, None)            # an option, and no program
@@ -190,8 +190,9 @@ def test_a_shorter_program_before_a_space_is_what_windows_starts(tmp_path, monke
     (["/Program Files/Web One/web.exe"], "C:\\Program.exe", "there")])
 def test_a_deleted_file_is_named_only_where_none_is_there(tmp_path, monkeypatch, gone, target, state):
     contents = {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program.exe": b"MZ", "/Program Files/Web One/web.exe": b"MZ"}
-    rows, _ = _run(tmp_path, monkeypatch, contents, deleted=gone)
+    rows, result = _run(tmp_path, monkeypatch, contents, deleted=gone)
     assert (_one(rows, "service")["target"], _one(rows, "service")["target_state"]) == (target, state)
+    assert any("Program.exe: deleted, and Windows tries it before" in n for n in result.notes) == (gone == ["/Program.exe"])
 
 
 def test_a_folder_that_could_not_be_read_ends_the_search(tmp_path, monkeypatch):
@@ -263,24 +264,33 @@ def test_the_profiles_of_a_windows_that_is_on_another_disk(tmp_path, monkeypatch
     assert [(r["user"], r["target_state"]) for r in rows] == [("ann", "not known: the SOFTWARE hive of its Windows is not on this volume")]
 
 
-def test_one_hive_cannot_fill_memory_or_push_another_out(tmp_path, monkeypatch):
-    monkeypatch.setattr(winpersist, "MAX_ACCOUNT_ROWS", 3)
+def test_one_place_cannot_push_another_out(tmp_path, monkeypatch):
+    """Each place, folder and account has its own limit (the commit security reviews of 2027-01-01)."""
+    monkeypatch.setattr(winpersist, "MAX_PLACE_ROWS", 3)
+    monkeypatch.setattr(winpersist, "MAX_FILE_ROWS", 2)
     monkeypatch.setattr(winpersist, "MAX_ITEMS", 2)
     many = {str(i): "C:\\a.exe" for i in range(9)}
+    startup = "/Users/{}/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/{}.exe"
     rows, result = _run(tmp_path, monkeypatch, {
         SOFTWARE: _software({f"{NT}\\Winlogon": {"Shell": "a.exe,b.exe,c.exe"}, f"{CV}\\Run": {"long": "x" * 9000}}),
-        ANN: _hive({f"Software\\{CV}\\Run": many}), "/Users/bob/NTUSER.DAT": _hive({f"Software\\{CV}\\Run": {"bob": "C:\\b.exe"}})})
-    assert [r["user"] for r in rows if r["user"]] == ["ann"] * 3 + ["bob"]
-    assert any(n.startswith(f"{ANN}: not read: more rows than cdexp gives of one hive") for n in result.notes)
+        ANN: _hive({f"Software\\{CV}\\Run": many, f"Software\\{CV}\\RunOnce": {"once": "b.exe"}}),
+        "/Users/bob/NTUSER.DAT": _hive({f"Software\\{CV}\\Run": {"bob": "C:\\b.exe"}}),
+        **{startup.format("ann", i): b"x" for i in range(5)}, startup.format("bob", "own"): b"x", "/Users/bob/Documents/WindowsPowerShell/profile.ps1": b"x"})
+    assert [(r["kind"], r["label"]) for r in rows if r["user"] == "ann"] == [
+        ("Run key", "0"), ("Run key", "1"), ("Run key", "2"), ("RunOnce key", "once"), ("Startup folder", "0.exe"), ("Startup folder", "1.exe")]
+    assert [r["label"] for r in rows if r["user"] == "bob"] == ["bob", "own.exe", "profile.ps1"]
+    assert any(n.startswith(f"{ANN}: not read: more rows than cdexp gives of one place") for n in result.notes)
+    assert any("Startup: not read: more than 2 files" in n for n in result.notes)
     shell = [r for r in rows if r["label"] == "Shell"]
     assert [r["program"] for r in shell] == ["a.exe", "b.exe"] and "names more than 2 programs" in shell[1]["note"] and shell[0]["note"] is None
     assert next(r for r in rows if r["label"] == "long")["program"].endswith("[cut: 4904 more characters]")
 
 
 def test_values_that_share_one_large_cell_are_not_all_kept(tmp_path, monkeypatch):
-    monkeypatch.setattr(winpersist, "MAX_HIVE_VALUES", 4_000)
-    rows, result = _run(tmp_path, monkeypatch, {ANN: _hive({f"Software\\{CV}\\Run": {str(i): "C:\\" + "y" * 400 for i in range(20)}})})
-    assert 0 < len(rows) < 6 and any("value(s) not read" in n for n in result.notes)
+    monkeypatch.setattr(winpersist, "MAX_PLACE_VALUES", 4_000)
+    rows, result = _run(tmp_path, monkeypatch, {ANN: _hive({
+        f"Software\\{CV}\\Run": {str(i): "C:\\" + "y" * 400 for i in range(20)}, f"Software\\{CV}\\RunOnce": {"next": "b.exe"}})})
+    assert 0 < sum(r["kind"] == "Run key" for r in rows) < 6 and _one(rows, "RunOnce key") and any("value(s) not read" in n for n in result.notes)
 
 
 LINUX, MAC = "/etc/crontab", "/Library/LaunchDaemons/x.plist"
@@ -337,22 +347,62 @@ def test_a_part_that_fails_is_said_and_the_rest_is_read(tmp_path, monkeypatch):
 
 
 def test_subkeys_are_counted_at_each_level_below_a_place(tmp_path, monkeypatch):
-    """The same review: the lists were built whole, before any limit."""
+    """The same review: the lists were built whole, before any limit. And the next one: what is below the first program must not
+    take the place of the programs after it."""
     monkeypatch.setattr(winpersist, "MAX_KEYS", 7)
+    monkeypatch.setattr(winpersist, "MAX_KEYS_BELOW", 3)
     ifeo = f"{NT}\\Image File Execution Options"
     keys = {f"{ifeo}\\p{i}.exe\\{j}": {"Debugger": "C:\\d.exe"} for i in range(4) for j in range(4)}
-    services = {f"s{i}": {**SERVICES["web"]} for i in range(9)}
-    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software({**keys, f"{CV}\\Run": {"A": "a.exe"}}), SYSTEM: _system(services)})
-    assert sum(r["kind"] == "image file debugger" for r in rows) == 5            # two programs, and five of their keys
+    rows, result = _run(tmp_path, monkeypatch, {
+        SOFTWARE: _software({**keys, f"{ifeo}\\p3.exe": {"Debugger": "C:\\last.exe"}, f"{CV}\\Run": {"A": "a.exe"}}),
+        SYSTEM: _system({f"s{i}": {**SERVICES["web"]} for i in range(9)})})
+    debuggers = [(r["label"], r["program"]) for r in rows if r["kind"] == "image file debugger"]
+    assert debuggers == [("p3.exe", "C:\\last.exe"), *[("p0.exe", "C:\\d.exe")] * 3, *[("p1.exe", "C:\\d.exe")] * 3, ("p2.exe", "C:\\d.exe")]
     assert sum(r["kind"] == "service" for r in rows) == 7 and _one(rows, "Run key")
-    assert sum("more than 7 subkeys; the rest is not listed" in n for n in result.notes) >= 2
+    assert any("Services: not read: more than 7 subkeys; the rest is not listed" in n for n in result.notes)
 
 
-def test_values_that_are_not_read_count_too(tmp_path, monkeypatch):
-    monkeypatch.setattr(winpersist, "MAX_HIVE_VALUES", 2_000)
+@pytest.mark.parametrize("below, listed", [(2, False), (9, True)])
+def test_a_service_whose_trigger_is_not_known_is_listed(tmp_path, monkeypatch, below, listed):
+    """The same review: with too many subkeys it was counted as one that waits to be asked, and not shown."""
+    monkeypatch.setattr(winpersist, "MAX_KEYS_BELOW", 4)
+    services = {"ask": SERVICES["ask"], **{f"ask\\a{i}": {} for i in range(below)}}
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system(services)})
+    assert [r["label"] for r in rows] == ["ask"] * listed and result.summary["left_out_on_request"] == (not listed)
+    assert not listed or "its subkeys were not all read" in rows[0]["note"]
+
+
+def test_a_service_after_too_many_values_is_still_named(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 2_000)
+    monkeypatch.setattr(winpersist, "MAX_ALIKE", 2)
     read = []
     real = winpersist.registry.values
     monkeypatch.setattr(winpersist.registry, "values", lambda key, *a, **k: read.append(key.name) or real(key, *a, **k))
-    services = {f"s{i}": {f"v{n}": "x" * 1_500 for n in range(10)} for i in range(20)}
-    _, result = _run(tmp_path, monkeypatch, {SYSTEM: _system(services)})
-    assert sum(name.startswith("s") for name in read) < 5 and any("more than cdexp reads of one" in n for n in result.notes)
+    services = {f"s{i:02}": {f"v{n}": "x" * 1_500 for n in range(10)} for i in range(20)}
+    rows, result = _run(tmp_path, monkeypatch, {SYSTEM: _system({**services, "web": SERVICES["web"]})})
+    assert sum(name.startswith("s") for name in read) < 5 and _one([r for r in rows if r["label"] == "web"], "service")["note"].startswith("its values were not read")
+    assert any("more notes on its values, not listed" in n for n in result.notes)
+
+
+def test_one_system_that_cannot_be_read_is_said_beside_the_others(tmp_path, monkeypatch):
+    def fails(*_):
+        raise RecursionError("crafted")
+    monkeypatch.setattr(winpersist, "find", fails)
+    rows, result = _run(tmp_path, monkeypatch, _volume())
+    assert [r["kind"] for r in rows] == ["cron job", "launch daemon"] and result.summary["system"] == "windows and linux and macos"
+    assert any(n.startswith("Windows: not read: ") and "crafted" in n for n in result.notes)
+
+
+@pytest.mark.parametrize("guid", [[], 5, {"a": 1}, [5]])
+def test_an_account_record_with_an_odd_identifier_takes_no_row_away(tmp_path, monkeypatch, guid):
+    import plistlib
+
+    record = plistlib.dumps({"name": ["ann"], "uid": ["501"], "generateduid": guid})
+    rows, _ = _run(tmp_path, monkeypatch, {MAC: _volume()[MAC], "/private/var/db/dslocal/nodes/Default/users/ann.plist": record})
+    assert _one(rows, "launch daemon")
+
+
+@pytest.mark.parametrize("after", ["%MYVAR%\\b", "C:\\a\\..\\b", "\\\\srv\\b"])
+def test_a_deleted_file_is_named_before_what_is_not_known(tmp_path, monkeypatch, after):
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": {"A": f"C:\\evil.exe {after}"}}), "/evil.exe": b"MZ"}, deleted=["/evil.exe"])
+    assert (rows[0]["target"], rows[0]["target_state"]) == ("C:\\evil.exe", "deleted")
