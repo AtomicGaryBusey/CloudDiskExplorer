@@ -31,7 +31,7 @@ def made(attributes, finder=bytes(32), fork=None) -> bytes:
         values += value
     head = b"ATTR" + struct.pack(">IIII12xHH", 0, at + len(values), at, len(values), 0, len(attributes)) if attributes else b""
     body = finder + (b"\0\0" + head + names + values if attributes else b"")
-    fork = fork if fork is not None else b"\0" * 16 + appledouble.BLANK_FORK + b"\0" * 20
+    fork = fork if fork is not None else appledouble.BLANK_FORK
     return (struct.pack(">II", appledouble.MAGIC, 0x20000) + b"Mac OS X        " + struct.pack(">H", 2)
             + struct.pack(">IIIIII", 9, 0x32, len(body), 2, 0x32 + len(body), len(fork)) + body + fork)
 
@@ -45,6 +45,18 @@ def test_what_one_holds():
     assert blank.attributes == [] and not list(blank.problems)      # neither 32 zeros nor macOS's own blank fork is anything
     for other in (b"", b"\0\5\x16\7", b"text" * 20, made({}).replace(b"\0\2\0\0", b"\0\3\0\0", 1)):
         assert appledouble.parse(other) is None
+
+
+def test_only_the_very_fork_that_macos_writes_for_none_is_left_out():
+    """A fork that has that text somewhere in it was not shown, and nothing said so (the security review of 2026-12-31)."""
+    text = b"This resource fork intentionally left blank"
+    # as macOS 27.3.1 wrote it beside a file on FAT32
+    assert appledouble.BLANK_FORK.hex() == ("0000010000000100000000000000001e" + text.hex() + "202020" + "00" * 194
+                                            + "0000010000000100000000000000001e" + "00" * 8 + "001c001effff")
+    blank = appledouble.BLANK_FORK
+    for fork in (b"PREFIX|" + text + b"|SUFFIX", text, blank + b"more", blank[:-1], blank[:100] + b"hidden" + blank[106:], bytes(286)):
+        double = appledouble.parse(made({}, fork=fork))
+        assert [(a.name, a.size, a.value) for a in double.attributes] == [("com.apple.ResourceFork", len(fork), fork)]
 
 
 def test_a_damaged_one_says_what_is_lost():

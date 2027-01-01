@@ -21,7 +21,11 @@ MAGIC, VERSIONS = 0x00051607, (0x00010000, 0x00020000)
 HEAD = 1 << 20                  # bytes of one file read for its parts and attributes
 MAX_PARTS, MAX_ATTRIBUTES = 64, 1 << 12
 RESOURCE, FINDER = 2, 9
-BLANK_FORK = b"This resource fork intentionally left blank"      # what macOS writes where the file has none
+# What macOS writes where the file has no resource fork (to FAT, for one): these 286 bytes, an empty resource map and a text in
+# the room that the format keeps for the system. Compared whole: the text alone can be anywhere in a fork that has contents.
+_NO_RESOURCES = struct.pack(">4I", 256, 256, 0, 30)
+BLANK_FORK = ((_NO_RESOURCES + b"This resource fork intentionally left blank   ").ljust(256, b"\0") + _NO_RESOURCES + bytes(8)
+              + struct.pack(">3H", 28, 30, 0xFFFF))
 FINDER_INFO, RESOURCE_FORK = "com.apple.FinderInfo", "com.apple.ResourceFork"
 
 
@@ -91,7 +95,7 @@ def parse(raw: bytes, size: int | None = None) -> Double | None:
                 double.attributes.append(Attribute(RESOURCE_FORK, length, None))
                 continue
             fork = held("the resource fork", at, length)
-            if fork is None or BLANK_FORK not in fork[:512]:
+            if fork != BLANK_FORK:
                 double.attributes.append(Attribute(RESOURCE_FORK, length, fork))
     given.sort()
     shared, furthest = 0, 0
