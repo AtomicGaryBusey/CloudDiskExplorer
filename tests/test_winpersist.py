@@ -184,6 +184,24 @@ def test_a_shorter_program_before_a_space_is_what_windows_starts(tmp_path, monke
     assert _one(rows, "service")["target"] == "C:\\Program.exe"
 
 
+@pytest.mark.parametrize("gone, target, state", [
+    (["/Program.exe"], "C:\\Program Files\\Web One\\web.exe", "there"),
+    (["/Program.exe", "/Program Files/Web One/web.exe"], "C:\\Program.exe", "deleted"),
+    (["/Program Files/Web One/web.exe"], "C:\\Program.exe", "there")])
+def test_a_deleted_file_is_named_only_where_none_is_there(tmp_path, monkeypatch, gone, target, state):
+    contents = {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program.exe": b"MZ", "/Program Files/Web One/web.exe": b"MZ"}
+    rows, _ = _run(tmp_path, monkeypatch, contents, deleted=gone)
+    assert (_one(rows, "service")["target"], _one(rows, "service")["target_state"]) == (target, state)
+
+
+def test_a_folder_that_could_not_be_read_ends_the_search(tmp_path, monkeypatch):
+    from cdexp import index as index_
+
+    monkeypatch.setattr(index_.Index, "unread_above", lambda self, path: ("/", "x") if path == "/Program.exe" else None)
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"web": SERVICES["web"]}), "/Program Files/Web One/web.exe": b"MZ"})
+    assert _one(rows, "service")["target_state"] == "not known: / could not be read"
+
+
 def test_the_system_hive_s_other_places_and_its_control_sets(tmp_path, monkeypatch):
     control = {"Control\\Session Manager": {"BootExecute": ["autocheck autochk *", "evil"]}, "Control\\Lsa": {"Security Packages": ["kerberos", "mimilib"]},
                "Control\\Print\\Monitors\\Mon": {"Driver": "mon.dll"}, "Control\\Session Manager\\AppCertDlls": {"x": "C:\\c.dll"}}

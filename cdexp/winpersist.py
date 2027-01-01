@@ -209,7 +209,7 @@ class Finder:
         else:
             cuts = [m.start() for m in re.finditer(r"\s+", text)][:MAX_TRIES]
             tries = [text[:at] for at in cuts] + [text]
-        named = None
+        named = gone = None
         suffix = SUFFIX.search(text) if not text.startswith('"') else None
         for name in tries:
             for full in self._places(name.strip().rstrip(","), here, ext, wow, driver):
@@ -217,11 +217,13 @@ class Finder:
                     return name.strip(), full
                 path, shown = full
                 said = self._look(path)
-                if said != "not there":
+                if said == "deleted":           # what it started once: a file that is there, tried after it, is what starts now
+                    gone = gone or (shown, said)
+                elif said != "not there":
                     return shown, said
                 if named is None or suffix and len(name) <= suffix.end():
                     named = named if named and named[2] == name else (shown, said, name)
-        return (named[0], named[1]) if named else (None, None)
+        return gone or (named[:2] if named else (None, None))
 
     def _places(self, name: str, here: Windows, ext: str, wow: bool, driver: bool):
         """(the path on the volume, as Windows writes it) of each file that a program's name can be; or why it is not looked for."""
