@@ -366,7 +366,7 @@ def run_forte_agent(session, opts, log) -> Result:
 
     def rows(result):
         folders.extend([r["parent_path"] or "/" for r in index.db.execute(
-            "SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND lower(name) = 'agent.ini' "
+            "SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND name = 'agent.ini' COLLATE NOCASE "
             "LIMIT 1000")])
         for folder in folders:
             here = {r["name"].upper(): r for r in index.db.execute(

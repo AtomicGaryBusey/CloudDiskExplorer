@@ -123,7 +123,7 @@ def config_hives(index, name: str) -> tuple[list, bool]:
         if found is not None and found["kind"] == "file":
             rows.append(found)
     seen = {row["path"] for row in rows}
-    others = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = ? "
+    others = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name = ? COLLATE NOCASE "
                               "AND lower(path) LIKE ? ORDER BY length(path), path", (name, f"%/system32/config/{name}"))
     more = False
     for row in others:

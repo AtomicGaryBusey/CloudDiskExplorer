@@ -895,7 +895,7 @@ def run_text_logs(session, opts, log) -> Result:
         if any(_mirc_log(p) for p in found):
             identities, settings = [], 0        # every mirc.ini met, one not read or empty too
             for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND deleted = 0 AND "
-                                        "lower(name) = 'mirc.ini' ORDER BY path LIMIT 20"):
+                                        "name = 'mirc.ini' COLLATE NOCASE ORDER BY path LIMIT 20"):
                 settings += 1
                 try:
                     ident = textlogs.mirc_ini(_ops._read_capped(session, row, textlogs.MAX_MIRC_INI).decode("cp1252",

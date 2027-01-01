@@ -574,12 +574,12 @@ def run_mail(session, opts, log) -> Result:
             # the files, and clients_not_read said nothing)
             agent_dirs = []
             for found_ini in index.db.execute("SELECT parent_path FROM entries WHERE kind = 'file' AND deleted = 0 AND "
-                                              "lower(name) = 'agent.ini' LIMIT 1000"):
+                                              "name = 'agent.ini' COLLATE NOCASE LIMIT 1000"):
                 folder_path = found_ini["parent_path"] or "/"
                 stored = index.db.execute("SELECT count(*) AS n FROM entries WHERE kind = 'file' AND deleted = 0 AND "
                                           "parent_path = ? AND lower(name) LIKE '%.dat'", (folder_path,)).fetchone()
                 groups = index.db.execute("SELECT 1 FROM entries WHERE kind = 'file' AND parent_path = ? AND "
-                                          "lower(name) = 'groups.dat' LIMIT 1", (folder_path,)).fetchone()
+                                          "name = 'groups.dat' COLLATE NOCASE LIMIT 1", (folder_path,)).fetchone()
                 if groups is not None:
                     agent_dirs.append((folder_path, stored["n"] if stored else 0))
             if agent_dirs:

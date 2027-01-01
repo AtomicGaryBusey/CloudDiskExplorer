@@ -375,7 +375,7 @@ def run_execution(session, opts, log) -> Result:
             looking("amcache", "Amcache.hve", hives, more)
             if not hives:
                 recent = index.db.execute("SELECT path FROM entries WHERE deleted = 0 AND kind = 'file' AND "
-                                          "lower(name) = 'recentfilecache.bcf' LIMIT 1").fetchone()
+                                          "name = 'recentfilecache.bcf' COLLATE NOCASE LIMIT 1").fetchone()
                 informed.append("no Amcache.hve on this volume: Windows 8 and later keep one (Windows 7 only with "
                                 "later compatibility updates), so none is usual on Windows 7 and earlier"
                                 + (f"; Windows 7's RecentFileCache.bcf is here ({cli._printable(recent['path'])}), "

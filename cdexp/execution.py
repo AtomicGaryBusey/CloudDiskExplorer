@@ -365,7 +365,7 @@ def _link_date(seconds: int) -> str:
 def user_hives(index) -> tuple[list, bool]:
     """(the live hives of accounts on the volume, whether more were left out): each NTUSER.DAT, shortest paths first, then SYSTEM's
     own, which is no NTUSER.DAT but System32\\config\\DEFAULT (what a program that runs as SYSTEM has as its HKEY_CURRENT_USER)."""
-    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'ntuser.dat' "
+    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name = 'ntuser.dat' COLLATE NOCASE "
                             "ORDER BY length(path), path LIMIT ?", (MAX_USER_HIVES + 1,)).fetchall()
     systems, more = timezone.config_hives(index, "default")
     return rows[:MAX_USER_HIVES] + systems, more or len(rows) > MAX_USER_HIVES
@@ -382,13 +382,13 @@ def hive_account(path: str) -> str | None:
 
 def class_hives(index) -> tuple[list, bool]:
     """(the live UsrClass.dat files on the volume, whether more were left out), shortest paths first."""
-    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'usrclass.dat' "
+    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name = 'usrclass.dat' COLLATE NOCASE "
                             "ORDER BY length(path), path LIMIT ?", (MAX_USER_HIVES + 1,)).fetchall()
     return rows[:MAX_USER_HIVES], len(rows) > MAX_USER_HIVES
 
 
 def amcache_hives(index) -> tuple[list, bool]:
-    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND lower(name) = 'amcache.hve' "
+    rows = index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND name = 'amcache.hve' COLLATE NOCASE "
                             "ORDER BY length(path), path LIMIT ?", (MAX_AMCACHE + 1,)).fetchall()
     return rows[:MAX_AMCACHE], len(rows) > MAX_AMCACHE
 
@@ -411,7 +411,7 @@ MAX_RFC_FILE = 16 << 20          # bytes of one cache file read
 def recentfilecache_files(index) -> list:
     """The live RecentFileCache.bcf files (Windows 7's AppCompat\\Programs), shortest path first."""
     return index.db.execute("SELECT * FROM entries WHERE deleted = 0 AND kind = 'file' AND "
-                            "lower(name) = 'recentfilecache.bcf' ORDER BY length(path), path LIMIT 4").fetchall()
+                            "name = 'recentfilecache.bcf' COLLATE NOCASE ORDER BY length(path), path LIMIT 4").fetchall()
 
 
 def recentfilecache(data: bytes) -> tuple[list[str], list[str]]:
