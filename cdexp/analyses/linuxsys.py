@@ -563,14 +563,15 @@ def _mac_persistence(session, every: bool, mac_root: bool, below: list, log) -> 
         result.summary.update(jobs=len(jobs), background_items=len(btm), developer_records=developers,
                               apple_jobs_not_listed=skipped,
                               **{k.replace(" ", "_"): v for k, v in sorted(counts.items())})
-        result.notes.append(
-            "times are UTC; one row per launchd job and per Background Task Management (BTM) record of it (an agent "
-            "in /Library/LaunchAgents has one per user); disabled is launchd's override (launchctl disable/enable) "
-            "where there is one, else the plist's Disabled key; btm_state is what Login Items & Extensions shows "
-            "(enabled or disabled, allowed or not, notified or not); last_used is BTM's own last-used time (taken "
-            "as when it last saw the job run); "
-            "BTM records with no plist here are listed as background items (login items, apps, and jobs whose plist "
-            "was removed)")
+        if counts:
+            result.notes.append(
+                "times are UTC; one row per launchd job and per Background Task Management (BTM) record of it (an agent "
+                "in /Library/LaunchAgents has one per user); disabled is launchd's override (launchctl disable/enable) "
+                "where there is one, else the plist's Disabled key; btm_state is what Login Items & Extensions shows "
+                "(enabled or disabled, allowed or not, notified or not); last_used is BTM's own last-used time (taken "
+                "as when it last saw the job run); "
+                "BTM records with no plist here are listed as background items (login items, apps, and jobs whose plist "
+                "was removed)")
         if skipped:
             result.notes.append(f"{skipped} Apple job(s) in /System/Library not listed (on the sealed system volume; "
                                 "--all lists them)")
@@ -579,7 +580,7 @@ def _mac_persistence(session, every: bool, mac_root: bool, below: list, log) -> 
                                 "schedule is its time fields, an at job's the one time it runs (UTC), a periodic "
                                 "script's daily, weekly or monthly; an at job's disabled says whether atrun, which "
                                 "runs them, is enabled; a cron or at allow or deny row is a user its file names")
-        if not jobs and not btm and not scheduled and (mac_root or not below):
+        if not jobs and not btm and not scheduled and mac_root:
             result.notes.append("no launchd jobs, background items, cron jobs or at jobs found (open the Data volume, "
                                 "or macOS as it boots)")
         if counts:                      # with no row, it is the reason why there is none
@@ -597,7 +598,10 @@ def _mac_persistence(session, every: bool, mac_root: bool, below: list, log) -> 
 
     return norows.explained(session, _simple_result("persistence", PERSISTENCE_COLUMNS, printable), lambda: [] if below and not mac_root else [
         Looked("launchd jobs, background items, cron, at and periodic jobs", trouble=trouble, aside=skipped + apples[0],
-               asked="Apple's own jobs are listed with --all", hint="macOS keeps them on its Data volume")], said=not_looked)
+               asked="Apple's own jobs are listed with --all", hint="macOS keeps them on its Data volume") if mac_root else
+        Looked("what starts by itself on Windows, Linux or macOS", trouble=trouble,
+               hint="no folder of Windows, Linux or macOS is at the root of this volume; of macOS, the system's own volume has none of them: open its Data volume")],
+        said=not_looked)
 
 
 def _cell_text(value):

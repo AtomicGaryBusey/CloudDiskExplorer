@@ -258,6 +258,12 @@ def test_a_windows_and_a_mac_on_one_volume_are_both_read(tmp_path, monkeypatch, 
 def test_a_disk_with_no_system_in_it_is_still_said_to_hold_none(tmp_path, monkeypatch):
     rows, result = _persistence_of(tmp_path, monkeypatch, {"/work/config/a.txt": b"x", "/work/passwd": b"x"})
     assert rows == [] and "none found" in result.notes[0] and not any("looks at the root" in n for n in result.notes)
+    assert result.notes[0].startswith("0 rows: what starts by itself on Windows, Linux or macOS: none found") and not any("launchd" in n for n in result.notes), result.notes
+
+
+def test_a_mac_with_nothing_that_starts_by_itself_says_so_in_its_own_words(tmp_path, monkeypatch):
+    rows, result = _persistence_of(tmp_path, monkeypatch, {"/System/Library/a.txt": b"x"}, "apfs")
+    assert rows == [] and result.notes[0].startswith("0 rows: launchd jobs, background items") and any("no launchd jobs" in n for n in result.notes)
 
 
 def test_a_windows_beside_a_mac_is_said_too(tmp_path, monkeypatch):
