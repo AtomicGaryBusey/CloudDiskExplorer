@@ -444,6 +444,17 @@ def test_a_service_whose_values_are_damaged_is_listed(tmp_path, monkeypatch, dam
     assert damage == "name" or "whether it is a service is not known" in next(r["note"] for r in rows if r["label"] == "evil")
 
 
+def test_a_key_that_is_read_twice_is_not_whole_both_times():
+    """Its problems are kept on the key, and the second reading adds none."""
+    from cdexp import registry
+
+    hive = bytearray(_system({"evil": {"Type": 16, "ImagePath": "C:\\evil.exe"}}))
+    listed, = struct.unpack_from("<i", hive, hive.index(b"evil") - 76 + 40)
+    struct.pack_into("<2i", hive, 4096 + listed + 4, 0x7FFFFF0, 0x7FFFFF8)
+    key, _ = registry.open_whole(registry.open_hive(bytes(hive))[0], "ControlSet001\\Services\\evil")
+    assert [registry.values(key).whole for _ in range(2)] == [False, False]
+
+
 def test_a_library_that_was_not_read_is_said_on_its_row(tmp_path, monkeypatch):
     monkeypatch.setattr(winpersist, "MAX_KEY_VALUES", 1_000)
     svc = {"Type": 32, "Start": 2, "ImagePath": "C:\\svchost.exe"}
