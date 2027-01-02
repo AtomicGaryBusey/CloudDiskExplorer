@@ -213,14 +213,15 @@ Commit `1e7c91a461b368138ec267beacd657b9bc5aba04`. Every whole run was at this c
 | Windows 11 x64, Azure VM (26200.10251) | 1 | `tools/ci.py run` | 12,394 passed, 174 skipped, 0 failed | 15 reports, all met or partly met | 1,024 of 1,024 | four Pythons: 192 passed each; both installs | 176 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 12,416 passed, 152 skipped, 0 failed | 15 reports, all met or partly met | 1,024 of 1,024 | four Pythons passed; both installs | 60 min |
 | Windows 11 ARM64 (the RTX laptop) | 2 | `tools/ci.py run` | 12,399 passed, 161 skipped, 0 failed | 15 reports, all met or partly met | 1,024 of 1,024 | four Pythons: 193 passed each; both installs | 153 min |
-| Linux x64, Azure VM | 2 | `tools/ci.py run` | was running when the build was named | | | | |
+| Linux x64, Azure VM (ended after the build was named) | 2 | `tools/ci.py run` | 12,413 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 1,024 of 1,024 | four Pythons: 194 each; both installs | 122 min |
 
 On macOS the first window check failed at two steps: the system's nightly cleaner took two of its test disks away at 03:35, and the pictures show that they were gone. The whole window check was repeated, and passed.
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `11a0e8b4` (`mcp-stable-20270102b`), whose suite passed against it on macOS (13,724 passed), Linux ARM64 (13,714 passed), Windows 11 x64 (13,683 passed) and Windows 11 ARM64 (13,713 passed, ended after the build was named), 0 failed on each. Two
+The MCP server's build for it is `11a0e8b4` (`mcp-stable-20270102b`), whose suite passed against it on macOS (13,724 passed), Linux ARM64 (13,714 passed), Windows 11 x64 (13,683 passed) and Windows 11 ARM64 (13,713 passed, ended after the build was named), 0 failed on each. On Linux x64 one test of it failed (13,712 passed, 103 skipped, also ended after the build was named). That test
+looked at two logs of a carving while the server was between the two writes. The same file passed 8 of 8 times alone there, and the suite was not run again. The fault is in the test, which is repaired after `11a0e8b4`. Two
 earlier halves, `25b37084` and `d09447f1`, were withdrawn: they could read old text in one byte or two as UTF-16. Text in big-endian UTF-16 without a mark is often not recognised by `11a0e8b4`, as by the build before.
 
 ### stable-20270102: 33d03d04 (named 2027-01-01, tag object `274f0b81`)
