@@ -3843,7 +3843,7 @@ read all of them.
 
 #### What mail shows
 
-For each message: folder, subject, sender, recipients, the times (UTC), attachments with their size and SHA-256, and the
+For each message: folder, subject, sender, the address of the sender (`sender_address`), recipients, the times (UTC), attachments with their size and SHA-256, and the
 start of the text.
 
 | Column | Meaning |

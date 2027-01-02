@@ -474,7 +474,7 @@ A flag says that this server has something that the first API did not have. Read
 | `browser-page-use` | `browser-history`'s kind `use`, its columns `seconds_open`, `seconds_viewed`, `key_presses`, `seconds_typing`, and `seconds_scrolling`, and `summary.uses` and `summary.uses_without_visit` |
 | `browser-tabs` | `browser-history`'s kind `tab`, its columns `in_history` and `conversation`, and `summary.tab_pages` and `summary.tab_pages_not_in_history` |
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
-| `mail-sender-address` | `mail` rows of mbox, `.eml` and Maildir have `sender_address` |
+| `mail-sender-address` | `mail` rows have `sender_address`: the address of the sender. It is empty when the `From` header of an mbox, `.eml` or Maildir message has no address that cdexp can read, and `null` when the store gives none. In an Outlook store, it can be an Exchange address, which has no `@`. `sender` is the name that the sender wrote, and can be the address of a different person |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
 | `collect-ai-agents` | the `collect` targets `ai-agents` and `ai-agents-keys`. The job's message names the files with sign-ins and keys that `ai-agents` left out |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
@@ -2345,7 +2345,7 @@ Its notes name each database and table that could not be read, and each log that
 - Outlook stores need `libpff-python` (`[mail]`), which runs in a separate process with a 600 s limit. Without it they are not read:
   the first note says so, and the summary has `missing_readers`
 
-**Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `file_ref`, `note`, and:
+**Rows:** One row per message, with `store`, `store_index`, `user`, `deleted`, `folder`, `orphan_basis`, `kind`, `newsgroups`, `subject`, `sender`, `from`, `sender_address`, `to`, `delivered`, `submitted`, `created`, `conversation_topic`, `attachment_count`, `attachment_mentioned`, `attachments_removed`, `message_id`, `from_owner`, `filled_from_index`, `identifier`, `file_ref`, `note`, and:
 
 - `orphan` (found outside every folder: deleted; or, in the folder `(unused space)`, a PST or OST message recovered from a property block no folder points to, `note` naming its offset)
 - `cc` (the transport headers', else the message's own sender and recipients: sent mail has no headers; SMTP addresses in place of Exchange DNs where the store pairs them)

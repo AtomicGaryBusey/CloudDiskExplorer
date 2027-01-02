@@ -119,6 +119,9 @@ def test_messages_only_the_index_holds_are_counted(monkeypatch):
     assert row["store"] == indexed["path"] == only["database"] and row["note"].startswith("only in Windows Search's index")
     assert row["filled_from_index"] == "every field (only in the index)"
     assert row["subject"] == only["subject"] and row["submitted"] == ops._ns_text(SENT + 79 * SEC)
+    from cdexp.analyses import mail
+
+    assert row["sender_address"] is None and mail._indexed_only_row("/i", {**only, "from_address": "s@x.test"})["sender_address"] == "s@x.test"
     assert set(row) == set(ops.MAIL_COLUMNS)
     listed["re: good job, buddy."].append((SENT + 79 * SEC, None))
     assert ops._indexed_only(_session(monkeypatch), listed, {}, lambda m: None) == []

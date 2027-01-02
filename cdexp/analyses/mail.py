@@ -170,7 +170,7 @@ def _indexed_only_row(index_path: str, item: dict) -> dict:
             "orphan_basis": None, "kind": "mail",
             "newsgroups": None, "subject": item["subject"],
             "sender": _search_person(item["from_name"], item["from_address"]),
-            "from": _search_person(item["from_name"], item["from_address"]),
+            "from": _search_person(item["from_name"], item["from_address"]), "sender_address": item["from_address"] or None,
             "to": _search_person(item["to_name"], item["to_address"]), "cc": item["cc_address"] or None,
             "date": None, "recipients": None, "delivered": _ns_text(item["received"]),
             "submitted": _ns_text(item["sent"]), "created": None, "modified": None, "conversation_topic": None,
@@ -485,6 +485,8 @@ def run_mail(session, opts, log) -> Result:
                        "kind": "news" if m.get("newsgroups") else "mail", "newsgroups": m.get("newsgroups"),
                        "subject": m.get("subject"),
                        "sender": m.get("sender"), "from": header_from,
+                       # "" where one was looked for and none could be read; None where the store was not looked at so
+                       "sender_address": m.get("sender_address"),
                        "to": m.get("header_to") or addressed("to"), "cc": m.get("header_cc") or addressed("cc"),
                        "date": m.get("header_date_utc"), "recipients": recipients or None,
                        "delivered": _ns_text(m.get("delivered")), "submitted": _ns_text(m.get("submitted")),

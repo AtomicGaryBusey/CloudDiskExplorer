@@ -778,7 +778,7 @@ def _simple_result(kind, columns, rows) -> Result:
     return result
 
 
-MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "to", "cc", "date",
+MAIL_COLUMNS = ["store", "store_index", "user", "deleted", "folder", "orphan", "orphan_basis", "kind", "newsgroups", "subject", "sender", "from", "sender_address", "to", "cc", "date",
                 "recipients", "delivered", "submitted", "created", "modified", "conversation_topic", "attachments",
                 "attachment_count", "attachment_sha256", "attachment_mentioned", "attachments_removed", "mime_parts", "body_format", "body_length", "body_preview", "identifier", "file_ref", "message_id",
                 "from_owner", "filled_from_index", "note", "body", "cut_short"]

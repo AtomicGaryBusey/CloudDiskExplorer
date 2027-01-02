@@ -288,3 +288,13 @@ def test_a_row_with_such_a_field_of_its_own_keeps_it():
     page = ansi.Page(())
     page.heard("é", "cp1252", "guessed")
     assert page.marked({"a": "é", "text_encoding": "koi8-r"}) == {"a": "é", "text_encoding": "koi8-r"}
+
+
+def test_the_rows_of_mail_have_the_address_of_the_sender(tmp_path, monkeypatch):
+    """`sender` can be a name that is written as somebody else's address (the MCP server's report, 2027-01-02: the address was read, and no row had it)."""
+    senders = ["Ann <ann@a.test>", '"boss@bank.test" <other@a.test>', "Nobody"]
+    box = "".join(f"From - Sat Jan  2 00:00:0{n} 2027\nFrom: {who}\nSubject: {n}\n\nx\n\n" for n, who in enumerate(senders)).encode()
+    result = ops.run_mail(_session(tmp_path, monkeypatch, {"/home/ann/mail.mbox": box}), types.SimpleNamespace(path=None), lambda *a: None)
+    assert [(r["sender"], r["sender_address"]) for r in result.rows] == [("Ann", "ann@a.test"), ("boss@bank.test", "other@a.test"), ("Nobody", "")]
+    columns = [name for name, _ in result.columns]
+    assert columns[columns.index("from") + 1] == "sender_address"
