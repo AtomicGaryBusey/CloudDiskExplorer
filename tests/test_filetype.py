@@ -3,6 +3,7 @@ API's types and type_mismatch, and the fat-orphans and udf-history columns)."""
 
 import io
 import json
+import random
 import struct
 import zipfile
 from pathlib import Path
@@ -390,3 +391,20 @@ def test_utf16_with_no_byte_order_mark_is_told_by_its_zero_bytes():
             assert not filetype.textual(other.encode(coding)), (coding, other)
     assert not filetype.textual("half a pair: ".encode("utf-16-le") + b"\x00\xdcx\x00") and not filetype.textual(bytes(64))
     assert not filetype.textual(b"A\0" * 20 + b"\x01\xd8" + b"B\0" * 20)          # half of a surrogate pair
+
+
+@pytest.mark.parametrize(("coding", "text"), [("cp1251", "\u041f\u0440\u0438\u0432\u0435\u0442, \u043a\u0430\u043a \u0434\u0435\u043b\u0430?\r\n"), ("cp932", "\u65e5\u672c\u8a9e\u306e\u30c6\u30ad\u30b9\u30c8\u3067\u3059\u3002\r\n"), ("cp1252", "Gr\u00f6\u00dfe f\u00fcr alle Caf\u00e9s\r\n"), ("cp866", "\u041f\u0440\u0438\u0432\u0435\u0442\n")])
+def test_text_in_an_old_character_set_is_text(coding, text):
+    """It had no type at all, so a picture's name on such a text was not pointed out."""
+    def kind(data, name="a.txt"):
+        return tuple(filetype.describe(name, lambda offset, length: data[offset:offset + length], len(data)).values())
+
+    data = (text * 20).encode(coding)
+    assert kind(data) == ("text", None) and kind(data, "a.jpg") == ("text", "the extension .jpg does not fit the contents: text")
+    assert kind(data + b"\0") == kind(data + b"\x01") == kind(text.encode(coding)[:20]) == (None, None)
+
+
+def test_other_data_is_not_text_by_chance():
+    chance = random.Random(5)
+    assert not any(filetype._old_text(chance.randbytes(size)) for size in (64, 100, 128, 512) for _ in range(5000))
+    assert filetype._old_text(b"a" * 48 + b"\xe9" * 16) and not filetype._old_text(b"a" * 47 + b"\xe9" * 17) and not filetype._old_text(b"a" * 47 + b"\xe9" * 16)

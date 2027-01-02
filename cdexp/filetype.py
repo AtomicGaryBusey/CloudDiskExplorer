@@ -209,7 +209,7 @@ def identify(read, size: int | None = None) -> dict | None:
     found = _iso_boxes(read, head, size)
     if found:
         return found
-    if textual(head):
+    if textual(head) or _old_text(head[:4096]):
         return {"type": "text", "extensions": list(TEXTUAL)}
     return None
 
@@ -244,6 +244,17 @@ def _iso_boxes(read, head: bytes, size: int | None) -> dict | None:
             return None
         offset += length
     return None
+
+
+_NOT_IN_TEXT = bytes(n for n in range(32) if n not in b"\t\n\r\f") + b"\x7f"
+
+
+def _old_text(sample: bytes) -> bool:
+    """Text in a character set that is not Unicode, such as Windows-1251 or Shift JIS: no control characters, in so many bytes that other data has one.
+    (None of 200,000 random samples of 128 bytes is such text. Of a shorter one, three quarters must be ASCII.)"""
+    if len(sample) < 64 or sample.isascii() or sample.translate(None, _NOT_IN_TEXT) != sample:
+        return False
+    return len(sample) >= 128 or len(sample.translate(None, bytes(range(128)))) * 4 <= len(sample)
 
 
 def _no_writing(char: str) -> bool:

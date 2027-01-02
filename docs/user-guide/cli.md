@@ -1979,7 +1979,8 @@ only root can list:
 
 A file under a wrong extension, such as a document named `winter.amr`, is a finding. cdexp reads the first bytes, looks into
 ZIP and OLE2 containers, and names the format. **A mismatch is reported only for extensions that cdexp knows, or when a file
-has no extension**; no mismatch is not proof that the contents match. `stat`, `find --type-mismatch`, `fat-orphans`, and
+has no extension**; no mismatch is not proof that the contents match. Text in an old character set, such as Windows-1251 or
+Shift JIS, is `text` if it has 128 bytes or more, or 64 or more that are mostly ASCII, and no control characters. `stat`, `find --type-mismatch`, `fat-orphans`, and
 `udf-history` use this.
 
 ### cat
