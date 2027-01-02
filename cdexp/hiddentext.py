@@ -56,8 +56,11 @@ _BLANKS = re.compile("[\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u2800]|[\u00a
 
 _WORDS = re.compile(rb"[a-z ]{2}")              # usual in a text of single bytes, and in no text of UTF-16
 _LETTERS = re.compile(rb"[\xe3-\xef][\x80-\xbf]{2}|[\xd0\xd1][\x80-\xbf]|\xf0[\x80-\xbf]{3}")       # of Chinese, Japanese, Korean and Russian, and emoji, in UTF-8: in UTF-16 these are there by chance alone
+_PRINTED = bytes(range(32, 127)) + b"\t\r\n"
 _LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
 # the letters of a text in UTF-16 can have these bytes side by side, as in Korean: one or two, and no more
+_SAME = bytes(n for n in range(32) if n not in b"\t\n\r") + b"0"         # the second byte of each letter of Greek, Russian and Japanese syllables, among others
+_ORDER = re.compile(rb"((?:\x1b\[|\xc2\x9b)[0-9;?]{1,32}[A-Za-z](?=[ -~]{3}|[\xc3-\xf4][\x80-\xbf])|\x1b\][0-9]{1,4};|\x08{3,})")        # for a terminal, with text after it: by chance in a text of UTF-16 almost never
 _CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c|\xef\xbf[\xb9-\xbb])+")
 
 
@@ -67,7 +70,8 @@ def _single(part: bytes) -> bool:
     if len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part):
         return True
     wrong = part.decode("utf-8", "replace").count("\ufffd") + part.count(0)
-    return wrong * 20 < len(part) and not any(n * 4 >= len(part) and byte < 0x80 for half in (part[::2], part[1::2]) for byte, n in Counter(half).most_common(1))
+    return (wrong * 20 < len(part) or len(part.translate(None, _PRINTED)) * 6 < len(part)) and not any(
+        n * 4 >= len(part) and byte in _SAME for half in (part[::2], part[1::2]) for byte, n in Counter(half).most_common(1))
 
 
 def decoded(data: bytes) -> tuple[list[str], str | None]:
@@ -93,9 +97,12 @@ def decoded(data: bytes) -> tuple[list[str], str | None]:
             high, low = (part[1::2], part[::2]) if data[0] == 0xFF else (part[::2], part[1::2])
             # by the bytes, and not by the characters: half of a pair is none. The other reading has all below U+0100, and U+FE0E and U+FE0F are usual
             out += sum(1 for a, b in zip(high, low) if a and (a in _LOW or b in _LOW) and (a, b) not in ((0xFE, 0x0E), (0xFE, 0x0F)))
-            part = part.translate(None, _LOW)
-            out += sum(len(found) // 2 for found in _CHANCE.findall(part) if len(found) < 6)
-            part = _CHANCE.sub(lambda m: m[0] if len(m[0]) >= 6 else b"?", part)
+            pieces = _ORDER.split(part)             # each second one is such an order, and stays
+            for n in range(0, len(pieces), 2):
+                piece = pieces[n].translate(None, _LOW)
+                out += sum(len(found) // 2 for found in _CHANCE.findall(piece) if len(found) < 6)
+                pieces[n] = _CHANCE.sub(lambda m: m[0] if len(m[0]) >= 6 else b"?", piece)
+            part = b"".join(pieces)
         parts.append(part)
     note = f"it is in UTF-16: a program that passes over its mark finds {out} more control character(s) in it, which are not looked at here" if out else None
     return [b"".join(parts).decode("utf-8", "replace"), data.decode("utf-16", "replace")], note
