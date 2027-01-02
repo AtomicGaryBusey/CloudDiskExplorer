@@ -653,6 +653,7 @@ class VolumeState:
         self._zone = ...                   # the zone of record, once resolved (zoneofrecord)
         self._zone_seen = None             # what it was resolved from: see _zone_sources
         self._clock = None                 # (ops.clock_known, its notes), once asked for
+        self._text_encoding = ...          # text_encoding, once asked for
         self._clock_lock = threading.Lock()
 
     @property
@@ -819,6 +820,7 @@ class VolumeState:
                 self.index = None
         self._zone = ...
         self._clock = None
+        self._text_encoding = ...
 
     def code_pages(self) -> dict | None:
         """cli.Session.code_pages, through a volume and an index connection of its own: with no lock held."""
@@ -832,17 +834,27 @@ class VolumeState:
                 session._index.db.close()
 
     def text_encoding(self) -> tuple[str, str] | None:
-        """(the character set of text that is not in Unicode on this disk, the file that says so): its Windows' code page, else its Linux' locale. None where
-        no system is known, or the volume is not indexed. A copy of a registry does not count: whose it is is not known."""
-        from .. import codepages
+        """(the character set of text that is not in Unicode on this volume, the file that says so): its Windows' code page, else its Linux' locale, else those
+        of another volume. None where no system is known, or the volume is not indexed. A copy of a registry does not count: whose it is is not known. Kept
+        until the index is made again, as hives that cannot be read would be read again for each file that is viewed."""
+        from .. import ansi, codepages, unixtext
         from .analysis import GuiSession
 
+        if self._text_encoding is not ...:
+            return self._text_encoding
         session = GuiSession(self)
         try:
-            pages = session.code_pages()
-            if pages and pages["basis"] == "system" and (codec := codepages.number(pages["ansi"])):
-                return codec, pages["source"]
-            return session.locale()
+            here = session.volume, session.disk, session.index
+            self._text_encoding = None
+            for pages, locale in ((lambda: ansi.of_volume(*here), lambda: unixtext.of_volume(*here)), (session.code_pages, session.locale)):
+                found = pages()
+                if found and found["basis"] == "system" and (codec := codepages.number(found["ansi"])):
+                    self._text_encoding = codec, found["source"]
+                else:
+                    self._text_encoding = locale()
+                if self._text_encoding:
+                    break
+            return self._text_encoding
         except ApiError:
             return None
         finally:

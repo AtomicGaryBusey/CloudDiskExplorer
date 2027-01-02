@@ -522,7 +522,7 @@ one of three ways. Tabs let you change between them:
   UTF-16 where a byte order mark says so. If there is no such mark, it reads them as UTF-16 where every second byte is
   zero in most of the text, as in Latin letters, or where most of the letters are of one script such as Greek, Cyrillic,
   Hebrew, Arabic or Thai. If not, it reads them as UTF-8 where that decodes. If not, it uses the code page of the Windows
-  on the disk, or the character set of its Linux. If no system is known, it uses Windows-1252, and says that this is a
+  on the disk, or the character set of its Linux, and names the file that says so. If no system is known, it uses Windows-1252, and says that this is a
   guess. The viewer tells you which encoding it used. If the text looks wrong, choose another **Encoding**: UTF-16 text in
   Korean, Japanese or Chinese, for example, has no sign of its encoding. If some bytes are not valid in the encoding that
   you chose, the viewer says so. Lines in Hebrew or Arabic go from right to left.

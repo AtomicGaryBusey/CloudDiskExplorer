@@ -1,6 +1,7 @@
 """The character set that the examiner sets for old names (`cdexp encoding`): FAT's short names and labels, archives, discs without Joliet."""
 import io
 import json
+import threading
 import types
 
 import pytest
@@ -240,6 +241,7 @@ def test_the_api(server, tmp_path):                                             
     path = _fat(tmp_path, RUSSIAN.encode("cp866").ljust(8) + b"DOC")
     server.json("POST", "/api/disks", {"name": "f", "url": str(path)}, expect=201)
     label = server.json("GET", "/api/disks/f")["volumes"][0]["label"]
+    assert server.json("GET", vol_url("f", label, "encoding"))["text_encoding"] is None               # before there is an index
 
     def names():
         job = server.json("POST", vol_url("f", label, "index"), {}, expect=202)["job"]
@@ -308,23 +310,42 @@ def test_a_deleted_raw_entry_and_a_label():
     assert (label["kind"], label["short_name"]) == ("volume label", "東京データ")
 
 
-@pytest.mark.parametrize(("pages", "locale", "found"), [
-    ({"ansi": 1251, "source": "/SYSTEM", "basis": "system"}, ("koi8-r", "/etc/locale.conf"), ("cp1251", "/SYSTEM")),
-    ({"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}, ("koi8-r", "/etc/locale.conf"), ("koi8-r", "/etc/locale.conf")),
-    ({"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}, None, None), ({"ansi": 99999, "source": "/SYSTEM", "basis": "system"}, None, None), (None, None, None)])
-def test_the_character_set_of_text_for_the_viewer(monkeypatch, pages, locale, found):
+HERE = {"ansi": 1251, "source": "/SYSTEM", "basis": "system"}
+COPY = {"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}
+OTHER = {"ansi": 1252, "source": "/SYSTEM on volume 1", "basis": "system"}
+KOI8 = ("koi8-r", "/etc/locale.conf")
+
+
+@pytest.mark.parametrize(("here", "there", "found"), [
+    ((HERE, KOI8), (HERE, KOI8), ("cp1251", "/SYSTEM")), ((COPY, KOI8), (COPY, KOI8), KOI8), ((COPY, None), (COPY, None), None), ((None, None), (None, None), None),
+    (({**HERE, "ansi": 99999}, None), (None, None), None), ((None, KOI8), (OTHER, KOI8), KOI8), ((None, None), (OTHER, KOI8), ("cp1252", "/SYSTEM on volume 1"))])
+def test_the_character_set_of_text_for_the_viewer(monkeypatch, here, there, found):
+    """The volume's own system comes first, a Linux beside a Windows too. Asked for once: a hive that cannot be read is not read for each file."""
+    from cdexp import ansi, unixtext
     from cdexp.gui import analysis, state
 
-    session = types.SimpleNamespace(code_pages=lambda: pages, locale=lambda: locale, _index=types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(1))))
     closed = []
+    session = types.SimpleNamespace(code_pages=lambda: there[0], locale=lambda: there[1], volume=1, disk=2, index=3,
+                                    _index=types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(1))))
     monkeypatch.setattr(analysis, "GuiSession", lambda volume: session)
-    assert state.VolumeState.text_encoding(None) == found and closed == [1]
+    monkeypatch.setattr(ansi, "of_volume", lambda *given: here[0])
+    monkeypatch.setattr(unixtext, "of_volume", lambda *given: here[1])
+    volume = types.SimpleNamespace(_text_encoding=...)
+    assert state.VolumeState.text_encoding(volume) == state.VolumeState.text_encoding(volume) == found and closed == [1]
+    volume.index_lock, volume.index = threading.Lock(), None
+    state.VolumeState.reset_index(volume)
+    assert volume._text_encoding is ...                     # a new index can have the system that the old one had not
 
 
 def test_no_character_set_of_text_without_an_index(monkeypatch):
     from cdexp.gui import analysis, state
 
-    def not_indexed():
-        raise state.ApiError(409, "volume 0 is not indexed yet", "not_indexed")
-    monkeypatch.setattr(analysis, "GuiSession", lambda volume: types.SimpleNamespace(code_pages=not_indexed, _index=None))
-    assert state.VolumeState.text_encoding(None) is None
+    class NotIndexed:
+        volume = disk = _index = None
+
+        @property
+        def index(self):
+            raise state.ApiError(409, "volume 0 is not indexed yet", "not_indexed")
+    monkeypatch.setattr(analysis, "GuiSession", lambda volume: NotIndexed())
+    volume = types.SimpleNamespace(_text_encoding=...)
+    assert state.VolumeState.text_encoding(volume) is None and volume._text_encoding is ...          # asked again when it is indexed

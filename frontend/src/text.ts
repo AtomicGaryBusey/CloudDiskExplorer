@@ -96,6 +96,7 @@ function unmarked(bytes: Uint8Array): string | null {
 function unmarkedScript(bytes: Uint8Array): string | null {
   const head = bytes.subarray(0, Math.min(bytes.length, LOOKED_AT) & ~1);
   const pairs = head.length / 2;
+  if (!head.some((byte) => byte < 32 && byte !== 9 && byte !== 10 && byte !== 13)) return null;          // usual text: a tab and a line's end are numbers of scripts too
   const fits = ([["utf-16le", 1], ["utf-16be", 0]] as const).filter(([encoding, side]) => {
     const counts = new Array<number>(256).fill(0);
     for (let at = side; at < head.length; at += 2) counts[head[at]]++;
@@ -118,7 +119,7 @@ export function rulesText(bytes: Uint8Array): string {
 
 /** The text and how it was read. With no encoding `chosen`: a byte order mark's, else UTF-16 where every second byte says so, else
  * UTF-8 where the bytes are valid in it, else the code page of the disk's own system (`system`, by Python's name), else Windows-1252. */
-export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system = ""): { text: string; encoding: string } {
+export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system = "", source = ""): { text: string; encoding: string } {
   const loose = (encoding: string, from = 0) => (DOS[encoding] ? dos(bytes.subarray(from), encoding)
     : new TextDecoder(encoding).decode(bytes.subarray(from), { stream: cut }));
   if (chosen) {
@@ -143,6 +144,6 @@ export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system =
   if (text !== null) return { text, encoding: "UTF-8" };
   const own = SYSTEM[system];
   const whose = own ? strict(bytes, own, cut) : null;
-  if (whose !== null) return { text: whose, encoding: `${ENCODINGS.find(([id]) => id === own)?.[1]}, which the system on this disk uses (not valid UTF-8)` };
+  if (whose !== null) return { text: whose, encoding: `${ENCODINGS.find(([id]) => id === own)?.[1]}, as ${source} on this disk says (not valid UTF-8)` };
   return { text: loose("windows-1252"), encoding: "Windows-1252, a guess (not valid UTF-8)" };
 }

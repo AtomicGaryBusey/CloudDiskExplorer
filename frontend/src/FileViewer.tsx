@@ -66,7 +66,7 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
       (started) => started && notify(`Downloading ${entry.name}`, "info"),
       (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
     );
-  const system = useCallback(() => api.encoding(disk, volume).then((e) => e.text_encoding ?? ""), [disk, volume]);
+  const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? ""] as const), [disk, volume]);
   return <Viewer name={entry.name} stream={!!entry.stream} read={read} system={system} onDownload={download} {...rest} />;
 }
 
@@ -82,7 +82,7 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
   /** The first bytes; null when the examiner chose not to open a known-bad file. */
   read: () => Promise<Viewed | null>;
   /** The code page of the disk's own system, for text that is not in Unicode. */
-  system?: () => Promise<string>;
+  system?: () => Promise<readonly [string, string]>;
   onDownload?: () => void;
   onClose: () => void;
   /** Open the file as a disk (Open inside), offered when its first bytes say cdexp can, whatever its name. */
@@ -94,7 +94,7 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
   const [tooLarge, setTooLarge] = useState(false);
   const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
   const [encoding, setEncoding] = useState("");          // the reader's choice; "": told from the bytes
-  const [page, setPage] = useState("");
+  const [page, setPage] = useState<readonly [string, string]>(["", ""]);          // and the file that says so
   useEffect(() => {
     let current = true;
     system?.().then((found) => current && setPage(found), () => undefined);          // not known: the viewer says that it guesses
@@ -121,7 +121,7 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
     };
   }, [read, onClose]);
   const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
-  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding, page) : null), [bytes, mode, viewed, encoding, page]);
+  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding, ...page) : null), [bytes, mode, viewed, encoding, page]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
     if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;

@@ -13,7 +13,7 @@ RUN = """
 import { readFileSync } from "node:fs";
 const { decodeText, ENCODINGS, DOS, rulesText } = await import(process.argv[1]);
 const asked = JSON.parse(readFileSync(0, "utf-8"));
-console.log(JSON.stringify(asked.map(([data, cut, chosen, system]) => chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system))
+console.log(JSON.stringify(asked.map(([data, cut, chosen, system, source]) => chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system, source))
   .concat(ENCODINGS.map(([id]) => DOS[id] ? id : new TextDecoder(id).encoding))));
 """
 
@@ -86,16 +86,19 @@ def test_utf_16_with_no_mark_in_other_scripts():
     other = [b"".join(bytes((n, 4)) for n in range(0x10, 0x18)) + bytes((1, 0)), b"\x78\x03" * 8, "Привет".encode("utf-16-le")[:6],
              "Ж—————”“…".encode("utf-16-le")]                       # one letter among signs
     assert all("UTF-16" not in answer["encoding"] for answer in _node([(raw, False, "") for raw in other])[:len(other)])
+    # a table with tabs and a column of numbers are usual text, though a tab and a line's end are the first bytes of scripts of India
+    usual = [b"1\t0\t1\t1\t0\t2\t", b"0\n2\n3\n5\n8\n9\n", b"1\r2\r3\r4\r5\r", b"a\tb\t" * 100]
+    assert [answer["encoding"] for answer in _node([(raw, False, "") for raw in usual])[:len(usual)]] == ["UTF-8"] * 4
     japanese = _node([("日本語のテキスト".encode("utf-16-le"), False, "")])[0]
     assert "UTF-16" not in japanese["encoding"]
 
 
 def test_the_code_page_of_the_disks_own_system():
     russian, japanese = "Привет", "議事録"
-    asked = [(russian.encode("cp1251"), False, "", "cp1251"), (japanese.encode("cp932")[:-1], True, "", "cp932"), (russian.encode("koi8-r"), False, "", "koi8-r"),
+    asked = [(russian.encode("cp1251"), False, "", "cp1251", "/SYSTEM"), (japanese.encode("cp932")[:-1], True, "", "cp932", "/SYSTEM"), (russian.encode("koi8-r"), False, "", "koi8-r"),
              ("機密".encode("big5hkscs"), False, "", "big5hkscs"), (b"\xff\xff", False, "", "cp932"), (b"\xe9", False, "", "no such"), (russian.encode(), False, "", "cp1251"), (russian.encode("cp1251"), False, "koi8-r", "cp1251")]
     answers = _node(asked)[:len(asked)]
-    said = "which the system on this disk uses (not valid UTF-8)"
+    said = "as /SYSTEM on this disk says (not valid UTF-8)"
     assert answers[0] == {"text": russian, "encoding": f"Windows-1251 (Cyrillic), {said}"}
     assert answers[1] == {"text": "議事", "encoding": f"Shift_JIS (Japanese), {said}"} and answers[2]["text"] == russian and answers[3]["text"] == "機密"
     assert answers[4]["encoding"] == answers[5]["encoding"] == "Windows-1252, a guess (not valid UTF-8)"
@@ -105,7 +108,7 @@ def test_the_code_page_of_the_disks_own_system():
 def test_names_from_right_to_left_keep_their_place_and_their_extension():
     """In the list, the tree, the results and the properties: each name of a path by itself, its extension on the right as Windows shows it."""
     source = {name: (MODULE.parent / f"{name}.tsx").read_text(encoding="utf-8") for name in ("PathText", "FileGrid", "ExplorerTree", "ResultsView", "PropertiesPane", "FileViewer")}
-    assert '<bdi key={i} dir="ltr">' in source["PathText"]
+    assert '<bdi key={i} dir="ltr">' in source["PathText"] and "parts.length > MANY" in source["PathText"]
     assert all('<bdi dir="ltr">{displayName(e' in source[name] for name in ("FileGrid", "ExplorerTree"))
     assert all("<PathText path=" in source[name] for name in ("FileGrid", "ResultsView", "PropertiesPane")) and 'unicodeBidi: "plaintext"' in source["FileViewer"]
 
