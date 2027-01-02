@@ -442,12 +442,16 @@ def safari(data: bytes, wal: bytes | None, path: str, notes: list[str]) -> list:
         except Exception as exc:            # noqa: BLE001
             notes.append(f"its property list cannot be read ({type(exc).__name__}: {exc})"[:300])
             return []
-        closed_ones = name.startswith("recently")
+        # a binary property list can hold one list, or one text, at any number of places: the work and the text are counted, not only the rows
+        closed_ones, entries, letters = name.startswith("recently"), MAX_PAGES, MAX_SESSION
         held = state.get("ClosedTabOrWindowPersistentStates" if closed_ones else "SessionWindows") if isinstance(state, dict) else None
         if not isinstance(held, list):
             notes.append("its property list cannot be read as one of Safari's tabs")
             return []
         for one in held:
+            entries -= 1
+            if entries < 0 or letters < 0:
+                break
             one = one.get("PersistentState") if closed_ones and isinstance(one, dict) else one
             if not isinstance(one, dict):
                 left["odd"] += 1
@@ -456,12 +460,22 @@ def safari(data: bytes, wal: bytes | None, path: str, notes: list[str]) -> list:
             window = isinstance(one.get("TabStates"), list)
             if not window and not one.get("TabURL"):
                 left["odd"] += 1
-            for tab in _list(one["TabStates"]) if window else [one]:
+            for tab in one["TabStates"] if window else [one]:
+                entries -= window
+                if entries < 0 or letters < 0:
+                    break
+                if not isinstance(tab, dict):
+                    continue
+                letters -= sum(len(text) for key in ("TabURL", "TabTitle") if isinstance(text := tab.get(key), str))
+                if letters < 0:
+                    break
                 when = _apple(tab.get("DateClosed"))
                 if closed_ones:
                     add(f"tab of a closed {'private ' if private else ''}window" if window else "closed tab" + (" of a private window" if private else ""), tab.get("TabURL"), tab.get("TabTitle"), when or _apple(one.get("DateClosed")), _apple(tab.get("LastVisitTime")))
                 else:
                     add("tab of the last session" + (", of a private window" if private else ""), tab.get("TabURL"), tab.get("TabTitle"), None, _apple(tab.get("LastVisitTime")), end_ns=when)
+        if entries < 0 or letters < 0:
+            notes.append(f"only a part of it read: it has more than {MAX_PAGES} entries, or more than {MAX_SESSION} letters of addresses and titles")
     else:
         db = browsers.open_database(data, wal, notes)
         if db is None:

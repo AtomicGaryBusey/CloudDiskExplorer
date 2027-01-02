@@ -495,3 +495,41 @@ def test_safari_in_the_analysis(tmp_path, monkeypatch):
     assert [bool(r["same_as"]) for r in rows if r["url"] == "https://closed.test/"] == [False, True]           # one tab, in two files
     assert not any(r["same_as"] for r in rows if r["url"] == "https://same.test/")           # three devices' tabs of one page
     assert result.summary["tab_pages"] == 4 and result.summary["tab_pages_not_in_history"] == 0
+
+
+def _aliased(window, times) -> bytes:
+    """A binary property list whose windows are one and the same object."""
+    return plistlib.dumps({"SessionWindows": [window] * times}, fmt=plistlib.FMT_BINARY)
+
+
+def test_one_list_at_many_places_does_not_multiply_the_work(monkeypatch):
+    """The commit security review of 17384b20: the rows had a limit, and the loop over the tabs had none."""
+    class Counted(dict):
+        looked = 0
+
+        def get(self, *args):
+            Counted.looked += 1
+            return super().get(*args)
+
+    for tab_ in ({"TabURL": ""}, "no tab"):
+        Counted.looked = 0
+        window = {"TabStates": [Counted(tab_) if isinstance(tab_, dict) else tab_] * 2000}
+        monkeypatch.setattr("cdexp.plists.loads", lambda data, window=window: {"SessionWindows": [window] * 2000})
+        monkeypatch.setattr(tabs, "MAX_PAGES", 3000)
+        rows, notes = of_safari(b"", f"{LIBRARY}/LastSession.plist")
+        assert rows == [] and Counted.looked < 20_000 and len(notes) == 1 and notes[0].startswith("only a part of it read: it has more than 3000 entries")
+
+
+def test_one_text_at_many_places_does_not_multiply_the_output(monkeypatch):
+    monkeypatch.setattr(tabs, "MAX_SESSION", 10_000)
+    data = _aliased({"TabStates": [{"TabURL": "https://a.test/", "TabTitle": "x" * 1000}]}, 500)
+    rows, notes = of_safari(data, f"{LIBRARY}/LastSession.plist")
+    assert len(rows) == 9 and "only a part of it read" in notes[0]
+    monkeypatch.setattr(tabs, "MAX_SESSION", 1 << 20)
+    assert len(of_safari(data, f"{LIBRARY}/LastSession.plist")[0]) == 500 and of_safari(data, f"{LIBRARY}/LastSession.plist")[1] == []
+
+
+def test_many_empty_windows_have_the_limit_too(monkeypatch):
+    monkeypatch.setattr(tabs, "MAX_PAGES", 50)
+    assert "only a part of it read" in of_safari(_aliased({"TabStates": []}, 51), f"{LIBRARY}/LastSession.plist")[1][0]
+    assert of_safari(_aliased({"TabStates": []}, 50), f"{LIBRARY}/LastSession.plist")[1] == []
