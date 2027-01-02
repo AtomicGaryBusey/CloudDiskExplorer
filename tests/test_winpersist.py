@@ -1048,3 +1048,15 @@ def test_a_driver_whose_own_start_was_read_is_left_out_as_it_says(tmp_path, monk
     services = {"s": {"Type": 1, "Start": 3}, "s\\StartOverride": {"1": 3, **{f"{n}": 0 for n in range(100, 140)}}}
     rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
     assert rows == [] and result.summary["left_out_on_request"] == 1
+
+
+def test_a_list_of_policy_scripts_in_the_code_page_of_the_windows(tmp_path, monkeypatch):
+    """Read as Latin-1, the script was "not there": its file has the name that Windows reads."""
+    from cdexp import ansi
+
+    monkeypatch.setattr(ansi.Page, "found", lambda self: {"ansi": 1251, "source": SYSTEM, "basis": "system"})
+    folder = "/Windows/System32/GroupPolicy/User/Scripts"
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({}), f"{folder}/Logon/запуск.cmd": b"x",
+                                                f"{folder}/scripts.ini": "[Logon]\r\n0CmdLine=запуск.cmd\r\n0Parameters=\r\n".encode("cp1251")})
+    row = _one(rows, "Group Policy script")
+    assert (row["label"], row["target_state"], row["note"]) == ("запуск.cmd", "there", None) and result.summary["old_texts"]["encoding"] == "cp1251"

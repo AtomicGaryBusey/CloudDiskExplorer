@@ -20,7 +20,7 @@ import struct
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
-from . import bounded, execution, files, registry, shortcuts, timezone, wmirepo
+from . import ansi, bounded, execution, files, registry, shortcuts, timezone, wmirepo
 from .unread import Notes, failed_because
 
 # Limits are each place's own, and a key's: what fills one of them must not end the reading of the others
@@ -960,14 +960,15 @@ class Finder:
             self._tell(path, "part", f"not read: {row['size']} bytes, more than {MAX_SCRIPT_LIST}")
             return
         data = b"".join(files.stream(self.volume, self.disk, row))
-        taken = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(data[:2]) or ("utf-16-le" if data[1:2] == b"\0" else "latin-1")
-        runs, rest, lost = self._script_list(data.decode(taken, "replace"))
+        taken = {b"\xff\xfe": "utf-16-le", b"\xfe\xff": "utf-16-be"}.get(data[:2]) or ("utf-16-le" if data[1:2] == b"\0" else "8-bit")
+        text_as = lambda form: ansi.text(data) if form == "8-bit" and taken == form else data.decode("latin-1" if form == "8-bit" else form, "replace")   # noqa: E731
+        runs, rest, lost = self._script_list(text_as(taken))
         # its form can be made to look like another: a script is listed in whichever it can be read
-        others = {form: [*one, *two] for form in ("utf-16-le", "utf-16-be", "latin-1") if form != taken for one, two, _ in [self._script_list(data.decode(form, "replace"))]}
+        others = {form: [*one, *two] for form in ("utf-16-le", "utf-16-be", "8-bit") if form != taken for one, two, _ in [self._script_list(text_as(form))]}
         if lost:
             self._tell(path, "part", f"not read: {lost} line(s) that name a command in a way that cdexp does not know")
         elif not runs and not rest and not any(others.values()) and any(
-                line.strip(" \t\0\ufeff")[:1] not in ("", "[") for line in re.split(r"[\r\n]+", data.decode(taken, "replace"))):
+                line.strip(" \t\0\ufeff")[:1] not in ("", "[") for line in re.split(r"[\r\n]+", text_as(taken))):
             self._tell(path, "part", "not read: it has text, and no script in it was found")
         rooms: dict = defaultdict(lambda: [most])           # of each event; of each other form of text; and of what Windows passes over
         left: Counter = Counter()
