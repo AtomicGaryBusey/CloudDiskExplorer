@@ -9,12 +9,14 @@ from __future__ import annotations
 
 import re
 
+from .airules import FOLDERS, KINDS
 from .airules import patterns as rules
 from .aiplaces import APPS
 from .aisettings import SOURCES
 
 TAKEN = {"sessions", "prompts", "copies", "settings", "steering", "schedule", "policy", "logs"}
 WHOLE = {"sessions", "session", "projects", "session-state"}        # folders of sessions: also taken with what the table does not count (subagents, attachments)
+SECRETS = (".env*", "credentials*", "secrets*", "token*.json", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*")      # a skill's own, for what its programs sign in to
 STORES = ("Local Storage", "IndexedDB", "Session Storage")          # of an app that is Chromium inside: its conversations can be in them, and `History` has the pages it showed
 DATABASE = re.compile(r"\.(?:db|sqlite|vscdb)$")
 DESKTOP = ("~/AppData/", "~/Library/Application Support/", "~/.config/")
@@ -44,6 +46,7 @@ def patterns() -> tuple[list[str], list[str]]:
                     taken.append(_anywhere(fixed + "/"))
             elif place.kind == "data" and place.path.startswith(DESKTOP):
                 taken += [f"{_anywhere(place.path)}/{store}/**" for store in STORES] + [f"{_anywhere(place.path)}/History*"]
+    keys += [f"/**/{folder}/**/{name}/**/{secret}" for folder in FOLDERS for name, kind in KINDS.items() if kind == "skill" for secret in SECRETS]
     for source in SOURCES:
         inside = source.inside or ""        # a part of the path, which can begin or end within a name
         taken.append("/**/" + (f"{'' if inside[0] == '/' else '*'}{inside.strip('/')}{'' if inside[-1] == '/' else '*'}/**/" if inside else "") + source.tail)

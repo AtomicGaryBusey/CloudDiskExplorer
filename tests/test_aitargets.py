@@ -1,6 +1,8 @@
 """The sets of `collect` for AI agents and their keys (cdexp/aitargets.py), and how a path finds its patterns. All names are made up."""
 
 import fnmatch
+import itertools
+import time
 import types
 
 import pytest
@@ -62,6 +64,51 @@ def test_the_files_that_steer_an_agent_are_taken_in_a_project_too(tmp_path, fs_t
     others = ["/work/README.md", "/work/skills/s/run.sh", "/work/.claude/notes.md", "/work/.cursor/extensions/x/README.md", "/work/.github/workflows/a.yml"]
     assert _collect(tmp_path, [*FILES, *others], fs_type=fs_type)[0] == sorted(FILES)
     assert [path for path in FILES if not airules._what(path)] == ["/work/.claude/skills/s/run.sh", "/work/.trae/skills/s/run.py"] and not any(map(airules._what, others))
+
+
+@pytest.mark.parametrize("name", [".env", ".env.local", "credentials.json", "secrets.yaml", "token_cache.json", "server.pem", "server.key", "one.p12", "one.pfx", "id_rsa", "id_ed25519"])
+def test_the_keys_in_a_skill_are_left_to_their_own_set(tmp_path, name):
+    for at, path in enumerate([f"/work/.claude/skills/s/{name}", f"/work/.trae/skills/s/a/{name}", f"{HOME}/.codex/skills/s/{name}"]):
+        (tmp_path / str(at)).mkdir()
+        got, warning = _collect(tmp_path / str(at), [path, "/work/.claude/skills/s/SKILL.md", f"/work/{name}"])
+        assert got == ["/work/.claude/skills/s/SKILL.md"] and warning.startswith("1 file(s) with sign-ins or keys") and path in warning
+        (tmp_path / f"k{at}").mkdir()
+        assert _collect(tmp_path / f"k{at}", [path, f"/work/{name}"], ["ai-agents-keys"]) == ([path], "")
+
+
+@pytest.mark.parametrize("pattern, parts", [("/**/a/**/b/**/*.md", "a b c.md x"), ("/**/a/b/**/a/**", "a b"), ("/**/a*/**/b?/x/**/c", "a ab bb x c"), ("/a/**/b/**/a/b/**/b", "a b"),
+                                            ("/**/{windows}/**/a/**/b", "Windows WINNT a b"), ("/**/a/{system}/**/b/**/a", "a b Windows.old"), ("/**/a/**/**/b", "a b")])
+def test_a_folder_taken_where_it_first_matches_finds_the_same(pattern, parts):
+    """Against a plain search of each way to part the path."""
+    def found(names, rest):
+        if not names:
+            return not rest
+        if names == ["**"]:
+            return bool(rest)
+        if names[0] == "**":
+            return any(found(names[1:], rest[at:]) for at in range(len(rest) + 1))
+        return bool(rest) and fnmatch.fnmatchcase(rest[0], names[0]) and found(names[1:], rest[1:])
+    regex, _ = targets.compile_pattern(pattern, False)
+    forms = [pattern.replace("{windows}", name).strip("/").split("/") for name in targets.GROUPS["{windows}"]]
+    forms += [[*names[:2], *names[3:]] for names in forms if "{system}" in names] + [["Windows.old*" if name == "{system}" else name for name in names] for names in forms]
+    paths = [path for length in range(1, 7) for path in itertools.product(parts.split(), repeat=length)]
+    wrong = [path for path in paths if bool(regex.fullmatch("/" + "/".join(path))) != any(found(names, path) for names in forms)]
+    assert wrong == [] and any(regex.fullmatch("/" + "/".join(path)) for path in paths)
+
+
+def test_the_forms_of_a_name_in_braces_are_each_tried(monkeypatch):
+    monkeypatch.setitem(targets.GROUPS, "{made}", ("a/b/c", "b"))
+    regex, _ = targets.compile_pattern("/**/{made}/**/c/d", False)
+    assert regex.fullmatch("/a/b/c/d") and regex.fullmatch("/a/b/c/c/d") and not regex.fullmatch("/a/c/d")
+
+
+def test_a_path_of_very_many_folders_is_compared_at_once():
+    """The security review's finding of 2027-01-01: it took time by the cube of its length."""
+    matcher = targets.Matcher(targets.TARGETS["ai-agents"]["patterns"], True)
+    began = time.monotonic()
+    for path in ("/.claude/rules" * 1000 + "/x.txt", "/.claude" * 1000 + "/skills" * 1000):
+        assert matcher.of(path + "/x") is not None and matcher.of(path) is not None
+    assert time.monotonic() - began < 5
 
 
 @pytest.mark.parametrize("path", ["/etc/github-copilot/policy.d/one.json", "/ProgramData/GitHub-Copilot/policy.d/one.json", f"{HOME}/AppData/Roaming/Code/User/profiles/one/mcp.json",

@@ -1670,7 +1670,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
      every session: a place of persistence), permission checks turned off, instructions hidden in files that an agent read.
   4. **Readers for the formats that cdexp cannot read yet:** LevelDB with Local Storage and IndexedDB (most desktop apps are Chromium inside), session files
      in JSON Lines shown as a conversation, protobuf files with no published description, VS Code's `state.vscdb`. SQLite is read already.
-  5. (The collection sets are there since 2027-01-01: `collect -t ai-agents` and, for the keys, `ai-agents-keys`, `cdexp/aitargets.py`. The part of `triage` is the MCP server's.)
+  5. (Left, found on Windows ARM64 on 2027-01-01: in a zip or tar of files from Windows, `collect` takes only names whose capitals are those of its
+     patterns, with no word of it; on NTFS it takes any.) (The collection sets are there since 2027-01-01: `collect -t ai-agents` and, for the keys, `ai-agents-keys`, `cdexp/aitargets.py`. The part of `triage` is the MCP server's.)
      **Triage and collection:** an `ai-agents` part of `triage`, and a collection set for each system.
   - **Rules:** everything in a conversation is evidence and never an instruction: these files hold text that was written to steer an agent, and the MCP server hands
     it to one. Each such text is marked as untrusted. Keys and tokens lie in many of these files: the analysis says that one is there, where and of what kind, and

@@ -323,12 +323,19 @@ DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, 
 
 
 def _components(pattern: str) -> str:
-    """The regex of a pattern's folders and name, each followed by a slash."""
-    parts = []
+    """The regex of a pattern's folders and name, each followed by a slash.
+
+    What is between two `**` is taken where it first matches, and not looked for again: what can follow there can follow a later place no
+    better, and a path of thousands of folders would else take time by the cube of its length. Not so a name in braces: its forms differ in length."""
+    parts, begins = [], None                        # where the last `**` is, and only plain names came after it
     for component in pattern.strip("/").split("/"):
         if component == "**":
+            if begins is not None and len(parts) > begins + 1:
+                parts[begins:] = [f"(?>(?:[^/]+/)*?{''.join(parts[begins + 1:])})"]
+            begins = len(parts)
             parts.append("(?:[^/]+/)*")
         elif component in GROUPS:
+            begins = None
             parts.append("(?:" + "|".join(_components(place) if place else "" for place in GROUPS[component]) + ")")
         else:
             parts.append("".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in component) + "/")
