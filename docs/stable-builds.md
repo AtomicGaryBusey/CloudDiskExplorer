@@ -220,7 +220,7 @@ On macOS the first window check failed at two steps: the system's nightly cleane
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `11a0e8b4` (`mcp-stable-20270102b`), whose suite passed against it on macOS (13,724 passed), Linux ARM64 (13,714 passed) and Windows 11 x64 (13,683 passed), 0 failed on each. On Windows 11 ARM64 it was running when the build was named. Two
+The MCP server's build for it is `11a0e8b4` (`mcp-stable-20270102b`), whose suite passed against it on macOS (13,724 passed), Linux ARM64 (13,714 passed), Windows 11 x64 (13,683 passed) and Windows 11 ARM64 (13,713 passed, ended after the build was named), 0 failed on each. Two
 earlier halves, `25b37084` and `d09447f1`, were withdrawn: they could read old text in one byte or two as UTF-16. Text in big-endian UTF-16 without a mark is often not recognised by `11a0e8b4`, as by the build before.
 
 ### stable-20270102: 33d03d04 (named 2027-01-01, tag object `274f0b81`)
