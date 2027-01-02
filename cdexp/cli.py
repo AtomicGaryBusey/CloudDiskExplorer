@@ -9213,7 +9213,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 
     p = disk_command("ai-agents", cmd_ai_agents, "AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which "
-                                                 "account, and where their sessions, settings and logs are: by names and times, no file is opened")
+                                                 "account, and where their sessions, settings and logs are: by names and times, and from Windows' "
+                                                 "lists of installed programs. No file of an app is opened")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

@@ -203,7 +203,7 @@ def test_the_analysis_opens_no_file_and_says_what_it_does_not_know(tmp_path, mon
     assert [(r["application"], r["kind"], r["first_written"][:10]) for r in rows] == [
         ("Claude Code", "data", "2026-09-21"), ("Claude Code", "keys", "2026-09-21"), ("Cursor", "program", "2026-09-21")]
     assert result.summary["with_a_program"] == ["Cursor"] and any("no program was found of: Claude Code." in note for note in result.notes)
-    assert any("no file was opened" in note for note in result.notes)
+    assert any("no file of an app was opened" in note for note in result.notes)
 
 
 def test_a_limit_of_one_folder_is_said_once(tmp_path, monkeypatch):

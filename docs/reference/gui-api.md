@@ -460,6 +460,7 @@ A flag says that this server has something that the first API did not have. Read
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
+| `ai-agents-installed` | `ai-agents` also reads Windows' lists of installed programs, for each account and for all: rows of the kind `installed`, and `installed` and `installed_not_read` in the summary |
 | `ai-agents-not-known` | `apps_not_known` in the summary of an `ai-agents` job: the apps whose places cdexp does not know |
 | `launched-not-compared` | `ran_not_compared` in the summary of a `launched` job: the programs that only a jump list shows. Without it, they are in `ran_not_installed`, also where they are installed |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
@@ -2999,8 +3000,10 @@ Numbers can be text with `0x` for hexadecimal.
 
 **Rows:** One row per place of an AI agent or AI app that the volume has: `application`, `vendor`, `kind`, `user`, `path`, `version`, `state`, `files`, `deleted_files`, `size`, `first_written`, `last_written`, `note` (feature `ai-agents`)
 
-- `kind` is one of `program`, `data`, `sessions`, `prompts`, `copies`, `settings`, `steering`, `schedule`, `policy`, `logs`, `keys`
+- `kind` is one of `installed` (feature `ai-agents-installed`), `program`, `data`, `sessions`, `prompts`, `copies`, `settings`, `steering`, `schedule`, `policy`, `logs`, `keys`
 - `path` can have `*` for a name, where many files are counted in one row
+- An `installed` row is an entry in Windows' lists of installed programs: `path` is the registry hive, `last_written` the time of the key, and `files`, `deleted_files`, `size` and `first_written` are null
+- The summary has `installed` (the apps with such an entry) and `installed_not_read` (the hives that were not read, or not whole: entries can be missing), both with feature `ai-agents-installed`
 - The summary has `apps_not_known` (feature `ai-agents-not-known`), `applications`, `with_a_program`, `without_a_program`, `users`, and `kinds` with the rows of each
 
 **Formats:** `csv`, `json`

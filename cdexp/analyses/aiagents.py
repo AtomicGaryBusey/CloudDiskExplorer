@@ -1,4 +1,4 @@
-"""`ai-agents`: which AI agents and AI apps a volume has, or had, and for which account (cdexp/aiagents.py)."""
+"""`ai-agents`: which AI agents and AI apps a volume has, or had, and for which account (cdexp/aiagents.py, cdexp/aiinstalled.py)."""
 
 from __future__ import annotations
 
@@ -10,25 +10,34 @@ AI_AGENT_COLUMNS = ["application", "vendor", "kind", "user", "path", "version", 
 
 
 def run_ai_agents(session, opts, log) -> Result:
-    """A row for each place of an AI app that the volume has. From the index alone: no file is opened."""
-    from .. import aiagents
+    """A row for each place of an AI app that the volume has, from the index alone, and for each entry of one in Windows' lists of
+    installed programs. No file of an app is opened."""
+    from .. import aiagents, aiinstalled
 
     log("looking for the places of AI apps")
     unknown = f"cdexp does not know the places of {', '.join(aiagents.NOT_KNOWN)}: that none of them is listed says nothing of them"
     found, summary, notes = aiagents.find(session.index)
+    log("reading Windows' lists of installed programs")
+    listed, not_read, more = aiinstalled.find(session.volume, session.disk, session.index)
+    found = aiinstalled.join(found, summary, listed, not_read)
+    notes.extend(more)
 
     def rows(_result):
         for row in found:
-            yield {**{k: cli._printable(v) if isinstance(v, str) else v for k, v in row.items()},
+            yield {**{k: cli._printable(row[k]) if isinstance(row[k], str) else row[k] for k in AI_AGENT_COLUMNS},
                    "first_written": _ns_text(row["first_written"]), "last_written": _ns_text(row["last_written"])}
     result = _simple_result("ai-agents", AI_AGENT_COLUMNS, rows)
     result.summary.update(summary)
     result.notes.extend(notes)
     if found:
         result.notes.append(
-            "by the names and places of files: no file was opened, so that a folder is there says nothing of what was asked or done. `last_written` is the "
+            "by the names and places of files: no file of an app was opened, so that a folder is there says nothing of what was asked or done. `last_written` is the "
             "newest time of a file there, and an update or a start without a question can write one. `sessions` counts files: one database can hold many sessions")
         result.notes.append(unknown)
+        if listed:
+            result.notes.append(
+                "`installed` is an entry in Windows' own lists of installed programs, and `path` the registry hive that has it. An account can write to its own hive. Most command-line "
+                "agents have no such entry, and one can stay after the program is gone")
         if summary["without_a_program"]:
             result.notes.append(
                 f"no program was found of: {', '.join(summary['without_a_program'])}. It can have been removed, be a copy that needs no installation, or be at a place that "

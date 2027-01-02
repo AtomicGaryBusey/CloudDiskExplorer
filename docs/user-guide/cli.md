@@ -2963,10 +2963,11 @@ cdexp ai-agents mac --format json -o ai.json
 #### What ai-agents shows
 
 cdexp looks for the folders and files of each app by name, for one account and for all accounts. It does not open them. Thus
-no row has text of a conversation, or a key.
+no row has text of a conversation, or a key. On Windows it also reads the lists of installed programs in the registry.
 
 | `kind` | What is there |
 |---|---|
+| `installed` | An entry in a list of installed programs of Windows, with its version. `path` is the registry hive |
 | `program` | The app. `version` comes from the name of the folder or file |
 | `data` | The folder of the app |
 | `sessions` | The record of what was asked, answered, and run |
@@ -2981,6 +2982,10 @@ no row has text of a conversation, or a key.
 
 - `files`, `size`, `first_written`, and `last_written` are of the files there. `deleted_files` counts the deleted ones. If no file
   is there now, the two times are of the deleted ones.
+- For an `installed` row, the note says if the app is installed for one account or for all accounts, and how cdexp knows the
+  app. Another program can have the same name: compare the publisher. `last_written` is the time of the registry key.
+- **An app without an `installed` row can be installed.** Most command-line agents are in no list of Windows.
+- `installed_not_read` in the summary names the hives that cdexp did not read, or not fully.
 - A note, and `apps_not_known` in the summary, name the apps whose places cdexp does not know.
 - A `path` with `*` counts many files in one row.
 - **An app that is installed was not always used.** A folder without a program can mean that the app was removed.

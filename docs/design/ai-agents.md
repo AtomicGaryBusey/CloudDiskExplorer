@@ -1,6 +1,6 @@
 # AI agents and AI apps: the design
 
-Begun 2027-01-01. The first step is built: `cdexp ai-agents` lists the places of each app by names and times, and opens no file. The second is `cdexp ai-settings`: what the settings start, allow and trust. The list of apps and the steps are in TODO.md ("AI agents and AI apps"). The places and formats come from the research, and
+Begun 2027-01-01. The first step is built: `cdexp ai-agents` lists the places of each app by names and times, and opens no file of an app. On Windows it also reads the lists of installed programs. The second is `cdexp ai-settings`: what the settings start, allow and trust. The list of apps and the steps are in TODO.md ("AI agents and AI apps"). The places and formats come from the research, and
 are added when it ends.
 
 ## How text from a conversation is given

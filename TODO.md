@@ -1660,8 +1660,9 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
      Kimi Code, Mistral Vibe, Muse Code, DeepSeek's and Z.ai's desktop apps (DeepSeek, ZCode), Qwen Code and Qwen's desktop app,
      Bionic (by the makers of LM Studio), GitHub Copilot and Microsoft Copilot (the next item is the first part of this). Then those that KAPE has and local
      models: Cline, Roo Code, Windsurf, OpenCode, OpenClaw, Aider, Zed, Amp, Kiro, Goose, Continue, Amazon Q, Trae, LM Studio, Ollama, Open WebUI.
-  2. (The first step is there since 2027-01-01: `ai-agents` lists the places by names and times, `cdexp/aiagents.py`, `cdexp/aiplaces.py`. Left: everything that
-     needs a file to be read.) **`ai-agents`, an analysis:** which are installed or were, in which version, for one account or for all (on Windows many offer both: the places of both
+  2. (The first step is there since 2027-01-01: `ai-agents` lists the places by names and times, `cdexp/aiagents.py`, `cdexp/aiplaces.py`, and the entries in Windows' lists of
+     installed programs, `cdexp/aiinstalled.py`. Left: versions from `Info.plist` and `package.json`, services of packages, the PATH of an account, WinGet's folder, `User.dat` of a
+     package, and everything else that needs a file to be read.) **`ai-agents`, an analysis:** which are installed or were, in which version, for one account or for all (on Windows many offer both: the places of both
      are looked for, design page), for which account, first and last use, sessions and the folders that they worked
      in, commands that they ran, files that they wrote or changed (with the copies from before the change that some keep), sites and servers that they reached.
   3. (Hooks, MCP servers, permissions, trusted folders and addresses are there since 2027-01-01: `ai-settings`, `cdexp/aisettings.py`. Left: YAML settings, databases, policies,
