@@ -1803,17 +1803,19 @@ class Session:
         from . import ansi
 
         found = ansi.of_volume(self.volume, self.disk, self.index)
-        for other in () if found else self.other_indexes():
+        for other in () if found and found["basis"] == "system" else self.other_indexes():      # a real Windows anywhere comes before a copy
             try:
                 label, volume, disk, index = other()
             except Exception:
                 continue
             try:
-                found = ansi.of_volume(volume, disk, index)
+                theirs = ansi.of_volume(volume, disk, index)
             finally:
                 index.db.close()
-            if found:
-                return {**found, "source": f"{found['source']} on volume {label}"}
+            if theirs and (theirs["basis"] == "system" or not found):
+                found = {**theirs, "source": f"{theirs['source']} on volume {label}"}
+                if found["basis"] == "system":
+                    break
         return found
 
     def indexed_volumes(self) -> list:

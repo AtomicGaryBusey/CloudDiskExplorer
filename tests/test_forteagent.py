@@ -86,7 +86,7 @@ def test_the_command_in_another_character_set(tmp_path, monkeypatch):
     near = MINE.replace(b"Mr Evil <whoknowsme@example.net>", b'"whoknowsme@example.net" <other@example.org>').replace(b"<1@", b"<2@")
     found, result = _command(tmp_path, monkeypatch, {"AGENT.INI": INI.replace("Mr Evil", "Иван").encode("cp1251"), "GROUPS.IDX": idx, "GROUPS.DAT": dat,
                                                      "00000158.DAT": MINE.replace(b"hello", b"h\xe9llo") + near},
-                             code_pages=lambda: {"ansi": 1251, "source": "/SYSTEM"})
+                             code_pages=lambda: {"ansi": 1251, "source": "/SYSTEM", "basis": "system"})
     assert next(r["name"] for r in found if r["kind"] == "account") == "Иван" and result.summary["old_texts"]["encoding"] == "cp1251"
     first, second = (r for r in found if r["kind"] == "article")
     assert first["body"] == "héllo" and "which is a guess" in first["note"] and second["note"] is None

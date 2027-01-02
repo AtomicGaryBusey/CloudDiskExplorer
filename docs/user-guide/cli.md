@@ -755,7 +755,8 @@ Recycle Bin of Windows XP, and in the folders of Outlook Express.
 
 - cdexp reads such text in the code page of the Windows on the same volume. If there is none, it uses the Windows on another indexed volume of the disk.
   [`system`](#system) shows this code page.
-- If cdexp finds no Windows, it reads the text as Windows-1252, and a note says that **this is a guess**.
+- If there is no Windows, but a copy of its `SYSTEM` file is in another folder, cdexp uses the code page of that file. If there is none, it reads the
+  text as Windows-1252. In both cases a note says that **this is a guess**.
 - A note says how many texts were read this way, and in which code page. The code page can be wrong for a file that came from another computer.
 
 ### Timestamps

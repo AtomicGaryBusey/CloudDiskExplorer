@@ -49,7 +49,7 @@ SPARE_BLOCKS = 64               # blocks one message's walk may take past twice 
 MAX_FIELD = 16 << 10            # characters of a record's text field kept (a header line is under 1,000)
 MAX_ENTRIES = 64
 FILETIME_EPOCH = 116_444_736_000_000_000
-HEADERS = ("original_subject", "subject", "sender", "sender_name", "recipient_name")     # which can have encoded words (RFC 2047)
+HEADERS = {"original_subject": 0x05, "subject": 0x08, "sender": 0x09, "sender_name": 0x0D, "recipient_name": 0x13}     # which can have encoded words (RFC 2047)
 TEXT_FIELDS = {0x05: "original_subject", 0x07: "message_id", 0x08: "subject", 0x09: "sender", 0x0A: "answered_to",
                0x0B: "xref", 0x0D: "sender_name", 0x0E: "sender_address", 0x13: "recipient_name",
                0x14: "recipient_address", 0x1A: "account"}
@@ -110,7 +110,17 @@ class _Texts:
     def __init__(self, data: bytes):
         self.data, self.left = data, len(data) + (1 << 20)
         self.kept: dict = {}
+        self.decoded: dict = {}
         self.cut, self.refused = 0, 0
+
+    def words(self, ref) -> str | None:
+        """A header's text with its encoded words decoded, each place once, as get() reads it."""
+        text = self.get(ref)
+        if not text or "=?" not in text:
+            return text
+        if ref not in self.decoded:
+            self.decoded[ref] = codepages.words(text)
+        return self.decoded[ref]
 
     def get(self, ref) -> str | None:
         if not isinstance(ref, tuple):
@@ -326,9 +336,9 @@ def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], li
 
 def _row(data: bytes, folder: str, at: int, props: dict, bodies: bool, deleted: bool, work: dict,
          texts: _Texts) -> dict:
-    fields = {name: texts.get(props.get(ident)) for ident, name in TEXT_FIELDS.items()}
+    fields = {name: texts.get(props.get(ident)) for ident, name in TEXT_FIELDS.items() if name not in HEADERS}
     for name in HEADERS:
-        fields[name] = fields[name] and codepages.words(fields[name])
+        fields[name] = texts.words(props.get(HEADERS[name]))
     times = {name: _time(data, props.get(ident)) for ident, name in TIME_FIELDS.items()}
     size = props.get(0x11) if isinstance(props.get(0x11), int) else None
     start = props.get(0x04) if isinstance(props.get(0x04), int) else None

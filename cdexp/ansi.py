@@ -1,7 +1,8 @@
 """Texts that are not in Unicode and do not say their character set: those that a Windows program wrote in the system's ANSI code page (names in
 shortcuts and in the Recycle Bin's INFO2, Outlook Express' lists, strings in event logs and in Internet Explorer's index).
 
-The page is that of the Windows on the same volume, else of the one on another indexed volume of the disk, from its SYSTEM hive. It is looked up at the
+The page is that of the Windows on the same volume, else of the one on another indexed volume of the disk, from its SYSTEM hive, else of a
+copy of such a hive (a collection of files has one), which is a guess. It is looked up at the
 first text with a letter outside ASCII, so that most runs never read a hive for it. With no such Windows the texts are read as Windows-1252, and the
 result says that this is a guess. Either way the page is that of this system: a file that was made on another computer can have another.
 """
@@ -12,13 +13,15 @@ import json
 
 from . import codepages
 
-META = "code_pages-1"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
+META = "code_pages-2"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
 GUESS = "cp1252"
+PAGES = {874, 932, 936, 949, 950, *range(1250, 1259), 65001}        # those that a Windows can have as its ANSI page: a value that says another is not followed
 SAID = "texts that are not in Unicode: "
 
 
 def of_volume(volume, disk, index) -> dict | None:
-    """winsys.code_pages of the first Windows on a volume (its own folders first) that has an ANSI page, with the hive's path as "source"."""
+    """winsys.code_pages of the first Windows on a volume that has an ANSI page, with the hive's path as "source". "basis" is "system" for one in a
+    Windows' own folder. It is "copy" for one in any other, which is taken only where there is none: everyone who can write a file can put it there."""
     from . import timezone, winsys
 
     try:
@@ -34,8 +37,8 @@ def of_volume(volume, disk, index) -> dict | None:
         except Exception:
             whole = False           # perhaps not given this time: asked again in the next run
             continue
-        if pages and codepages.number(pages["ansi"]):
-            found = {**pages, "source": row["path"]}
+        if pages and pages["ansi"] in PAGES:
+            found = {**pages, "source": row["path"], "basis": "copy" if timezone.location(row["path"]) == "elsewhere" else "system"}
             break
     if found or whole:
         try:
@@ -71,10 +74,11 @@ class Page:
             return
         found = self.found()
         codec = codepages.number(found["ansi"]) if found else GUESS
-        result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": "system" if found else "guessed", "source": found and found["source"]}
+        result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": found["basis"] if found else "guessed", "source": found and found["source"]}
         from .cli import _printable
 
-        why = (f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found
+        why = (f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found and found["basis"] == "system"
+               else f"which is a guess: it is that of {_printable(found['source'])}, which is not in the folder of a Windows" if found
                else "which is a guess: the code page of a Windows was not found here")
         result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), f"{SAID}{self.texts} read as {codec}, {why}"]
 
