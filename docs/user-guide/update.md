@@ -65,8 +65,8 @@ Copy-Item -Recurse "$HOME\.config\clouddiskexplorer" "$HOME\clouddiskexplorer-co
 ```
 
 > [!WARNING]
-> The copy contains keys and links that open your disks. Keep it as safe as the original. Delete it when you do not need
-> it.
+> The copy contains keys and links that open your disks. Keep it in your home folder, as these commands do. In a different
+> place, other persons can possibly read it. Delete it when you do not need it.
 
 ## Update cdexp
 
