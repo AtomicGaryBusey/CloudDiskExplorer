@@ -18,6 +18,7 @@ import struct
 from dissect.eventlog import bxml
 from dissect.eventlog.bxml import BxmlTag, BxmlToken, BxmlType
 
+from . import ansi, codepages
 from .names import escape_lone_surrogates
 
 ARRAY = 0x80
@@ -272,13 +273,12 @@ class Reader(bxml.Bxml):
 
     def _ansi(self, raw: bytes) -> str:
         """An ANSI string's text. The code page is the writing program's and is not recorded: UTF-8 where the bytes
-        are valid UTF-8 (ASCII is), or else Windows-1252, a byte it has no character for kept as that control
-        character: one byte, one character, so another code page's text can be had from it. Those are counted."""
+        are valid UTF-8 (ASCII is), or else that of the disk's Windows (ansi.py). Those are counted here, and said by evtx.py."""
         try:
             return raw.decode()
         except UnicodeDecodeError:
             self.guessed += 1
-            return "".join(bytes([b]).decode("cp1252", "ignore") or chr(b) for b in raw)
+            return codepages.text(raw, ansi.page().how()[0])
 
     def _one(self, kind: int, raw: bytes):
         if kind in (BxmlType.STRING, EVENT_XML):

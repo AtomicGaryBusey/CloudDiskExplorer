@@ -29,6 +29,8 @@ import uuid
 import zlib
 from dataclasses import dataclass, field
 
+from . import ansi
+
 FILE_MAGIC = b"ElfFile\x00"
 CHUNK_MAGIC = b"ElfChnk\x00"
 CHUNK_SIZE = 0x10000
@@ -48,7 +50,7 @@ BEYOND_NOTE = "record(s) the file header does not account for"       # more was 
 LEFT_NOTE = "record(s) found past the end of a chunk's records"      # an earlier use's, not the log's own
 
 
-CODE_PAGE_NOTE = "ANSI string(s) are not UTF-8 and are read as Windows-1252"     # read, if not surely right
+CODE_PAGE_NOTE = "ANSI string(s) are not UTF-8 and are read as"     # read, if not surely right
 EARLIER_USE = ("left from an earlier use of the chunk; its time and record number may be another's, which Windows began "
                "to write over it")
 NEWER = "its number is after every other record's of the log, so the chunk's header may be behind"
@@ -718,7 +720,7 @@ class Left:
 
     def tell(self, problems: list[str]) -> None:
         if self.guessed:
-            problems.append(f"{self.guessed} {CODE_PAGE_NOTE}: a log does not record their code page, so where the "
+            problems.append(f"{self.guessed} {CODE_PAGE_NOTE} {', '.join(ansi.page().how())}. A log does not record their code page, so where the "
                             f"program that wrote one used another, its letters past plain ASCII are others")
         newer = [n for n, written in self.lost if self.newer(n, written)]
         if newer:

@@ -68,30 +68,37 @@ class Page:
         self.texts += 1
         return codepages.text(raw, codepages.number(found["ansi"]) if found else GUESS)
 
+    def how(self) -> tuple[str, str]:
+        """(the codec, where it is from in words)."""
+        from .cli import _printable
+
+        found = self.found()
+        return (codepages.number(found["ansi"]) if found else GUESS,
+                f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found and found["basis"] == "system"
+                else f"which is a guess: it is that of {_printable(found['source'])}, which is not in the folder of a Windows" if found
+                else "which is a guess: the code page of a Windows was not found here")
+
     def tell(self, result) -> None:
         """Say it in an ops.Result: in its summary, `old_texts`, and in a note."""
         if not self.texts:
             return
-        found = self.found()
-        codec = codepages.number(found["ansi"]) if found else GUESS
+        found, (codec, why) = self.found(), self.how()
         result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": found["basis"] if found else "guessed", "source": found and found["source"]}
-        from .cli import _printable
-
-        why = (f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found and found["basis"] == "system"
-               else f"which is a guess: it is that of {_printable(found['source'])}, which is not in the folder of a Windows" if found
-               else "which is a guess: the code page of a Windows was not found here")
         result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), f"{SAID}{self.texts} read as {codec}, {why}"]
 
 
-def text(raw: bytes) -> str:
-    """A text in the system's ANSI code page, for the analysis that runs now."""
-    if raw.isascii():
-        return raw.decode("ascii")
+def page() -> Page:
+    """That of the analysis that runs now."""
     from . import account
 
     run = account.current()
     while run is not None:
         if run.page is not None:
-            return run.page.text(raw)
+            return run.page
         run = run.outer
-    return codepages.text(raw, GUESS)
+    return Page(())
+
+
+def text(raw: bytes) -> str:
+    """A text in the system's ANSI code page, for the analysis that runs now."""
+    return raw.decode("ascii") if raw.isascii() else page().text(raw)
