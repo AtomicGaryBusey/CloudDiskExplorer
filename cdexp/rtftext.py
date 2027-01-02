@@ -39,8 +39,9 @@ def _lines(text: str) -> str:
     return _lines(text)
 
 
-def rtf_text(raw) -> str:
-    """The text of a document: \\par and \\line as line breaks; font, colour and style tables, pictures, and \\* destinations dropped."""
+def rtf_text(raw, said: list | None = None) -> str:
+    """The text of a document: \\par and \\line as line breaks; font, colour and style tables, pictures, and \\* destinations dropped.
+    `said` gets what is to be said of its character set, if that is a guess."""
     if isinstance(raw, str):
         raw = raw.encode("cp1252", "replace")
     raw = bytes(raw[:MAX_SOURCE])
@@ -50,6 +51,7 @@ def rtf_text(raw) -> str:
     own, default, font = "cp1252", None, None
     fonts = bounded.Table(MAX_FONTS)            # \fN -> its codec
     table, defined = False, None                # within the font table, and the font it is at
+    unknown, guessed = None, None               # the number of the document's code page where it is none that is known; and that of text that was read without it
     held, page = bytearray(), own               # bytes of text not decoded yet, and their codec
 
     def done():
@@ -58,8 +60,10 @@ def rtf_text(raw) -> str:
             held.clear()
 
     def add(data: bytes):
-        nonlocal page
+        nonlocal page, guessed
         codec = fonts.get(font) or own
+        if codec == "cp1252" and not fonts.get(font) and not data.isascii():
+            guessed = unknown
         if codec != page:
             done()
             page = codec
@@ -97,7 +101,8 @@ def rtf_text(raw) -> str:
             if word in DOCUMENT:
                 own = codepages.number(DOCUMENT[word]) or own
             elif word == b"ansicpg":
-                own = codepages.number(value) or own
+                known = codepages.number(value)
+                own, unknown = known or own, value if known is None else None
             elif word == b"deff":
                 default = font = value
             elif word == b"f":
@@ -130,5 +135,7 @@ def rtf_text(raw) -> str:
                 text, pending = text[pending:], max(0, pending - len(text))
             add(text)
     done()
+    if guessed is not None and said is not None:
+        said.append(f"its RTF names the code page {guessed}, which is not known: its text was read as Windows-1252, which is a guess")
     # a letter past U+FFFF is two \u, each half of a pair; a half alone is no letter
     return _lines("".join(out).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace"))

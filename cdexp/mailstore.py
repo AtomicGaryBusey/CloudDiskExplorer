@@ -359,7 +359,7 @@ def body_of(message, said: list | None = None) -> tuple[str | None, str]:
         return "html", html_text(source, said=said)
     source = _call(message, "rtf_body")
     if source:
-        return "rtf", rtf_text(source)
+        return "rtf", rtf_text(source, said)
     return None, ""
 
 

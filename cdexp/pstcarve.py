@@ -727,7 +727,7 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
             # compressed RTF ([MS-OXRTFCP]), decompressed here: libpff does not for a carved message (rtfcomp)
             from . import rtfcomp
             try:
-                body, form = mailstore.rtf_text(rtfcomp.decompress(bytes(m["rtf"]))), "rtf"
+                body, form = mailstore.rtf_text(rtfcomp.decompress(bytes(m["rtf"])), of_charset), "rtf"
             except rtfcomp.RtfError as exc:
                 rtf_problem = str(exc)
         missing = [name for name in m.get("subnodes") or [] if name in ("display_to", "subject")]

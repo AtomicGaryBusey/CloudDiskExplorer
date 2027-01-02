@@ -18,7 +18,7 @@ import datetime
 import hashlib
 import re
 
-from . import cfb, mailstore
+from . import cfb, codepages, mailstore
 
 MAX_FILE = 64 << 20
 MAX_STREAM = 1 << 20
@@ -67,9 +67,9 @@ def _rtf_end(buf: bytes, start: int) -> int:
     return at
 
 
-def _row(source, note_id, created, modified, text, rtf, note):
+def _row(source, note_id, created, modified, text, rtf, note, guess=()):
     return {"source": source, "note_id": note_id, "id_time": id_time(note_id), "created": created,
-            "modified": modified, "text": text, "rtf": rtf, "note": note}
+            "modified": modified, "text": text, "rtf": rtf, "note": "; ".join([*([note] if note else []), *guess]) or None, **(codepages.GUESS if guess else {})}
 
 
 def read_snt(data: bytes, notes: list):
@@ -82,7 +82,7 @@ def read_snt(data: bytes, notes: list):
     for storage in sorted((i for i in top if i.kind == 1), key=lambda i: (i.created or 0, i.name))[:MAX_NOTES]:
         streams = {item.name: item for item in compound.children(storage) if item.kind == 2}
         text = rtf = None
-        problem = []
+        problem, guess = [], []
         try:
             text = _utf16(compound.read(streams["3"], MAX_STREAM)) if "3" in streams else None
         except ValueError as exc:
@@ -97,9 +97,9 @@ def read_snt(data: bytes, notes: list):
             # engineering review's D-410). An older copy that differs is shown, as it says
             live_rtf.add(hashlib.sha256(rtf[:_rtf_end(rtf, 0)]).digest())
         if text is None and rtf:
-            text = _lines(mailstore.rtf_text(rtf))
+            text = _lines(mailstore.rtf_text(rtf, guess))
         stored.append(storage.name)
-        yield _row("storage", storage.name, storage.created, storage.modified, text, bool(rtf), "; ".join(problem) or None)
+        yield _row("storage", storage.name, storage.created, storage.modified, text, bool(rtf), "; ".join(problem) or None, guess)
     named = []
     if "Metafile" in by_name:
         try:
@@ -136,6 +136,8 @@ def _carve(compound, live_rtf):
             found += 1
             if found > MAX_NOTES:
                 return
-            yield _row("free space", None, None, None, _lines(mailstore.rtf_text(raw)), True,
+            guess = []
+            text = _lines(mailstore.rtf_text(raw, guess))
+            yield _row("free space", None, None, None, text, True,
                        f"RTF at offset {start} of the {where}, in space no live note holds: a deleted note, or an "
-                       f"older copy of one")
+                       f"older copy of one", guess)

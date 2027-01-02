@@ -4,7 +4,9 @@ import types
 
 import pytest
 
-from cdexp import codepages, mailstore, pstcarve, rtftext
+from test_stickynotes import snt
+
+from cdexp import codepages, mailstore, pstcarve, rtftext, stickynotes
 from cdexp.mailstore import html_text
 from cdexp.rtftext import rtf_text
 
@@ -137,3 +139,32 @@ def test_a_text_of_an_old_store_is_in_the_page_that_its_message_gives():
     read = lambda *more: pstcarve.properties(_context([(0x37, pstcarve.PT_STRING8, subject), *more]))[0x37][1]          # noqa: E731
     assert read((0x3FFD, 3, 1251)) == "Привет" and read((0x3FDE, 3, 1251)) == "Привет" and read((0x3FDE, 3, 1252), (0x3FFD, 3, 1251)) == "Привет"
     assert read() == read((0x3FFD, 3, 4242)) == "Ïðèâåò"
+
+
+@pytest.mark.parametrize(("head", "fonts", "raw", "number"), [
+    (rb"\ansi\ansicpg99999", rb"{\f0 A;}", rb"\'e9", 99999), (rb"\ansi\ansicpg0", rb"{\f0 A;}", rb"\f0 \'e9", 0), (rb"\ansi\ansicpg99999", rb"{\f0 A;}", b"\xe9", 99999),
+    (rb"\ansi\ansicpg99999", rb"{\f0 A;}", b"cafe \\u233?", None), (rb"\ansi", rb"{\f0 A;}", rb"\'e9", None), (rb"\ansi\ansicpg1251", rb"{\f0 A;}", rb"\'e9", None),
+    (rb"\mac\ansicpg99999", rb"{\f0 A;}", rb"\'8e", None), (rb"\ansi\ansicpg99999", rb"{\f0\fcharset204 A;}", rb"\f0 \'e9", None),
+    (rb"\ansi\ansicpg99999", rb"{\f0\cpg1252 A;}", rb"\f0 \'e9", None),
+    (rb"\ansi\ansicpg99999", rb"{\f0\fcharset1 A;}", rb"\f0 \'e9", 99999), (rb"\ansi\ansicpg99999", rb"{\f0\fcharset0 A;}", rb"\f0 \'e9", None), (rb"\ansi\ansicpg99999\ansicpg1252", rb"{\f0 A;}", rb"\'e9", None)])
+def test_a_code_page_that_is_not_known_is_said(head, fonts, raw, number):
+    """Only where letters were read with it: a font can give its own character set, and \\u needs none."""
+    said = []
+    assert rtf_text(_rtf(raw, fonts, head), said) == rtf_text(_rtf(raw, fonts, head))
+    assert said == ([] if number is None else [f"its RTF names the code page {number}, which is not known: its text was read as Windows-1252, which is a guess"])
+
+
+def test_a_message_and_a_sticky_note_say_it():
+    raw = _rtf(rb"caf\'e9", head=rb"\ansi\ansicpg99999")
+    live = mailstore._message(types.SimpleNamespace(plain_text_body=None, html_body=None, rtf_body=raw), "/Inbox")
+    packed = len(raw).to_bytes(4, "little")
+    carved = pstcarve.as_messages([{"offset": 1, "how": "a block", "rtf": (len(raw) + 12).to_bytes(4, "little") + packed + b"MELA" + bytes(4) + raw}], bodies=True)[0]
+    assert carved["body"] == "café"
+    older = _rtf(rb"old caf\'e9", head=rb"\ansi\ansicpg88888")
+    notes = list(stickynotes.read_snt(snt([("a1b2", raw, "")], ["a1b2"], older), []))
+    assert [row["text"] for row in notes] == ["café", "old café"]
+    for row, number in ((live, 99999), (carved, 99999), (notes[0], 99999), (notes[1], 88888)):
+        assert f"names the code page {number}, which is not known" in row["note"] and (row["text_encoding"], row["text_encoding_basis"]) == ("cp1252", "guessed"), row
+    assert notes[1]["note"].startswith("RTF at offset ")
+    (known,) = stickynotes.read_snt(snt([("a1b2", _rtf(rb"caf\'e9"), "")], ["a1b2"]), [])
+    assert known["note"] is None and "text_encoding" not in known
