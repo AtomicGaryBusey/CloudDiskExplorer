@@ -175,6 +175,8 @@ def _own_version(index, read, path: str, value: str, used: Counter, app: str) ->
     entry = next((row for row in index.lookup_all(path, case_insensitive=True) if row["kind"] == "file" and not row["deleted"]), None)
     if entry is None:
         raise ValueError("it is not there, or is a link")
+    if (entry["size"] or 0) > MAX_OWN:          # before it is opened: a compressed one can be unpacked whole for its first piece
+        raise ValueError(f"{entry['size']} bytes, more than {MAX_OWN}")
     pieces, size = [], 0
     for piece in read(entry):           # what is read counts: the size that the disk gives can be a lie
         size += len(piece)

@@ -219,6 +219,14 @@ def test_what_is_read_for_one_app_takes_nothing_from_another(tmp_path, monkeypat
     assert notes == ["Claude Code: the version of 2 more is not read: 8000 bytes were read for this app"]
 
 
+def test_a_file_that_is_too_large_is_not_opened(tmp_path):
+    path = "/Applications/Claude.app/Contents/Info.plist"
+    index = _index(tmp_path, {path: (aiinstalled.MAX_OWN + 1, 1, 1)})
+    rows, *_ = aiagents.find(index)
+    opened = []
+    assert aiinstalled.own_versions(rows, index, opened.append) == [f"{path}: the version is not known: 1048577 bytes, more than 1048576"] and opened == []
+
+
 def test_what_is_not_understood_counts_too(tmp_path, monkeypatch):
     monkeypatch.setattr(aiinstalled, "MAX_OWN_BYTES", 20_000)
     got, notes = _own(tmp_path, {f"/p{n}/node_modules/@openai/codex/package.json": b"?" * 20_000 for n in range(3)})
