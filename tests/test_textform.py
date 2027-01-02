@@ -129,3 +129,14 @@ def test_a_form_that_is_longer_is_found_across_two_pieces():
     for cut in range(195, 215):
         regex, names, overlap = grep.compile_search(["ééé"], [], [], False)
         assert [hit["offset"] for hit in grep.search([data[:cut], data[cut:]], regex, names, overlap)] == [200], cut
+
+
+def test_an_export_says_that_only_the_form_of_an_accent_differs(tmp_path):
+    from cdexp import files
+
+    composed, decomposed = "/a/caf\u00e9.txt", "/a/cafe\u0301.txt"
+    taken = {tmp_path / composed[1:]: composed}
+    said = files._clash_reason(tmp_path / decomposed[1:], decomposed, taken)
+    assert said == f"renamed: {composed} has the same name with its accents stored in another form (the output folder does not tell the two apart)"
+    assert "already in the output folder" in files._clash_reason(tmp_path / "a/cafe.txt", "/a/cafe.txt", taken)
+    assert files._clash_reason(tmp_path / "a/CAF\u00c9.txt", "/a/CAF\u00c9.txt", taken).startswith("renamed: case collision with")

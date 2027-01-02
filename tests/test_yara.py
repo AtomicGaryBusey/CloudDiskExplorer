@@ -200,3 +200,15 @@ def test_under_without_its_leading_slash_is_the_roots_folder(tmp_path):
         picked = ops._selected_files(ix, types.SimpleNamespace(under=under))
         assert [r["path"] for r in picked] == ["/Users/a.txt"], under
     assert len(ops._selected_files(ix, types.SimpleNamespace(under=None))) == 2
+
+
+@pytest.mark.parametrize("encode", [lambda text: text.encode("cp1251"), lambda text: "\ufeff".encode() + text.replace("Секрет", "secret").encode(),
+                                    lambda text: b"\xff\xfe" + text.replace("Секрет", "secret").encode("utf-16-le")])
+def test_rules_in_an_old_character_set_and_with_a_byte_order_mark(tmp_path, monkeypatch, encode):
+    """A string of cp1251 finds the same bytes, as in YARA itself; it was made U+FFFD, and found nothing. A mark at the start was a syntax error."""
+    session = _session(tmp_path, monkeypatch, {"/a.txt": "это Секрет".encode("cp1251"), "/b.txt": b"a secret"})
+    rules = tmp_path / "a.yar"
+    rules.write_bytes(encode('// примечание\nrule a { meta: d = "Секрет" strings: $a = "Секрет" condition: $a }'.replace("примечание", "x")))
+    (row,) = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)]), lambda m: None).rows
+    found = "/a.txt" if encode("я") == b"\xff" else "/b.txt"
+    assert (row["path"], row["rule"]) == (found, "a") and "d" in json.loads(row["meta"])

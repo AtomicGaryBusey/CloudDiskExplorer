@@ -39,6 +39,7 @@ import {
 import { api, isLocked, type AnalysisKind, type CarvePlan, type CollectTarget, type DiskInfo, type Job } from "./api";
 import type { DiskState } from "./ExplorerTree";
 import { stampedFolder } from "./format";
+import { rulesText } from "./text";
 import { CARVE_TYPES, CarveFields, carveProblem } from "./CarveFields";
 import { DiffEstimate } from "./DiffEstimate";
 
@@ -1625,7 +1626,7 @@ export function AnalysisDialog({
                          onChange={(e) => {
                            const file = e.target.files?.[0];
                            if (!file) return;
-                           file.text().then((t) => { setYaraRules(t); setYaraFile(file.name); });
+                           file.arrayBuffer().then((data) => { setYaraRules(rulesText(new Uint8Array(data))); setYaraFile(file.name); });
                          }} />
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Names (--name)" hint="* and ?, any case; empty: every file" style={{ flex: 1 }}>

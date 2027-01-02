@@ -108,6 +108,14 @@ function unmarkedScript(bytes: Uint8Array): string | null {
   return fits.length === 1 ? fits[0][0] : null;
 }
 
+/** The text of a YARA rules file, as cdexp/yarascan.py source() reads it: a byte that is not UTF-8 becomes \\xNN, which finds that same byte. */
+export function rulesText(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  return strict(bytes, "utf-8", false)
+    ?? Array.from(bytes, (b) => (b < 128 ? String.fromCharCode(b) : `\\x${b.toString(16)}`)).join("");
+}
+
 /** The text and how it was read. With no encoding `chosen`: a byte order mark's, else UTF-16 where every second byte says so, else
  * UTF-8 where the bytes are valid in it, else the code page of the disk's own system (`system`, by Python's name), else Windows-1252. */
 export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system = ""): { text: string; encoding: string } {

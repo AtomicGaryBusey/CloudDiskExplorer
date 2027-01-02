@@ -5004,7 +5004,7 @@ cdexp yara webserver --rules ~/rules/ --under /var/www --exclude "*/node_modules
 
 | Option | Meaning |
 |---|---|
-| `--rules PATH` | A rule file or folder. Can be repeated |
+| `--rules PATH` | A rule file or folder. Can be repeated. In a file that is not UTF-8, a string finds the bytes that it has in the file |
 | `--name GLOB`, `--under FOLDER`, `--exclude GLOB` | Which files to scan |
 | `--deleted` | `include`, `exclude`, or `only` deleted files |
 | `--max-size BYTES` | Do not scan larger files (default 256 MiB); they are counted |

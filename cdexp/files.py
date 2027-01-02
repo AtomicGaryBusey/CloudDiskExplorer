@@ -18,7 +18,7 @@ from . import bulkhash
 from .disk import Volume
 from .names import escape_component, escape_lone_surrogates, unescape_lone_surrogates
 from .winpath import LONG_PATH, _extended, io_path, sqlite_path, sqlite_uri  # noqa: F401 (re-exported)
-from . import account, neverread, private, rawread, seeking, sparse, unread
+from . import account, neverread, private, rawread, seeking, sparse, textform, unread
 
 WINDOW = 64 << 20   # prefetch this much of a file at a time
 READ = 4 << 20
@@ -1925,10 +1925,15 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
     if other is None and isinstance(taken, dict) and candidate not in taken:
         folded = str(candidate).casefold()
         other = next((was for written, was in taken.items() if str(written).casefold() == folded), None)
+        if other is None and not folded.isascii():
+            form = textform.key(str(candidate))
+            other = next((was for written, was in taken.items() if textform.key(str(written)) == form), None)
     if other is not None and not other.startswith("/"):          # not a file of the evidence: the manifest
         return f"renamed: that output name is {other}'s"
     if other is not None and other != path and other.casefold() == path.casefold():
         return f"renamed: case collision with {other} (the output folder does not tell case apart)"
+    if other is not None and other != path and textform.key(other) == textform.key(path):
+        return f"renamed: {other} has the same name with its accents stored in another form (the output folder does not tell the two apart)"
     if other is not None and other != path:
         return f"renamed: {other} has the same output name (two names that become one once made valid here)"
     if other is not None:

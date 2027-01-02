@@ -11,9 +11,9 @@ import pytest
 MODULE = Path(__file__).resolve().parent.parent / "frontend" / "src" / "text.ts"
 RUN = """
 import { readFileSync } from "node:fs";
-const { decodeText, ENCODINGS, DOS } = await import(process.argv[1]);
+const { decodeText, ENCODINGS, DOS, rulesText } = await import(process.argv[1]);
 const asked = JSON.parse(readFileSync(0, "utf-8"));
-console.log(JSON.stringify(asked.map(([data, cut, chosen, system]) => decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system))
+console.log(JSON.stringify(asked.map(([data, cut, chosen, system]) => chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system))
   .concat(ENCODINGS.map(([id]) => DOS[id] ? id : new TextDecoder(id).encoding))));
 """
 
@@ -108,3 +108,12 @@ def test_names_from_right_to_left_keep_their_place_and_their_extension():
     assert '<bdi key={i} dir="ltr">' in source["PathText"]
     assert all('<bdi dir="ltr">{displayName(e' in source[name] for name in ("FileGrid", "ExplorerTree"))
     assert all("<PathText path=" in source[name] for name in ("FileGrid", "ResultsView", "PropertiesPane")) and 'unicodeBidi: "plaintext"' in source["FileViewer"]
+
+
+def test_a_rules_file_is_read_as_the_command_reads_it():
+    from cdexp import yarascan
+
+    rule = 'rule a { strings: $a = "Секрет" condition: $a }'
+    files = [rule.encode(), rule.encode("utf-8-sig"), b"\xff\xfe" + rule.encode("utf-16-le"), b"\xfe\xff" + rule.encode("utf-16-be"), rule.encode("cp1251")]
+    texts = _node([(raw, False, "rules") for raw in files])[:len(files)]
+    assert texts[:4] == [rule] * 4 and texts == [yarascan.source(raw) for raw in files] and '"\\xd1\\xe5' in texts[4]

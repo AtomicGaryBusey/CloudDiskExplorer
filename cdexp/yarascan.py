@@ -14,6 +14,7 @@ name that are not UTF-8 are U+FFFD in them.
 
 from __future__ import annotations
 
+import codecs
 import json
 from pathlib import Path
 
@@ -37,6 +38,15 @@ def engine():
     except ImportError:
         raise RulesError('YARA scanning needs YARA-X: pip install -e ".[yara]" in the checkout (or yara-x)') from None
     return yara_x
+
+
+def source(data: bytes) -> str:
+    """The text of a rules file. Windows editors put a byte order mark before it, or save UTF-16. In a file of an old character set, each byte that is not
+    UTF-8 becomes \\xNN, which finds that same byte, as YARA itself does: replaced by U+FFFD, a string with such letters found nothing without a word."""
+    for mark, codec in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
+        if data.startswith(mark):
+            return data[len(mark):].decode(codec, "backslashreplace" if codec == "utf-8" else "replace")
+    return data.decode("utf-8", "backslashreplace")
 
 
 def rule_files(paths: list[str]) -> list[Path]:
@@ -94,7 +104,7 @@ def compile_rules(paths: list[str] | None = None, text: str | None = None):
                 raise RulesError(f"the rules are more than {MAX_RULES_TEXT} bytes")
             compiler.add_include_dir(str(path.parent))
             compiler.new_namespace(str(path))
-            compiler.add_source(data.decode("utf-8", "replace"), origin=str(path))
+            compiler.add_source(source(data), origin=str(path))
             sources += 1
         rules = compiler.build()
     except yara_x.CompileError as exc:
