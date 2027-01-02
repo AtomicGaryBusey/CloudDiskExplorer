@@ -343,7 +343,7 @@ OF_WINDOWS = ("system32", "ntuser.dat", "winevt", "prefetch", "appdata", "$recyc
 
 
 class Index:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, any_thread: bool = False):
         self.path = path
         self.sizes_unknown = 0          # sizes past SQLite's 64-bit INTEGER, stored as its largest value (_insert)
         self.stays = False              # kept beside the index whose place it could not take (_put_or_keep)
@@ -351,7 +351,7 @@ class Index:
         self._folded: dict = {}         # {(folder, length): {upper-cased: names}} for _lookup_folded
         self._folded_held, self._folded_at = 0, -1
         self._named = False             # whether the database has find's own comparison of names
-        self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
+        self.db = sqlite3.connect(sqlite_path(path), check_same_thread=not any_thread)     # a long path on Windows (winpath)
         try:
             self._add_exact()
             self.db.executescript(SCHEMA)

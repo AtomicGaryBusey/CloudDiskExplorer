@@ -30,10 +30,10 @@ from ..ewf import EwfDisk
 from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, detect_filesystem, encryption_of, holds_note,
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
-from ..index import SCHEMA, Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
+from ..index import Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
 from .. import nameencoding, seeking, sourcereads
 from ..unread import met
-from ..winpath import sqlite_path, sqlite_uri
+from ..winpath import sqlite_uri
 
 
 _ENCRYPTION_NAMES = {"bitlocker": "BitLocker", "luks": "LUKS", "archive": "password-protected archive",
@@ -542,13 +542,7 @@ class SharedIndex(Index):
     """An Index whose SQLite connection may be used from any thread (callers hold index_lock)."""
 
     def __init__(self, path: Path):
-        self.path = path
-        self.db = sqlite3.connect(sqlite_path(path), check_same_thread=False)
-        try:
-            self.db.executescript(SCHEMA)
-        except BaseException:
-            self.db.close()                 # as Index: not a usable index, nothing for a caller to close
-            raise
+        super().__init__(path, any_thread=True)     # made by hand here, it had nothing of what Index got later: such a look-up was an internal error
         self.db.row_factory = row_factory(self.db)
 
 

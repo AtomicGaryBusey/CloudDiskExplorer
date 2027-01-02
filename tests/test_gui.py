@@ -1589,6 +1589,34 @@ def test_finds_answer_says_which_build_of_the_index_it_is_of(server, env, fat_im
     assert server.json("GET", vol_url("t", label, "find", pattern="*", offset=1, index_build=build))
 
 
+def test_names_outside_ascii_are_found_and_looked_up_as_on_the_command_line(server, tmp_path):
+    """The GUI's index was made by hand, and had nothing of what Index got later: each search with an "s" or a letter outside ASCII, and a
+    path with such a letter that is not there, was an internal error."""
+    import zipfile
+
+    from cdexp import index
+
+    names = ("hosts", "Stra\u00dfe.txt", "\u041e\u0442\u0447\u0451\u0442.txt")
+    with zipfile.ZipFile(tmp_path / "n.zip", "w") as made:
+        for name in names:
+            made.writestr(name, "x")
+    server.json("POST", "/api/disks", {"name": "n", "url": str(tmp_path / "n.zip")}, expect=201)
+    job = server.json("POST", vol_url("n", "0", "index"), {}, expect=202)["job"]
+    if job:
+        server.wait_job(job["id"])
+    for pattern, name in (("HOSTS", names[0]), ("strasse*", names[1]), ("\u041e\u0422\u0427\u0401\u0422*", names[2])):
+        assert [row["name"] for row in server.json("GET", vol_url("n", "0", "find", pattern=pattern))] == [name], pattern
+    state = server.app.volume("n", "0")
+    with state.index_lock:
+        shared = state.require_index()
+        made = index.Index(shared.path)
+        missing = set(vars(made)) - set(vars(shared))
+        made.db.close()
+        assert not missing
+        assert [row["name"] for row in shared.lookup_all("/\u043e\u0442\u0447\u0451\u0442.TXT", case_insensitive=True)] == [names[2]]
+        assert shared.lookup_all("/\u00c4rger", case_insensitive=True) == []
+
+
 def test_the_caches_folders_are_listed_and_cleared_when_asked(server, env):
     """Feature cache-folders, as `cdexp cache` does; its rules are in tests/test_cachefolders.py."""
     from cdexp import case

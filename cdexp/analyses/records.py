@@ -1496,7 +1496,8 @@ def run_browser_history(session, opts, log) -> Result:
                                 + ". Those can have been removed from the history since, or are of a browser whose history is not here. The others have same_as"
                                 + (f"; visits_once: {left_as_copies[0]} of them left out" if visits_once else " (visits_once leaves them out)"))
         if past_copies[0]:
-            result.notes.append(f"{past_copies[0]} event(s) past the first {MAX_COPY_KEYS} of profiles with older copies{" or a program's copy" if only_copied else ""} were not compared: they can have copies without same_as")
+            programs = " or a program's copy" if only_copied else ""
+            result.notes.append(f"{past_copies[0]} event(s) past the first {MAX_COPY_KEYS} of profiles with older copies{programs} were not compared: they can have copies without same_as")
         driven = collections.Counter(program for path in found if (program := browsers.driven_by(path)))
         if driven:
             result.summary["driven_by"] = dict(driven.most_common())
