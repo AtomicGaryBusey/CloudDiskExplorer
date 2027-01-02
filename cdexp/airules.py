@@ -30,9 +30,10 @@ FOLDERS = {
 # and the folders in it
 KINDS = {"rules": "rule", "steering": "rule", "instructions": "rule", "commands": "command", "command": "command", "prompts": "command", "workflows": "command",
          "agents": "subagent", "agent": "subagent", "memory": "memory", "memories": "memory", "skills": "skill", "skill": "skill"}
-NAMES = {
-    "claude.md": "Claude Code", "claude.local.md": "Claude Code", "agents.md": "several", "agents.override.md": "Codex", "gemini.md": "Gemini CLI", "qwen.md": "Qwen Code",
+WRITTEN = {                     # as the apps write them: `collect` goes by it on ext
+    "CLAUDE.md": "Claude Code", "CLAUDE.local.md": "Claude Code", "AGENTS.md": "several", "AGENTS.override.md": "Codex", "GEMINI.md": "Gemini CLI", "QWEN.md": "Qwen Code",
     ".cursorrules": "Cursor", ".windsurfrules": "Windsurf", ".clinerules": "Cline", ".roorules": "Roo Code", "copilot-instructions.md": "GitHub Copilot"}
+NAMES = {name.lower(): app for name, app in WRITTEN.items()}
 ALL_ACCOUNTS = {"claudecode", "claude-code"}            # folders of an administrator's CLAUDE.md
 PLUGINS = {"plugins", "extensions", "marketplaces", "installed-plugins"}
 
@@ -59,6 +60,16 @@ MANY_FORMS = 8                  # different forms of ideographs in one file: a n
 _HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
 _RUN = re.compile(r"(?:^|(?<=[\s\ufeff]))!`[^`\n]+`")
+
+
+def patterns() -> list[str]:
+    """The patterns of `collect` for these files. Of a skill all is taken: its programs are beside its text."""
+    found = [f"/**/{name}" for name in WRITTEN] + ["/**/.clinerules/**/*.md", "/**/Cline/Rules/**/*.md"]
+    for folder in FOLDERS:
+        for name, kind in KINDS.items():
+            found += [f"/**/{folder}/**/{name}/**"] if kind == "skill" else [f"/**/{folder}/**/{name}/**/*.md", f"/**/{folder}/**/{name}/**/*.mdc"]
+        found.append(f"/**/{folder}/**/rules-*/**/*.md")
+    return found
 
 
 def _what(path: str) -> tuple[str, str, int] | None:

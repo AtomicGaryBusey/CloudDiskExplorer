@@ -1,4 +1,4 @@
-"""The two sets of `collect` for AI agents and AI apps, made from the tables of `ai-agents` (aiplaces.py) and `ai-settings` (aisettings.py), so
+"""The two sets of `collect` for AI agents and AI apps, made from the tables of `ai-agents` (aiplaces.py) and `ai-settings` (aisettings.py, airules.py), so
 that a place is written once.
 
 As in those, a place is looked for wherever it is: in the folder of an account on any system, in an older installation, in a copied profile, and
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 
+from .airules import patterns as rules
 from .aiplaces import APPS
 from .aisettings import SOURCES
 
@@ -46,4 +47,4 @@ def patterns() -> tuple[list[str], list[str]]:
     for source in SOURCES:
         inside = source.inside or ""        # a part of the path, which can begin or end within a name
         taken.append("/**/" + (f"{'' if inside[0] == '/' else '*'}{inside.strip('/')}{'' if inside[-1] == '/' else '*'}/**/" if inside else "") + source.tail)
-    return list(dict.fromkeys(taken)), list(dict.fromkeys(keys))
+    return list(dict.fromkeys(taken + rules())), list(dict.fromkeys(keys))

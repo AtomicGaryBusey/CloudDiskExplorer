@@ -4463,6 +4463,7 @@ cdexp collect web01 -v 1 -t ai-agents -o ./case42-ai
 
 - The places are those of [`ai-agents`](#ai-agents) and [`ai-settings`](#ai-settings), in each account, in an older installation, and in
   each project.
+- Of a skill, the set takes the whole folder, with the programs in it.
 - The set has private conversations. Make sure that your authority for the examination includes them.
 - A message names the files with sign-ins and keys that are there and were not copied. To copy them too, add `-t ai-agents-keys`.
 - **A session, a setting, or the stored data of a desktop app can have a key in it too.** Protect the output.

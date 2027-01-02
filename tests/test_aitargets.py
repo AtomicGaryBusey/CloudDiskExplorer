@@ -6,7 +6,7 @@ import types
 import pytest
 from test_aiagents import _index
 
-from cdexp import aisettings, ops, targets
+from cdexp import airules, aisettings, ops, targets
 from cdexp.aiplaces import APPS
 
 HOME = "/Users/ann"
@@ -47,6 +47,21 @@ def test_each_place_of_the_table_is_in_a_set_or_left_to_another(tmp_path, app):
 def test_each_settings_file_is_taken_in_a_project_too(tmp_path, source):
     path = "/work/app/" + source.tail.replace("*", "one")
     assert _collect(tmp_path, [path, "/work/app/other.json"])[0] == [path]
+
+
+FILES = [
+    "/work/CLAUDE.md", "/work/CLAUDE.local.md", "/work/sub/AGENTS.md", "/work/AGENTS.override.md", "/work/GEMINI.md", "/work/QWEN.md", "/work/.cursorrules", "/work/.windsurfrules", "/work/.clinerules", "/work/.roorules",
+    "/work/.github/copilot-instructions.md", "/work/.github/prompts/a.prompt.md", "/work/.claude/rules/a/b.md", "/work/.claude/commands/a.md", "/work/.claude/agents/a.md", "/work/.claude/skills/s/SKILL.md",
+    "/work/.claude/skills/s/run.sh", "/work/.cursor/rules/a.mdc", "/work/sub/.clinerules/a.md", "/work/.roo/rules-code/a.md", "/work/.kiro/steering/a.md", "/work/.opencode/agent/a.md",
+    "/work/.windsurf/workflows/a.md", "/work/.agents/skills/s/SKILL.md", "/work/.trae/skills/s/run.py", f"{HOME}/Cline/Rules/b.md", f"{HOME}/Documents/Cline/Rules/a.md"]
+
+
+@pytest.mark.parametrize("fs_type", ["ntfs", "ext"])
+def test_the_files_that_steer_an_agent_are_taken_in_a_project_too(tmp_path, fs_type):
+    """All that `ai-settings` lists, and what a skill has beside its text."""
+    others = ["/work/README.md", "/work/skills/s/run.sh", "/work/.claude/notes.md", "/work/.cursor/extensions/x/README.md", "/work/.github/workflows/a.yml"]
+    assert _collect(tmp_path, [*FILES, *others], fs_type=fs_type)[0] == sorted(FILES)
+    assert [path for path in FILES if not airules._what(path)] == ["/work/.claude/skills/s/run.sh", "/work/.trae/skills/s/run.py"] and not any(map(airules._what, others))
 
 
 @pytest.mark.parametrize("path", ["/etc/github-copilot/policy.d/one.json", "/ProgramData/GitHub-Copilot/policy.d/one.json", f"{HOME}/AppData/Roaming/Code/User/profiles/one/mcp.json",
