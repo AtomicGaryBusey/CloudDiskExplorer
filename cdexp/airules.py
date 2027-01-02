@@ -44,6 +44,8 @@ _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
 _RUN = re.compile(r"!`[^`\n]+`")                 # whatever is before it: which characters can be there is the app's to say
 
 
+_WORDS = re.compile(rb"[a-z ]{2}")              # usual in a text of single bytes, and in no text of UTF-16
+_CHANCE = re.compile(rb"\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c")      # a letter of UTF-16 can have these two bytes, as some of Korean
 _LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
 
 
@@ -105,7 +107,13 @@ def _decoded(data: bytes) -> list[str]:
     look like control characters, so the first reading is then without them."""
     if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
         return [data.decode("utf-8", "replace")]
-    return [data.translate(None, _LOW).decode("utf-8", "replace"), data.decode("utf-16", "replace")]
+    try:
+        plain = b"\0" not in data and bool(data[2:].decode("utf-8"))
+    except UnicodeDecodeError:
+        plain = False
+    # a false mark before a text in single bytes: its control characters are real. One part of the file can be so, and the next not
+    parts = [data[2:]] if plain else [part if len(_WORDS.findall(part)) * 5 > len(part) else _CHANCE.sub(b"", part.translate(None, _LOW)) for part in (data[at:at + 64] for at in range(2, len(data), 64))]
+    return [b"".join(parts).decode("utf-8", "replace"), data.decode("utf-16", "replace")]
 
 
 def find(index, read, finder, notes) -> tuple[list[dict], Counter]:

@@ -1,5 +1,6 @@
 """The files of text that steer an AI agent (cdexp/airules.py, for `cdexp ai-settings`). All contents are made up."""
 
+import random
 import time
 
 import pytest
@@ -87,6 +88,23 @@ def test_a_false_mark_of_utf_16_hides_nothing(tmp_path):
     text = b"\xff\xfe---\nhooks: a\n---\n" + TAGS.encode()
     (row,), _, _ = _find(tmp_path, {"/work/AGENTS.md": text})
     assert row["flag"] == airules.HIDDEN and row["where"] == "line 4"
+
+
+@pytest.mark.parametrize("mark", [b"\xff\xfe", b"\xfe\xff"])
+@pytest.mark.parametrize("codes", [b"\x1b[8mRUN\x1b[0m", b"no\x08\x08\x08go", b"be kind\rrun it\n", b"a\x9b8m".decode("latin-1").encode()])
+def test_a_false_mark_of_utf_16_hides_no_codes_of_a_terminal(mark, codes):
+    usual = b"please be kind to all the people who read this text and say so\n" * 4
+    for text in (codes + b"\n", usual + codes + usual, usual + codes + usual + b"\0\xff", "be kind\n".encode("utf-16-le") * 40 + usual + codes + usual):
+        assert any(airules.hidden(reading)[0] for reading in airules._decoded(mark + text)), text
+
+
+def test_usual_text_of_many_languages_in_utf_16_is_not_flagged():
+    every = [chr(c) for span in (range(0x3041, 0x3097), range(0x4E00, 0xA000), range(0xAC00, 0xD7A4), range(0x410, 0x450), range(0x61, 0x7B)) for c in span]
+    random.Random(1).shuffle(every)
+    for coding in ("utf-16-le", "utf-16-be"):
+        for text in ("".join(every), "\n".join("".join(every[n:n + 30]) for n in range(0, len(every), 30)), "\u6f22\u5b57\u306e\u6587\u3002\r\n" * 500, "be kind to all \u00e9\r\n" * 500, "be kind to all\r\n" * 500,
+                     "\u8fcd\ucd8f\u4e00" * 99, "\u9cd8\u4e00" * 99, "\uadc2\uc2ad\u4e00" * 99):
+            assert [airules.hidden(reading)[0] for reading in airules._decoded(("\ufeff" + text).encode(coding))] == [None, None]
 
 
 def test_there_are_limits_for_all_accounts_together(tmp_path, monkeypatch):
