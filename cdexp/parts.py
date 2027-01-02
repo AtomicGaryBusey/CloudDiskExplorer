@@ -27,6 +27,7 @@ from bisect import bisect_right
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
+from . import codepages
 from .names import file_name
 
 MAX_PARTS = 9999
@@ -184,7 +185,8 @@ def _cab_next(head: bytes) -> tuple[bool, str | None]:
                 end = head.find(b"\0", at)
                 if end < 0:
                     return bool(flags & 1), None
-                names.append(head[at:end].decode("cp1252", "replace"))
+                name, guess = codepages.guessed(head[at:end])
+                names.append(codepages.names([(head[at:end], "cp1252")], [False])[0][0] if guess else name)
                 at = end + 1
             if wanted == 2:
                 return bool(flags & 1), names[0]

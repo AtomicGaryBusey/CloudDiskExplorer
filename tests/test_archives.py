@@ -834,6 +834,14 @@ def test_cabinet_sets(tmp_path, monkeypatch):
     assert fs.entries()[0].info["split"] == "continues into a cabinet that is not here"
 
 
+@pytest.mark.parametrize(("name", "page"), [("データ2.cab", "cp932"), ("données2.cab", "cp1252"), ("данные2.cab", "utf-8")])
+def test_the_next_cabinet_of_a_set_is_found_by_a_name_that_is_not_ascii(name, page):
+    from cdexp import parts
+
+    head = b"MSCF" + bytes(26) + struct.pack("<HHH", 2, 1, 0) + name.encode(page) + b"\0disk 2\0"
+    assert parts._cab_next(head) == (False, name)
+
+
 def _inside(tmp_path, files: dict[str, bytes]) -> str:
     """A zip of these files in a folder, stored: the source around them."""
     import zipfile

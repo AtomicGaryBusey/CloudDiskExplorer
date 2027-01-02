@@ -31,6 +31,8 @@ import re
 import struct
 from dataclasses import dataclass, field
 
+from . import codepages
+
 MAX_SCAN_BYTES = 256 << 20     # bytes one scan reads at most (the caller reads them; see read_range)
 MAX_SIGNATURES = 500_000       # PK signatures looked at, at most: 10 MB of PK 03 04 is 2.6 million
 MAX_MEMBERS = 100_000          # local headers, central entries and end records kept, at most
@@ -70,6 +72,7 @@ class Member:
     external_attributes: int | None = None
     local_header_offset: int | None = None      # as the central entry gives it (from the archive's start)
     comment: str | None = None
+    unnamed: dict = field(default_factory=dict)     # name, comment -> its bytes, where the record says no character set and they are not ASCII
     mismatch: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -87,6 +90,7 @@ class End:
     cd_size: int | None = None
     cd_offset: int | None = None
     comment: str | None = None
+    unnamed: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     disk: int | None = None             # the disk this record is on (EOCD, Zip64 EOCD, locator: the Zip64 EOCD's)
     disks: int | None = None            # locator: the total number of disks
@@ -129,11 +133,30 @@ def _text(raw: bytes, utf8: bool) -> str:
     return raw.decode("utf-8", "replace") if utf8 else raw.decode("cp437")
 
 
+def _read_old_names(records: list) -> None:
+    """Names and comments whose record says no character set, read as codepages.names reads those of an archive: all together, with a note on each record."""
+    places = [(one, what, raw) for one in records for what, raw in one.unnamed.items()]
+    old = []
+    for one, what, raw in places:
+        try:
+            setattr(one, what, raw.decode("utf-8"))
+            one.notes.append(f"{what} in UTF-8 without the UTF-8 flag")
+        except UnicodeDecodeError:
+            old.append((one, what, raw))
+    for (one, what, _), (text, _, said) in zip(old, codepages.names([(raw, "cp437") for _, _, raw in old], [False] * len(old))):
+        setattr(one, what, text)
+        if (said := said.replace("its name says", f"its {what} says")) not in one.notes:
+            one.notes.append(said)
+
+
 def _name(data: bytes, start: int, length: int, utf8: bool, member: Member) -> str:
     if length > MAX_NAME:
         member.notes.append(f"the name is {length} bytes: only the first {MAX_NAME} are given")
         length = MAX_NAME
-    return _text(data[start:start + length], utf8)
+    raw = data[start:start + length]
+    if not utf8 and not raw.isascii():
+        member.unnamed["name"] = raw
+    return _text(raw, utf8)
 
 
 def _extra(raw: bytes, member: Member, central: bool, sizes: list) -> dict:
@@ -281,6 +304,8 @@ def _central(data: bytes, pos: int) -> Member:
     comment = data[start + name_len + extra_len:start + name_len + extra_len + min(comment_len, MAX_COMMENT)]
     if comment:
         m.comment = _text(comment, utf8)
+        if not utf8 and not comment.isascii():
+            m.unnamed["comment"] = comment
     if start + name_len + extra_len + comment_len > len(data):
         m.notes.append("the name, extra field or comment runs past the end of the scanned bytes")
     return m
@@ -293,6 +318,8 @@ def _end(data: bytes, pos: int, sig: bytes) -> End:
         disk, _cd_disk, _here, entries, cd_size, cd_offset, comment_len = struct.unpack_from("<HHHHIIH", data, pos + 4)
         comment = data[pos + 22:pos + 22 + min(comment_len, MAX_COMMENT)]
         e = End("eocd", pos, entries, cd_size, cd_offset, comment.decode("cp437") if comment else None, disk=disk)
+        if not comment.isascii():
+            e.unnamed["comment"] = comment
         if pos + 22 + comment_len > len(data):
             e.notes.append("its comment runs past the end of the scanned bytes")
         return e
@@ -409,6 +436,7 @@ def scan(data: bytes, base: int = 0) -> Scan:
                             f"{MAX_METHOD}, so they are not headers")
     if orphans:
         result.notes.append(f"{orphans} data descriptor signature(s) no streamed member ended at")
+    _read_old_names([*locals_, *centrals, *result.ends])
     try:
         _pair(locals_, centrals, result)
     except Exception as exc:     # a guard: a crafted pair must not end the scan without its records

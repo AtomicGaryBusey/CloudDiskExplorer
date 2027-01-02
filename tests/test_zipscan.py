@@ -132,12 +132,31 @@ def test_names_utf8_with_bit_11_else_cp437():
     data = _zip([("résumé ü.txt", b"r")])
     row = _members(data)[0]
     assert row["name"] == "résumé ü.txt" and row["flags"] == "0x0800"
-    # Clear bit 11 in both copies: the same bytes are now code page 437.
+    # Clear bit 11 in both copies: the same bytes are UTF-8 still, and nothing says so.
     plain = bytearray(data)
     for sig, at in ((b"PK\x03\x04", 6), (b"PK\x01\x02", 8)):
         pos = plain.index(sig)
         struct.pack_into("<H", plain, pos + at, 0)
-    assert _members(bytes(plain))[0]["name"] == "résumé ü.txt".encode().decode("cp437")
+    row = _members(bytes(plain))[0]
+    assert row["name"] == "résumé ü.txt" and row["note"] == "name in UTF-8 without the UTF-8 flag" and row["mismatch"] is None
+
+
+@pytest.mark.parametrize(("name", "page", "comment", "read"), [
+    ("日本語テキスト.txt", "cp932", "メモ", "Shift JIS (cp932), because the archive's names have kana in it"), ("RÉSUMÉ.TXT", "cp437", "Größe", "cp437")])
+def test_names_and_comments_that_say_no_character_set_are_read_together(name, page, comment, read):
+    """Japanese names came as letters and lines of DOS, though the archive's own reader gives them right."""
+    data = bytearray(_zip([("a" * len(name.encode(page)), b"r"), ("b" * 5, b"s")]))
+    data = bytes(data).replace(b"a" * len(name.encode(page)), name.encode(page))
+    data = data[:-2] + struct.pack("<H", len(comment.encode(page))) + comment.encode(page)
+    at = data.index(b"PK\x01\x02")          # the first member's comment too: its length, and the text after its name
+    after = at + 46 + len(name.encode(page))
+    data = data[:at + 32] + struct.pack("<H", len(comment.encode(page))) + data[at + 34:after] + comment.encode(page) + data[after:]
+    size = data.index(b"PK\x05\x06") + 12      # of the directory, which the end record gives
+    data = data[:size] + struct.pack("<I", size - 12 - at) + data[size + 4:]
+    first, second, end = _rows(data)
+    assert first["comment"] == comment and f"its comment says no character set: read as {read}" in first["note"]
+    assert first["name"] == name and end["comment"] == comment and second["name"] == "bbbbb" and second["note"] is None
+    assert f"its name says no character set: read as {read}, which is a guess" in first["note"] and f"its comment says no character set: read as {read}" in end["note"]
 
 
 def test_a_truncated_archive_without_its_end_still_lists_its_local_headers():
