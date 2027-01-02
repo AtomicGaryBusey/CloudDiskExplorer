@@ -1699,6 +1699,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
      Done 2027-01-02: older copies of Edge, the profiles of agents' browsers that have a folder of their own, and `visit_source` (Chromium: synced, extension, import, its own agent; Safari: synced). Also the copy of a person's history that Cursor can leave in
      the temporary folder, and the time on a page with the keys pressed (Firefox's `moz_places_metadata`; Chromium's times), and the tabs of Firefox's and Chromium's session files (`cdexp/tabs.py`). Safari's tabs too. Next: the pages before and after
      the one that a tab of Safari showed (`SessionState`); the pages of a chat in Codex. Session files have a collection set of their own, `browser-tabs`, and the set `linux` takes the histories of browsers.
+     `browser-profiles` (`cdexp/browserprofiles.py`, 2027-01-02) lists the browsers and the profiles of each; left there: the names of Safari's profiles, Firefox's `Profile Groups`, installed browsers that no account has started.
   3. **Readers:** open and recent tabs, bookmarks, form entries, cookies and saved sign-ins (the site and the times, never the value), extensions with their permissions,
      site permissions, downloads that `History` no longer has, cache, local storage and IndexedDB (the same LevelDB reader that the AI apps need), text of pages that a browser
      keeps for its own AI features.

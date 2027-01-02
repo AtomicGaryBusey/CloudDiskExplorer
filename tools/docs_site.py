@@ -98,7 +98,7 @@ COMMAND_GROUPS = [
     ("macOS artifacts", ["unified-log", "fsevents", "spotlight", "biome", "ds-store", "recent", "installs", "quarantine",
                          "tcc"]),
     ("Linux artifacts", ["logins", "systemd-journal", "text-logs", "linuxaudit", "packages", "webapps", "containers"]),
-    ("Applications and documents", ["browser-history", "ai-agents", "ai-settings", "mail", "mail-diff", "google-drive", "forte-agent", "sqlite",
+    ("Applications and documents", ["browser-history", "browser-profiles", "ai-agents", "ai-settings", "mail", "mail-diff", "google-drive", "forte-agent", "sqlite",
                                     "doc-meta", "exif", "pcap", "crypto-inventory"]),
     ("Checks", ["check-volume", "check-disk", "check-image", "check-archive", "check-times"]),
     ("File system records and deleted files", ["journal", "logfile", "index-slack", "dedup", "mlog", "ext-deleted",

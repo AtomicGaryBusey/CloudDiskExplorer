@@ -3187,6 +3187,44 @@ possibly was never in the database.
 If there are no rows, a note says why: not read, filtered out, not found, or empty. A file that is encrypted or damaged
 is not read.
 
+### browser-profiles
+
+Lists the browsers that a volume has or had, and the profiles of each. Use it first, to see whose history, cookies, and
+sign-ins there are, and which profiles an AI agent used.
+
+```
+cdexp browser-profiles [-v LABEL] [--format csv|json] [-o FILE] DISK
+```
+
+#### Examples of browser-profiles
+
+```sh
+cdexp browser-profiles mac
+cdexp browser-profiles mac --format json -o profiles.json
+```
+
+#### What browser-profiles shows
+
+cdexp finds the profiles of Chrome, Edge, Brave, Opera, Vivaldi, and other Chromium browsers, of Firefox and Tor Browser, of Safari,
+and of Internet Explorer. It also finds those of web pages in other apps (WebView2), and of Thunderbird.
+
+| Column | What it is |
+|---|---|
+| `user` | The account whose folder the profile is in |
+| `profile`, `path` | The folder of the profile |
+| `profile_name`, `signed_in` | The name that the browser shows, and the accounts that it is signed in to for its own sync |
+| `version`, `made_with` | The version that used the profile last, and the one that made it |
+| `state` | `there`, `deleted`, `only an older copy` (a copy that Edge or Chrome made before an update), or `listed, not there` (the browser's list names it, and it has no folder) |
+| `driven_by` | The tool of an AI agent, or the script library, that made the profile: Playwright, Puppeteer, and others |
+| `created`, `last_used` | Times that the browser wrote |
+| `last_written` | The newest time of the files that `holds` names |
+| `holds` | Which files are there: history, tabs, bookmarks, cookies, sign-ins, form entries, extensions, settings |
+| `older_copies` | The versions of the older copies of the history. [`browser-history`](#browser-history) reads them |
+
+- That a file is there does not show that it was used: a browser makes most of them at its first start.
+- `driven_by` goes by the names of folders. A person can open such a profile, and an agent can drive the profile of a person.
+- Cookies, sign-ins, and form entries are not opened.
+
 ### forte-agent
 
 Shows the data of Forté Agent, a Windows newsreader: accounts, subscribed groups, folders, and articles that it kept.

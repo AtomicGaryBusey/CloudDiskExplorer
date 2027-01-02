@@ -91,6 +91,7 @@ KINDS = {
     "webapps": (None, {"format": "csv", "output": None}),
     "ai-agents": (None, {"format": "csv", "output": None}),
     "ai-settings": (None, {"format": "csv", "output": None}),
+    "browser-profiles": (None, {"format": "csv", "output": None}),
     "linuxaudit": (None, {"path": None, "kinds": None, "all": False, "records": False, "grep": None, "after": None, "before": None, "format": "csv",
                           "output": None}),
     "containers": (None, {"root": None, "format": "csv", "output": None}),
@@ -1197,7 +1198,7 @@ class Analyses:
                  "index-slack": "Index slack", "timeline": "Timeline", "collect": "Collect",
                  "diff": "Compare", "mail-diff": "Compare mail", "logfile": "$LogFile", "dedup": "Deduplication", "mlog": "Metadata log", "check-archive": "Check archive",
                  "fat-orphans": "Orphaned FAT directories", "udf-history": "Earlier UDF directories", "f2fs-deleted": "Deleted F2FS files", "reiserfs-deleted": "Deleted ReiserFS files", "ext-deleted": "Deleted ext inodes", "ext-journal": "ext journal", "owner": "Owner of offsets", "recycle-bin": "Recycle Bin",
-                 "evtx": "Event logs", "browser-history": "Browser history", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "linuxaudit": "Linux audit log", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "ai-agents": "AI agents and apps", "ai-settings": "AI agent settings", "containers": "Containers", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
+                 "evtx": "Event logs", "browser-history": "Browser history", "browser-profiles": "Browsers and profiles", "mail": "Mail stores", "lnk": "Shortcuts", "jumplists": "Jump lists", "ps-history": "PowerShell history", "shellbags": "Shellbags", "exif": "Photo EXIF", "zipscan": "ZIP records", "logins": "Login records", "pcap": "Packet captures", "text-logs": "Text logs", "linuxaudit": "Linux audit log", "systemd-journal": "systemd journal", "doc-meta": "Document metadata", "search-index": "Search index", "explorer": "Explorer history", "sticky-notes": "Sticky Notes", "google-drive": "Google Drive", "free-search": "Free-space search", "nonzero-map": "Non-zero map", "mft-search": "MFT records", "sqlite": "SQLite records", "packages": "Linux packages", "webapps": "Web applications", "ai-agents": "AI agents and apps", "ai-settings": "AI agent settings", "containers": "Containers", "crypto-inventory": "Cryptography inventory", "zfs-history": "ZFS pool history", "clock-changes": "Clock changes", "burns": "Disc burns", "launched": "Programs run", "forte-agent": "Forté Agent news", "hashset": "Hash sets", "prefetch": "Prefetch", "execution": "Execution evidence", "srum": "SRUM", "tasks": "Scheduled tasks", "tcc": "Privacy grants", "biome": "Biome streams", "quarantine": "Downloads (quarantine)", "fsevents": "FSEvents", "persistence": "Persistence", "installs": "Install history", "recent": "Recent items", "ds-store": ".DS_Store files", "spotlight": "Spotlight store", "grep": "Content search", "xfs-deleted": "XFS deleted files", "xfs-log": "XFS log", "yara": "YARA scan", "unified-log": "Unified logs"}[kind] \
             + f" {inner_title(name, state.disk_state.source)} / {label}"    # an inner disk by its file, not its hash
 
         if kind in ("diff", "mail-diff"):
@@ -1339,6 +1340,8 @@ class Analyses:
                 return ops.run_containers(session, opts, log)
             if kind == "ai-agents":
                 return ops.run_ai_agents(session, opts, log)
+            if kind == "browser-profiles":
+                return ops.run_browser_profiles(session, opts, log)
             if kind == "ai-settings":
                 return ops.run_ai_settings(session, opts, log)
             if kind == "webapps":

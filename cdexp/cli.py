@@ -5640,6 +5640,15 @@ def cmd_ai_agents(args):
     session.close()
 
 
+def cmd_browser_profiles(args):
+    """Browsers and their profiles, and whose they are (see ops.run_browser_profiles)."""
+    from . import ops
+
+    session = Session(args)
+    _emit(ops.run_browser_profiles(session, args, log), args.format, args.output)
+    session.close()
+
+
 def cmd_ai_settings(args):
     """What the settings of AI agents start, allow and trust (see ops.run_ai_settings)."""
     from . import ops
@@ -9301,6 +9310,11 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p = disk_command("ai-agents", cmd_ai_agents, "AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which "
                                                  "account, and where their sessions, settings and logs are: by names and times, and from Windows' "
                                                  "lists of installed programs. No session, settings file or key is opened")
+    p.add_argument("--format", choices=["csv", "json"], default="csv")
+    p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
+
+    p = disk_command("browser-profiles", cmd_browser_profiles, "the browsers that the volume has or had and the profiles of each: for which account, in which version, when made and "
+                                                               "last used, what each holds, and which of them a tool of an AI agent made")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
 

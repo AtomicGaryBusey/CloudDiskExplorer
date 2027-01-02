@@ -47,6 +47,9 @@ KNOWN: list[Limit] = [
           "the places read were compared with three published images (Windows XP, 7 and 10), none of which had a program in AppInit_DLLs, AppCertDlls, "
           "SilentProcessExit or a Startup folder, a Group Policy script, or a WMI event subscription other than those of Windows", "a note in each result: \"Not read here: Office add-ins, ...: that none is listed says "
           "nothing of them\"", "tests/test_persistence.py::test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none"),
+    Limit("browser-profiles-known", "browser-profiles", "browsers that are not Chromium, Firefox, Safari or Internet Explorer inside; the old Edge, whose history is in the same WebCacheV01.dat as Internet "
+          "Explorer's and is listed under that name; the names of Safari's profiles; the newer list of profiles of Firefox (`Profile Groups`); and a program of a browser that no account has started", "a note when "
+          "nothing is found, which names this list", "tests/test_browserprofiles.py::test_a_volume_with_none_says_what_was_looked_for"),
     Limit("ai-settings-files", "ai-settings", "settings of AI agents that are not read: files in YAML (Goose, Continue, DeepSeek's desktop app, Kiro's permissions) and JSON5 that is more than "
           "JSON with comments (OpenClaw), what an app keeps in a database (Cursor's and VS Code's `state.vscdb`), policies in the registry and in macOS profiles, options given "
           "when an app is started (`--dangerously-skip-permissions` and others), what rule files and skills say, settings that are deleted, and those behind a link", "a note when nothing is found, and one for "

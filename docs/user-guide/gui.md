@@ -819,6 +819,7 @@ add the corrected time in `time_corrected`. `clock_note` says why.
 | macOS ▸ Privacy grants (TCC)… | `tcc` | CSV, JSON |
 | macOS ▸ Unified logs… | `unified-log` (`after`, `before`, `fast`, `grep`, `process`, `subsystem`, `kinds`, `levels`, `path`) | CSV, JSON |
 | macOS ▸ Downloads (quarantine)… | `quarantine` (`all`) | CSV, JSON |
+| Any volume ▸ Browsers and profiles… | [`browser-profiles`](cli.md#browser-profiles) | CSV, JSON |
 | Any volume ▸ AI agents and apps… | [`ai-agents`](cli.md#ai-agents) | CSV, JSON |
 | Any volume ▸ AI agent settings… | [`ai-settings`](cli.md#ai-settings) | CSV, JSON |
 | Any volume ▸ What starts by itself… | `persistence` (`all`) | CSV, JSON |

@@ -120,6 +120,7 @@ export const ANALYSIS_TITLES: Record<AnalysisKind, string> = {
   webapps: "Web applications",
   "ai-agents": "AI agents and apps",
   "ai-settings": "AI agent settings",
+  "browser-profiles": "Browsers and profiles",
   containers: "Containers",
   "clock-changes": "Clock changes",
   burns: "Disc burns",
@@ -221,6 +222,7 @@ const MENU: { kind: AnalysisKind; label: string; icon: JSX.Element; hint: string
   { group: "Linux", kind: "containers", label: "Containers…", icon: <DocumentSearch16Regular />, hint: "cdexp containers: the containers, pods, images and volumes of Docker, Podman and containerd, with their state, times, mounts, ports and privileges as the engine recorded them, and what nothing names any more" },
   { group: "Linux", kind: "webapps", label: "Web applications…", icon: <DocumentSearch16Regular />, hint: "cdexp webapps: the sites and aliases Apache and nginx serve, and under them Drupal, WordPress, Joomla, phpMyAdmin and the like with their versions" },
   { group: "Any volume", kind: "persistence", label: "What starts by itself…", icon: <DocumentSearch16Regular />, hint: "cdexp persistence: on Windows, Run keys, services and drivers, Winlogon, Startup folders and PowerShell profiles, each with whether its file is there; on macOS, launchd jobs, login items and hooks; on Linux, cron jobs, systemd units, start files and SSH keys" },
+  { group: "Any volume", kind: "browser-profiles", label: "Browsers and profiles…", icon: <DocumentSearch16Regular />, hint: "cdexp browser-profiles: the browsers that the volume has or had and the profiles of each, for which account, in which version, when made and last used, what each holds, and which of them a tool of an AI agent made" },
   { group: "Any volume", kind: "ai-agents", label: "AI agents and apps…", icon: <DocumentSearch16Regular />, hint: "cdexp ai-agents: the AI agents and AI apps that the volume has or had (Claude Code, Codex, Cursor, Copilot and others), for which account, and where their sessions, settings and logs are; no file is opened" },
   { group: "Any volume", kind: "ai-settings", label: "AI agent settings…", icon: <DocumentSearch16Regular />, hint: "cdexp ai-settings: what the settings of AI agents start, allow and trust (hooks, MCP servers, permission checks that are turned off, trusted folders, addresses of requests)" },
   { group: "Any volume", kind: "grep", label: "Search file contents…", icon: <DocumentSearch16Regular />, hint: "cdexp grep: search the contents of the volume's files (by name, folder and deleted state) for text, bytes or regular expressions, in one job" },
@@ -765,6 +767,7 @@ export function AnalysisDialog({
       case "webapps":
       case "ai-agents":
       case "ai-settings":
+      case "browser-profiles":
       case "burns":
       case "forte-agent":
       case "launched":

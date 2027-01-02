@@ -2296,6 +2296,7 @@ HASHSET_SAID = {"match": "by {by}", "md5-only": "by md5 alone: a lead, not set a
 
 # Analyses moved to their own modules (the owner's lifecycle choice of 2026-12-19), their names kept here for callers
 from .analyses.aiagents import (AI_AGENT_COLUMNS, run_ai_agents)  # noqa: E402,F401
+from .analyses.browserprofiles import (BROWSER_PROFILE_COLUMNS, run_browser_profiles)  # noqa: E402,F401
 from .analyses.aisettings import (AI_SETTING_COLUMNS, run_ai_settings)  # noqa: E402,F401
 from .analyses.linuxsoftware import (PACKAGE_COLUMNS, PACKAGE_LOGS, WEBAPP_COLUMNS,  # noqa: E402,F401
                                      run_containers, run_packages, run_webapps)
