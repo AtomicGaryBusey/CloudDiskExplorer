@@ -533,3 +533,26 @@ def test_many_empty_windows_have_the_limit_too(monkeypatch):
     monkeypatch.setattr(tabs, "MAX_PAGES", 50)
     assert "only a part of it read" in of_safari(_aliased({"TabStates": []}, 51), f"{LIBRARY}/LastSession.plist")[1][0]
     assert of_safari(_aliased({"TabStates": []}, 50), f"{LIBRARY}/LastSession.plist")[1] == []
+
+
+@pytest.mark.parametrize("unit", ["{},", "[],", "1,"])
+def test_json_of_very_many_values_is_not_parsed(monkeypatch, unit):
+    """The engineering review of 2027-01-02: 250 KB of a session file could take more than 1 GB of memory."""
+    monkeypatch.setattr(tabs, "MAX_VALUES", 1000)
+    monkeypatch.setattr(tabs.json, "loads", lambda *a: pytest.fail("parsed"))
+    data, notes = ("[" + unit * (1001 if unit == "1," else 501) + "1]").encode(), []         # (a list or an object counts by itself, as does its comma)
+    assert tabs.codex(data, notes) == [] and tabs.firefox(packed(data), notes) == []
+    assert notes == ["it is not read: its JSON can have more than 1000 values"] * 2
+
+
+def test_json_at_the_limit_of_values_is_read(monkeypatch):
+    data = json.dumps([_chat("c", "https://a.test/")]).encode()
+    monkeypatch.setattr(tabs, "MAX_VALUES", sum(data.count(c) for c in (b",", b"{", b"[")))
+    notes = []
+    assert [e.url for e in tabs.codex(data, notes)] == ["https://a.test/"] and notes == []
+
+
+def test_a_negative_number_of_pages_taken_from_the_end_takes_all():
+    """As the browser has it (CreateTabsAndWindows, kCommandTabNavigationPathPrunedFromBack): it refuses such a number for the two other commands only."""
+    data, notes = log(page(1, 0, "https://a.test/0"), (tabs.PRUNED_BACK, i32(1, -10))), []
+    assert [e.state for e in tabs.chromium(data, notes, False)] == ["open tab: a page that the tab did not have any more"] and notes == []

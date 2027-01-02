@@ -200,3 +200,21 @@ def test_the_ends_of_systemd_together():
     assert unixtext.systemd_lines("a\r\nb\n\rc\0d\n\ne\r\n\0f\x85g\u2028h") == ["a", "b", "c", "d", "", "e", "f\x85g\u2028h"]
     assert unixtext.systemd_lines("a\0\nb\r\0\nc\n\0\rd") == ["a", "", "b", "", "c", "", "d"]
     assert linuxpersist.unit_settings("[Service]\nDescription=x \\\0\nExecStart=/tmp/evil\n")[0] == ["/tmp/evil"]
+
+
+@pytest.mark.parametrize(("data", "codec"), [
+    (b'LC_ALL=ru_RU.KOI8-R\nLC_ALL=""\n', None), (b'LC_ALL="ru_RU.KOI8-R"\nLC_ALL=\n', None), (b"LC_ALL=ru_RU.KOI8-R\nLC_ALL=\nLANG=el_GR.ISO-8859-7\n", "iso8859-7"),
+    (b'LANG=ru_RU.KOI8-R\nLC_ALL=""\n', "koi8-r"), (b'LANG=ru_RU.KOI8-R\nLC_ALL="" # none\n', "koi8-r"), (b'LANG=ru_RU.KOI8-R\nLC_ALL="   "\n', None), (b"LANG=ru_RU.KOI8-R\nLC_ALL= \n", "koi8-r"),
+    (b"LANG=C\nLANG=ru_RU.KOI8-R\n", "koi8-r")])
+def test_the_last_of_two_settings_counts_an_empty_one_too(data, codec):
+    """The engineering review of 2027-01-02: an empty one did not take back the one before it."""
+    assert unixtext._named(data) == codec
+
+
+def test_a_second_file_is_a_guess_where_the_first_sets_another_locale(monkeypatch):
+    plain = (b"LC_ALL=C\n", 0o100644, 0)
+    found = _locales(monkeypatch, {CONF: plain, DEFAULT: (GREEK, 0o100644, 0)})
+    assert found[:3] == ("iso8859-7", DEFAULT, "copy") and found.why == f"{CONF} sets a locale that names no such character set"
+    for first in ((b"# LANG=C\n", 0o100644, 0), (b"LC_ALL=C\n", 0o100666, 0), (b"LC_ALL=\n", 0o100644, 0)):        # says nothing, or everyone can write it
+        assert _locales(monkeypatch, {CONF: first, DEFAULT: (GREEK, 0o100644, 0)})[:3] == ("iso8859-7", DEFAULT, "system")
+    assert _locales(monkeypatch, {CONF: plain}) is None

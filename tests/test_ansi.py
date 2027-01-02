@@ -298,3 +298,40 @@ def test_the_rows_of_mail_have_the_address_of_the_sender(tmp_path, monkeypatch):
     assert [(r["sender"], r["sender_address"]) for r in result.rows] == [("Ann", "ann@a.test"), ("boss@bank.test", "other@a.test"), ("Nobody", "")]
     columns = [name for name, _ in result.columns]
     assert columns[columns.index("from") + 1] == "sender_address"
+
+
+OLD = "/Windows.old/Windows/System32/config/SYSTEM"
+
+
+def test_a_windows_old_alone_is_a_guess(tmp_path, monkeypatch):
+    """Every account can make a folder at the top of a volume (the engineering review of 2027-01-02)."""
+    _, result = _deleted(_session(tmp_path, monkeypatch, {BIN: _info2(b"D:\\x\xf7"), OLD: _system("1251")}))
+    assert result.summary["old_texts"]["basis"] == "copy" and any("which is a guess: it is that of /Windows.old" in n and "is not the Windows in use" in n for n in result.notes)
+    (tmp_path / "b").mkdir()
+    _, result = _deleted(_session(tmp_path / "b", monkeypatch, {BIN: _info2(b"D:\\x\xf7"), OLD: _system("1251"), HIVE: _system("1250")}))
+    assert (result.summary["old_texts"]["basis"], result.summary["old_texts"]["encoding"]) == ("system", "cp1250")
+
+
+def test_the_letters_of_the_words_have_a_limit_too(monkeypatch):
+    monkeypatch.setattr(ansi, "MAX_LETTERS", 10)
+    page = ansi.Page(())
+    for word in ("Отчёт", "Отчёт", "Отчёт", "Счета", "ж"):
+        page.heard(word, "cp1251", "system")
+    assert set(page.words) == {"Отчёт", "Счета"} and page.of_rows("cp1251")["rows_not_whole"] is True
+
+
+@pytest.mark.parametrize("first", [0, 1])
+def test_a_word_read_in_two_character_sets_has_the_less_certain_one(first):
+    """A row was marked with the one that came last, and the count of the other was short without a word."""
+    page, both = ansi.Page(()), [("cp1251", "system"), ("koi8-r", "copy")]
+    for codec, basis in (both[first], both[1 - first]):
+        page.heard("Отчёт", codec, basis)
+    assert page.marked({"x": "Отчёт"}) == {"x": "Отчёт", "text_encoding": "koi8-r", "text_encoding_basis": "copy"}
+    assert page.of_rows("cp1251") == {"rows": 0, "rows_not_whole": True}
+
+
+def test_one_list_at_many_places_of_a_row_is_looked_at_once():
+    held = ["a"]
+    for _ in range(14):
+        held = [held, held]
+    assert list(ansi._texts({"x": held, "y": "b"})) == ["a", "b"]

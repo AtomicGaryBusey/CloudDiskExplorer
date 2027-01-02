@@ -18,18 +18,21 @@ import types
 
 from . import bounded, codepages, unixtext
 
-META = "code_pages-2"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
+META = "code_pages-3"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
 GUESS = "cp1252"
 PAGES = {874, 932, 936, 949, 950, *range(1250, 1259), 65001}        # those that a Windows can have as its ANSI page: a value that says another is not followed
+SURE = ("guessed", "copy", "system", "chosen")      # how certain a character set is, the least first
 SAID = "texts that are not in Unicode: "
 MAX_WORDS, MAX_WORD = 200_000, 1000         # words of such texts that are held to know the rows that have them, and the letters of one
+MAX_LETTERS = 10_000_000                    # the letters of all of them
 MAX_DEPTH = 20                              # lists and objects inside a row's value
 WORD = re.compile("[0-9A-Za-z_\x80-\U0010ffff]+")
 
 
 def of_volume(volume, disk, index) -> dict | None:
-    """winsys.code_pages of the first Windows on a volume that has an ANSI page, with the hive's path as "source". "basis" is "system" for one in a
-    Windows' own folder. It is "copy" for one in any other, which is taken only where there is none: everyone who can write a file can put it there."""
+    """winsys.code_pages of the first Windows on a volume that has an ANSI page, with the hive's path as "source". "basis" is "system" for that
+    of the Windows in use. It is "copy" for one in any other folder, which is taken only where there is none: everyone who can write a file can put it there,
+    and a Windows.old too, as Windows lets every account make a folder at the top of a volume."""
     from . import timezone, winsys
 
     try:
@@ -46,7 +49,7 @@ def of_volume(volume, disk, index) -> dict | None:
             whole = False           # perhaps not given this time: asked again in the next run
             continue
         if pages and pages["ansi"] in PAGES:
-            found = {**pages, "source": row["path"], "basis": "copy" if timezone.location(row["path"]) == "elsewhere" else "system"}
+            found = {**pages, "source": row["path"], "basis": "system" if timezone.location(row["path"]) == "system" else "copy"}
             break
     if found or whole:
         try:
@@ -62,13 +65,15 @@ def _words(text: str):
     return () if text.isascii() else (word for word in WORD.findall(text) if not word.isascii())
 
 
-def _texts(value, depth: int = 0):
-    """The texts in a row's value, those in lists and objects too."""
+def _texts(value, depth: int = 0, seen: set | None = None):
+    """The texts in a row's value, those in lists and objects too. One that stands at many places is looked at once."""
+    seen = set() if seen is None else seen
     if isinstance(value, str):
         yield value
-    elif isinstance(value, (dict, list, tuple)) and depth < MAX_DEPTH:
+    elif isinstance(value, (dict, list, tuple)) and depth < MAX_DEPTH and id(value) not in seen:
+        seen.add(id(value))         # (the row holds it all this time)
         for one in value.values() if isinstance(value, dict) else value:
-            yield from _texts(one, depth + 1)
+            yield from _texts(one, depth + 1, seen)
 
 
 _asked: contextvars.ContextVar[Page | None] = contextvars.ContextVar("cdexp_ansi_page", default=None)
@@ -81,15 +86,22 @@ class Page:
         self.sessions = [one for one in sessions if hasattr(one, "code_pages")]
         self.texts, self._found = 0, ...
         self.unix = unixtext.Reader(self.sessions[0].locale if len(self.sessions) == 1 and hasattr(self.sessions[0], "locale") else lambda: None, self.heard)
-        self.words, self.rows = bounded.Table(MAX_WORDS), collections.Counter()
+        self.words, self.rows, self.letters = bounded.Table(MAX_WORDS), collections.Counter(), 0
+        self.twice = False              # a word was read in two character sets: which of them a row with it has is not known
 
     def heard(self, text: str, codec: str, basis: str) -> str:
         """`text`, which was read in `codec`. Its words are held, as the rows are made from it in many ways after that."""
         for word in _words(text):
-            if len(word) > MAX_WORD:
+            held = self.words.get(word)
+            if held is not None:
+                if held != (codec, basis):
+                    self.twice = True
+                    if SURE.index(basis) < SURE.index(held[1]):         # the less certain one is said
+                        self.words[word] = (codec, basis)
+            elif len(word) > MAX_WORD or self.letters + len(word) > MAX_LETTERS:
                 self.words.full = True
-            else:
-                self.words.put(word, (codec, basis))
+            elif self.words.put(word, (codec, basis)):
+                self.letters += len(word)
         return text
 
     def marked(self, row):
@@ -105,7 +117,7 @@ class Page:
 
     def of_rows(self, codec: str) -> dict:
         """What a summary says of the rows with such words."""
-        return {"rows": self.rows[codec], **({"rows_not_whole": True} if self.words.full else {})}
+        return {"rows": self.rows[codec], **({"rows_not_whole": True} if self.words.full or self.twice else {})}
 
     def found(self) -> dict | None:
         if self._found is ...:
@@ -128,7 +140,7 @@ class Page:
         return (codepages.number(found["ansi"]) if found else GUESS,
                 f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found and found["basis"] == "system"
                 else f"which is a guess: it is that of the Windows of {_printable(found['source'])}, which can be another computer's" if found and "volume" in found
-                else f"which is a guess: it is that of {_printable(found['source'])}, which is not in the folder of a Windows" if found
+                else f"which is a guess: it is that of {_printable(found['source'])}, which is not the Windows in use" if found
                 else "which is a guess: the code page of a Windows was not found here")
 
     def tell(self, result) -> None:

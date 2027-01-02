@@ -108,6 +108,12 @@ class Table(dict):
         return True
 
 
+def too_many_values(data: bytes, most: int) -> bool:
+    """Whether a JSON text can hold more than `most` values, told before it is parsed: a list of `{},` takes 27 times its own size in memory. A comma in a
+    text is counted as well, so a limit must be far above what real files have."""
+    return data.count(b",") + data.count(b"{") + data.count(b"[") > most
+
+
 def short(text: str, most: int = 2000) -> str:
     """`text`, or its start and end when it is longer than `most`: a note that names a path thousands long."""
     return text if len(text) <= most else f"{text[:most // 2]} [...] {text[-(most // 2):]}"

@@ -174,7 +174,7 @@ def test_damaged_utf_16_and_many_backslashes_in_a_rules_file():
 
 def test_a_row_says_in_what_its_old_text_was_read():
     rows = [({"text_encoding": "cp1251", "text_encoding_basis": "system"}, "cp1251, as the system says"), ({"text_encoding": "cp932", "text_encoding_basis": "guessed"}, "cp932, a guess"),
-            ({"text_encoding": "cp866", "text_encoding_basis": "chosen"}, "cp866, as chosen"), ({"text_encoding": "cp932", "text_encoding_basis": "copy"}, "cp932, as another copy says"),
+            ({"text_encoding": "cp866", "text_encoding_basis": "chosen"}, "cp866, as chosen"), ({"text_encoding": "cp932", "text_encoding_basis": "copy"}, "cp932, a guess, from another file"),
             ({"text_encoding": "cp1251"}, "cp1251"), ({"text_encoding": "cp1251", "text_encoding_basis": "constructor"}, "cp1251, constructor"), ({"note": "x"}, ""), ({"text_encoding": None}, "")]
     assert _node([(b"", False, "row", row) for row, _ in rows])[:len(rows)] == [said for _, said in rows]
 

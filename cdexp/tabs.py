@@ -23,11 +23,12 @@ import datetime
 import json
 import re
 
-from .bounded import Capped
+from .bounded import Capped, too_many_values
 
 MOZ_LZ4 = b"mozLz40\0"
 MAX_SESSION = 64 << 20          # bytes of JSON read from one file (Firefox's are seldom over 30 MiB)
 MAX_PAGES = 200_000             # pages given of one file
+MAX_VALUES = 2_000_000        # lists, objects and values of a JSON session: a page of a tab has about 15
 MAX_ID = 200                    # signs given of a conversation's ID (they have 36)
 MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 # A session file of Firefox by its path: the profile's own one, and those in sessionstore-backups
@@ -289,6 +290,9 @@ def codex(data: bytes, notes: list[str]) -> list:
     if len(data) > MAX_SESSION:
         notes.append(f"it has {len(data)} bytes, more than the {MAX_SESSION} that are read")
         return []
+    if too_many_values(data, MAX_VALUES):
+        notes.append(f"it is not read: its JSON can have more than {MAX_VALUES} values")
+        return []
     try:
         level = [json.loads(data.decode("utf-8-sig", "replace"))]
     except (ValueError, RecursionError) as exc:
@@ -343,6 +347,9 @@ def firefox(data: bytes, notes: list[str]) -> list:
         return []
     if len(text) < size:
         notes.append(f"its data is cut short: {len(text)} bytes of text where its header says {size}")
+    if too_many_values(text, MAX_VALUES):
+        notes.append(f"it is not read: its JSON can have more than {MAX_VALUES} values")
+        return []
     try:
         state = json.loads(text.decode("utf-8", "replace"))
     except (ValueError, RecursionError) as exc:

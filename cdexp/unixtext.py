@@ -15,7 +15,7 @@ from typing import NamedTuple
 from . import codepages
 
 PLACES = ("/etc/locale.conf", "/etc/default/locale", "/etc/sysconfig/i18n", "/etc/sysconfig/language", "/etc/environment")
-SETTING = re.compile(rb"""^[ \t]{0,99}(?:export[ \t]{1,99})?(?:RC_)?(LC_ALL|LC_CTYPE|LANG)=["']?([^"'\s#;]{0,99})""", re.MULTILINE)
+SETTING = re.compile(rb"""^[ \t]{0,99}(?:export[ \t]{1,99})?(?:RC_)?(LC_ALL|LC_CTYPE|LANG)=(["']?)([^"'\s#;]{0,99})([ \t]?)""", re.MULTILINE)
 CHARSET = re.compile(rb"[A-Za-z_]{1,32}\.([A-Za-z0-9_-]{1,32})")
 MAX_SETTINGS = 1 << 20
 SAID = "lines that are not UTF-8: "
@@ -71,11 +71,16 @@ def _not_roots(volume, row) -> str:
     return "the owner or the mode of that file is not known" if uid is None or mode is None else ""
 
 
+def _setting(data: bytes) -> bytes:
+    """The name of the locale that a file sets, or b"". The strongest setting that is not empty decides, as in the system: with LC_ALL=C no LANG counts. Of
+    one that is set twice the last counts, an empty one too. A quoted blank is a name that no locale has, and not empty."""
+    named = {name: value or (b"?" if quote and blank else b"") for name, quote, value, blank in SETTING.findall(data)}
+    return next((named[setting] for setting in (b"LC_ALL", b"LC_CTYPE", b"LANG") if named.get(setting)), b"")
+
+
 def _named(data: bytes) -> str | None:
-    """The codec that a file's settings name. The strongest one that is not empty decides, as in the system: with LC_ALL=C no LANG counts."""
-    named = {name: value for name, value in SETTING.findall(data) if value}
-    value = next((named[setting] for setting in (b"LC_ALL", b"LC_CTYPE", b"LANG") if setting in named), b"")
-    found = CHARSET.match(value)
+    """The codec that a file's settings name."""
+    found = CHARSET.match(_setting(data))
     return _codec(found[1].decode("ascii")) if found else None
 
 
@@ -83,18 +88,20 @@ def of_volume(volume, disk, index) -> Locale | None:
     """The character set of a system's locale; None where no file of it names one. A file that only root can write comes before one that others can."""
     from . import files
 
-    guess = None
+    guess, other = None, None           # `other`: a file of root's own before this one, whose locale has no such character set
     for path in PLACES:
         for row in index.lookup_all(path):
             if row["deleted"] or row["kind"] != "file" or (row["size"] or 0) > MAX_SETTINGS:
                 continue
             try:
-                codec = _named(b"".join(files.stream(volume, disk, row)))
+                data = b"".join(files.stream(volume, disk, row))
             except Exception:
                 continue
+            codec, why = _named(data), _not_roots(volume, row)
             if not codec:
+                other = other or (path if _setting(data) and not why else None)
                 continue
-            why = _not_roots(volume, row)
+            why = why or (f"{other} sets a locale that names no such character set" if other else "")
             if not why:
                 return Locale(codec, path)
             guess = guess or Locale(codec, path, "copy", why)

@@ -68,7 +68,7 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
       (started) => started && notify(`Downloading ${displayName(entry.name)}`, "info"),
       (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
     );
-  const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? "", e.text_encoding_basis ?? "system"] as const), [disk, volume]);
+  const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? "", e.text_encoding_basis ?? "copy"] as const), [disk, volume]);
   return <Viewer name={entry.name} stream={!!entry.stream} read={read} system={system} onDownload={download} {...rest} />;
 }
 

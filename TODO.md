@@ -277,6 +277,12 @@ All done on 2027-01-02: a header or a name of an attachment that is read as Wind
 raw byte stands in it; the note for a `From` header with two authors, the page's own filters for `ß` and `σ`, and a note in `ai-settings` for bytes that
 are not UTF-8.
 
+Done too, from its second review of that day: the values of a session's JSON are counted before it is parsed (`bounded.too_many_values`), an empty setting of a
+locale takes back the one before it, and the words that mark rows (`ansi.Page`) have a limit in letters. Left:
+- [ ] The same count for the other JSON of evidence: `aisettings.py` and `containers.py` read up to 16 MiB of one file, which can take about 430 MB of memory, and
+  Firefox's `downloads/metaData` in `browsers.py` has no limit of its own.
+- [ ] RTF whose `\ansicpg` is not a known code page is read as Windows-1252, and nothing says so. (One without it is read so by the format's own rule.)
+
 ## From the engineering review of 2027-01-01
 
 Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again, on one with
