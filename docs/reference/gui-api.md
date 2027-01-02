@@ -477,6 +477,7 @@ A flag says that this server has something that the first API did not have. Read
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
 | `mail-sender-address` | `mail` rows have `sender_address`: the address of the sender. It is empty when the `From` header of an mbox, `.eml` or Maildir message has no address that cdexp can read, and `null` when the store gives none. In an Outlook store, it can be an Exchange address, which has no `@`. `sender` is the name that the sender wrote, and can be the address of a different person |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
+| `collect-linux-browsers` | the `collect` target `linux` takes the histories of Firefox and of the browsers that are made from Chromium |
 | `collect-browser-tabs` | the `collect` target `browser-tabs`: the session files of browsers. They can hold cookies and typed text, so no default has it |
 | `collect-ai-agents` | the `collect` targets `ai-agents` and `ai-agents-keys`. The job's message names the files with sign-ins and keys that `ai-agents` left out |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
@@ -3483,8 +3484,8 @@ Errors: `400 bad_request`, `409 not_ready`.
 
 The targets of `collect`: `[{"name": "windows", "description": "...", "patterns": [...], "groups": {...}, "default_for": ["ntfs"]}]`
 
-`groups` says what a name in braces in a pattern stands for: `{"{system}": ["", "Windows.old*"], ...}`. An empty text is no folder. It is
-empty when the patterns have no such name (feature `collect-groups`).
+`groups` says what a name in braces in a pattern stands for: `{"{system}": ["", "Windows.old*"], ...}`. An empty text is no folder. Only
+the names that the target has are there, so it is empty when the patterns have no such name (feature `collect-groups`).
 
 ### Azure
 

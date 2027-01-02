@@ -1699,13 +1699,13 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   2. **Which browsers and profiles there are**, for which account, in which version, and which of them an agent's tool made.
      Done 2027-01-02: older copies of Edge, the profiles of agents' browsers that have a folder of their own, and `visit_source` (Chromium: synced, extension, import, its own agent; Safari: synced). Also the copy of a person's history that Cursor can leave in
      the temporary folder, and the time on a page with the keys pressed (Firefox's `moz_places_metadata`; Chromium's times), and the tabs of Firefox's and Chromium's session files (`cdexp/tabs.py`). Safari's tabs too. Next: the pages before and after
-     the one that a tab of Safari showed (`SessionState`); a collection set of its own for session files, as they can hold cookies; the pages of a chat in Codex.
+     the one that a tab of Safari showed (`SessionState`); the pages of a chat in Codex. Session files have a collection set of their own, `browser-tabs`, and the set `linux` takes the histories of browsers.
   3. **Readers:** open and recent tabs, bookmarks, form entries, cookies and saved sign-ins (the site and the times, never the value), extensions with their permissions,
      site permissions, downloads that `History` no longer has, cache, local storage and IndexedDB (the same LevelDB reader that the AI apps need), text of pages that a browser
      keeps for its own AI features.
   4. **What can be used against the owner of the disk, flagged:** extensions that were installed by force or from a folder, policies, proxies, native messaging hosts.
   5. **A person or an agent:** only what the disk shows. Where visits of both in one profile cannot be told apart, the result says so.
-  6. **Collection sets** for Windows, macOS and Linux. Files with cookies and sign-ins are in a set of their own, as the keys of AI apps are.
+  6. **Collection sets** for Windows, macOS and Linux (history: done on each; not yet `Favicons`, `Web Data`, bookmarks, preferences). Files with cookies and sign-ins are in a set of their own, as the keys of AI apps are.
 - [ ] **Unicode and character sets in all parts of cdexp and of the MCP server** (owner's request, 2027-01-02). Names in every script work since 2026-12-14. What does not:
   about 50 places read old text as Western (cp1252, cp437, Latin-1), which gives wrong letters without a word for evidence from a Japanese, Russian, Greek or Arabic system.
   Done: the names of character sets (`codepages.py`), mail in mbox, `.dbx`, `.eml`, Maildir, and `find`, `grep`, `free-search` and given paths in capitals of every script and in both forms of an accent (`textform.py`) (2027-01-02).

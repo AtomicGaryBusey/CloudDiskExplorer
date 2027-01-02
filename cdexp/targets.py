@@ -21,7 +21,13 @@ GROUPS = {
     "{profile}": ("Users/*", "Documents and Settings/*", "Windows/ServiceProfiles/*", "{windows}/System32/config/systemprofile",
                   "Windows/SysWOW64/config/systemprofile"),
     "{documents}": ("Documents", "OneDrive*/Documents", "My Documents"),
+    # Linux: an account's folder; where Firefox and Chromium's relatives have their own in it: from a package, a snap and a Flatpak
+    "{home}": ("home/*", "root"),
+    "{firefox}": (".mozilla/firefox", ".config/mozilla/firefox", "snap/*/common/.mozilla/firefox", ".var/app/*/.mozilla/firefox", ".var/app/*/config/mozilla/firefox",
+                  ".var/app/*/.config/mozilla/firefox"),
+    "{config}": (".config", "snap/*/common", "snap/*/*/.config", ".var/app/*/config"),
 }
+
 
 TARGETS: dict[str, dict] = {
     "windows": {
@@ -94,7 +100,7 @@ TARGETS: dict[str, dict] = {
         ],
     },
     "linux": {
-        "description": "Linux triage: logs, accounts, shell history, SSH, persistence, configuration",
+        "description": "Linux triage: logs, accounts, shell history, SSH, persistence, configuration, browser history",
         "patterns": [
             "/var/log/**",
             "/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/**",
@@ -106,6 +112,11 @@ TARGETS: dict[str, dict] = {
             "/home/*/.bash_history", "/home/*/.zsh_history", "/home/*/.ssh/**", "/home/*/.bashrc",
             "/home/*/.profile", "/home/*/.viminfo", "/home/*/.wget-hsts", "/home/*/.lesshst",
             "/tmp/**", "/var/tmp/**", "/dev/shm/**",
+            # Browsers: Firefox; Chromium's relatives at BROWSER/PROFILE or VENDOR/BROWSER/PROFILE, and a profile's older copies; the profiles kept for an AI agent
+            "/{home}/{firefox}/*/places.sqlite*", "/{home}/{config}/*/*/History*", "/{home}/{config}/*/*/*/History*",
+            "/{home}/{config}/*/Snapshots/*/*/History*", "/{home}/{config}/*/*/Snapshots/*/*/History*",
+            "/{home}/.cache/ms-playwright-mcp/**/History*", "/{home}/.cache/ms-playwright-mcp/**/places.sqlite*", "/{home}/.cache/ms-playwright/daemon/**/History*",
+            "/{home}/.cache/chrome-devtools-mcp/**/History*", "/{home}/.gemini/**/antigravity-browser-profile/**/History*",
         ],
     },
     "azure-linux": {
@@ -339,6 +350,18 @@ _LINUX = ["linux", "azure-linux", "aws-linux", "gcp-linux"]
 ANY_CASE = ("archive", "iso9660", "udf", "hfs", "apfs")
 DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, "xfs": _LINUX, "apfs": ["macos"],
             "hfs": ["macos"]}
+
+
+def groups_of(patterns) -> dict[str, tuple]:
+    """The GROUPS whose names these patterns have, and those that their places have in turn."""
+    found: dict[str, tuple] = {}
+    left = list(patterns)
+    while left:
+        for name in re.findall(r"\{[a-z]+\}", left.pop()):
+            if name in GROUPS and name not in found:
+                found[name] = GROUPS[name]
+                left += GROUPS[name]
+    return found
 
 
 def _components(pattern: str) -> str:

@@ -4577,7 +4577,7 @@ cdexp collect web01 -v 1 -o ./case42
 | Target | What it takes |
 |---|---|
 | `windows` | File system records, registry, event logs, Prefetch, SRUM, tasks, PowerShell history and profiles, browser history, shortcuts, Recycle Bin, Remote Desktop cache, SSH files, IIS logs, and more. **Not** the index of Windows Search, which can be very large: copy it with `cp` |
-| `linux` | `/var/log`, accounts, sudoers, settings, cron, services, SSH keys, shell histories, temporary folders |
+| `linux` | `/var/log`, accounts, sudoers, settings, cron, services, SSH keys, shell histories, browser history, temporary folders |
 | `macos` | Logs, accounts, settings, launch items, privacy grants, usage, downloads, browser history, `.DS_Store`, shell histories, Trash. **Not** Apple Mail, Messages, or Spotlight: copy them with `cp -r` |
 | `azure-windows`, `azure-linux` | Agent logs, extension scripts and settings, custom data |
 | `aws-windows`, `aws-linux` | SSM Agent logs and scripts, user data, EC2 tools, AWS CLI credentials |

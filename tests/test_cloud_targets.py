@@ -205,3 +205,13 @@ def test_what_a_target_looked_for_and_did_not_find_is_said(monkeypatch):
     assert ops.collect_unmatched(SimpleNamespace(case_insensitive=True), [], []) == ""
     monkeypatch.setitem(targets.TARGETS, "small", {"description": "", "patterns": ["/Windows/System32/config/SAM*"]})
     assert ops.collect_unmatched(SimpleNamespace(case_insensitive=True), ["small"], [(entry, "")]) == ""       # all of it was there
+
+
+def test_a_target_has_the_groups_that_its_patterns_name_and_no_others():
+    """Those in the places of a group too: {profile} has {windows}."""
+    from cdexp import targets
+
+    names = {name: set(targets.groups_of(target["patterns"])) for name, target in targets.TARGETS.items()}
+    assert names["windows"] == {"{system}", "{windows}", "{profile}", "{documents}"} and names["linux"] == {"{home}", "{firefox}", "{config}"} and not names["macos"]
+    assert set(targets.groups_of(["/{profile}/x"])) == {"{profile}", "{windows}"}
+    assert set().union(*names.values()) == set(targets.GROUPS)

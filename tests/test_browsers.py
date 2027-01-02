@@ -1941,3 +1941,25 @@ def test_how_long_a_page_of_chromium_was_open_and_in_front(tmp_path):
     con.close()
     _, events, _ = _read(tmp_path / "History", kinds={"visit"})
     assert [(e.visit_id, e.seconds_open, e.seconds_viewed) for e in events] == [(1, 9.0, 2.5), (2, None, None), (3, None, None)]
+
+
+LINUX_HISTORIES = [f"{home}/{tail}" for home in ("/home/ann", "/root") for tail in (
+    ".mozilla/firefox/x.default/places.sqlite", ".mozilla/firefox/x.default/places.sqlite-wal", ".config/mozilla/firefox/x.default/places.sqlite",
+    "snap/firefox/common/.mozilla/firefox/x.default/places.sqlite", ".var/app/org.mozilla.firefox/.mozilla/firefox/x.default/places.sqlite",
+    ".var/app/org.mozilla.firefox/config/mozilla/firefox/x.default/places.sqlite", ".var/app/org.mozilla.firefox/.config/mozilla/firefox/x.default/places.sqlite",
+    ".config/google-chrome/Default/History", ".config/google-chrome/Profile 1/History-journal", ".config/BraveSoftware/Brave-Browser/Default/History",
+    ".config/google-chrome/Snapshots/158.0/Default/History", ".config/BraveSoftware/Brave-Browser/Snapshots/158.0/Default/History", ".config/opera/Default/History",
+    "snap/chromium/common/chromium/Default/History", "snap/chromium/1234/.config/chromium/Default/History", ".var/app/com.google.Chrome/config/google-chrome/Default/History",
+    ".cache/ms-playwright-mcp/mcp-chrome/Default/History", ".cache/ms-playwright-mcp/mcp-firefox/places.sqlite", ".cache/ms-playwright/daemon/a/b/Default/History",
+    ".cache/chrome-devtools-mcp/chrome-profile/Default/History", ".gemini/antigravity/antigravity-browser-profile/Default/History")]
+
+
+def test_the_linux_set_takes_the_histories_of_browsers(tmp_path):
+    """The sets of Windows and macOS did, and that of Linux had no browser at all."""
+    from cdexp import browsers
+    from test_aitargets import _collect
+
+    others = ["/home/ann/.config/google-chrome/Default/Cookies", "/home/ann/.config/google-chrome/Default/Login Data", "/home/ann/.config/google-chrome/Default/Sessions/Session_1",
+              "/home/ann/.mozilla/firefox/x.default/logins.json", "/home/ann/.mozilla/firefox/x.default/cookies.sqlite", "/home/ann/work/places.sqlite", "/home/ann/.cache/thumbnails/History"]
+    assert _collect(tmp_path, [*LINUX_HISTORIES, *others], ["linux"], "ext") == (sorted(LINUX_HISTORIES), "")
+    assert all(path.rsplit("/", 1)[1].partition("-")[0] in browsers.NAMES for path in LINUX_HISTORIES)
