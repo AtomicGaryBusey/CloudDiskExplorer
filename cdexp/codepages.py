@@ -108,6 +108,9 @@ def guessed(data: bytes) -> tuple[str, bool]:
     return text(data, "cp1252"), True
 
 
+GUESS = {"text_encoding": "cp1252", "text_encoding_basis": "guessed"}        # of a row whose text guessed() had to guess
+
+
 PAIRS = ("cp932", "gbk", "cp950", "cp949")      # Windows' code pages with letters of two bytes, whose second can be that of \\ (not in cp949)
 NO_LETTER = re.compile("[\x80\xa0\xff\uf8f0-\uf8f3]")        # what Python gives for a byte that none of them has a letter for
 KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa\u30fc]{2}")

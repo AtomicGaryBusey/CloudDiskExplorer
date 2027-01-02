@@ -470,7 +470,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "offset": offset, "envelope": head.decode("utf-8", "replace").strip()[5:][:200] or None,
             # A news post names its groups (RFC 5536); a mail message does not
             "newsgroups": str(msg.get("Newsgroups") or "").strip()[:MAX_HEADER] or None,
-            "note": "; ".join(notes) or None}
+            "note": "; ".join(notes) or None, **(codepages.GUESS if of_charset else {})}
 
 
 def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:

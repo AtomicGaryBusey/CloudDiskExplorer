@@ -717,10 +717,11 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         text_of = lambda v: v if isinstance(v, str) else None   # noqa: E731
         email = text_of(m.get("sender_email"))
         smtp = text_of(m.get("sender_smtp")) or text_of(m.get("sent_representing_smtp"))
+        of_charset: list[str] = []
         body = m.get("body") if isinstance(m.get("body"), str) and m.get("body") else None
         form = "plain" if body is not None else None
         if body is None and isinstance(m.get("html"), (bytes, bytearray)) and m["html"]:
-            body, form = mailstore.html_text(bytes(m["html"]), m.get("html_page")), "html"
+            body, form = mailstore.html_text(bytes(m["html"]), m.get("html_page"), of_charset), "html"
         rtf_problem = None
         if body is None and isinstance(m.get("rtf"), (bytes, bytearray)) and m["rtf"]:
             # compressed RTF ([MS-OXRTFCP]), decompressed here: libpff does not for a carved message (rtfcomp)
@@ -753,14 +754,15 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
                     "body_format": form,
                     "body_length": len(body) if body is not None else None,
                     "body_preview": " ".join(body[:480].split())[:120] or None if body is not None else None,
-                    "body": body if bodies else None,
+                    "body": body if bodies else None, **(codepages.GUESS if of_charset else {}),
                     "note": f"recovered from the store's unused space: the block at offset {m['offset']} "
                             f"({m['how']}), which no folder points to (a message deleted, or an older copy of one); "
                             f"{m.get('message_class')}"
                             + (f"; in {folder} when the stale node entry that names it was written" if folder else "")
                             + ("; its recipients, attachments and body from its subnodes, found through a stale copy "
                                "of the node B-tree" if m.get("node") and not m.get("missing") else "")
-                            + (f"; not recovered: {', '.join(missing)}" if missing else "")})
+                            + (f"; not recovered: {', '.join(missing)}" if missing else "")
+                            + "".join(f"; {guess}" for guess in of_charset)})
     return out
 
 

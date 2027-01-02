@@ -1,9 +1,10 @@
 """The text of RTF in every script. What is marked Apple was read the same by `textutil` of macOS 27.3.1 on 2027-01-02."""
 import struct
+import types
 
 import pytest
 
-from cdexp import codepages, pstcarve, rtftext
+from cdexp import codepages, mailstore, pstcarve, rtftext
 from cdexp.mailstore import html_text
 from cdexp.rtftext import rtf_text
 
@@ -101,6 +102,19 @@ def test_an_html_body_in_the_code_page_that_its_message_gives():
     raw = "<p>Привет, мир</p>".encode("cp1251")
     assert html_text(raw, 1251) == "Привет, мир" and html_text("<p>表示</p>".encode("cp932"), 932) == "表示"
     assert html_text("<p>Привет</p>".encode(), 65001) == "Привет" and html_text(raw, 99999) == html_text(raw)
+
+
+@pytest.mark.parametrize(("page", "raw", "guess"), [(None, b"<p>caf\xe9 attached</p>", True), (None, b"<meta charset=windows-1251><p>\xcf</p>", False), (None, b"<p>cafe</p>", False)])
+def test_an_outlook_body_that_names_no_character_set_says_the_guess(page, raw, guess):
+    """Read as Windows-1252 without a word."""
+    live = mailstore._message(types.SimpleNamespace(plain_text_body=None, html_body=raw), "/Inbox")
+    carved = pstcarve.as_messages([{"offset": 1, "how": "a block", "html": raw, "html_page": page}])[0]
+    for row in (live, carved):
+        assert ("it names no character set: its text was read as Windows-1252, which is a guess" in (row["note"] or "")) == guess
+        assert (row.get("text_encoding"), row.get("text_encoding_basis")) == (("cp1252", "guessed") if guess else (None, None))
+    assert mailstore.attachment_mentioned(live["note"], 0) == (b"attached" in raw)          # the note before it stays
+    told = pstcarve.as_messages([{"offset": 1, "how": "a block", "html": raw, "html_page": 1252}])[0]
+    assert "text_encoding" not in told
 
 
 def _context(values):

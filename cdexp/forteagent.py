@@ -154,6 +154,6 @@ def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
                     "message_id": headers.get("message-id"), "newsgroups": headers.get("newsgroups"),
                     "group": headers.get("x-agent-group"), "lines": headers.get("lines"),
                     "newsreader": headers.get("x-newsreader") or headers.get("user-agent"),
-                    "body": text[:MAX_BODY] or None})
+                    "body": text[:MAX_BODY] or None, **(codepages.GUESS if guess else {})})
         i = k
     return out

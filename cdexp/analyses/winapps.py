@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import ops as _ops
 from ..unread import failed_because
 
-from .. import cli
+from .. import cli, codepages
 from .. import norows
 from ..norows import Looked
 from .. import registry
@@ -456,7 +456,7 @@ def run_forte_agent(session, opts, log) -> Result:
                         "name": article["from"], "subject": article["subject"], "date": article["date"],
                         "message_id": article["message_id"], "newsgroups": article["newsgroups"],
                         "newsreader": article["newsreader"], "body": article["body"], "note": article["note"],
-                        "from_this_account": mine}
+                        "from_this_account": mine, **{k: article[k] for k in codepages.GUESS if k in article}}
         result.summary.update(folders=len(folders), account_details=accounts, **counts)
         for one in accounts:
             result.notes.append(

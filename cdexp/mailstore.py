@@ -320,12 +320,15 @@ def _lines(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def html_text(raw, page: int | None = None) -> str:
-    """The text of an HTML body. `page`: the number of the code page that the message gives for it (PidTagInternetCodepage), where it does."""
+def html_text(raw, page: int | None = None, said: list | None = None) -> str:
+    """The text of an HTML body. `page`: the number of the code page that the message gives for it (PidTagInternetCodepage), where it does.
+    `said` gets what is to be said of its character set, if that is a guess."""
     if isinstance(raw, (bytes, bytearray)):
         raw = bytes(raw[:MAX_BODY_SOURCE])
         named = codepages.number(page)
-        raw = codepages.text(raw, named) if named else codepages.body(raw, html=True)[0]
+        raw, guess = (codepages.text(raw, named), None) if named else codepages.body(raw, html=True)
+        if guess and said is not None:
+            said.append(guess)
     parser = _HtmlText()
     try:
         parser.feed(str(raw)[:MAX_BODY_SOURCE])
@@ -345,7 +348,7 @@ def _body_unread(message) -> bool:
     return False
 
 
-def body_of(message) -> tuple[str | None, str]:
+def body_of(message, said: list | None = None) -> tuple[str | None, str]:
     """(the form the body is kept in: plain, html or rtf; its text), from the first form the message has."""
     plain = _call(message, "plain_text_body")
     if plain:
@@ -353,7 +356,7 @@ def body_of(message) -> tuple[str | None, str]:
         return "plain", _lines(text[:MAX_BODY_SOURCE])
     source = _call(message, "html_body")
     if source:
-        return "html", html_text(source)
+        return "html", html_text(source, said=said)
     source = _call(message, "rtf_body")
     if source:
         return "rtf", rtf_text(source)
@@ -390,7 +393,8 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
                 not_whole.append(f"{str(name or 'an attachment')[:200]}: cut short, not the whole file: only {got} of its "
                                  f"{size} bytes could be read, so it is not hashed")
         attachments.append({"name": name, "size": size, "sha256": digest, **partial})
-    form, body = body_of(message)
+    of_charset: list[str] = []
+    form, body = body_of(message, of_charset)
     if form is None and _body_unread(message):
         not_whole.insert(0, "the message: cut short: its body could not be read")
     props = _properties(message, SENDER_PROPERTIES)
@@ -415,10 +419,11 @@ def _message(message, folder: str, orphan: bool = False, bodies: bool = False) -
             "body": body[:MAX_BODY] if bodies else None, "cut_short": "; ".join(not_whole) or None,
             # attachments recorded and not opened are said, never "no attachment" (the adversarial review of
             # 2026-11-12: the note claimed none was there)
-            "note": (f"{unread} of the {recorded} attachment(s) the message records could not be opened: not listed, "
+            **(codepages.GUESS if of_charset else {}),
+            "note": "; ".join(filter(None, [(f"{unread} of the {recorded} attachment(s) the message records could not be opened: not listed, "
                      f"and not hashed") if unread else
                     (f"{recorded} attachments recorded: the first {MAX_ATTACHMENTS} are listed"
-                     if recorded > MAX_ATTACHMENTS else attachment_note(body, len(attachments)))}
+                     if recorded > MAX_ATTACHMENTS else attachment_note(body, len(attachments))), *of_charset])) or None}
 
 
 def _walk(store, emit, bodies: bool = False) -> None:

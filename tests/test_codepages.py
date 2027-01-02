@@ -220,6 +220,7 @@ def test_a_body_whose_character_set_is_not_known_says_so():
     assert _mail(plain + b"utf-8", RUSSIAN.encode("cp1251"))["note"] == "it names the character set 'utf-8', which its bytes are not in: its text was read as Windows-1252, which is a guess"
     assert "'none-such', which is not known" in _mail(plain + b"none-such", b"caf\xe9")["note"]
     assert _mail(b"Content-Type: text/plain", b"caf\xe9")["note"].startswith("it names no character set")
+    assert _mail(b"Content-Type: text/plain", b"caf\xe9")["text_encoding_basis"] == "guessed" and "text_encoding" not in _mail(b"Content-Type: text/plain", b"cafe")
     assert "'us-ascii', which its bytes are not in" in _mail(plain + b"us-ascii", b"caf\xe9")["note"]
     two = (b"--b\r\nContent-Type: text/plain\r\n\r\ncaf\xe9\r\n" * 2) + b"--b--\r\n"
     assert _mail(b'Content-Type: multipart/mixed; boundary="b"', two)["note"].count("a guess") == 1

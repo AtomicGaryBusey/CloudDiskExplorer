@@ -605,3 +605,4 @@ def test_the_row_of_a_document_says_the_guess(monkeypatch):
     result = ops.run_doc_meta(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="hfs")), types.SimpleNamespace(path=None), lambda m: None)
     (row,) = result.rows
     assert row["title"] == "été" and "name no code page: read as Windows-1252, which is a guess" in row["note"]
+    assert (row["text_encoding"], row["text_encoding_basis"]) == ("cp1252", "guessed")

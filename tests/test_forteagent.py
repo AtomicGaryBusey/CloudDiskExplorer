@@ -90,6 +90,7 @@ def test_the_command_in_another_character_set(tmp_path, monkeypatch):
     assert next(r["name"] for r in found if r["kind"] == "account") == "Иван" and result.summary["old_texts"]["encoding"] == "cp1251"
     first, second = (r for r in found if r["kind"] == "article")
     assert first["body"] == "héllo" and "which is a guess" in first["note"] and second["note"] is None
+    assert (first["text_encoding"], first["text_encoding_basis"]) == ("cp1252", "guessed") and "text_encoding" not in second
     assert first["from_this_account"] and not second["from_this_account"]           # the address is another's, whatever the name says
 
 

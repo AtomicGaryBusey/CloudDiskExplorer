@@ -544,3 +544,11 @@ def test_the_fields_of_a_report_and_what_a_deleted_part_holds_are_given():
 
 def test_a_date_at_the_end_of_the_calendar_costs_no_message():
     assert _whole(b"Date: Fri, 31 Dec 9999 23:59:59 -0800", b"Hi\n")["header_date_utc"] is None
+
+
+def test_a_row_of_mail_says_that_its_character_set_is_a_guess(tmp_path, monkeypatch):
+    import test_ansi
+    head = b"From a@x Mon Jan  1 00:00:00 2024\r\nFrom: a@x\r\nSubject: s\r\nMessage-ID: <%d@x>\r\n\r\n"
+    session = test_ansi._session(tmp_path, monkeypatch, {"/mail/Inbox.mbox": head % 1 + b"caf\xe9\r\n\r\n" + head % 2 + "café\r\n".encode()})
+    rows = list(ops.run_mail(session, types.SimpleNamespace(path=None), lambda m: None).rows)
+    assert [(r["body_preview"], r.get("text_encoding"), r.get("text_encoding_basis")) for r in rows] == [("café", "cp1252", "guessed"), ("café", None, None)]

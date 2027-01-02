@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .. import ops as _ops
 
-from .. import cli
+from .. import cli, codepages
 from .. import norows, rawread, textform, unread
 from ..account import NOT_READ, named as named_first
 from ..bounded import Capped, Distinct
@@ -422,7 +422,7 @@ def run_doc_meta(session, opts, log) -> Result:
         return {"file": path, "deleted": bool(deleted), **{c: None for c in DOC_META_COLUMNS[2:-2]},
                 **{k: (_ns_text(v) if k in ("created", "last_saved", "last_printed") and isinstance(v, int) else v)
                    for k, v in meta.items() if k in DOC_META_COLUMNS},
-                "note": note or None, "recovery": recovery}
+                "note": note or None, "recovery": recovery, **(codepages.GUESS if meta.get("encoding_note") else {})}
 
     owners: dict = {}
 

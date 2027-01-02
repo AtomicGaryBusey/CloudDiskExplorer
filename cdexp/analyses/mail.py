@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import ops as _ops
 from ..unread import failed_because
 
-from .. import cli
+from .. import cli, codepages
 from .. import norows
 from ..norows import Looked
 from .. import registry
@@ -509,7 +509,8 @@ def run_mail(session, opts, log) -> Result:
                        "from_owner": None if not owned or (address := _mail_address(m)) is None
                        else address in owned,
                        "filled_from_index": ", ".join(m.get("filled_from_index") or ()) or None,
-                       "note": m.get("note"), "body": m.get("body"), "cut_short": m.get("cut_short")}
+                       "note": m.get("note"), "body": m.get("body"), "cut_short": m.get("cut_short"),
+                       **{k: m[k] for k in codepages.GUESS if k in m}}
         # The folder the stores share, given once, each store named from it: Outlook Express keeps every folder of an
         # identity as a store of its own under one long path, which the note gave in full for each (the MCP server's
         # round r1217: 27 times on the Hacking Case). per_store and the rows keep the whole paths (a caller matches a
