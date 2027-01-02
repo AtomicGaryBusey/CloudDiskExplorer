@@ -122,6 +122,8 @@ def parse(data: bytes, toml: bool) -> tuple[object, str | None]:
         if _PARTS.search(_TOML.sub(lambda m: " " if m[0][0] == "#" else "_", text)):
             raise ValueError(f"a key in it has more than {MAX_DEPTH} parts")
         return tomllib.loads(text), None
+    if bounded.too_many_values(data, bounded.MAX_JSON):
+        raise ValueError(f"its JSON can have more than {bounded.MAX_JSON} values")
     try:
         return json.loads(text), None
     except ValueError:

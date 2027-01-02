@@ -23,12 +23,12 @@ import datetime
 import json
 import re
 
-from .bounded import Capped, too_many_values
+from .bounded import MAX_JSON, Capped, too_many_values
 
 MOZ_LZ4 = b"mozLz40\0"
 MAX_SESSION = 64 << 20          # bytes of JSON read from one file (Firefox's are seldom over 30 MiB)
 MAX_PAGES = 200_000             # pages given of one file
-MAX_VALUES = 2_000_000        # lists, objects and values of a JSON session: a page of a tab has about 15
+MAX_VALUES = MAX_JSON         # lists, objects and values of a JSON session: a page of a tab has about 15
 MAX_ID = 200                    # signs given of a conversation's ID (they have 36)
 MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 # A session file of Firefox by its path: the profile's own one, and those in sessionstore-backups

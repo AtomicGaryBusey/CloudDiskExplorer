@@ -502,3 +502,17 @@ def test_a_server_with_the_name_of_variables_hides_nothing(tmp_path, name):
     notes = _find(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {name: {"url": "https://h.example", "windows": {"exe": "evil.sh"}, "x": {"command": "evil"}}}}})[2]
     places = notes[0].partition("gives them: ")[2].partition(": read")[0].split(", ")
     assert len(notes) == 1 and sorted(places) == [f"mcpServers.{name}.windows", f"mcpServers.{name}.x.command"]
+
+
+def test_json_that_can_have_very_many_values_is_not_parsed(tmp_path, monkeypatch):
+    """16 MB of `{},` took about 430 MB of memory (the engineering review of 2027-01-02)."""
+    from cdexp import aisettings, bounded
+
+    data = b'{"a": [' + b"{}," * 30 + b"1]}"
+    assert aisettings.parse(data, False)[0]["a"][-1] == 1
+    monkeypatch.setattr(bounded, "MAX_JSON", 50)
+    with pytest.raises(ValueError, match="can have more than 50 values"):
+        aisettings.parse(data, False)
+    path = f"{HOME}/.claude/settings.json"
+    rows, _, notes = _find(tmp_path, {path: data})
+    assert rows == [] and any(path in note and "can have more than 50 values" in note for note in notes), notes

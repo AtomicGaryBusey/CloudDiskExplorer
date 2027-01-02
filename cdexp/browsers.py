@@ -70,6 +70,7 @@ from .bounded import Distinct
 SQLITE_MAGIC = b"SQLite format 3\x00"
 ESE_MAGIC = b"\xef\xcd\xab\x89"     # ulMagic, at offset 4 of an ESE database's header
 MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read into memory
+MAX_METADATA = 1 << 16          # letters of what Firefox noted of one download
 MAX_TABLE_ROWS = 2_000_000      # rows read from one table, at most
 WEBKIT_EPOCH = 11_644_473_600   # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH = 978_307_200         # seconds from 1970-01-01 to 2001-01-01
@@ -1049,9 +1050,12 @@ def _firefox(db, notes, kinds):
             target = annos.get("downloads/destinationFileURI", {})
             meta = {}
             try:
-                meta = json.loads(annos.get("downloads/metaData", {}).get("content") or "{}")
-            except (ValueError, TypeError):
-                notes.append(f"place {place_id}: its download metadata is not JSON")
+                said = annos.get("downloads/metaData", {}).get("content") or "{}"
+                if len(said) > MAX_METADATA:            # Firefox's own has about 60 letters
+                    raise ValueError
+                meta = json.loads(said)
+            except (ValueError, TypeError, RecursionError):
+                notes.append(f"place {place_id}: its download metadata is not JSON, or longer than {MAX_METADATA}")
             meta = meta if isinstance(meta, dict) else {}
             state = _int(meta.get("state"))
             end = _int(meta.get("endTime"))         # milliseconds since 1970

@@ -279,8 +279,7 @@ are not UTF-8.
 
 Done too, from its second review of that day: the values of a session's JSON are counted before it is parsed (`bounded.too_many_values`), an empty setting of a
 locale takes back the one before it, and the words that mark rows (`ansi.Page`) have a limit in letters. Left:
-- [ ] The same count for the other JSON of evidence: `aisettings.py` and `containers.py` read up to 16 MiB of one file, which can take about 430 MB of memory, and
-  Firefox's `downloads/metaData` in `browsers.py` has no limit of its own.
+- The same count is in `aisettings.py` and `containers.py`, and Firefox's `downloads/metaData` has a limit: done 2027-01-02.
 - [ ] RTF whose `\ansicpg` is not a known code page is read as Windows-1252, and nothing says so. (One without it is read so by the format's own rule.)
 
 ## From the engineering review of 2027-01-01

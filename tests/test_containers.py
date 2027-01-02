@@ -823,3 +823,9 @@ def test_the_limits_are_listed():
     named = {cap["name"] for cap in limits.caps()}
     assert {"MAX_OBJECTS", "MAX_SETTINGS", "MAX_BOLT", "MAX_BOLT_GIVEN"} <= named
 
+
+@pytest.mark.parametrize("raw", ['{"a": [' + "{}," * 30 + "1]}", b'{"a": [' + b"{}," * 30 + b"1]}"])
+def test_json_that_can_have_very_many_values_is_not_parsed(monkeypatch, raw):
+    assert containers._loads(raw)["a"][-1] == 1
+    monkeypatch.setattr("cdexp.bounded.MAX_JSON", 50)
+    assert containers._loads(raw) is None

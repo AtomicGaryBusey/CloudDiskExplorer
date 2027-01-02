@@ -1963,3 +1963,19 @@ def test_the_linux_set_takes_the_histories_of_browsers(tmp_path):
               "/home/ann/.mozilla/firefox/x.default/logins.json", "/home/ann/.mozilla/firefox/x.default/cookies.sqlite", "/home/ann/work/places.sqlite", "/home/ann/.cache/thumbnails/History"]
     assert _collect(tmp_path, [*LINUX_HISTORIES, *others], ["linux"], "ext") == (sorted(LINUX_HISTORIES), "")
     assert all(path.rsplit("/", 1)[1].partition("-")[0] in browsers.NAMES for path in LINUX_HISTORIES)
+
+
+@pytest.mark.parametrize(("content", "read"), [('{"state":1,"fileSize":4242,"x":"%s"}' % ("y" * 1000), True), ('{"state":1,"fileSize":4242,"x":"%s"}' % ("y" * (1 << 16)), False),
+                                               ("[" * 60_000, False), ("no JSON", False), (7, False)], ids=["usual", "long", "deep", "text", "number"])
+def test_what_firefox_noted_of_a_download_has_a_limit(tmp_path, content, read):
+    """One that is read no more still gives its download. `[[[...` ended the whole reading of the history."""
+    path = tmp_path / "places.sqlite"
+    make_firefox(path)
+    con = sqlite3.connect(path)
+    con.execute("UPDATE moz_annos SET content = ? WHERE anno_attribute_id = 2", (content,))
+    con.commit()
+    con.close()
+    notes = []
+    (row,) = [e for e in browsers.read(path.read_bytes(), None, notes)[1] if e.kind == "download"]
+    assert row.download_path == "file:///home/bob/Downloads/file.pdf" and row.total_bytes == (4242 if read else None)
+    assert ("place 2: its download metadata is not JSON, or longer than 65536" in notes) == (not read and content != 7)

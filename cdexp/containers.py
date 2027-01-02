@@ -34,7 +34,7 @@ import tomllib
 from collections import deque
 from itertools import chain, islice
 
-from . import bolt, files
+from . import bolt, bounded, files
 from .bounded import Distinct, short
 from .linuxnet import hook_shown, names_a_secret
 from .unread import Notes, failed_because, unanswered
@@ -299,12 +299,12 @@ def _loads(raw, kind=dict):
     """The JSON in `raw`, None for what is not whole or not of the kind. Half a surrogate pair, which JSON can name and no
     output can hold, is given as the text that names it."""
     try:
-        if len(raw) > MAX_SETTINGS:         # (a value of a database, which no file's limit holds)
+        if len(raw) > MAX_SETTINGS or bounded.too_many_values(raw, bounded.MAX_JSON):         # (a value of a database, which no file's limit holds)
             return None
         found = json.loads(raw)
         if LONE.search(text := json.dumps(found, ensure_ascii=False)):
             found = json.loads(LONE.sub(lambda m: f"\\\\u{ord(m[0]):04x}", text))
-    except (ValueError, RecursionError, TypeError):         # TypeError: a number, where a database should hold text
+    except (ValueError, RecursionError, TypeError, AttributeError):         # the last two: a number, where a database should hold text
         return None
     return found if isinstance(found, kind) else None
 

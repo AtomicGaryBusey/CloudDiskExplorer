@@ -108,10 +108,13 @@ class Table(dict):
         return True
 
 
-def too_many_values(data: bytes, most: int) -> bool:
+MAX_JSON = 2_000_000            # values of one JSON text of evidence: about 200 MB of memory at most, but for its texts
+
+
+def too_many_values(data: bytes | str, most: int) -> bool:
     """Whether a JSON text can hold more than `most` values, told before it is parsed: a list of `{},` takes 27 times its own size in memory. A comma in a
     text is counted as well, so a limit must be far above what real files have."""
-    return data.count(b",") + data.count(b"{") + data.count(b"[") > most
+    return sum(data.count(sign) for sign in ((",", "{", "[") if isinstance(data, str) else (b",", b"{", b"["))) > most
 
 
 def short(text: str, most: int = 2000) -> str:
