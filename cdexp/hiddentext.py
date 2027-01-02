@@ -53,6 +53,42 @@ _PAIR = re.compile("([^0-9#*])([\ufe00-\ufe0f\U000E0100-\U000E01EF])", re.S)
 _BLANKS = re.compile("[\u2000-\u200a\u2028\u2029\u205f\u2800]")
 
 
+_WORDS = re.compile(rb"[a-z ]{2}")              # usual in a text of single bytes, and in no text of UTF-16
+_PRINTED = bytes(range(32, 127)) + b"\t\r\n"
+_LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
+_CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c)+")      # a letter of UTF-16 can have these two bytes, as some of Korean
+
+
+def _single(part: bytes) -> bool:
+    """Whether a part of a file is text in single bytes, and not in UTF-16. Each second byte of the Japanese syllables is 0x30, which is a digit too."""
+    if len(_WORDS.findall(part)) * 5 > len(part):
+        return True
+    return len(part.translate(None, _PRINTED)) * 6 < len(part) and max(part[::2].count(b"0"), part[1::2].count(b"0")) * 4 < len(part)
+
+
+def decoded(data: bytes) -> tuple[list[str], str | None]:
+    """(the text, as UTF-8, and as UTF-16 where it has that mark, a note). Another program can pass over the mark. Many bytes of a text in UTF-16 look
+    like control characters, so these are left out of the first reading, and the note says how many. They stay where the mark is a false one."""
+    if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+        return [data.decode("utf-8", "replace")], None
+    try:
+        plain = b"\0" not in data and bool(data[2:].decode("utf-8"))
+    except UnicodeDecodeError:
+        plain = False
+    parts, out = [data[2:]] if plain else [], 0
+    for at in () if plain else range(2, len(data), 64):         # one part of a file can be in single bytes, and the next not
+        part = data[at:at + 64]
+        if not _single(part):
+            letters = part.decode("utf-16-le" if data[0] == 0xFF else "utf-16-be", "replace")
+            out += sum(1 for c in letters if c > "\xff" and (c < "\ufe00" or c > "\ufe0f") and {ord(c) >> 8 & 0xFF, ord(c) & 0xFF}.intersection(_LOW))
+            part = part.translate(None, _LOW)
+            out += sum(len(pair) == 2 for pair in _CHANCE.findall(part))
+            part = _CHANCE.sub(lambda m: m[0] if len(m[0]) > 2 else b"", part)
+        parts.append(part)
+    note = f"it is in UTF-16: a program that passes over its mark finds {out} more control character(s) in it, which are not looked at here" if out else None
+    return [b"".join(parts).decode("utf-8", "replace"), data.decode("utf-16", "replace")], note
+
+
 def _marks(text: str) -> str:
     """The marks of direction of a line that has letters from right to left, as many as it has such letters, in dots."""
     lines = text.split("\n")
