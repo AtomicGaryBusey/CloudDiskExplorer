@@ -14,7 +14,7 @@ from cdexp import applecrypt, cli
 from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
-EXPECTED = json.loads((FIXTURES / "dmg-certificate.json").read_text())
+EXPECTED = json.loads((FIXTURES / "dmg-certificate.json").read_text(encoding="utf-8"))
 KEY = base64.b64decode(EXPECTED["test_private_key_der_base64"])     # a test key made for these images only
 
 

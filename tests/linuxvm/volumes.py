@@ -40,7 +40,7 @@ BLOCK = 1 << 20
 def boot(build: Path, work: Path, names: list[str], seed: int, limit: int = 1500) -> None:
     with tempfile.TemporaryDirectory(dir=work, prefix="boot-") as tmp:
         tmp = Path(tmp)
-        (tmp / "job.json").write_text(json.dumps({"now": time.time(), "cases": [{"name": n, "seed": seed} for n in names]}))
+        (tmp / "job.json").write_text(json.dumps({"now": time.time(), "cases": [{"name": n, "seed": seed} for n in names]}), encoding="utf-8")
         with tarfile.open(tmp / "job.tar", "w") as tar:
             for path in (HERE / "volguest.py", HERE / "volcases.py", HERE / "voldamage.py", tmp / "job.json"):
                 tar.add(path, arcname=path.name)
@@ -73,7 +73,7 @@ def unpack(out: Path, work: Path) -> None:
             if "file" not in header:
                 for old in folder.iterdir():
                     old.unlink()
-                (folder / "case.json").write_text(json.dumps(header, indent=1))
+                (folder / "case.json").write_text(json.dumps(header, indent=1), encoding="utf-8")
                 continue
             with open(folder / header["file"], "wb") as image:
                 image.truncate(header["size"])
@@ -174,7 +174,7 @@ def compare(folder: Path) -> Report:
     from cdexp import cli
     from cdexp.disk import volumes
 
-    case = json.loads((folder / "case.json").read_text())
+    case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
     report = Report(folder)
     name = case["case"]
     paths = [str(folder / d) for d in case["disks"]]
@@ -433,9 +433,9 @@ def judge(job: tuple) -> tuple:
     path = work / name / "case.json"
     if not path.exists():
         return name, "not made", [], ""
-    if not list(path.parent.glob("*.img")) and not {"skip", "error"} & set(json.loads(path.read_text())):
+    if not list(path.parent.glob("*.img")) and not {"skip", "error"} & set(json.loads(path.read_text(encoding="utf-8"))):
         return name, "images dropped (it compared as Linux reads it)", [], ""
-    case = json.loads(path.read_text())
+    case = json.loads(path.read_text(encoding="utf-8"))
     if "skip" in case:
         return name, "skipped", [], case["skip"].strip()[-160:]
     if "error" in case:

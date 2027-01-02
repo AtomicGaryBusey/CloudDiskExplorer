@@ -72,7 +72,7 @@ def test_nero_layout(raw):
 
 
 def test_ccd_layout(raw):
-    data, music = rawcd.parse_ccd((raw / "clone.ccd").read_text())
+    data, music = rawcd.parse_ccd((raw / "clone.ccd").read_text(encoding="utf-8"))
     assert (data.mode, data.offset, data.sectors) == ("mode1", 0, 287)
     assert (music.mode, music.offset) == ("audio", 287 * 2352)
 
@@ -90,7 +90,7 @@ def test_with_descriptor(raw, env, data, descriptor, capfdbinary):
 
 
 def test_cue_layout(raw):
-    (name, tracks), = rawcd.parse_cue((raw / "mixed.cue").read_text())
+    (name, tracks), = rawcd.parse_cue((raw / "mixed.cue").read_text(encoding="utf-8"))
     data, music = tracks
     assert name == "mixed.bin" and data.mode == "mode1" and music.mode == "audio"
     assert data.offset == 0 and data.sectors == 287  # ends where track 2's pregap (index 0) begins

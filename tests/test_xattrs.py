@@ -702,7 +702,7 @@ def test_what_a_damaged_erofs_says_of_its_attributes(image):
 def test_an_erofs_names_long_prefixes_are_looked_up_in_its_table(image, monkeypatch):
     """mkfs.erofs --xattr-prefix: a number stood for the first part of the name, so a search for `user.` missed them."""
     path = image("prefixes")
-    want = json.loads((FIXTURES / "xattrs-prefixes.json").read_text())
+    want = json.loads((FIXTURES / "xattrs-prefixes.json").read_text(encoding="utf-8"))
     volume, where = _volume(path), set()
     assert volume.fs.long_prefixes() == ([(4, b"overlay."), (1, b"company.")], "")
     for entry in volume.fs.entries():

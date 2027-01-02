@@ -175,7 +175,7 @@ def test_gui_zone_for_this_session_only(server, fat16):
     found = found["results"] if isinstance(found, dict) else found
     assert found and all(r["zone"] == entry["zone"] for r in found)
     server.json("POST", "/api/disks/f/zone", {"zone": "America/Los_Angeles"})        # saved: under the session's
-    assert json.loads(zones.read_text())["f"] == {"*": "America/Los_Angeles"}
+    assert json.loads(zones.read_text(encoding="utf-8"))["f"] == {"*": "America/Los_Angeles"}
     assert server.json("GET", vol_url("f", "0", "zone"))["zone"]["name"] == "Asia/Tokyo"
     server.json("POST", "/api/disks/f/zone", {"zone": None, "save": False})           # the session's cleared
     assert server.json("GET", vol_url("f", "0", "zone"))["zone"]["name"] == "America/Los_Angeles"
@@ -444,8 +444,8 @@ def test_timeline_fractions_and_the_deleted_marker(env, fat16, tmp_path):
     whole, parts = tmp_path / "whole.body", tmp_path / "parts.body"
     cli.main(["timeline", str(fat16), "-o", str(whole)])
     cli.main(["timeline", str(fat16), "--fractions", "-o", str(parts)])
-    plain = whole.read_text().splitlines()
-    fine = parts.read_text().splitlines()
+    plain = whole.read_text(encoding="utf-8").splitlines()
+    fine = parts.read_text(encoding="utf-8").splitlines()
     assert len(plain) == len(fine) and not any("." in field for line in plain for field in line.split("|")[7:])
     crtimes = [line.split("|")[10] for line in fine]
     assert any("." in t for t in crtimes)                                         # 10 ms creation times
@@ -473,7 +473,7 @@ def test_tzdata_is_a_dependency():
     # the fallback database zoneinfo uses where the system has none (Windows, slim Linux images)
     import tomllib
 
-    deps = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text())["project"]["dependencies"]
+    deps = tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["dependencies"]
     assert any(d.split(">")[0].split(";")[0].strip() == "tzdata" for d in deps)
 
 

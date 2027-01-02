@@ -383,7 +383,7 @@ def test_a_file_that_may_be_a_document_or_an_image_is_named(reads, capsys, tmp_p
 
 def test_a_file_not_read_is_named_among_those_in_no_hash_set(reads, capsys, tmp_path):
     path = tree(tmp_path / "x.tar", {"/one": b"1" * 3000, "/two": b"2" * 3000})
-    (tmp_path / "bad.txt").write_text(hashlib.md5(b"1" * 3000).hexdigest() + "\n")
+    (tmp_path / "bad.txt").write_text(hashlib.md5(b"1" * 3000).hexdigest() + "\n", encoding="utf-8")
     named = {name for _, _, err in differing(reads, capsys, "hashset", path, "--known-bad", tmp_path / "bad.txt")
              for name in ("one", "two") if f"though counted among those in no set: /{name}" in err}
     assert named == {"one", "two"}

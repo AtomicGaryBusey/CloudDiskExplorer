@@ -148,8 +148,8 @@ md_stale("raid1-bitmap", 1, 2, "--bitmap=internal", [0])
 
 
 def slow(kb: int = 1000) -> None:
-    Path("/proc/sys/dev/raid/speed_limit_min").write_text(str(min(kb, 1000)))
-    Path("/proc/sys/dev/raid/speed_limit_max").write_text(str(kb))
+    Path("/proc/sys/dev/raid/speed_limit_min").write_text(str(min(kb, 1000)), encoding="utf-8")
+    Path("/proc/sys/dev/raid/speed_limit_max").write_text(str(kb), encoding="utf-8")
 
 
 def md_recovering(name, level, n, extra="", meta="1.2"):
@@ -166,7 +166,7 @@ def md_recovering(name, level, n, extra="", meta="1.2"):
             g.sh(f"mdadm {dev} --add {disks[n]}")
             time.sleep(4)
             g.scatter(dev, "during", 20)
-            g.info["mdstat"] = Path("/proc/mdstat").read_text()
+            g.info["mdstat"] = Path("/proc/mdstat").read_text(encoding="utf-8")
             # a superblock is written when the array is stopped: recovery_offset says how far the new member got
             g.volume("arr", dev, layer="md")
             g.sh(f"mdadm --stop {dev}")
@@ -199,9 +199,9 @@ def md_reshape(name, level, n, extra, grow, spare=1, mb=40, seconds=4, meta="1.2
         slow(2000)
         try:
             g.sh(f"mdadm --grow {dev} {grow} --backup-file=/run/backup{name} > /run/grow.log 2>&1 < /dev/null", ok=None)
-            g.info["grow"] = Path("/run/grow.log").read_text()
+            g.info["grow"] = Path("/run/grow.log").read_text(encoding="utf-8")
             time.sleep(seconds)
-            g.info["mdstat"] = Path("/proc/mdstat").read_text()
+            g.info["mdstat"] = Path("/proc/mdstat").read_text(encoding="utf-8")
             g.info["size_after"] = g.size(dev)
             if delay:                       # the plug pulled, every member at once
                 g.sh("for d in " + " ".join(disks) + "; do dmsetup suspend --noflush --nolockfs $d & done; wait")

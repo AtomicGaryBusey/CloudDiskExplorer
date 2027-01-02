@@ -374,7 +374,7 @@ def test_index_lists_deleted_entries_and_index_slack_extracts_them(volume, tmp_p
     capsys.readouterr()
     for w in _actions(manifest, "delete").values():
         assert hashlib.sha256((out / w["path"].lstrip("/")).read_bytes()).hexdigest() == w["sha256"], w["path"]
-    assert (out / "cdexp-recovered.csv").read_text().count("\n") == 1 + len(_actions(manifest, "delete"))
+    assert (out / "cdexp-recovered.csv").read_text(encoding="utf-8").count("\n") == 1 + len(_actions(manifest, "delete"))
 
 
 def test_gui_index_slack_matches_the_cli(volume, tmp_path, monkeypatch):

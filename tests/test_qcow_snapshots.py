@@ -16,7 +16,7 @@ from cdexp import case, cli, qcow
 from test_gui import env, server  # noqa: F401
 
 FIXTURES = Path(__file__).parent / "fixtures"
-WANT = [line.split() for line in (FIXTURES / "qcow-snapshots.txt").read_text().splitlines()]
+WANT = [line.split() for line in (FIXTURES / "qcow-snapshots.txt").read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_what_is_no_such_source_is_refused(folder, source, said):
 def test_a_saved_name_a_folder_of_parents_and_an_image_in_an_archive(folder, monkeypatch, capsys):
     monkeypatch.chdir(folder)
     cli.main(["add", "web01", "snapshot:1#many.qcow2"])
-    assert json.loads((folder / "config" / "sources.json").read_text())["web01"] == f"snapshot:1#{(folder / 'many.qcow2').resolve()}"
+    assert json.loads((folder / "config" / "sources.json").read_text(encoding="utf-8"))["web01"] == f"snapshot:1#{(folder / 'many.qcow2').resolve()}"
     want = {(i, w): (d, int(s)) for d, s, i, w in WANT}
     assert _read(cli.resolve_source("web01")) == want["many", "1"]
     cli.main(["info", "web01"])

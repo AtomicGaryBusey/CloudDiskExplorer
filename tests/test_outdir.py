@@ -42,7 +42,7 @@ def test_the_folder_must_exist_and_be_the_one_checked(tmp_path):
     with pytest.raises(outdir.Changed, match="a link or not a folder"):
         outdir.OutputDir(link, _identity(out))                   # a link to the right folder is still refused
     plain = tmp_path / "file"
-    plain.write_text("x")
+    plain.write_text("x", encoding="utf-8")
     with pytest.raises(outdir.Changed):
         outdir.OutputDir(plain, _identity(plain))
     with outdir.OutputDir(out, _identity(out)) as held:
@@ -75,7 +75,7 @@ def test_a_swap_after_the_check_cannot_move_a_single_write(tmp_path):
     assert [p.name for p in out.iterdir()] == [] and list((real / "sub").iterdir()) == []   # nothing in either decoy
     assert (real / "a.txt").read_bytes() == b"one"
     assert sorted(p.name for p in (real / "sub.moved" / "deep").iterdir()) == ["b.txt", "c.txt"]
-    assert (real / "cdexp-manifest.csv").read_text() == "row\n"
+    assert (real / "cdexp-manifest.csv").read_text(encoding="utf-8") == "row\n"
     assert (held.folders, held.files) == (2, 3)
 
 
@@ -88,7 +88,7 @@ def test_no_component_is_ever_a_link(tmp_path):
     (out / "planted").symlink_to(outside, target_is_directory=True)
     (out / "file.txt").symlink_to(outside / "written.txt")
     (out / "cdexp-manifest.csv").symlink_to(outside / "manifest.csv")
-    (out / "real.txt").write_text("already here")
+    (out / "real.txt").write_text("already here", encoding="utf-8")
     with outdir.OutputDir(out, _identity(out)) as held:
         with pytest.raises(outdir.Changed, match="planted under the output folder is a link"):
             held.create(["planted", "x.txt"])
@@ -129,7 +129,7 @@ def test_what_it_makes_is_private_and_exclusive(tmp_path):
                 m.write("a\n")
             with held.append(["m.csv"]) as m:                    # appended, not replaced
                 m.write("b\n")
-        assert (out / "m.csv").read_text() == "a\nb\n"
+        assert (out / "m.csv").read_text(encoding="utf-8") == "a\nb\n"
         for path, mode in ((out / "d", 0o700), (out / "d" / "f.bin", 0o600), (out / "m.csv", 0o600)):
             assert os.stat(path).st_mode & 0o777 == mode
     finally:
@@ -145,7 +145,7 @@ def test_the_manifests_name_is_a_plain_file_of_one_name_or_it_is_refused(tmp_pat
     out = tmp_path / "export"
     out.mkdir()
     elsewhere = tmp_path / "elsewhere.csv"
-    elsewhere.write_text("theirs\n")
+    elsewhere.write_text("theirs\n", encoding="utf-8")
     os.link(elsewhere, out / "cdexp-manifest.csv")
     os.mkfifo(out / "pipe.csv")
     with outdir.OutputDir(out, _identity(out)) as held:
@@ -167,7 +167,7 @@ def test_the_manifests_name_is_a_plain_file_of_one_name_or_it_is_refused(tmp_pat
             m.write("a\n")
         with held.append(["own.csv"]) as m:
             assert m.write("b\n") == 2
-    assert elsewhere.read_text() == "theirs\n" and (out / "own.csv").read_text() == "a\nb\n"
+    assert elsewhere.read_text(encoding="utf-8") == "theirs\n" and (out / "own.csv").read_text(encoding="utf-8") == "a\nb\n"
 
 
 def test_a_file_system_with_no_file_id_is_said_not_passed_on_as_a_bare_error(tmp_path, monkeypatch):

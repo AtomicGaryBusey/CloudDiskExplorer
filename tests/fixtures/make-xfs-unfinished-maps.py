@@ -58,4 +58,4 @@ for n in sorted(os.listdir(m)):
         at = ex[-1][0] + ex[-1][2]
     found[n] = [s.st_size, s.st_blocks, [(a // 512, p // 512, c // 512, f & 0x800) for a, p, c, f in ex], hashlib.sha256(os.read(fd, 1 << 24)).hexdigest()]
     os.close(fd)
-run("umount", m); os.unlink(img); os.rmdir(m); open(out + ".json", "w").write(json.dumps(found))
+run("umount", m); os.unlink(img); os.rmdir(m); open(out + ".json", "w", encoding="utf-8").write(json.dumps(found))

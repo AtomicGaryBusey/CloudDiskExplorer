@@ -18,7 +18,7 @@ from cdexp.archive import ArchiveError, open_archive, recognize
 from cdexp.archive.aff4l import xsd_time
 
 FIXTURES = Path(__file__).parent / "fixtures"
-EXPECTED = json.loads((FIXTURES / "aff4-logical.json").read_text())
+EXPECTED = json.loads((FIXTURES / "aff4-logical.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")

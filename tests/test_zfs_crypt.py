@@ -25,7 +25,7 @@ ENC = "0:zfs68"
 
 def _want() -> dict:
     out = {}
-    for line in (FIXTURES / "tank2.sha256").read_text().splitlines():
+    for line in (FIXTURES / "tank2.sha256").read_text(encoding="utf-8").splitlines():
         digest, path = line.split(None, 1)
         if path.startswith("./enc/"):
             out[path[len("./enc/"):]] = digest
@@ -352,7 +352,7 @@ def tank9(tmp_path_factory):
 
 def _tank9_want(name: str) -> dict:
     out = {}
-    for line in (FIXTURES / "tank9.sha256").read_text().splitlines():
+    for line in (FIXTURES / "tank9.sha256").read_text(encoding="utf-8").splitlines():
         digest, path = line.split(None, 1)
         if path.startswith(f"./{name}/"):
             out[path[len(f"./{name}/"):]] = digest
@@ -403,7 +403,7 @@ def test_the_cli_and_gui_open_a_dataset_with_its_key_file(tank9, env, server, ca
     with pytest.raises(SystemExit, match="a raw key is 32 bytes: not this dataset's raw key file"):
         cli.main(["unlock", "nine", "-v", labels["raw"], "--keyfile", str(FIXTURES / "tank9-hex.key")])
     wrong_hex = tmp_path / "wrong-hex.key"
-    wrong_hex.write_text("00" * 32 + "\n")               # the right shape, not this dataset's key
+    wrong_hex.write_text("00" * 32 + "\n", encoding="utf-8")               # the right shape, not this dataset's key
     with pytest.raises(SystemExit, match="the key does not open this ZFS dataset"):
         cli.main(["unlock", "nine", "-v", labels["hex"], "--keyfile", str(wrong_hex)])
     cli.main(["unlock", "nine", "-v", labels["raw"], "--keyfile", str(FIXTURES / "tank9-raw.key")])

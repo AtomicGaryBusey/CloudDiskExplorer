@@ -15,8 +15,8 @@ def _folder(root, name, lock=True):
     (folder / "index").mkdir(parents=True)
     (folder / "chunks.bin").write_bytes(b"page")
     (folder / "index" / "names.db").write_bytes(b"built from the pages")
-    (folder / "source.json").write_text("{}")
-    (folder / "audit.jsonl").write_text('{"event": "session"}\n')
+    (folder / "source.json").write_text("{}", encoding="utf-8")
+    (folder / "audit.jsonl").write_text('{"event": "session"}\n', encoding="utf-8")
     if lock:
         (folder / blob.SESSION_LOCK).write_bytes(b"")
     return folder
@@ -49,7 +49,7 @@ def test_an_ended_sessions_pages_go_and_a_live_ones_stay(tmp_path, fresh):
         assert holder.stdout.readline().strip() == "held"     # another process, alive, holds the live one's lock
         assert blob.sweep_ended_sessions(tmp_path) == [str(ended)]
         assert sorted(p.name for p in ended.iterdir()) == ["audit.jsonl", "source.json"]
-        last = json.loads((ended / "audit.jsonl").read_text().splitlines()[-1])
+        last = json.loads((ended / "audit.jsonl").read_text(encoding="utf-8").splitlines()[-1])
         assert last["event"] == "pages removed" and last["by_session"] == blob.SESSION and last["whole"] is True
         for kept in (live, strong):
             assert {"audit.jsonl", "chunks.bin", "index", "source.json"} <= {p.name for p in kept.iterdir()}

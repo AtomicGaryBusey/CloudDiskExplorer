@@ -309,7 +309,7 @@ def test_a_parallels_disks_clusters_no_image_holds_are_left_out(tmp_path, monkey
     fixtures = Path(__file__).parent / "fixtures"
     with lzma.open(fixtures / "parallels-bundle.tar.xz") as src, tarfile.open(fileobj=src) as t:
         t.extractall(tmp_path, filter="data")
-    bundle = tmp_path / json.loads((fixtures / "parallels-bundle.json").read_text())["bundle"]
+    bundle = tmp_path / json.loads((fixtures / "parallels-bundle.json").read_text(encoding="utf-8"))["bundle"]
     disk = cli.open_any(str(bundle))
     try:
         ranges = _left_out_reads_as_zeros(disk)

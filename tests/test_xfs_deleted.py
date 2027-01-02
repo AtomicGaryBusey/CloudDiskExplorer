@@ -34,7 +34,7 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
     monkeypatch.setenv("CDEXP_CONFIG", str(tmp_path / "config"))
     out = tmp_path / "out.json"
     cli.main(["xfs-deleted", str(image), "--format", "json", "-o", str(out)])
-    rows = {r["inode"]: r for r in map(json.loads, out.read_text().splitlines()) if "inode" in r}
+    rows = {r["inode"]: r for r in map(json.loads, out.read_text(encoding="utf-8").splitlines()) if "inode" in r}
     from cdexp import validation
 
     deleted = {before["inode"] for before in MANIFEST.values()}       # the files the fixture's script deleted
@@ -57,7 +57,7 @@ def test_the_deleted_files_and_their_data(image, tmp_path, monkeypatch, capsys, 
         assert row["names"] in ((path, path + flag) if path.startswith(("/block/", "/leaf/")) else (path, None)), path
         assert row["deleted"] >= row["modified"] and row["created"]
     # made and deleted within one mount: XFS never wrote its inode with its extents in place, so nothing is left
-    fresh = int((FIX / "xfs-deleted-fresh.txt").read_text())
+    fresh = int((FIX / "xfs-deleted-fresh.txt").read_text(encoding="utf-8"))
     assert fresh not in rows and fresh not in MANIFEST.values()
     said = "does not show that the deleted file was unknown"
     assert said in capsys.readouterr().err
@@ -130,7 +130,7 @@ def test_ls_lists_the_deleted_names_a_folders_blocks_hold(image, tmp_path, monke
 
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
-    expected = _json.loads((FIX / "xfs-deleted.json").read_text())
+    expected = _json.loads((FIX / "xfs-deleted.json").read_text(encoding="utf-8"))
     cli.main(["ls", "-l", str(image), "/block"])
     said = capsys.readouterr()
     assert "b7.txt" in said.out and "b30.txt" in said.out and "2 deleted name(s)" in said.err

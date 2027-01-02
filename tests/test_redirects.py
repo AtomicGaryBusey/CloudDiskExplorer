@@ -59,7 +59,7 @@ def test_a_redirect_on_one_network_is_followed_and_logged(serve, tmp_path):  # n
     disk.seek(100)
     assert disk.read(50) == DATA[100:150]
     disk.close()
-    logged = [json.loads(line) for path in tmp_path.rglob("*.jsonl") for line in path.read_text().splitlines()
+    logged = [json.loads(line) for path in tmp_path.rglob("*.jsonl") for line in path.read_text(encoding="utf-8").splitlines()
               if '"method"' in line]
     assert logged and all(entry["redirected_to"] == [target.url] for entry in logged)
     assert "SECRET" not in json.dumps(logged)
@@ -112,7 +112,7 @@ def test_a_way_out_is_not_a_way_back(serve, near):  # noqa: F811
 
 
 def test_nothing_that_says_who_asks_goes_to_another_server(serve, tmp_path, monkeypatch):  # noqa: F811
-    (tmp_path / "netrc").write_text("default login me password hidden\n")
+    (tmp_path / "netrc").write_text("default login me password hidden\n", encoding="utf-8")
     monkeypatch.setenv("NETRC", str(tmp_path / "netrc"))
     target = serve(good)
     server = serve(_to(target.url.replace("http://", "http://a:b@")))

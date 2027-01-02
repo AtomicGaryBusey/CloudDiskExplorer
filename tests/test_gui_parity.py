@@ -413,7 +413,7 @@ def test_preserve_takes_a_custody_folder(tmp_path):
     assert _custody_dir({"custody_dir": str(tmp_path)}) == tmp_path
     assert _custody_dir({"custody_dir": str(tmp_path / "new")}) == tmp_path / "new"     # made when the record is saved
     afile = tmp_path / "f"
-    afile.write_text("x")
+    afile.write_text("x", encoding="utf-8")
     for bad in ("relative/dir", str(afile), 5, "x" * 5000):
         with pytest.raises(ApiError) as refused:
             _custody_dir({"custody_dir": bad})
@@ -864,7 +864,7 @@ def test_a_failed_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path, mo
     stand_in = tmp_path / "photorec"
     # 600 characters of its own output before it fails: the error's PhotoRec tail is long (Codex's review of 3e9b87e6:
     # the case record keeps 500 characters of a job's message)
-    stand_in.write_text("#!/bin/sh\nprintf 'x%.0s' $(seq 600)\necho\nexit 3\n")
+    stand_in.write_text("#!/bin/sh\nprintf 'x%.0s' $(seq 600)\necho\nexit 3\n", encoding="utf-8")
     stand_in.chmod(0o700)
     # a long, valid nested cache path (Codex's review of a9fd9430): the staging folder's path alone near 500 characters
     deep = tmp_path.joinpath(*(["d" * 60] * 7), "cache")
@@ -895,7 +895,7 @@ def test_a_cancelled_gui_carve_keeps_the_staging_leftover_warning(gui, tmp_path,
     from cdexp import carve, cli as cli_module
 
     stand_in = tmp_path / "photorec"
-    stand_in.write_text("#!/bin/sh\nexec sleep 30\n")             # one process, as PhotoRec is
+    stand_in.write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")             # one process, as PhotoRec is
     stand_in.chmod(0o700)
     monkeypatch.setattr(cli_module, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(carve, "photorec", lambda path=None: str(stand_in))

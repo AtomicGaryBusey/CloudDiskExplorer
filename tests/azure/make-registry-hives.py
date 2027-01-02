@@ -96,7 +96,7 @@ def take(case,F,how):
     seq,es=info2(fs[0],fs[1:]); follows=seq[1] in es[0]+es[1]; newer=tree(fs[0],[],False)!=tree(fs[0],fs[1:],True)
     assert (follows,newer)=={'ordered':(True,True),'unordered-newer':(False,True),'unordered-nothing-newer':(False,False)}[case],(case,seq,es,newer)
     json.dump({'made_by':'Windows %d.%d build %d'%sys.getwindowsversion()[:3],'how':how,'page_changed_by_hand':False,'changed_by_hand':'only the node and clock sequence of the time-based GUIDs in the base blocks (they hold the machine\'s network address), with the checksums set again, before Windows loaded the copy','sequence_numbers':seq,'log1_entries':es[0],'log2_entries':es[1],
-      'note':'paths are from the hive root; the root key itself is the empty path','keys':keys},open(w+'\\windows.json','w'),indent=1)
+      'note':'paths are from the hive root; the root key itself is the empty path','keys':keys},open(w+'\\windows.json','w', encoding="utf-8"),indent=1)
     def names(o):
         out=set(); st=[(registry.open_hive(fs[0],fs[1:],o)[0].root(),'')]
         while st:

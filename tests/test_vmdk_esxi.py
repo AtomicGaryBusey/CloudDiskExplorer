@@ -28,7 +28,7 @@ def _base(folder, size: int, seed: int) -> bytes:
     data = random.Random(seed).randbytes(size)
     (folder / "base-flat.vmdk").write_bytes(data)
     (folder / "base.vmdk").write_text(_descriptor("aaaa0001", "ffffffff", "vmfs",
-                                                  f'RW {size // SECTOR} VMFS "base-flat.vmdk"'))
+                                                  f'RW {size // SECTOR} VMFS "base-flat.vmdk"'), encoding="utf-8")
     return data
 
 
@@ -55,7 +55,7 @@ def _cowd(folder, base: bytes, grain_sectors: int, writes: dict[int, bytes]) -> 
     image += body
     (folder / "snap-delta.vmdk").write_bytes(bytes(image))
     (folder / "snap.vmdk").write_text(_descriptor("bbbb0002", "aaaa0001", "vmfsSparse",
-                                                  f'RW {size // SECTOR} VMFSSPARSE "snap-delta.vmdk"', "base.vmdk"))
+                                                  f'RW {size // SECTOR} VMFSSPARSE "snap-delta.vmdk"', "base.vmdk"), encoding="utf-8")
     want = bytearray(base)
     for number, contents in writes.items():
         want[number * grain:(number + 1) * grain] = contents
@@ -93,7 +93,7 @@ def _sesparse(folder, base: bytes, writes: dict[int, bytes | int], replay: int =
     image += body
     (folder / "snap-sesparse.vmdk").write_bytes(bytes(image))
     (folder / "snap.vmdk").write_text(_descriptor("cccc0003", "aaaa0001", "seSparse",
-                                                  f'RW {size // SECTOR} SESPARSE "snap-sesparse.vmdk"', "base.vmdk"))
+                                                  f'RW {size // SECTOR} SESPARSE "snap-sesparse.vmdk"', "base.vmdk"), encoding="utf-8")
     want = bytearray(base)
     for number, value in writes.items():
         want[number * 4096:(number + 1) * 4096] = bytes(4096) if isinstance(value, int) else value

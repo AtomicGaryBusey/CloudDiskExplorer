@@ -138,7 +138,7 @@ def test_open_read_every_file_and_close(fake_cloud, env):
     source = cli._load_sources()["web"]
     assert source == f"gcp://{PROJECT}/{ZONE}/{state['vm']}/evidence?snapshot=1234"
     kept = gcptls.load(PROJECT, ZONE, state["vm"])
-    assert kept.token not in source and "PRIVATE KEY" not in source and "PRIVATE KEY" not in cli._gcp_state_file().read_text()
+    assert kept.token not in source and "PRIVATE KEY" not in source and "PRIVATE KEY" not in cli._gcp_state_file().read_text(encoding="utf-8")
 
     disk = open_source(cli.resolve_source("web"), cache_dir=env / "cache")
     for label, fs_type in (("0", "ext"), ("1", "xfs"), ("2", "ntfs")):

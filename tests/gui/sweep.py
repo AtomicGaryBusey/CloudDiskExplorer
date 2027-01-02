@@ -2972,7 +2972,7 @@ class Sweep:
             page.keyboard.press("Escape")       # the About dialog the step before left open
             page.wait_for_timeout(150)
         bad = self.out / "sweep-bad.sha256"
-        bad.write_text(hashlib.sha256(self.cli("cat", "meta", "/objid.txt")).hexdigest() + "  objid.txt\n")
+        bad.write_text(hashlib.sha256(self.cli("cat", "meta", "/objid.txt")).hexdigest() + "  objid.txt\n", encoding="utf-8")
         self.cli("hashsets", "add", "sweep-bad", str(bad), "--known-bad")
         label = self.api("GET", "/api/disks/meta")[1]["volumes"][0]["label"]
         status, started = self.api("POST", f"/api/disks/meta/volumes/{label}/analysis/hashset", {"sets": ["sweep-bad"]})

@@ -391,9 +391,9 @@ class Jffs2(FileSystem):
 
     def device(self, disk, run):
         run("modprobe", "block2mtd")
-        with open("/sys/module/block2mtd/parameters/block2mtd", "w") as f:
+        with open("/sys/module/block2mtd/parameters/block2mtd", "w", encoding="utf-8") as f:
             f.write(f"{disk},{self.erase}")
-        with open("/proc/mtd") as f:
+        with open("/proc/mtd", encoding="utf-8") as f:
             return [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
 
     def release(self, disk, run):
@@ -412,12 +412,12 @@ class Jffs2Nand(Jffs2):
 
     def device(self, disk, run):
         run("modprobe", "nandsim", "first_id_byte=0x20", "second_id_byte=0x33")
-        with open("/proc/mtd") as f:
+        with open("/proc/mtd", encoding="utf-8") as f:
             return [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
 
     def release(self, disk, run):
         run("modprobe", "mtdblock")
-        with open("/proc/mtd") as f:
+        with open("/proc/mtd", encoding="utf-8") as f:
             chip = [line.split(":")[0] for line in f if line.startswith("mtd")][-1]
         run("dd", f"if=/dev/{chip}", f"of={disk}", "bs=1M")
         run("modprobe", "-r", "nandsim", check=False)

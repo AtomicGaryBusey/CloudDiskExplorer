@@ -278,7 +278,7 @@ def test_the_api_says_it_beside_the_bytes_and_in_the_record(server, env):  # noq
     case.open_case(cli.CONFIG, folder, "p-1", None)
     answer, body = server.request("GET", vol_url("web01", label, "download", path="/big.bin"))
     assert len(body) == len(BIG) and WRONG in unquote(answer.getheader("X-Cdexp-Damage-Passed"))
-    lines = [json.loads(line) for file in folder.rglob("*.jsonl") for line in file.read_text().splitlines()]
+    lines = [json.loads(line) for file in folder.rglob("*.jsonl") for line in file.read_text(encoding="utf-8").splitlines()]
     sent, = [line["sent"] for line in lines if line.get("sent")]
     assert WRONG in sent["damage_passed"] and "not_whole" not in sent
     from cdexp import casereport

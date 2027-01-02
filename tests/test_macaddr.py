@@ -51,7 +51,7 @@ def test_the_four_list_formats_and_the_longest_block_wins(tmp_path, monkeypatch)
             ("manuf", MANUF, "70:b3:d5:2a:bc:de", "Acme Corp, a /28 block", 28),
             ("nmap-mac-prefixes", NMAP, "08:00:27:12:34:56", "PCS Systemtechnik/Oracle VirtualBox virtual NIC", 24)):
         path = tmp_path / name
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
         monkeypatch.setenv("CDEXP_OUI", str(path))
         macaddr._load.cache_clear()
         found = macaddr.describe(mac)
@@ -66,7 +66,7 @@ def test_the_four_list_formats_and_the_longest_block_wins(tmp_path, monkeypatch)
 
 def test_every_mac_in_a_finding_is_annotated(tmp_path, monkeypatch):
     path = tmp_path / "manuf"
-    path.write_text(MANUF)
+    path.write_text(MANUF, encoding="utf-8")
     monkeypatch.setenv("CDEXP_OUI", str(path))
     macaddr._load.cache_clear()
     found = macaddr.annotate([{"interfaces": [{"device": "en0", "mac": "00:50:56:c0:00:08"},

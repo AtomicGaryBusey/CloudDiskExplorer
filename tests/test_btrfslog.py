@@ -31,7 +31,7 @@ def _sealed(data: bytearray, at: int, size: int) -> None:
 
 
 def test_it_is_what_linux_changes_at_its_next_mount(tmp_path):
-    linux = json.loads((FIXTURES / "btrfs-log.json").read_text())
+    linux = json.loads((FIXTURES / "btrfs-log.json").read_text(encoding="utf-8"))
     before, after = ({row[0]: row for row in linux[k]} for k in ("before", "after"))
     opened, volume = _open(tmp_path, _image())
     assert {e.path.strip("/") for e in volume.fs.entries()} == set(before)      # as it lies

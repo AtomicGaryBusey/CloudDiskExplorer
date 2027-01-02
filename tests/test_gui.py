@@ -974,9 +974,9 @@ def test_a_case_is_opened_closed_and_checked_from_the_gui(server, env):
     assert server.json("DELETE", "/api/case/recent?dir=" + quote(str(other.resolve()))) == recent[1:]
     assert (other.resolve() / case.RECORD).is_file()                   # off the list, the case itself untouched
     assert server.json("DELETE", "/api/case/recent", expect=400)["code"] == "bad_case"
-    settings.recent_path().write_text('[{"dir": 5}, "x", {"dir": "/a", "opened": "2026-12-06T00:00:00Z"}]')
+    settings.recent_path().write_text('[{"dir": 5}, "x", {"dir": "/a", "opened": "2026-12-06T00:00:00Z"}]', encoding="utf-8")
     assert server.json("GET", "/api/case/recent") == [{"dir": "/a", "opened": "2026-12-06T00:00:00Z", "record": False}]
-    settings.recent_path().write_text("not json")
+    settings.recent_path().write_text("not json", encoding="utf-8")
     assert server.json("GET", "/api/case/recent") == []
 
 
@@ -1003,7 +1003,7 @@ def test_the_folder_list_names_folders_only(server, env):
     (top / "b-case").mkdir(parents=True)
     (top / "A-case").mkdir()
     (top / ".hidden").mkdir()
-    (top / "notes.txt").write_text("not listed")
+    (top / "notes.txt").write_text("not listed", encoding="utf-8")
     found = server.json("GET", "/api/folders?path=" + quote(str(top)))
     assert found["path"] == str(top.resolve()) and found["folders"] == ["A-case", "b-case"]
     assert found["parent"] == str(top.resolve().parent) and found["has_record"] is False and found["cut"] is False

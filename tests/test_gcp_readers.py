@@ -122,7 +122,7 @@ class World:
         for name, zone in (("snap-a", ZONE), ("snap-b", ZONE), ("snap-c", OTHER_ZONE)):
             (root / "snapshots" / f"{name}.json").write_text(json.dumps(
                 {"name": name, "id": "1", "status": "READY", "labels": {}, "diskSizeGb": 1,
-                 "sourceDisk": f"https://compute.example/zones/{zone}/disks/d"}))
+                 "sourceDisk": f"https://compute.example/zones/{zone}/disks/d"}), encoding="utf-8")
 
     def start(self, *argv, stop_at="") -> subprocess.Popen:
         process = subprocess.Popen([sys.executable, "-c", CLOUD, str(self.root), stop_at, "gcp", *argv],
@@ -154,7 +154,7 @@ class World:
             disk = self.root / "disks" / f"{entry['disk']}.json"
             if entry["vm"] not in self.names("instances"):
                 lost.append((name, "reader"))
-            elif not disk.exists() or [u.rsplit("/", 1)[1] for u in json.loads(disk.read_text())["users"]] != [entry["vm"]]:
+            elif not disk.exists() or [u.rsplit("/", 1)[1] for u in json.loads(disk.read_text(encoding="utf-8"))["users"]] != [entry["vm"]]:
                 lost.append((name, "disk"))
             if not self.names("firewall-rules"):
                 lost.append((name, "firewall rule"))

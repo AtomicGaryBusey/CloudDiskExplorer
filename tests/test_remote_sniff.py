@@ -66,9 +66,9 @@ def test_auto_probes_a_volume_saved_as_having_no_file_system(fat_image, tmp_path
     disk = cli.open_any(str(fat_image))
     disk.cache_path = tmp_path
     label = next(v.label for v in disk_mod.volumes(disk) if v.fs_type == "fat")
-    (tmp_path / "volumes.json").write_text(json.dumps({v.label: None for v in disk_mod.volumes(disk, detect=False)}))
+    (tmp_path / "volumes.json").write_text(json.dumps({v.label: None for v in disk_mod.volumes(disk, detect=False)}), encoding="utf-8")
     assert disk_mod.get_volume(disk, "auto").label == label     # was: "no volume with a recognized filesystem"
-    assert json.loads((tmp_path / "volumes.json").read_text())[label] == "fat"
+    assert json.loads((tmp_path / "volumes.json").read_text(encoding="utf-8"))[label] == "fat"
     disk.close()
 
 

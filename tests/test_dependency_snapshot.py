@@ -32,8 +32,8 @@ def test_every_pinned_package_is_given_with_its_version_and_scope():
 
 
 def test_a_lock_it_cannot_read_fails_and_printing_sends_nothing(tmp_path, monkeypatch, capsys):
-    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\ndependencies = ["a>=1"]\n')
-    (tmp_path / "requirements.lock").write_text("this is not a lock line\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "x"\ndependencies = ["a>=1"]\n', encoding="utf-8")
+    (tmp_path / "requirements.lock").write_text("this is not a lock line\n", encoding="utf-8")
     with pytest.raises(ValueError, match="not understood"):
         snap.manifests(tmp_path)
     monkeypatch.setattr(snap, "submit", lambda *a: pytest.fail("printing must not submit"))

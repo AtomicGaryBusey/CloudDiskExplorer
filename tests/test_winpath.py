@@ -119,12 +119,12 @@ def test_az_and_gcloud_run_through_their_own_python_never_their_batch_files(tmp_
 
     azure = tmp_path / "CLI2"
     (azure / "wbin").mkdir(parents=True)
-    (azure / "wbin" / "az.cmd").write_text('@IF EXIST "%~dp0\\..\\python.exe" ("%~dp0\\..\\python.exe" -IBm azure.cli %*)\n')
+    (azure / "wbin" / "az.cmd").write_text('@IF EXIST "%~dp0\\..\\python.exe" ("%~dp0\\..\\python.exe" -IBm azure.cli %*)\n', encoding="utf-8")
     sdk = tmp_path / "google-cloud-sdk"
     for part in ("bin", "lib", "platform/bundledpython"):
         (sdk / part).mkdir(parents=True)
-    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n')
-    (sdk / "lib" / "gcloud.py").write_text("")
+    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n', encoding="utf-8")
+    (sdk / "lib" / "gcloud.py").write_text("", encoding="utf-8")
     env = {"PATH": os.pathsep.join([str(azure / "wbin"), str(sdk / "bin")]), "PATHEXT": ".EXE;.CMD"}
     assert winpath.cli_command("az", env, windows=True) is None                    # no python.exe yet
     (azure / "python.exe").write_bytes(b"")
@@ -133,7 +133,7 @@ def test_az_and_gcloud_run_through_their_own_python_never_their_batch_files(tmp_
     (sdk / "platform" / "bundledpython" / "python.exe").write_bytes(b"")
     assert winpath.cli_command("gcloud", env, windows=True) == [
         str(sdk / "platform" / "bundledpython" / "python.exe"), "-S", str(sdk / "lib" / "gcloud.py")]
-    (azure / "wbin" / "az.cmd").write_text("@echo something else %*\n")            # not the Azure CLI's own
+    (azure / "wbin" / "az.cmd").write_text("@echo something else %*\n", encoding="utf-8")            # not the Azure CLI's own
     assert winpath.cli_command("az", env, windows=True) is None
     (azure / "wbin" / "az.exe").write_bytes(b"")                                    # a program itself: run as it is
     assert [p.lower() for p in winpath.cli_command("az", env, windows=True)] == [str(azure / "wbin" / "az.exe").lower()]
@@ -150,8 +150,8 @@ def test_gcloud_without_a_bundled_python_runs_on_the_python_gcloud_cmd_would_cho
     sdk = tmp_path / "google-cloud-sdk"
     for part in ("bin", "lib"):
         (sdk / part).mkdir(parents=True)
-    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n')
-    (sdk / "lib" / "gcloud.py").write_text("")
+    (sdk / "bin" / "gcloud.cmd").write_text('"%CLOUDSDK_PYTHON%" "%~dp0\\..\\lib\\gcloud.py" %*\n', encoding="utf-8")
+    (sdk / "lib" / "gcloud.py").write_text("", encoding="utf-8")
     store, user = tmp_path / "WindowsApps", tmp_path / "Python312-arm64"
     for folder in (store, user):
         folder.mkdir()

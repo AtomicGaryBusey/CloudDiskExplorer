@@ -16,9 +16,9 @@ def main() -> None:
     work, names = Path(sys.argv[1]), sys.argv[2:]
     OUT.mkdir(exist_ok=True)
     listing = OUT / "linux.json"
-    known = json.loads(listing.read_text()) if listing.exists() else {}
+    known = json.loads(listing.read_text(encoding="utf-8")) if listing.exists() else {}
     for name in names:
-        case = json.loads((work / name / "case.json").read_text())
+        case = json.loads((work / name / "case.json").read_text(encoding="utf-8"))
         packed = OUT / f"{name}.xz"         # the members one after another, their sizes in linux.json
         with lzma.open(packed, "wb", preset=9 | lzma.PRESET_EXTREME) as f:
             for disk in case["disks"]:
@@ -30,7 +30,7 @@ def main() -> None:
                 for volume in case["volumes"]],
             **({"header": case["info"]["header"]} if "header" in case["info"] else {})}
         print(name, packed.stat().st_size)
-    listing.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n")
+    listing.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 
 
 main()

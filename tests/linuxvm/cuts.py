@@ -121,7 +121,7 @@ def xfs(rng, img, mnt, result):
     if rng.random() < .7: os.sync()
     work(mnt, rng, rng.choice([3, 20, 90, 300]), True)
     if seed >= 1000:                                    # inodes go to their place, and the log does not tell it yet
-        Path("/proc/sys/fs/xfs/xfssyncd_centisecs").write_text("100")
+        Path("/proc/sys/fs/xfs/xfssyncd_centisecs").write_text("100", encoding="utf-8")
         for _ in range(rng.randrange(1, 4)):
             time.sleep(rng.random() * 1.5)
             work(mnt, rng, rng.choice([0, 1, 4]), True)
@@ -140,7 +140,7 @@ def ext4(rng, img, mnt, result):
     os.sync()                                           # a whole commit: what follows can be fast ones
     work(mnt, rng, rng.choice([2, 5, 15, 40, 120]), True)
     device = os.path.basename(run("findmnt", "-no", "SOURCE", mnt).stdout.strip())
-    result["fast"] = Path(f"/proc/fs/ext4/{device}/fc_info").read_text().split("Ineligible reasons")[0].split("\n")[1:3]
+    result["fast"] = Path(f"/proc/fs/ext4/{device}/fc_info").read_text(encoding="utf-8").split("Ineligible reasons")[0].split("\n")[1:3]
 
 ANY_SIZE = {**os.environ, "TEST_DIR": "/tmp", "TEST_DEV": "/dev/null", "QA_CHECK_FS": "1"}
 if FS == "btrfs":
@@ -180,5 +180,5 @@ for seed in range(first, last + 1):
             finally: copy.unlink()
         else: result["refused"] = refused
     img.unlink(); os.rmdir(mnt)
-    (out / f"{seed}.json").write_text(json.dumps(result))
+    (out / f"{seed}.json").write_text(json.dumps(result), encoding="utf-8")
     print(seed, len(result.get("after", ())), "differ" if result.get("before") != result.get("after") else "same", result.get("refused", ""), flush=True)

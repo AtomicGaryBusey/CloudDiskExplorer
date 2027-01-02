@@ -300,7 +300,7 @@ def test_published_graphic_carving_images(case, env, capsys, record_property, cf
     carved, complete, incomplete = NIST_PHOTOREC_7_0[case]
     record_property("cfreds_grade", json.dumps({"case": case, **grade, "nist_7_0": NIST_PHOTOREC_7_0[case]}))
     if case in ("nofill", "basic"):         # one group of files laid out whole: its log's "Files:" line lists them
-        log = next((root / "images").glob(f"graphic-{case}_*-log.txt")).read_text(errors="replace")
+        log = next((root / "images").glob(f"graphic-{case}_*-log.txt")).read_text(errors="replace", encoding="utf-8")
         placed = set(log.split("Files:", 1)[1].split("=", 1)[0].split())
         found_complete = {n for n, s in sources.items() for row in rows if row["thumbnail"] != "True"
                           and Path(row["output"]).read_bytes().startswith(s)}
@@ -319,7 +319,7 @@ def test_photorec_runs_as_the_examiner_on_windows_and_is_found_by_its_windows_na
     monkeypatch.setattr(sys, "platform", "darwin")
     assert "__COMPAT_LAYER" not in carve._environment() or os.environ.get("__COMPAT_LAYER")
     program = tmp_path / "photorec_win"
-    program.write_text("")
+    program.write_text("", encoding="utf-8")
     monkeypatch.delenv("CDEXP_PHOTOREC", raising=False)
     monkeypatch.setattr(winpath, "program", lambda name: str(program) if name == "photorec_win" else None)
     assert carve.photorec() == str(program)
@@ -761,11 +761,11 @@ def test_tests_move_their_temp_folder_where_carve_may_stage(tmp_path):
 
     old = tmp_path / ".cache" / "cdexp-pytest-basetemp"
     old.mkdir(parents=True)
-    (old / "someone's file").write_text("kept")
+    (old / "someone's file").write_text("kept", encoding="utf-8")
     first = private_basetemp(Path("/t"), tmp_path, refused, privateroot.NotPrivate)
     second = private_basetemp(Path("/t"), tmp_path, refused, privateroot.NotPrivate)
     assert first != second and first.parent == second.parent == tmp_path / ".cache" / "cdexp-pytest"
-    assert first.is_dir() and list(first.iterdir()) == [] and (old / "someone's file").read_text() == "kept"
+    assert first.is_dir() and list(first.iterdir()) == [] and (old / "someone's file").read_text(encoding="utf-8") == "kept"
     assert private_basetemp(Path("/t"), tmp_path, lambda folder: None, privateroot.NotPrivate) is None
 
     def broken(folder):

@@ -177,8 +177,8 @@ def test_a_name_is_taken_by_what_the_held_folder_holds_not_by_what_the_path_name
     asked of the held folder."""
     out = tmp_path / "root" / "export"
     out.mkdir(parents=True)
-    (out / "a.txt").write_text("in the real folder")
-    (out / "sub").write_text("a file where a folder is wanted")
+    (out / "a.txt").write_text("in the real folder", encoding="utf-8")
+    (out / "sub").write_text("a file where a folder is wanted", encoding="utf-8")
     anchor = outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out)))
     (tmp_path / "root").rename(tmp_path / "root.moved")
     out.mkdir(parents=True)                                          # the decoy: empty
@@ -201,7 +201,7 @@ def test_a_name_that_can_never_be_free_is_given_up_not_tried_for_ever(tmp_path, 
     link in the held folder, every name tried reads as taken. The search for a free name has a bound."""
     out = tmp_path / "export"
     out.mkdir()
-    (out / "sub").write_text("a file where a folder is wanted")
+    (out / "sub").write_text("a file where a folder is wanted", encoding="utf-8")
     monkeypatch.setattr(files, "MAX_NAME_TRIES", 50)
     monkeypatch.setattr(files, "_directory_parts", lambda root, parts, anchor=None, windows=False: parts)  # changed after
     with outdir.OutputDir(out, outdir.parse_identity(outdir.identity_of(out))) as anchor:

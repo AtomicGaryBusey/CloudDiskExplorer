@@ -86,7 +86,7 @@ def test_no_command_gives_zeros_for_one(overlay, kind, tmp_path, capfdbinary):
     assert MARKED_AND_READ - refused(kind) <= {p for p, r in rows.items() if r["sha256"]}
 
     known = tmp_path / "known.txt"
-    known.write_text(zeros + "\n")
+    known.write_text(zeros + "\n", encoding="utf-8")
     capfdbinary.readouterr()
     try:
         cli.main(["hashset", str(image), "--known-bad", str(known), "--show", "all", "--format", "json"])
@@ -184,7 +184,7 @@ def composefs(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     image = tmp_path / "composefs.img"
     image.write_bytes(lzma.decompress((FIXTURES / "composefs.img.xz").read_bytes()))
-    return image, json.loads((FIXTURES / "composefs.json").read_text())
+    return image, json.loads((FIXTURES / "composefs.json").read_text(encoding="utf-8"))
 
 
 def test_an_image_of_composefs_gives_no_zeros_for_its_files(composefs, tmp_path):
@@ -258,7 +258,7 @@ def test_a_file_whose_attributes_cannot_be_read_gives_no_zeros(overlay, server, 
     assert set(noted) == paths and not any(r["sha256"] or r["output"] for r in noted.values())
 
     known = tmp_path / "known.txt"
-    known.write_text(hashlib.sha256(bytes(60_000)).hexdigest() + "\n")
+    known.write_text(hashlib.sha256(bytes(60_000)).hexdigest() + "\n", encoding="utf-8")
     for command in (["hashset", str(image), "--known-bad", str(known), "--show", "all"], ["grep", str(image), "--hex", "00" * 32]):
         capfdbinary.readouterr()
         try:

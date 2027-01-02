@@ -20,10 +20,10 @@ def _savers(tmp_path, monkeypatch):
     config = tmp_path / "config"
     monkeypatch.setattr(cli, "CONFIG", config)
     return {
-        "secret": (lambda v: azure.write_secret(config / "sas" / "d", v), lambda: (config / "sas" / "d").read_text().strip()),
+        "secret": (lambda v: azure.write_secret(config / "sas" / "d", v), lambda: (config / "sas" / "d").read_text(encoding="utf-8").strip()),
         "case": (lambda v: case._save(config, {"dir": v}), lambda: case.current(config)["dir"]),
         "seal": (lambda v: seal.set_timestamp_service(config, v),
-                 lambda: json.loads((config / seal.SETTINGS).read_text())["timestamp_service"]),
+                 lambda: json.loads((config / seal.SETTINGS).read_text(encoding="utf-8"))["timestamp_service"]),
     }
 
 
@@ -50,7 +50,7 @@ def test_many_saves_at_once_leave_one_whole_file(tmp_path):
     texts = [json.dumps({"n": n, "fill": "x" * 20_000}) for n in range(40)]
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(lambda text: private.write_text(path, text), texts))
-    assert path.read_text() in texts and [p.name for p in tmp_path.iterdir()] == ["f.json"]
+    assert path.read_text(encoding="utf-8") in texts and [p.name for p in tmp_path.iterdir()] == ["f.json"]
 
 
 def test_a_failed_save_keeps_the_old_file_and_leaves_no_temporary_one(tmp_path, monkeypatch):
@@ -63,7 +63,7 @@ def test_a_failed_save_keeps_the_old_file_and_leaves_no_temporary_one(tmp_path, 
     monkeypatch.setattr(os, "replace", full)
     with pytest.raises(OSError, match="No space"):
         private.write_text(path, "new, a secret")
-    assert path.read_text() == "old" and [p.name for p in tmp_path.iterdir()] == ["f.json"]
+    assert path.read_text(encoding="utf-8") == "old" and [p.name for p in tmp_path.iterdir()] == ["f.json"]
 
 
 def test_a_name_as_long_as_a_file_name_can_be_is_saved(tmp_path):
@@ -112,7 +112,7 @@ def test_processes_that_change_the_settings_at_once_lose_no_change(tmp_path, mon
     names = {f"d{n}-{k}" for n in range(4) for k in range(12)}
     monkeypatch.setattr(cli, "CONFIG", config)
     for file in ("sources.json", "placements.json", "zones.json", "encodings.json", "azure.json"):
-        assert set(json.loads((config / file).read_text())) == names, file
+        assert set(json.loads((config / file).read_text(encoding="utf-8"))) == names, file
     assert {f"d{label}" for label in cli.load_keys("shared")} == names
 
 
@@ -131,8 +131,8 @@ def test_a_settings_file_refused_while_another_process_replaces_it_is_read_again
              "case.json": {"dir": "x"}, hashset.REGISTRY: {"s": {"kind": sorted(hashset.KINDS)[0], "path": "p"}},
              seal.SETTINGS: {"timestamp_service": "https://t.test"}, "gui.json": {}}
     for name, data in files.items():
-        (tmp_path / name).write_text(json.dumps(data))
-    (tmp_path / "sas").write_text("https://sas.test/d")
+        (tmp_path / name).write_text(json.dumps(data), encoding="utf-8")
+    (tmp_path / "sas").write_text("https://sas.test/d", encoding="utf-8")
     cli.save_key("d", "0", {"recovery": "1"})
     readers = {"sources": lambda: cli._load_sources(), "azure": lambda: cli._azure_state(),
                "aws": lambda: cli._aws_state(), "gcp": lambda: cli._gcp_state(), "opened": lambda: cli._cloud_opened("d"),
@@ -192,15 +192,15 @@ def test_a_change_waits_for_the_one_before_it_and_a_failed_one_saves_nothing(tmp
         later.result(30)
     with pytest.raises(KeyError), private.changing(path) as data:
         data["third"] = data["nothing"]
-    assert json.loads(path.read_text()) == {"first": 1, "second": 2}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"first": 1, "second": 2}
     monkeypatch.setattr(private, "CHANGE_WAIT", 0.05)
     with private.changing(path), pytest.raises(OSError, match="does not finish: nothing was saved"):
         with private.changing(path):
             pass
-    path.write_text('{"first": 1, "sec')
+    path.write_text('{"first": 1, "sec', encoding="utf-8")
     with pytest.raises(OSError, match="damaged .*nothing was saved"), private.changing(path):
         pass
-    assert path.read_text() == '{"first": 1, "sec'
+    assert path.read_text(encoding="utf-8") == '{"first": 1, "sec'
 
 
 def test_a_change_is_saved_where_the_file_system_has_no_locks(tmp_path, monkeypatch):
@@ -210,7 +210,7 @@ def test_a_change_is_saved_where_the_file_system_has_no_locks(tmp_path, monkeypa
     monkeypatch.setattr(proclock, "hold", none)
     with private.changing(tmp_path / "f.json") as data:
         data["a"] = 1
-    assert json.loads((tmp_path / "f.json").read_text()) == {"a": 1}
+    assert json.loads((tmp_path / "f.json").read_text(encoding="utf-8")) == {"a": 1}
 
 
 @pytest.mark.parametrize("what", ["add", "remove", "record", "forget", "zone", "encoding", "key", "gcp"])
@@ -237,7 +237,7 @@ def test_each_change_waits_for_another_processs_and_keeps_it(what, tmp_path, mon
                 running.result(0.3)
             data["other"] = dict(reader)
         running.result(30)
-    after = json.loads(file.read_text())
+    after = json.loads(file.read_text(encoding="utf-8"))
     assert after.pop("other") == reader
     assert bool(after) is (what not in ("remove", "forget", "gcp"))
 
@@ -250,25 +250,25 @@ def test_a_source_given_as_a_url_is_kept_by_its_hash(tmp_path):
         nameencoding.choose(tmp_path, disk, "1", "cp866")
         zoneofrecord.set_examiner_zone(tmp_path, disk, "1", "Asia/Tokyo")
     for name in (nameencoding.FILE, zoneofrecord.ZONES_FILE):
-        text = (tmp_path / name).read_text()
+        text = (tmp_path / name).read_text(encoding="utf-8")
         assert len(json.loads(text)) == 2 and not any(secret in text for secret in ("SECRET", "pw@", "a.test"))
     assert nameencoding.chosen(tmp_path, renewed) == {"1": "cp866"} and zoneofrecord.examiner_zone(tmp_path, renewed, "1").name == "Asia/Tokyo"
     assert nameencoding.chosen(tmp_path, url.replace("d.vhd", "e.vhd")) == {}
     nameencoding.choose(tmp_path, url, "1", None)
     zoneofrecord.set_examiner_zone(tmp_path, renewed, "1", None)
     assert nameencoding.chosen(tmp_path, url) == {} and zoneofrecord.examiner_zone(tmp_path, url, "1") is None
-    assert len(json.loads((tmp_path / zoneofrecord.ZONES_FILE).read_text())) == 1
+    assert len(json.loads((tmp_path / zoneofrecord.ZONES_FILE).read_text(encoding="utf-8"))) == 1
     assert private.setting_key("disk1") == "disk1" and private.setting_key("/a/b.img") == "/a/b.img"
 
 
 def test_zones_kept_under_urls_are_still_read_and_moved_at_the_next_change(tmp_path):
     url, other = "https://a.test/d.vhd?sv=1&sig=SECRET", "https://b.test/e.vhd?sig=HIDDEN"
     renewed, file = url.replace("SECRET", "NEW"), tmp_path / zoneofrecord.ZONES_FILE
-    file.write_text(json.dumps({url: {"1": "Asia/Tokyo", "3": "UTC"}, other: {"*": "Europe/Paris"}, "plain": {"*": "UTC"}}))
+    file.write_text(json.dumps({url: {"1": "Asia/Tokyo", "3": "UTC"}, other: {"*": "Europe/Paris"}, "plain": {"*": "UTC"}}), encoding="utf-8")
     assert [zoneofrecord.examiner_zone(tmp_path, disk, "1").name for disk in (url, renewed, other, "plain")] == ["Asia/Tokyo", "Asia/Tokyo", "Europe/Paris", "UTC"]
     zoneofrecord.set_examiner_zone(tmp_path, renewed, "1", "UTC")               # every one is moved, not that disk's alone
-    assert "://" not in file.read_text() and "SECRET" not in file.read_text()
-    assert sorted(map(str, json.loads(file.read_text()).values())) == sorted(map(str, ({"1": "UTC", "3": "UTC"}, {"*": "Europe/Paris"}, {"*": "UTC"})))
+    assert "://" not in file.read_text(encoding="utf-8") and "SECRET" not in file.read_text(encoding="utf-8")
+    assert sorted(map(str, json.loads(file.read_text(encoding="utf-8")).values())) == sorted(map(str, ({"1": "UTC", "3": "UTC"}, {"*": "Europe/Paris"}, {"*": "UTC"})))
     old = private.without_urls({url: {"1": "old", "2": "kept"}, private.setting_key(url): {"1": "new"}, other: 5})
     assert old == {private.setting_key(url): {"1": "new", "2": "kept"}, private.setting_key(other): 5}
 

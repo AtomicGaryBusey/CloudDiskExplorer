@@ -17,7 +17,7 @@ from cdexp import cli
 from cdexp.disk import volumes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "volumes"
-LINUX = json.loads((FIXTURES / "linux.json").read_text())
+LINUX = json.loads((FIXTURES / "linux.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture

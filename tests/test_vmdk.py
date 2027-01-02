@@ -156,7 +156,7 @@ def _sets(tmp_path) -> dict:
     with tarfile.open(Path(__file__).parent / "fixtures" / "vmdk-sets.tar.gz") as t:
         t.extractall(tmp_path, filter="data")
     want = {}
-    for line in (Path(__file__).parent / "fixtures" / "vmdk-sets.txt").read_text().splitlines():
+    for line in (Path(__file__).parent / "fixtures" / "vmdk-sets.txt").read_text(encoding="utf-8").splitlines():
         digest, size, name = line.split()
         want[name] = (digest, int(size))
     return want
@@ -207,10 +207,10 @@ def test_an_extent_is_opened_by_its_file_name_beside_the_descriptor(tmp_path, mo
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     want = _sets(tmp_path)
-    text = (tmp_path / "flat.vmdk").read_text()
-    (tmp_path / "far.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"/somewhere/else/../../flat-flat.vmdk"'))
+    text = (tmp_path / "flat.vmdk").read_text(encoding="utf-8")
+    (tmp_path / "far.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"/somewhere/else/../../flat-flat.vmdk"'), encoding="utf-8")
     assert _sha(cli.open_any(str(tmp_path / "far.vmdk"))) == want["flat.vmdk"][0]     # only the name is used
-    (tmp_path / "gone.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"missing-flat.vmdk"'))
+    (tmp_path / "gone.vmdk").write_text(text.replace('"flat-flat.vmdk"', '"missing-flat.vmdk"'), encoding="utf-8")
     with pytest.raises(SystemExit, match="missing-flat.vmdk"):
         cli.open_any(str(tmp_path / "gone.vmdk"))
 

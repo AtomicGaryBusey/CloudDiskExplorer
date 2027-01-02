@@ -589,7 +589,7 @@ def image(tmp_path):
 
 def test_the_command(env, image, tmp_path, capsys):  # noqa: F811
     cli.main(["linuxaudit", str(image), "--format", "json", "-o", str(tmp_path / "rows")])
-    rows, said = [json.loads(line) for line in (tmp_path / "rows").read_text().splitlines()], capsys.readouterr().err
+    rows, said = [json.loads(line) for line in (tmp_path / "rows").read_text(encoding="utf-8").splitlines()], capsys.readouterr().err
     assert [(r["serial"], r["kind"]) for r in rows] == [(4821, "audit settings"), (5, "boot or shutdown"), (6, "login"), (7, "command"), (8, "command"),
                                                         (9, "typed input"), (13, "denied"), (10, A.LOST)]
     assert (rows[4]["command"], rows[4]["auid_name"], rows[4]["uid_name"], rows[4]["records"]) == ("cat /etc/shadow", "kim", "root", 5)

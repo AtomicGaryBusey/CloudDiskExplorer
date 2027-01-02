@@ -201,16 +201,16 @@ def test_the_docs_step_runs_npm_through_node_and_says_when_node_is_missing(tmp_p
     with arguments, so npm-cli.js is found and run by node; with no node the step says so and does not pass."""
     cli = tmp_path / "lib" / "node_modules" / "npm" / "bin" / "npm-cli.js"
     cli.parent.mkdir(parents=True)
-    cli.write_text("")
+    cli.write_text("", encoding="utf-8")
     node = tmp_path / "bin" / "node"
     node.parent.mkdir()
-    node.write_text("")
+    node.write_text("", encoding="utf-8")
     monkeypatch.setattr(ci.shutil, "which", lambda name: str(node) if name == "node" else None)
     assert ci._npm_cli() == cli                                   # beside node's own folder, POSIX layout
     windows = tmp_path / "win"
     (windows / "node_modules" / "npm" / "bin").mkdir(parents=True)
-    (windows / "node_modules" / "npm" / "bin" / "npm-cli.js").write_text("")
-    (windows / "node.exe").write_text("")
+    (windows / "node_modules" / "npm" / "bin" / "npm-cli.js").write_text("", encoding="utf-8")
+    (windows / "node.exe").write_text("", encoding="utf-8")
     monkeypatch.setattr(ci.shutil, "which", lambda name: str(windows / "node.exe") if name == "node" else None)
     assert ci._npm_cli() == windows / "node_modules" / "npm" / "bin" / "npm-cli.js"   # the Windows installer's
     monkeypatch.setattr(ci.shutil, "which", lambda name: None)
@@ -228,14 +228,14 @@ def test_the_validation_compare_takes_only_a_finished_earlier_run(tmp_path):
     good, dead, empty, this = (runs / n for n in ("20261211-1", "20261211-2", "20261211-3", "20261211-4"))
     for folder in (good, dead, empty, this):
         (folder / "validation").mkdir(parents=True)
-    (good / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 0, "ok": True}}}))
-    (dead / "summary.json").write_text(json.dumps({"steps": {"suite": {"exit": 1}}}))   # stopped before validation
+    (good / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 0, "ok": True}}}), encoding="utf-8")
+    (dead / "summary.json").write_text(json.dumps({"steps": {"suite": {"exit": 1}}}), encoding="utf-8")   # stopped before validation
     assert ci.previous_run(runs, this) == good
-    (empty / "summary.json").write_text(json.dumps({"steps": {"validation": {"ok": False, "did_not_run": "OSError"}}}))
+    (empty / "summary.json").write_text(json.dumps({"steps": {"validation": {"ok": False, "did_not_run": "OSError"}}}), encoding="utf-8")
     assert ci.previous_run(runs, this) == good                   # recorded, but it never ran: no output to compare
-    (dead / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "ok": False}}}))
+    (dead / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "ok": False}}}), encoding="utf-8")
     assert ci.previous_run(runs, this) == dead                   # finished, failing: still a result to compare
-    (empty / "summary.json").write_text("{not json")
+    (empty / "summary.json").write_text("{not json", encoding="utf-8")
     assert ci.previous_run(runs, this) == dead                   # a summary cut off as it was written
 
 
@@ -246,7 +246,7 @@ def test_a_validation_that_gave_no_report_is_no_pass_and_says_so(tmp_path):
 
     def line(**step):
         (tmp_path / "summary.json").write_text(json.dumps({"ok": False, "commit": "0" * 40, "dirty": False,
-                                                           "steps": {"validation": step}}))
+                                                           "steps": {"validation": step}}), encoding="utf-8")
         return ci.describe(tmp_path).splitlines()[1].strip()
 
     said = line(exit=1, ok=False, verdicts={}, compared_with="20261230-1", same_as_before=False)
@@ -263,7 +263,7 @@ def test_a_validation_that_gave_no_report_is_no_pass_and_says_so(tmp_path):
     runs = tmp_path / "runs"
     for name, verdicts in (("20261230-1", {"a": "met"}), ("20261230-2", {})):
         (runs / name / "validation").mkdir(parents=True)
-        (runs / name / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "verdicts": verdicts}}}))
+        (runs / name / "summary.json").write_text(json.dumps({"steps": {"validation": {"exit": 1, "verdicts": verdicts}}}), encoding="utf-8")
     assert ci.previous_run(runs, runs / "20261231-1").name == "20261230-1"      # not the one with nothing to compare
 
 
@@ -275,7 +275,7 @@ def test_pruning_takes_only_this_tools_old_runs_never_the_current_or_other_folde
     names = [f"2026121{d}-100000-b3f0a4d4" for d in range(5)]
     for n in names:
         (runs / n).mkdir(parents=True)
-        (runs / n / "summary.json").write_text("{}")
+        (runs / n / "summary.json").write_text("{}", encoding="utf-8")
     for other in ("bt-1", "skip-lists", "zz-mine", "deploy-20261210"):
         (runs / other).mkdir()
     (runs / "20261209-100000-deadbee").mkdir()                      # named like a run, but no summary: not touched
@@ -305,7 +305,7 @@ def test_a_step_that_stops_writing_is_ended_with_everything_it_started(tmp_path,
     result = ci.step([sys.executable, "-c", script], tmp_path / "log.txt", stall=1.5)
     assert time.monotonic() - began < 30
     assert result["exit"] != 0 and result["stalled"].startswith("no line for 0 min: stopped as hung")
-    child = int(pid_file.read_text())
+    child = int(pid_file.read_text(encoding="utf-8"))
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         try:

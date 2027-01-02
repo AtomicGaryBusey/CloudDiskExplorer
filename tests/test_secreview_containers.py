@@ -861,10 +861,10 @@ def test_split_set_discovery_over_http_is_audited(tmp_path):
         server.server_close()
     assert [f.rsplit("/", 1)[-1].split("?")[0] for f in found] == ["img.001", "img.002"]
     audits = list(cache.glob("*/audit.jsonl"))      # the sibling found (the first part is opened later, as usual)
-    lines = [json.loads(line) for line in audits[0].read_text().splitlines()] if len(audits) == 1 else []
+    lines = [json.loads(line) for line in audits[0].read_text(encoding="utf-8").splitlines()] if len(audits) == 1 else []
     assert lines[0]["event"] == "session" and lines[1]["method"] == "HEAD"     # the build first, then the requests
-    assert json.loads((audits[0].parent / "source.json").read_text())["url"].endswith("/d/img.002")
-    failed = [json.loads(line) for line in (cache / "unopened-requests.jsonl").read_text().splitlines()]
+    assert json.loads((audits[0].parent / "source.json").read_text(encoding="utf-8"))["url"].endswith("/d/img.002")
+    failed = [json.loads(line) for line in (cache / "unopened-requests.jsonl").read_text(encoding="utf-8").splitlines()]
     assert failed and failed[0]["url"].split("?")[0].endswith("/d/img.003") and "SECRET" not in json.dumps(failed)
 
 
@@ -894,7 +894,7 @@ def test_every_seek_in_cdexp_refuses_a_negative_position():
 
     unguarded = []
     for path in pathlib.Path(cdexp.__file__).parent.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.FunctionDef) and node.name == "seek":
                 body = ast.unparse(node)
                 if not any(mark in body for mark in ("seeking.position(", "EINVAL", ".seek(offset, whence)")):

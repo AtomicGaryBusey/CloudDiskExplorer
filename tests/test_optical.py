@@ -512,7 +512,7 @@ def test_rock_ridge_relocated_deep_directories(tmp_path):
     fixturecopy.unpack(FIXTURES / "iso-deep-relocated.iso.gz", path)
     vol = volumes(LocalDisk(str(path)))[0]                                # the Rock Ridge tree
     entries = {e.path: e for e in vol.fs.entries()}
-    want = set((FIXTURES / "iso-deep-relocated-files.txt").read_text().split("\n")) - {"", "/"}
+    want = set((FIXTURES / "iso-deep-relocated-files.txt").read_text(encoding="utf-8").split("\n")) - {"", "/"}
     assert set(entries) == want
     assert entries["/a/b/c/d/e/f/g/h"].kind == "dir"
     deep = entries["/a/b/c/d/e/f/g/h/i/j/k/deep.txt"]

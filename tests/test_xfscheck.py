@@ -284,7 +284,7 @@ def test_the_gui_says_what_the_command_says(env, server, tmp_path):  # noqa: F81
 
 # -- quota records ---------------------------------------------------------------------------------------------------
 
-LINUX = json.loads((FIXTURES / "xfs-quota.json").read_text())
+LINUX = json.loads((FIXTURES / "xfs-quota.json").read_text(encoding="utf-8"))
 
 
 def _records(path):

@@ -93,7 +93,7 @@ def main():
     with tarfile.open("/out/aff4-encrypted.tar.gz", "w:gz") as tar:
         for name in ("one-bevy.aff4", "two-bevies.aff4"):
             tar.add(os.path.join(work, name), arcname=name)
-    with open("/out/aff4-encrypted.json", "w") as fh:
+    with open("/out/aff4-encrypted.json", "w", encoding="utf-8") as fh:
         json.dump({"password": PASSWORD, "one-bevy.aff4": back, "two-bevies.aff4": written,
                    "test_private_key_der_base64": base64.b64encode(private_key).decode()}, fh, indent=1, sort_keys=True)
         fh.write("\n")

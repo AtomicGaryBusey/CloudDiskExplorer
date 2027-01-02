@@ -158,7 +158,7 @@ def test_what_was_made_here_is_closed_and_cleaned_up(cloud):
     assert gcp.delete_leftovers(PROJECT) == [left["name"]] and left["id"] in cloud.deleted
     name = gcp.create_snapshot("d", ZONE, PROJECT)
     gcp.delete_snapshot(name, PROJECT)
-    assert cloud.things == [] and json.loads(gcpmade.path().read_text()).keys() == {
+    assert cloud.things == [] and json.loads(gcpmade.path().read_text(encoding="utf-8")).keys() == {
         f"instances/{PROJECT}/{ZONE}/{left['name'].removesuffix('-disk')}-vm"}      # Google deleted that one
 
 

@@ -53,12 +53,12 @@ if PHASE == "write":
     files += [{"n": 10, "path": "t\\f10.bin", "size": 64 * 4096}, {"n": 11, "path": "t\\f11.bin", "size": 64 * 4096}]
     for f in files:
         f["extents"] = extents(ROOT + f["path"])
-    json.dump(files, open(os.path.join(REC, "files.json"), "w"), indent=1)
+    json.dump(files, open(os.path.join(REC, "files.json"), "w", encoding="utf-8"), indent=1)
 elif PHASE == "delete":
-    files = json.load(open(os.path.join(REC, "files.json")))
+    files = json.load(open(os.path.join(REC, "files.json"), encoding="utf-8"))
     gone = []
     for f in files:
         if f["n"] % 2 == 0:
             os.remove(LONG + f["path"])
             gone.append(f["n"])
-    json.dump(gone, open(os.path.join(REC, "deleted.json"), "w"))
+    json.dump(gone, open(os.path.join(REC, "deleted.json"), "w", encoding="utf-8"))

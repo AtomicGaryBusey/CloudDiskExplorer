@@ -362,7 +362,7 @@ def test_post_quantum_key_exchange_is_read_from_real_openssl_hellos():
     kept by a relay. Each case's ServerHello names the group OpenSSL itself reported negotiating, and says whether it
     is post-quantum (a recorded session's exposure to "harvest now, decrypt later"); a ClientHello cut at a 1448-byte
     segment, as a large post-quantum key share is on the wire, says it was read only that far."""
-    data = json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text())
+    data = json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text(encoding="utf-8"))
     assert data["openssl"].startswith("OpenSSL 3.5")
     expect = {"default": ("X25519MLKEM768 (post-quantum hybrid)", "yes"), "classical": ("x25519", "no"),
               "mlkem-p384": ("SecP384r1MLKEM1024 (post-quantum hybrid)", "yes"),
@@ -387,7 +387,7 @@ def test_grease_values_in_a_hello_are_not_listed():
     keep servers tolerant, are not groups: they are left out of what a hello is said to offer."""
     import json as _json
 
-    data = _json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text())
+    data = _json.loads((Path(__file__).parent / "fixtures" / "tls-hellos.json").read_text(encoding="utf-8"))
     hello = bytearray.fromhex(data["cases"]["classical"]["client_hello"])
     share = hello.find(bytes.fromhex("0033"))           # the key_share extension: type, length, list length, group
     assert hello[share + 6:share + 8] == bytes.fromhex("001d")

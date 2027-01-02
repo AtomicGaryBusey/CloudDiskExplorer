@@ -113,7 +113,7 @@ def test_an_image_linux_wrote():
     fs = ReiserFS(io.BytesIO(gzip.open(fixtures / "reiserfs-3.6.img.gz").read()))
     got = {e.path: e for e in fs.entries()}
     want = {}
-    for line in (fixtures / "reiserfs-3.6-files.txt").read_text().splitlines():
+    for line in (fixtures / "reiserfs-3.6-files.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("link "):
             path, target = line[5:].split(" -> ")
             want[path[1:]] = ("symlink", target)
@@ -206,7 +206,7 @@ def test_a_hole_is_read_in_chunks():
 def _busy():
     data = gzip.decompress((FIXTURES / "reiserfs-busy.img.gz").read_bytes())
     dropped = {line.split()[1].rsplit("/", 1)[1]: line.split()[0]
-               for line in (FIXTURES / "reiserfs-busy-dropped.txt").read_text().splitlines()}
+               for line in (FIXTURES / "reiserfs-busy-dropped.txt").read_text(encoding="utf-8").splitlines()}
     return ReiserFS(io.BytesIO(data)), dropped
 
 

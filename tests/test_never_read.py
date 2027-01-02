@@ -329,7 +329,7 @@ def _status(*argv) -> int:
 
 def _hashset(capsys, *argv, ends: int = 0) -> tuple[list, str]:
     known = cli.CONFIG.parent / "none.txt"
-    known.write_text("0" * 64 + "  none\n")
+    known.write_text("0" * 64 + "  none\n", encoding="utf-8")
     capsys.readouterr()
     assert _status("hashset", *argv, "--known-good", known, "--show", "all", "--format", "json") == ends
     out = capsys.readouterr()
@@ -344,7 +344,7 @@ def test_hashset_gives_such_a_file_no_hash_so_it_matches_nothing(env, bad, capsy
     data = b"".join(files.stream(session.volume, session.disk, session.index.lookup_all(NOTES)[0]))
     session.close()
     known = env / "bad.txt"
-    known.write_text(f"{hashlib.sha256(data).hexdigest()}  notes\n")
+    known.write_text(f"{hashlib.sha256(data).hexdigest()}  notes\n", encoding="utf-8")
     rows, err = _hashset(capsys, image, "--known-bad", known)
     row, = [r for r in rows if r["path"] == NOTES]
     assert not (row["md5"] or row["sha1"] or row["sha256"] or row["sha384"] or row["verdict"])
@@ -405,7 +405,7 @@ def test_the_guis_hashset_and_diff_say_it_too(server, env, bad):  # noqa: F811
 
     image, whole, _ = bad
     known = env / "k.txt"
-    known.write_text("0" * 64 + "  x\n")
+    known.write_text("0" * 64 + "  x\n", encoding="utf-8")
     hashset.register(cli.CONFIG, "k", "known-bad", str(known))
 
     def run(disk, action, body):
@@ -499,7 +499,7 @@ def test_a_bookmark_is_not_given_a_hash_that_is_not_the_files(server, env, bad, 
             assert response.status == 200 and (header and unquote(header)) == said, (route, more)
     finally:
         cli.main(["case", "close"])
-    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
+    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [bool(n["item"].get("sha256")) for n in lines if n["event"] == "bookmark"] == [True, False]
     assert sum(SAID in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 3
 
@@ -805,7 +805,7 @@ def test_a_download_of_a_file_on_a_raid_says_it_or_that_it_is_not_known_yet(serv
         assert got[0][0].startswith("up to 512 of the bytes read for it") and got[0][1] == got[1][1] != b""
     finally:
         cli.main(["case", "close"])
-    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text().splitlines()]
+    lines = [json.loads(n) for n in (tmp_path / "case" / "examination-record.jsonl").read_text(encoding="utf-8").splitlines()]
     assert sum("up to 512 of the bytes read for it" in json.dumps(n) and "not_whole" in json.dumps(n) for n in lines) == 2
 
 

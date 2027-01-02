@@ -335,7 +335,7 @@ def test_a_deleted_files_hash_row_says_its_clusters_are_in_use_again(image, tmp_
         struct.pack_into("<H", raw, 0x16, struct.unpack_from("<H", raw, 0x16)[0] & ~1)
     patch_record(image, FILE, delete)
     known = tmp_path / "known.txt"
-    known.write_text("d41d8cd98f00b204e9800998ecf8427e\n")
+    known.write_text("d41d8cd98f00b204e9800998ecf8427e\n", encoding="utf-8")
     cli.main(["hashset", str(image), "--known-bad", str(known), "--show", "all", "--deleted", "--format", "json"])
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
     gone = [r for r in rows if r["deleted"] and r["size"] == 5000]

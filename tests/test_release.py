@@ -208,11 +208,11 @@ def test_notes_mark_the_changed_functions_and_the_code_outside_them():
 def test_checksums_find_a_changed_missing_or_unlisted_file(tmp_path):
     (tmp_path / "dist").mkdir()
     (tmp_path / "dist" / "a.whl").write_bytes(b"wheel")
-    (tmp_path / "notes.md").write_text("notes")
+    (tmp_path / "notes.md").write_text("notes", encoding="utf-8")
     R.write_sums(tmp_path)
     assert R.check_sums(tmp_path) == []
     (tmp_path / "dist" / "a.whl").write_bytes(b"wheeL")
-    (tmp_path / "extra.txt").write_text("x")
+    (tmp_path / "extra.txt").write_text("x", encoding="utf-8")
     (tmp_path / "notes.md").unlink()
     problems = R.check_sums(tmp_path)
     assert "dist/a.whl: SHA-256 differs" in problems and "notes.md: missing" in problems
@@ -220,7 +220,7 @@ def test_checksums_find_a_changed_missing_or_unlisted_file(tmp_path):
 
 
 def test_a_checksum_line_naming_a_file_outside_the_folder_is_refused(tmp_path):
-    (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  ../outside\n{'0' * 64}  /etc/passwd\n")
+    (tmp_path / "SHA256SUMS").write_text(f"{'0' * 64}  ../outside\n{'0' * 64}  /etc/passwd\n", encoding="utf-8")
     assert all(p.startswith("not a checksum line") for p in R.check_sums(tmp_path))
 
 
@@ -229,13 +229,13 @@ def test_a_signature_verifies_and_a_changed_file_does_not(tmp_path):
     key = tmp_path / "key"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(key)], check=True)
     signers = tmp_path / "allowed_signers"
-    signers.write_text(f"{R.PRINCIPAL} namespaces=\"file\" {(tmp_path / 'key.pub').read_text()}")
+    signers.write_text(f"{R.PRINCIPAL} namespaces=\"file\" {(tmp_path / 'key.pub').read_text(encoding='utf-8')}", encoding="utf-8")
     sums = tmp_path / "SHA256SUMS"
-    sums.write_text(f"{'0' * 64}  a\n")
+    sums.write_text(f"{'0' * 64}  a\n", encoding="utf-8")
     R.sign(sums, key)
     good, _ = R.verify_signature(sums, signers)
     assert good
-    sums.write_text(f"{'1' * 64}  a\n")
+    sums.write_text(f"{'1' * 64}  a\n", encoding="utf-8")
     good, said = R.verify_signature(sums, signers)
     assert not good, said
     other = tmp_path / "other"
@@ -264,8 +264,8 @@ def test_the_tracer_records_the_code_a_test_runs(tmp_path):
 
 
 def test_the_release_signers_file_names_the_committed_public_key():
-    signers = (ROOT / "release" / "allowed_signers").read_text().split()
-    public = (ROOT / "release" / "release-key.pub").read_text().split()
+    signers = (ROOT / "release" / "allowed_signers").read_text(encoding="utf-8").split()
+    public = (ROOT / "release" / "release-key.pub").read_text(encoding="utf-8").split()
     assert signers[0] == R.PRINCIPAL and 'namespaces="file,git"' in signers
     assert signers[-2:] == public[:2] or signers[2:4] == public[:2]
 
@@ -288,7 +288,7 @@ def _key(tmp_path: Path, name: str) -> tuple[Path, Path]:
     key = tmp_path / name
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", name, "-f", str(key)], check=True)
     signers = tmp_path / f"{name}.signers"
-    signers.write_text(f"{R.PRINCIPAL} namespaces=\"file,git\" {key.with_name(name + '.pub').read_text()}")
+    signers.write_text(f"{R.PRINCIPAL} namespaces=\"file,git\" {key.with_name(name + '.pub').read_text(encoding='utf-8')}", encoding="utf-8")
     _pq_key(tmp_path)
     return key, signers
 
@@ -308,7 +308,7 @@ def _pq_key(folder: Path, required_from: str = "0.1.1") -> bytes:
     (folder / "pq-signers.json").write_text(json.dumps({
         "format": R.PQ_SIGNERS_FORMAT, "required_from": required_from, "signers": [{
             "principal": R.PRINCIPAL, "algorithm": "ml-dsa-87", "public_key": base64.b64encode(public).decode(),
-            "fingerprint": R.pq_fingerprint(public)}]}))
+            "fingerprint": R.pq_fingerprint(public)}]}), encoding="utf-8")
     return key.private_bytes_raw()
 
 
@@ -358,16 +358,16 @@ def _folder(tmp_path: Path, repo: Path, commit: str, name: str = "bundle", *, le
     reports = []
     for suffix in ("json", "md"):
         path = folder / "validation" / f"validation-f1.{suffix}"
-        path.write_text(f"report {suffix}")
+        path.write_text(f"report {suffix}", encoding="utf-8")
         reports.append({"function": "f1", "file": path.name, "sha256": R.sha256(path), "verdict": "met: every"})
-    (folder / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": 0, "reports": reports}))
-    (folder / "validation" / "pytest.log").write_text("passed")
+    (folder / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": 0, "reports": reports}), encoding="utf-8")
+    (folder / "validation" / "pytest.log").write_text("passed", encoding="utf-8")
     (folder / R.CODE_MAP).write_text(json.dumps({"functions": {"f1": {"code": {"cdexp/m.py": [[5, "plain"]]},
-                                                                       "libraries": {}}}}))
+                                                                       "libraries": {}}}}), encoding="utf-8")
     (folder / R.NOTES).write_text(R.notes("1.0.0", "2026-11-24", commit, None, "### A\n", [], {}, {"f1": "met"}, [],
-                                          signed=True) + notes_extra)
+                                          signed=True) + notes_extra, encoding="utf-8")
     if not legacy:
-        (folder / R.MANIFEST).write_text(json.dumps(R.manifest("1.0.0", commit, None, None, ["f1"], {}, True)))
+        (folder / R.MANIFEST).write_text(json.dumps(R.manifest("1.0.0", commit, None, None, ["f1"], {}, True)), encoding="utf-8")
     if drop:
         (folder / drop).unlink()
     R.write_sums(folder)
@@ -472,7 +472,7 @@ def test_a_signature_that_does_not_check_leaves_no_tag(tmp_path):
     key, _ = _key(tmp_path, "release")
     _, stranger = _key(tmp_path, "stranger")
     sums = tmp_path / R.SUMS
-    sums.write_text(f"{'0' * 64}  a\n")
+    sums.write_text(f"{'0' * 64}  a\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="does not verify"):
         R.sign_and_tag(repo, sums, "v1.0.0", commit, "m\n", key, stranger)
     assert _git(repo, "tag", "--list").strip() == ""
@@ -495,9 +495,9 @@ def test_unsigned_notes_claim_no_tag_or_signature():
 # -- the checksum list ---------------------------------------------------------------------------------------------
 
 def test_a_checksum_list_with_a_duplicate_backslash_or_drive_path_is_refused(tmp_path):
-    (tmp_path / "a").write_text("x")
+    (tmp_path / "a").write_text("x", encoding="utf-8")
     digest = R.sha256(tmp_path / "a")
-    (tmp_path / R.SUMS).write_text(f"{digest}  a\n{digest}  a\n{digest}  b\\\\c\n{digest}  C:x\n{digest}  ./a\n")
+    (tmp_path / R.SUMS).write_text(f"{digest}  a\n{digest}  a\n{digest}  b\\\\c\n{digest}  C:x\n{digest}  ./a\n", encoding="utf-8")
     problems = R.check_sums(tmp_path)
     assert "a: listed twice" in problems
     assert sum(p.startswith("not a checksum line") for p in problems) == 3
@@ -507,16 +507,16 @@ def test_a_listed_symbolic_link_is_refused_even_when_its_target_matches(tmp_path
     import portable
 
     outside = tmp_path / "outside"
-    outside.write_text("synthetic")
+    outside.write_text("synthetic", encoding="utf-8")
     folder = tmp_path / "bundle"
     (folder / "sub").mkdir(parents=True)
     # skipped only where Windows refuses a link to a file (no Developer Mode): it was skipped on every Windows
     # machine, the one with Developer Mode on included (Windows 11 ARM64, 2026-12-03)
     portable.symlink(folder / "link", outside)
     portable.symlink(folder / "dir", folder / "sub", directory=True)
-    (folder / "sub" / "f").write_text("f")
+    (folder / "sub" / "f").write_text("f", encoding="utf-8")
     (folder / R.SUMS).write_text(f"{R.sha256(outside)}  link\n{R.sha256(folder / 'sub' / 'f')}  dir/f\n"
-                                 f"{R.sha256(folder / 'sub' / 'f')}  sub/f\n")
+                                 f"{R.sha256(folder / 'sub' / 'f')}  sub/f\n", encoding="utf-8")
     problems = R.check_sums(folder)
     assert "link: a symbolic link" in problems and "dir/f: a symbolic link" in problems
 
@@ -531,9 +531,9 @@ def _validation(tmp_path: Path, status=0, reports=(("f1", "met: x"), ("f2", "par
     for fid, verdict in reports:
         for suffix in ("json", "md"):
             path = tmp_path / "validation" / f"validation-{fid}.{suffix}"
-            path.write_text(fid + verdict)
+            path.write_text(fid + verdict, encoding="utf-8")
             rows.append({"function": fid, "file": path.name, "sha256": R.sha256(path), "verdict": verdict})
-    (tmp_path / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": status, "reports": rows}))
+    (tmp_path / "validation" / "index.json").write_text(json.dumps({"pytest_exit_status": status, "reports": rows}), encoding="utf-8")
     return tmp_path
 
 
@@ -559,7 +559,7 @@ def test_the_validation_gate_fails_closed(tmp_path, case, expect):
 
 def test_the_validation_gate_needs_traced_code_and_the_hashed_report(tmp_path):
     folder = _validation(tmp_path)
-    (folder / "validation" / "validation-f1.md").write_text("edited")
+    (folder / "validation" / "validation-f1.md").write_text("edited", encoding="utf-8")
     empty = {"functions": {"f1": {"code": {}}, "f2": CODE["functions"]["f2"]}}
     problems = R.validation_problems(folder, ["f1", "f2"], empty)
     assert "validation/validation-f1.md: not the report index.json hashes" in problems
@@ -738,7 +738,7 @@ def test_a_tag_signed_by_the_key_under_another_name_is_refused(tmp_path):
     """ssh-keygen enforces the principal: the same key, named for someone else in the signers file, does not do."""
     repo, _, signers, _, commit = _released(tmp_path)
     other = tmp_path / "other.signers"
-    other.write_text(signers.read_text().replace(R.PRINCIPAL, "someone-else", 1))
+    other.write_text(signers.read_text(encoding="utf-8").replace(R.PRINCIPAL, "someone-else", 1), encoding="utf-8")
     problems = R.tag_problems(repo, "v1.0.0", commit, other, None)
     assert len(problems) == 1 and problems[0].startswith("tag v1.0.0:")
 
@@ -975,9 +975,9 @@ def test_a_release_carries_an_ml_dsa_signature_from_the_version_its_signers_file
     pq.unlink()
     assert R.verify_folder(folder, repo, signers).problems == [
         f"{R.SUMS}{R.PQ_SUFFIX}: missing: a release from 0.1.1 on carries an ML-DSA-87 signature beside the Ed25519 one"]
-    data = json.loads((tmp_path / "pq-signers.json").read_text())
+    data = json.loads((tmp_path / "pq-signers.json").read_text(encoding="utf-8"))
     data["required_from"] = "2.0.0"                                    # a release before that version
-    (tmp_path / "pq-signers.json").write_text(json.dumps(data))
+    (tmp_path / "pq-signers.json").write_text(json.dumps(data), encoding="utf-8")
     checked = R.verify_folder(folder, repo, signers)
     assert checked.problems == [] and any("checked on Ed25519 alone" in n for n in checked.notes)
     (tmp_path / "pq-signers.json").unlink()
@@ -990,7 +990,7 @@ def test_the_repositorys_pq_signers_file_names_the_release_key():
     found = R.pq_signers(ROOT / "release" / "pq-signers.json")
     assert found["required_from"] == "0.1.1" and len(found["keys"]) == 1
     assert found["fingerprints"] == ["ml-dsa-87:SHA256:mIgShOyvZubl6MAMr49tGZSiZP3Nfo7J+OyLj32LVtE"]
-    assert found["fingerprints"][0] in (ROOT / "docs" / "releasing.md").read_text()
+    assert found["fingerprints"][0] in (ROOT / "docs" / "releasing.md").read_text(encoding="utf-8")
 
 
 def test_another_principals_ml_dsa_signer_listed_first_does_not_move_the_pairing(tmp_path):

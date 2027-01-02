@@ -211,8 +211,8 @@ def test_what_is_set_for_a_volume_comes_before_that_of_the_disk(tmp_path):
     nameencoding.choose(tmp_path, "d", "1", None)
     assert nameencoding.chosen(tmp_path, "d") == {"*": "cp866"}
     nameencoding.choose(tmp_path, "e", None, None)
-    assert json.loads((tmp_path / nameencoding.FILE).read_text()) == {"d": {"*": "cp866"}}
-    (tmp_path / nameencoding.FILE).write_text(json.dumps({"d": {"*": "utf-16", "1": 5, "2": "koi8-r"}, "e": []}))
+    assert json.loads((tmp_path / nameencoding.FILE).read_text(encoding="utf-8")) == {"d": {"*": "cp866"}}
+    (tmp_path / nameencoding.FILE).write_text(json.dumps({"d": {"*": "utf-16", "1": 5, "2": "koi8-r"}, "e": []}), encoding="utf-8")
     assert nameencoding.chosen(tmp_path, "d") == {"2": "koi8-r"} and nameencoding.chosen(tmp_path, "e") == {}
 
 
@@ -261,16 +261,16 @@ def test_the_api(server, tmp_path):                                             
     at, start = path.read_bytes().index(RUSSIAN.encode("cp866")), disks.get_volume(disks.LocalDisk(str(path)), label).offset
     raw = lambda volume="": server.json("GET", f"/api/disks/f/bytes?offset={at - start if volume else at}&length=32&decode=fat{volume}")["fat_entries"][0]["short_name"]   # noqa: E731
     assert (raw(f"&volume={label}"), raw()) == ("ОТЧЁТ.DOC", "ÄÆù≡Æ.DOC")
-    assert server.json("POST", "/api/disks/f/encoding", {"encoding": "cp1251"})["saved"] and json.loads(saved.read_text()) == {"f": {"*": "cp1251"}}
+    assert server.json("POST", "/api/disks/f/encoding", {"encoding": "cp1251"})["saved"] and json.loads(saved.read_text(encoding="utf-8")) == {"f": {"*": "cp1251"}}
     assert indexed()                                                                 # the volume's own, of this session, comes first
     server.json("POST", "/api/disks/f/encoding", {"encoding": None, "volume": label, "save": False})
     assert not indexed() and RUSSIAN.encode("cp866").decode("cp1251") + ".DOC" in names()
     for body, code in (({"encoding": "utf-16"}, "bad_encoding"), ({"encoding": 5}, "bad_request"), ({"encoding": "cp866", "volume": 1}, "bad_request")):
         assert server.json("POST", "/api/disks/f/encoding", body, expect=400)["code"] == code
     assert "name-encoding" in server.json("GET", "/api/info")["features"]
-    before = saved.read_text()
+    before = saved.read_text(encoding="utf-8")
     server.json("POST", "/api/disks", {"name": "held", "url": str(path), "transient": True}, expect=201)
-    assert server.json("POST", "/api/disks/held/encoding", {"encoding": "cp866"})["saved"] is False and saved.read_text() == before
+    assert server.json("POST", "/api/disks/held/encoding", {"encoding": "cp866"})["saved"] is False and saved.read_text(encoding="utf-8") == before
     assert server.json("GET", vol_url("held", label, "encoding"))["encoding"] == "cp866"
 
 

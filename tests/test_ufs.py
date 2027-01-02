@@ -23,7 +23,7 @@ def _image(name: str) -> bytes:
 
 def _manifest() -> dict:
     want = {}
-    for line in (FIXTURES / "ufs-files.txt").read_text().splitlines():
+    for line in (FIXTURES / "ufs-files.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("#"):
             continue
         if " -> " in line:

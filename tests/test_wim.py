@@ -117,7 +117,7 @@ def _owned(fs, path: str) -> dict:
 
 def test_owners_and_access_are_as_windows_says():
     """tests/fixtures/make-wim-owners.ps1: denied, with no list, with an empty one, audited, inherited."""
-    said = json.loads((FIXTURE.parent / "wim-owners.json").read_text())
+    said = json.loads((FIXTURE.parent / "wim-owners.json").read_text(encoding="utf-8"))
     fs = _open((FIXTURE.parent / "wim-owners.wim").read_bytes())
     assert len(said) == 8 and {path: _owned(fs, path) for path in said} == {path: _of_sddl(text) for path, text in said.items()}
     assert fs.problems == []

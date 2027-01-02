@@ -45,16 +45,16 @@ def test_a_manifest_sealed_verifies_and_every_change_fails_it(exported, env):
     assert body["kind"] == "export-manifest" and body["subject"]["name"] == "cdexp-manifest.csv"
     assert body["counts"]["rows"] > 0 and len(body["subject"]["sha384"]) == 96
     assert body["clock"] == "this computer's clock: not attested" and body["signers"] == trusted
-    saved = json.loads(path.read_text())
+    saved = json.loads(path.read_text(encoding="utf-8"))
     assert len(base64.b64decode(saved["signatures"]["ml-dsa-87"])) == 4627
 
     def broken(change) -> list:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         change(data)
         other = path.with_name("x")
         other.mkdir(exist_ok=True)
         shutil.copy(manifest, other / manifest.name)
-        (other / path.name).write_text(json.dumps(data))
+        (other / path.name).write_text(json.dumps(data), encoding="utf-8")
         return [w for w, held, _ in seal.verify(other / path.name, trusted)["checks"] if not held]
 
     assert broken(lambda d: d["statement"]["counts"].update(rows=1)) == [
@@ -91,10 +91,10 @@ def test_the_key_needs_its_passphrase_and_neither_key_nor_seal_is_replaced(expor
     again = seal.seal(env / "config", manifest, PASS)     # a later seal of the same file: a new name, never over one
     assert first.name == "cdexp-manifest.csv.seal.json" and again.name.startswith("cdexp-manifest.csv.seal-2")
     assert seal.verify(again, trusted)["ok"] and first.exists()
-    key = json.loads((env / "config" / seal.KEY_FILE).read_text())
+    key = json.loads((env / "config" / seal.KEY_FILE).read_text(encoding="utf-8"))
     assert PASS not in json.dumps(key) and "secret" in key and seal.read_public(env / "config")["fingerprints"] == trusted
     key["public"]["ed25519"] = base64.b64encode(bytes(32)).decode()   # a swapped public key: the AEAD's header fails
-    (env / "config" / seal.KEY_FILE).write_text(json.dumps(key))
+    (env / "config" / seal.KEY_FILE).write_text(json.dumps(key), encoding="utf-8")
     with pytest.raises(seal.SealError, match="does not open the seal key"):
         seal.seal(env / "config", manifest, PASS)
 
@@ -110,7 +110,7 @@ def test_the_case_record_is_sealed_at_a_checkpoint_and_a_stranger_file_is_refuse
     assert body["kind"] == "case-checkpoint" and body["counts"]["lines"] == 1
     assert body["counts"]["last_hash"] == case.verify(folder)["last_hash"]
     stranger = env / "notes.txt"
-    stranger.write_text("hello")
+    stranger.write_text("hello", encoding="utf-8")
     with pytest.raises(seal.SealError, match="not an export manifest, a custody record or the case record"):
         seal.seal(env / "config", stranger, PASS)
 
@@ -161,10 +161,10 @@ def test_a_file_in_the_seals_place_stops_sealing_and_an_export_never_takes_a_sea
 
     manifest, trusted = exported
     squat = manifest.with_name(manifest.name + seal.SUFFIX)
-    squat.write_text('{"statement": {"signers": ["someone else"]}}')
+    squat.write_text('{"statement": {"signers": ["someone else"]}}', encoding="utf-8")
     with pytest.raises(seal.SealError, match="is not an earlier seal by this key"):
         seal.seal(env / "config", manifest, PASS)
-    squat.write_text("not json at all")
+    squat.write_text("not json at all", encoding="utf-8")
     with pytest.raises(seal.SealError, match="is not an earlier seal by this key"):
         seal.seal(env / "config", manifest, PASS)
     squat.unlink()
@@ -217,14 +217,14 @@ def test_a_timestamp_only_when_asked_from_a_named_service_and_checked_by_verify(
     _, cs, ce, _ = tsp._tlv(request)
     kids = tsp._children(request, cs, ce)
     nonce = int.from_bytes(request[kids[2][1]:kids[2][2]], "big")
-    digest = bytes.fromhex((fixtures / "digest.txt").read_text().strip())
+    digest = bytes.fromhex((fixtures / "digest.txt").read_text(encoding="utf-8").strip())
     asked: list = []
     monkeypatch.setattr(tsp, "ask", lambda url, d: asked.append((url, d)) or (
         tsp.token_of((fixtures / "reply-rsa.tsr").read_bytes()), nonce))
     path = seal.seal(env / "config", manifest, PASS, timestamp=True)
     sent = asked[0][1]
     assert asked[0][0] == "https://tsa.example/rfc3161" and sent == seal.timestamp_digest(
-        json.loads(path.read_text())["signatures"]) and len(sent) == 48
+        json.loads(path.read_text(encoding="utf-8"))["signatures"]) and len(sent) == 48
     # the test TSA's token is for its own digest, not this seal's: verify says the timestamp's digest is not the seal's
     result = seal.verify(path, trusted)
     assert not result["ok"] and [w for w, h, _ in result["checks"] if h is False] == [
@@ -288,11 +288,11 @@ def test_timestamp_with_seal_on_cp_and_case_close(env, capsys, monkeypatch, fat_
     monkeypatch.setattr(tsp, "ask", lambda url, digest: asked.append(url) or (b"token", 7))
     monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
     run(capsys, "cp", "t", "/", "-r", "-o", env / "b", "--seal", "--timestamp", "--passphrase-stdin")
-    sealed = json.loads((env / "b" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text())
+    sealed = json.loads((env / "b" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text(encoding="utf-8"))
     assert asked == ["https://tsa.example/rfc3161"] and sealed["timestamp"]["nonce"] == "7"
     monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
     run(capsys, "cp", "t", "/", "-r", "-o", env / "c", "--seal", "--passphrase-stdin")
-    assert "timestamp" not in json.loads((env / "c" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text())
+    assert "timestamp" not in json.loads((env / "c" / ("cdexp-manifest.csv" + seal.SUFFIX)).read_text(encoding="utf-8"))
 
     def refused(url, digest):
         raise tsp.TspError("the timestamp service did not answer: ConnectionError")
@@ -306,7 +306,7 @@ def test_timestamp_with_seal_on_cp_and_case_close(env, capsys, monkeypatch, fat_
     run(capsys, "case", "open", env / "case")
     monkeypatch.setattr("sys.stdin", io.StringIO(PASS + "\n"))
     run(capsys, "case", "close", "--seal", "--timestamp", "--passphrase-stdin")
-    assert json.loads((env / "case" / (case.RECORD + seal.SUFFIX)).read_text())["timestamp"]["nonce"] == "9"
+    assert json.loads((env / "case" / (case.RECORD + seal.SUFFIX)).read_text(encoding="utf-8"))["timestamp"]["nonce"] == "9"
 
 
 def test_a_crafted_seal_does_not_hold_and_never_raises(exported, env):

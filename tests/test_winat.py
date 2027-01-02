@@ -52,7 +52,7 @@ def test_the_folder_must_exist_and_be_the_one_checked(tmp_path):
     with pytest.raises(outdir.Changed, match="a link or not a folder"):
         outdir.OutputDir(link, _identity(out))                   # a junction to the right folder: still refused
     plain = tmp_path / "file"
-    plain.write_text("x")
+    plain.write_text("x", encoding="utf-8")
     with pytest.raises((outdir.Changed, OSError)):
         outdir.OutputDir(plain, _identity(plain))
 
@@ -121,10 +121,10 @@ def test_no_component_is_ever_a_link(tmp_path):
     out.mkdir()
     outside = tmp_path / "outside"
     outside.mkdir()
-    (outside / "theirs.csv").write_text("theirs\n")
+    (outside / "theirs.csv").write_text("theirs\n", encoding="utf-8")
     _junction(outside, out / "planted")
     os.link(outside / "theirs.csv", out / "cdexp-manifest.csv")  # a hard link needs no privilege on NTFS
-    (out / "real.txt").write_text("already here")
+    (out / "real.txt").write_text("already here", encoding="utf-8")
     with outdir.OutputDir(out, _identity(out)) as held:
         with pytest.raises(outdir.Changed, match="planted under the output folder is a link"):
             held.create(["planted", "x.txt"])
@@ -147,7 +147,7 @@ def test_no_component_is_ever_a_link(tmp_path):
         with held.append(["own.csv"]) as m:
             m.write("b\n")
     assert sorted(p.name for p in outside.iterdir()) == ["theirs.csv"]
-    assert (outside / "theirs.csv").read_text() == "theirs\n"
+    assert (outside / "theirs.csv").read_text(encoding="utf-8") == "theirs\n"
     assert (out / "own.csv").read_bytes().replace(b"\r\n", b"\n") == b"a\nb\n" and not (out / "kept.txt").exists()
 
 

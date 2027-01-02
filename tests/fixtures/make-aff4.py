@@ -131,6 +131,6 @@ for method in METHODS:
 with tarfile.open("/out/aff4-sets.tar.gz", "w:gz") as tar:
     for method in METHODS:
         tar.add(os.path.join(work, f"{method}.aff4"), arcname=f"{method}.aff4")
-with open("/out/aff4-sets.txt", "w") as f:
+with open("/out/aff4-sets.txt", "w", encoding="utf-8") as f:
     f.write("\n".join(lines) + "\n")
 print("\n".join(lines))

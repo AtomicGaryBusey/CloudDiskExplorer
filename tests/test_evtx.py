@@ -505,7 +505,7 @@ def test_dhcp_1007_names_the_cards_mac_and_its_own_address(monkeypatch, tmp_path
     assert evtx.decode(record(["0010A4933E09"])) is None                           # a string missing
     assert evtx.decode(record(["0010A4933E09", "169.254.1.1"], event_id=1006)) is None
     oui = tmp_path / "oui.txt"
-    oui.write_text("00-10-A4   (hex)\t\tXircom\n0010A4     (base 16)\t\tXircom\n")
+    oui.write_text("00-10-A4   (hex)\t\tXircom\n0010A4     (base 16)\t\tXircom\n", encoding="utf-8")
     monkeypatch.setenv("CDEXP_OUI", str(oui))
     macaddr._load.cache_clear()
     assert "MAC address 00:10:A4:93:3E:09 (vendor Xircom, by oui.txt (prefix /24)) configured" in \

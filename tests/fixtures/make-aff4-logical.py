@@ -134,7 +134,7 @@ def main():
     with tarfile.open("/out/aff4-logical.tar.gz", "w:gz") as tar:
         for kind in ("plain", "hashed"):
             tar.add(os.path.join(work, kind + ".aff4"), arcname=kind + ".aff4")
-    with open("/out/aff4-logical.json", "w") as fh:
+    with open("/out/aff4-logical.json", "w", encoding="utf-8") as fh:
         json.dump(expected, fh, indent=1, sort_keys=True, ensure_ascii=True)
         fh.write("\n")
     print(json.dumps(expected["plain.aff4"], indent=1)[:1500])

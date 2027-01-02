@@ -164,7 +164,7 @@ def _last_logins_against_lastlog(seed, tmp_path):
     # lastlog reads /var/log/lastlog only, or one under -R, which needs a user namespace where the user is not root
     (tmp_path / "etc").mkdir()
     (tmp_path / "var/log").mkdir(parents=True)
-    (tmp_path / "etc/passwd").write_text("".join(f"u{uid}:x:{uid}:0::/:/bin/sh\n" for uid in range(1100)))
+    (tmp_path / "etc/passwd").write_text("".join(f"u{uid}:x:{uid}:0::/:/bin/sh\n" for uid in range(1100)), encoding="utf-8")
     (tmp_path / "var/log/lastlog").write_bytes(made[WIDE])
     if subprocess.run(["unshare", "-r", "true"], capture_output=True).returncode:
         pytest.skip("no user namespaces here")

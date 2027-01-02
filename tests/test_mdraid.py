@@ -142,7 +142,7 @@ def _fs_spec(tmp_path, level: str, members=None) -> str:
 
 def _linux_read() -> dict:
     return {path[2:]: digest for digest, path in
-            (line.split(" ", 1) for line in (FIXTURES / "md-fs-files.txt").read_text().splitlines())}
+            (line.split(" ", 1) for line in (FIXTURES / "md-fs-files.txt").read_text(encoding="utf-8").splitlines())}
 
 
 @pytest.mark.parametrize("level", sorted(FS_ARRAYS))
@@ -273,7 +273,7 @@ def test_a_ddf_array_reads_as_linux_reads_it(env, capsys, missing):
     got = {p.relative_to(out).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
            for p in out.rglob("*") if p.is_file() and "lost+found" not in p.parts and not p.name.endswith(".csv")}
     linux = {path[2:]: digest for digest, path in
-             (line.split(" ", 1) for line in (FIXTURES / "ddf-fs-files.txt").read_text().splitlines())}
+             (line.split(" ", 1) for line in (FIXTURES / "ddf-fs-files.txt").read_text(encoding="utf-8").splitlines())}
     assert got == linux
 
 

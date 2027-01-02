@@ -41,7 +41,7 @@ def _vdev(data):
 
 def _zdb(name):
     """zdb -C's scalar lines (key: value) for the pool and for its one disk vdev."""
-    text = (FIXTURES / f"{name}.zdb-config").read_text()
+    text = (FIXTURES / f"{name}.zdb-config").read_text(encoding="utf-8")
     pool, disk = {}, {}
     target = pool
     for line in text.splitlines():
@@ -232,7 +232,7 @@ def test_the_mos_object_directory_config_and_features(pool):
     mos = _mos(data)
     assert mos.os_type == 1
     directory = mos.zap(mos.dnode(1))
-    zdb = (FIXTURES / f"{name}.zdb-objects").read_text()
+    zdb = (FIXTURES / f"{name}.zdb-objects").read_text(encoding="utf-8")
     counted = int(re.search(r"object directory\n(?:.*\n){1,12}?\s+ZAP entries: (\d+)", zdb).group(1))
     assert len(directory) == counted and {"root_dataset", "config", "features_for_read"} <= set(directory)
     config = mos.dnode(directory["config"])
@@ -240,7 +240,7 @@ def test_the_mos_object_directory_config_and_features(pool):
     labels = label.read(*_vdev(data)).config
     assert (packed["name"], packed["pool_guid"]) == (labels["name"], labels["pool_guid"])
     features = mos.zap(mos.dnode(directory["features_for_read"]))
-    listed = re.findall(r"^\s+(\S+:\S+)$", (FIXTURES / f"{name}.zdb-config").read_text().split("features_for_read:")[1],
+    listed = re.findall(r"^\s+(\S+:\S+)$", (FIXTURES / f"{name}.zdb-config").read_text(encoding="utf-8").split("features_for_read:")[1],
                         re.M)
     assert listed and all(features.get(f, 0) > 0 for f in listed), (listed, features)
 
@@ -365,7 +365,7 @@ def test_the_datasets_and_snapshots_are_the_ones_zdb_names(pool):
     problems = []
     found = {d.name: d for d in dsl.datasets(mos, name, problems)}
     want = {m.group(1): (int(m.group(2)), int(m.group(3))) for m in re.finditer(
-        r"^Dataset (\S+) \[ZPL\], ID (\d+), cr_txg (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(), re.M)}
+        r"^Dataset (\S+) \[ZPL\], ID (\d+), cr_txg (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(encoding="utf-8"), re.M)}
     assert problems == [] and {k: (d.obj, d.creation_txg) for k, d in found.items()} == want
     assert found.get(f"{name}/lz4@snap1", found[name]).snapshot is (name == "tank1")
     for ds in found.values():
@@ -419,7 +419,7 @@ def test_hostile_dataset_names_are_listed_and_said_not_hidden_or_spliced():
 
 def _hashes(name: str) -> dict:
     out = {}
-    for line in (FIXTURES / name).read_text().splitlines():
+    for line in (FIXTURES / name).read_text(encoding="utf-8").splitlines():
         digest, path = line.split(None, 1)
         out[path[2:]] = digest
     return out
@@ -617,7 +617,7 @@ def test_each_dataset_and_snapshot_is_a_volume_that_reads_back(tank_files):
         d = disk.open_source(str(path))
         vols = disk.volumes(d)
         want = {m.group(1): int(m.group(2)) for m in re.finditer(
-            r"^Dataset (\S+) \[ZPL\], ID (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(), re.M)}
+            r"^Dataset (\S+) \[ZPL\], ID (\d+),", (FIXTURES / f"{name}.zdb-objects").read_text(encoding="utf-8"), re.M)}
         zfs = {v.label: v for v in vols if ":zfs" in v.label}
         assert set(zfs) == {f"0:zfs{obj}" for obj in want.values()}
         part = next(v for v in vols if v.label == "0")
@@ -1334,7 +1334,7 @@ def test_extended_attributes_are_streams_from_both_places_zfs_keeps_them(zfs_ima
 
     from cdexp import disk
 
-    want = json.loads((FIXTURES / "tank10.xattrs.json").read_text())
+    want = json.loads((FIXTURES / "tank10.xattrs.json").read_text(encoding="utf-8"))
     d = disk.open_source(str(zfs_image("tank10-sdc")))
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
@@ -1466,7 +1466,7 @@ def test_a_dataset_checksummed_by_sha512_is_verified(zfs_image):
     from cdexp import disk
     from cdexp.zfs import blkptr
 
-    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text(encoding="utf-8").splitlines())
     d = disk.open_source(str(zfs_image("tank11-sdd")))
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
@@ -1496,7 +1496,7 @@ def test_a_dataset_checksummed_by_blake3_is_verified_with_the_pools_salt(zfs_ima
 
     assert blake3.hash(b"").hex() == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
     assert blake3.hash(b"abc").hex() == "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
-    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text(encoding="utf-8").splitlines())
     d = disk.open_source(str(zfs_image("tank11-sdd")))
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
@@ -1538,7 +1538,7 @@ def test_a_dataset_checksummed_by_skein_is_verified_with_the_pools_salt(zfs_imag
     from cdexp import disk
     from cdexp.zfs import blkptr, skein
 
-    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text(encoding="utf-8").splitlines())
     d = disk.open_source(str(zfs_image("tank11-sdd")))
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
@@ -1568,7 +1568,7 @@ def test_a_dataset_checksummed_by_edonr_is_verified_with_the_pools_salt(zfs_imag
     from cdexp import disk
     from cdexp.zfs import blkptr, edonr
 
-    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text().splitlines())
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank11.sha256").read_text(encoding="utf-8").splitlines())
     d = disk.open_source(str(zfs_image("tank11-sdd")))
     try:
         vols = {v.description.split("'")[1].split("/")[-1]: v for v in disk.volumes(d) if ":zfs" in v.label}
@@ -1612,7 +1612,7 @@ def test_a_deduplicated_dataset_reads_through_its_shared_blocks(zfs_image, monke
     from cdexp import disk
     from cdexp.zfs import blkptr
 
-    assert "DDT-sha256-zap-duplicate: 9 entries" in (FIXTURES / "tank13.zdb-ddt").read_text()
+    assert "DDT-sha256-zap-duplicate: 9 entries" in (FIXTURES / "tank13.zdb-ddt").read_text(encoding="utf-8")
     seen: list = []
     real = blkptr.read
 
@@ -1620,7 +1620,7 @@ def test_a_deduplicated_dataset_reads_through_its_shared_blocks(zfs_image, monke
         seen.append(bp.dedup)
         return real(read_at, bp, *a, **k)
     monkeypatch.setattr(blkptr, "read", counting)
-    want = dict(line.split()[::-1] for line in (FIXTURES / "tank13.sha256").read_text().splitlines())
+    want = dict(line.split()[::-1] for line in (FIXTURES / "tank13.sha256").read_text(encoding="utf-8").splitlines())
     d = disk.open_source(str(zfs_image("tank13-sdd")))
     try:
         vols = {v.description.split("'")[1]: v for v in disk.volumes(d) if ":zfs" in v.label}

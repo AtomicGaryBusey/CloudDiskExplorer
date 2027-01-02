@@ -392,7 +392,7 @@ def test_the_installer_does_not_name_who_built_it(package, tmp_path):
     import getpass
 
     (tmp_path / "root" / "usr").mkdir(parents=True)
-    (tmp_path / "root" / "usr" / "some.txt").write_text("some text\n" * 500)
+    (tmp_path / "root" / "usr" / "some.txt").write_text("some text\n" * 500, encoding="utf-8")
     package.run("pkgbuild", "--root", tmp_path / "root", "--identifier", "org.example.some", "--version", "1.0", tmp_path / "some.pkg")
     package.run("productbuild", "--synthesize", "--package", tmp_path / "some.pkg", tmp_path / "distribution.xml")
     built, made = tmp_path / "built.pkg", tmp_path / "made.pkg"
@@ -502,7 +502,7 @@ def test_every_program_is_signed_with_the_hardened_runtime_the_python_last(packa
     for path in wanted:
         path.write_bytes(b"\xcf\xfa\xed\xfe")
         path.chmod(0o755)
-    (tmp_path / "python" / "lib" / "text.py").write_text("x")
+    (tmp_path / "python" / "lib" / "text.py").write_text("x", encoding="utf-8")
     signing.programs(tmp_path)
     signed = [c for c in ran if "--sign" in c]
     assert [p for c in signed for p in c[c.index(APP) + 1:]] == [str(p) for p in wanted]

@@ -53,7 +53,7 @@ def analysis(tmp_path, monkeypatch):
         image, out = tmp_path / f"{name}.img", tmp_path / "out.json"
         image.write_bytes(data)
         cli.main([kind, str(image), "--format", "json", "-o", str(out)])
-        return [json.loads(line) for line in out.read_text().splitlines()], data
+        return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()], data
     return run
 
 

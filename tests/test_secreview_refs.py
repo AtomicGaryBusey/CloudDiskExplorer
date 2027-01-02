@@ -265,7 +265,7 @@ def test_index_slack_extract_never_overwrites_the_manifest(tmp_path, monkeypatch
     assert len(list(out.iterdir())) == 4
     manifests = [out / "cdexp-recovered.csv", out / "cdexp-recovered-2.csv"]
     for m in manifests:
-        assert m.read_text().startswith("path,file,size,sha256")
+        assert m.read_text(encoding="utf-8").startswith("path,file,size,sha256")
     recovered = [p for p in out.iterdir() if p not in manifests]
     assert len(recovered) == 2 and all(p.read_bytes() == b"evidence" for p in recovered)
 

@@ -151,7 +151,7 @@ def test_the_index_is_saved_and_reused_and_a_damaged_one_is_built_again(tmp_path
         first = IndexedBzip2(fh)
         assert not first.reused and first.size == len(data)
         saved = first.index_path
-    assert saved.is_file() and json.loads(saved.read_text())["size"] == len(data)
+    assert saved.is_file() and json.loads(saved.read_text(encoding="utf-8"))["size"] == len(data)
     monkeypatch.setattr(IndexedBzip2, "_build", lambda self: pytest.fail("the saved index was not used"))
     with open(path, "rb") as fh:
         again = IndexedBzip2(fh)
@@ -160,7 +160,7 @@ def test_the_index_is_saved_and_reused_and_a_damaged_one_is_built_again(tmp_path
         assert again.read() == data[-5000:]
     monkeypatch.undo()
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
-    saved.write_text('{"version": 1, "packed": 1, "blocks": "nonsense"')     # cut short: not JSON
+    saved.write_text('{"version": 1, "packed": 1, "blocks": "nonsense"', encoding="utf-8")     # cut short: not JSON
     with open(path, "rb") as fh:
         rebuilt = IndexedBzip2(fh)
         assert not rebuilt.reused and rebuilt.size == len(data)

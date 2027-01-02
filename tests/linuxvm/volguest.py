@@ -66,7 +66,7 @@ class Guest:
 
     def drop(self) -> None:
         os.sync()
-        Path("/proc/sys/vm/drop_caches").write_text("3")
+        Path("/proc/sys/vm/drop_caches").write_text("3", encoding="utf-8")
 
     def write(self, dev: str, tag: str, offset: int = 0, length: int | None = None) -> None:
         length = self.size(dev) - offset if length is None else length
@@ -92,8 +92,8 @@ class Guest:
     def settle(self, dev: str) -> None:
         md = Path(f"/sys/block/{os.path.basename(os.path.realpath(dev))}/md")
         for _ in range(600):
-            if (md / "sync_action").exists() and (md / "sync_action").read_text().strip() in ("idle", "frozen") and \
-                    (md / "sync_completed").read_text().strip() in ("none", "delayed"):
+            if (md / "sync_action").exists() and (md / "sync_action").read_text(encoding="utf-8").strip() in ("idle", "frozen") and \
+                    (md / "sync_completed").read_text(encoding="utf-8").strip() in ("none", "delayed"):
                 return
             if not (md / "sync_action").exists():
                 return
@@ -194,7 +194,7 @@ def pack(out, header: dict, path: Path | None) -> None:
 
 
 def main() -> None:
-    job = json.loads(Path(sys.argv[1]).read_text())
+    job = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     time.clock_settime(time.CLOCK_REALTIME, job["now"])
     for module in ("raid0", "raid1", "raid10", "raid456", "dm-crypt", "dm-raid", "dm-mirror", "dm-snapshot",
                    "dm-thin-pool", "dm-cache", "dm-cache-smq", "dm-writecache", "dm-integrity", "dm-zero", "loop",

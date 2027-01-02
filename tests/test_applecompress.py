@@ -17,7 +17,7 @@ from cdexp import applecompress, cli  # noqa: E402
 from cdexp.disk import volumes  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
-EXPECTED = json.loads((FIXTURES / "apfs-compressed.json").read_text())
+EXPECTED = json.loads((FIXTURES / "apfs-compressed.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")

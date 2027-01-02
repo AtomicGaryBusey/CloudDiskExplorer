@@ -248,7 +248,7 @@ def cd_extra(outdir: Path, iso2: bytes, start: int, audio_sectors: int) -> None:
                 "TrackNo=0", "AMin=0", "ASec=0", "AFrame=0", "ALBA=-150", "Zero=0",
                 f"PMin={lba // 4500}", f"PSec={lba // 75 % 60}", f"PFrame={lba % 75}", f"PLBA={plba}", ""]
     out += ["[TRACK 1]", "MODE=0", "INDEX 1=0", "", "[TRACK 2]", "MODE=1", "INDEX 1=0", ""]
-    (outdir / "extra.ccd").write_text("\n".join(out))
+    (outdir / "extra.ccd").write_text("\n".join(out), encoding="utf-8")
 
     sub = bytes(96)
     raw_audio = b"".join(music[i * 2352:(i + 1) * 2352] + sub for i in range(audio_sectors))
@@ -258,7 +258,7 @@ def cd_extra(outdir: Path, iso2: bytes, start: int, audio_sectors: int) -> None:
     (outdir / "extra-2.bin").write_bytes(data)
     (outdir / "extra.cue").write_text(
         'REM SESSION 01\nFILE "extra-1.bin" BINARY\n  TRACK 01 AUDIO\n    INDEX 01 00:00:00\n'
-        'REM SESSION 02\nFILE "extra-2.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n')
+        'REM SESSION 02\nFILE "extra-2.bin" BINARY\n  TRACK 02 MODE1/2352\n    INDEX 01 00:00:00\n', encoding="utf-8")
     (outdir / "extra.nrg").write_bytes(nrg_sessions(music, data, start))
     (outdir / "extra.mds").write_bytes(mds_sessions(
         [[(1, 0xA9, 0x08, 2448, 0, 0, audio_sectors, 150)],
@@ -312,16 +312,16 @@ def main():
     raw1 = b"".join(mode1(i, d) for i, d in enumerate(sectors))
 
     (outdir / "single.bin").write_bytes(raw1)
-    (outdir / "single.cue").write_text('FILE "single.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n')
+    (outdir / "single.cue").write_text('FILE "single.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n', encoding="utf-8")
 
     pregap, music = 150, 300
     (outdir / "mixed.bin").write_bytes(raw1 + audio(pregap + music))
     (outdir / "mixed.cue").write_text(
         'FILE "mixed.bin" BINARY\n  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
-        f'  TRACK 02 AUDIO\n    INDEX 00 {msf(n)}\n    INDEX 01 {msf(n + pregap)}\n')
+        f'  TRACK 02 AUDIO\n    INDEX 00 {msf(n)}\n    INDEX 01 {msf(n + pregap)}\n', encoding="utf-8")
 
     (outdir / "xa.bin").write_bytes(b"".join(mode2_form1(i, d) for i, d in enumerate(sectors)))
-    (outdir / "xa.cue").write_text('FILE "xa.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n')
+    (outdir / "xa.cue").write_text('FILE "xa.bin" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n', encoding="utf-8")
 
     sub = bytes(96)
     data = b"".join(s + sub for s in (raw1[i * 2352:(i + 1) * 2352] for i in range(n)))
@@ -337,7 +337,7 @@ def main():
 
     (outdir / "clone.img").write_bytes(raw1 + audio(music))
     (outdir / "clone.sub").write_bytes(bytes(96 * (n + music)))
-    (outdir / "clone.ccd").write_text(ccd(n, music))
+    (outdir / "clone.ccd").write_text(ccd(n, music), encoding="utf-8")
     if len(sys.argv) > 4:
         cd_extra(outdir, Path(sys.argv[3]).read_bytes(), int(sys.argv[4]), music)
     print(f"{n} data sectors written to {outdir}")

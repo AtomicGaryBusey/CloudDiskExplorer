@@ -49,7 +49,7 @@ def ntfs(image):  # noqa: F811
 
 def _known(tmp_path, data: bytes):
     path = tmp_path / "known.txt"
-    path.write_text(hashlib.sha256(data).hexdigest() + "\n")
+    path.write_text(hashlib.sha256(data).hexdigest() + "\n", encoding="utf-8")
     return str(path)
 
 

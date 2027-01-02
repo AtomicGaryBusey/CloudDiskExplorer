@@ -17,7 +17,7 @@ from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SETS = {line.split()[2]: (line.split()[0], int(line.split()[1]), int(line.split()[3]))
-        for line in (FIXTURES / "ex01-sets.txt").read_text().splitlines()}
+        for line in (FIXTURES / "ex01-sets.txt").read_text(encoding="utf-8").splitlines()}
 
 
 @pytest.fixture(scope="module")

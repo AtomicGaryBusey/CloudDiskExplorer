@@ -12,9 +12,9 @@ from cdexp import cli  # noqa: E402
 
 TRIM, NAME = sys.argv[2], sys.argv[3]
 REC = os.path.join(TRIM, NAME)
-files = json.load(open(os.path.join(REC, "files.json")))
-deleted = set(json.load(open(os.path.join(REC, "deleted.json"))))
-vol = json.load(open(os.path.join(REC, "volume.json")))
+files = json.load(open(os.path.join(REC, "files.json"), encoding="utf-8"))
+deleted = set(json.load(open(os.path.join(REC, "deleted.json"), encoding="utf-8")))
+vol = json.load(open(os.path.join(REC, "volume.json"), encoding="utf-8"))
 offset, cluster = int(vol["offset"]), int(vol["cluster"])
 assert cluster == 4096, cluster                 # the blocks are 4 KiB: one per cluster
 
@@ -54,7 +54,7 @@ for stage in ("after-delete", "after-retrim"):
                      "extents": len(runs), "resident_or_unknown": not runs})
     disk.close()
     report[stage] = rows
-json.dump(report, open(os.path.join(REC, "readback.json"), "w"), indent=1)
+json.dump(report, open(os.path.join(REC, "readback.json"), "w", encoding="utf-8"), indent=1)
 for stage, rows in report.items():
     print(f"== {NAME} {stage}")
     for r in rows:

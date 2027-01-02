@@ -45,7 +45,7 @@ def boot(build: Path, folder: Path, cases: list[dict], limit: int = LIMIT) -> di
                    "-device", f"scsi-hd,drive=d{lun},bus=scsi0.0,scsi-id=0,lun={lun}"]
     with tempfile.TemporaryDirectory(dir=folder, prefix="boot-") as tmp:
         tmp = Path(tmp)
-        (tmp / "job.json").write_text(json.dumps({"cases": cases}))
+        (tmp / "job.json").write_text(json.dumps({"cases": cases}), encoding="utf-8")
         with tarfile.open(tmp / "job.tar", "w") as tar:
             for path in (HERE / "guest.py", HERE / "filesystems.py", HERE / "recipes.py", tmp / "job.json"):
                 tar.add(path, arcname=path.name)

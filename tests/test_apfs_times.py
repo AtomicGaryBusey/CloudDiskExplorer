@@ -19,7 +19,7 @@ from cdexp import cli, files, index, ops  # noqa: E402
 from cdexp.disk import volumes  # noqa: E402
 
 FIXTURES = Path(__file__).parent / "fixtures"
-TIMES = json.loads((FIXTURES / "apfs-times.json").read_text())
+TIMES = json.loads((FIXTURES / "apfs-times.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture(scope="module")

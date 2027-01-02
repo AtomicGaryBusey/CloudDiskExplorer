@@ -10,7 +10,7 @@ from cryptography import x509
 from cdexp import tsp
 
 F = Path(__file__).parent / "fixtures" / "tsa"
-DIGEST = bytes.fromhex((F / "digest.txt").read_text().strip())
+DIGEST = bytes.fromhex((F / "digest.txt").read_text(encoding="utf-8").strip())
 ROOT = x509.load_pem_x509_certificate((F / "ca.pem").read_bytes())
 
 
@@ -30,7 +30,7 @@ def failed(result) -> list[str]:
 
 
 def test_the_request_is_openssls_and_both_tokens_verify_to_the_root():
-    assert "Verification: OK" in (F / "openssl-verify-rsa.txt").read_text()
+    assert "Verification: OK" in (F / "openssl-verify-rsa.txt").read_text(encoding="utf-8")
     assert tsp.request(DIGEST, _nonce())[0] == (F / "request.tsq").read_bytes()
     for kind in ("rsa", "ec"):
         result = tsp.verify_token(_token(kind), DIGEST, _nonce(), [ROOT])

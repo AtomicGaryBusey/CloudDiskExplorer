@@ -23,7 +23,7 @@ def sets(tmp_path, monkeypatch):
     with tarfile.open(FIXTURES / "vdi-sets.tar.gz") as t:
         t.extractall(tmp_path, filter="data")
     want = {}
-    for line in (FIXTURES / "vdi-sets.txt").read_text().splitlines():
+    for line in (FIXTURES / "vdi-sets.txt").read_text(encoding="utf-8").splitlines():
         digest, size, name = line.split()
         want[name] = (digest, int(size))
     return tmp_path, want

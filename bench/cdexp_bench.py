@@ -168,7 +168,7 @@ def main():
     for target in args.extract:
         name, label, paths = split_target(target, 3)
         results["extract"].append(extract(name, label, paths.split(",")))
-    Path(args.out).write_text(json.dumps(results, indent=2))
+    Path(args.out).write_text(json.dumps(results, indent=2), encoding="utf-8")
     print(f"wrote {args.out}")
 
 

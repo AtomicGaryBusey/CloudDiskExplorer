@@ -30,7 +30,7 @@ def real(request, tmp_path_factory):
         patch.setattr(cli, "CACHE", folder / "cache")
         patch.setattr(cli, "CONFIG", folder / "config")
         cli.main(["containers", str(image), "--format", "json", "-o", str(folder / "rows")])
-    rows = [json.loads(line) for line in (folder / "rows").read_text().splitlines()]
+    rows = [json.loads(line) for line in (folder / "rows").read_text(encoding="utf-8").splitlines()]
     said = json.loads(lzma.decompress((FIXTURES / f"containers-{request.param}.json.xz").read_bytes()))
     return request.param, image, rows, said
 

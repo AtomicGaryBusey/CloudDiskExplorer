@@ -125,7 +125,7 @@ def _interrupt_after(monkeypatch, checks):
 
 def _progress():
     (path,) = (cli.CACHE / "check-image").glob("*.json")
-    return path, json.loads(path.read_text())
+    return path, json.loads(path.read_text(encoding="utf-8"))
 
 
 def test_an_interrupted_run_continues(env, tmp_path, capsys, monkeypatch):
@@ -172,7 +172,7 @@ def test_a_changed_image_is_not_continued(env, tmp_path, capsys, monkeypatch):
     os.utime(second, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     with pytest.raises(SystemExit, match="not the one the progress was kept for.*files differ"):
         cli.main(["check-image", "--sample", "50", "--resume", image])
-    assert json.loads(path.read_text()) == state                        # kept, not overwritten by the refusal
+    assert json.loads(path.read_text(encoding="utf-8")) == state                        # kept, not overwritten by the refusal
     capsys.readouterr()
 
 
@@ -193,7 +193,7 @@ def test_an_unreadable_progress_file_and_the_options_without_sample(env, capsys)
     path = imagesample.progress_path(cli.CACHE, image)
     path.parent.mkdir(parents=True)
     for bad in ("{", "[]", '{"cdexp": 1}', '{"cdexp": 1, "image": {}, "share": "5", "seed": -1}'):
-        path.write_text(bad)
+        path.write_text(bad, encoding="utf-8")
         with pytest.raises(SystemExit, match="progress file .* cannot be read"):
             cli.main(["check-image", "--sample", "5", "--resume", image])
     cli.main(["check-image", "--sample", "5", image])                   # without --resume: started again

@@ -184,14 +184,14 @@ def test_a_held_folders_row_is_found_beside_its_manifest_and_nowhere_else(tmp_pa
 
     folder = tmp_path / "export"
     (folder / "export" / "sub").mkdir(parents=True)
-    (folder / "export" / "sub" / "a.txt").write_text("the copy")
-    (folder / "a.txt").write_text("not the copy")
+    (folder / "export" / "sub" / "a.txt").write_text("the copy", encoding="utf-8")
+    (folder / "a.txt").write_text("not the copy", encoding="utf-8")
     elsewhere = tmp_path / "cwd"
     (elsewhere / "export" / "sub").mkdir(parents=True)
-    (elsewhere / "export" / "sub" / "a.txt").write_text("a file of the same name where cdexp runs")
+    (elsewhere / "export" / "sub" / "a.txt").write_text("a file of the same name where cdexp runs", encoding="utf-8")
     monkeypatch.chdir(elsewhere)
     held = casereport._copy_path("export/sub/a.txt", folder, held=True)
-    assert held == folder / "export" / "sub" / "a.txt" and held.read_text() == "the copy"
+    assert held == folder / "export" / "sub" / "a.txt" and held.read_text(encoding="utf-8") == "the copy"
     # the same value read as an ordinary row: the current folder's file, which is why a held row says what it is
     assert casereport._copy_path("export/sub/a.txt", folder).resolve() == (elsewhere / "export/sub/a.txt").resolve()
     for bad in ("/etc/passwd", "../a.txt", "sub/../../a.txt", "", "a//b", "C:/Windows/x", "sub\\a.txt", "./a.txt"):

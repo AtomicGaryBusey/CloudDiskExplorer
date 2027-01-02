@@ -673,7 +673,7 @@ def disk_of(lun):
 
 
 def writes_done(disk):
-    with open(f"/sys/block/{os.path.basename(disk)}/stat") as f:
+    with open(f"/sys/block/{os.path.basename(disk)}/stat", encoding="utf-8") as f:
         return f.read().split()[4]
 
 
@@ -721,7 +721,7 @@ def cut(disk, size, finish):
 
 def forget_caches():
     os.sync()
-    with open("/proc/sys/vm/drop_caches", "w") as f:
+    with open("/proc/sys/vm/drop_caches", "w", encoding="utf-8") as f:
         f.write("3")
 
 
@@ -945,7 +945,7 @@ def too_long(*_):
 
 
 def main(job_path, output):
-    with open(job_path) as f:
+    with open(job_path, encoding="utf-8") as f:
         job = json.load(f)
     signal.signal(signal.SIGALRM, too_long)
     with open(output, "wb", buffering=0) as sink:

@@ -17,7 +17,7 @@ from cdexp.sparse import data_ranges
 
 FIXTURES = Path(__file__).parent / "fixtures"
 WANT = {name: (digest, int(size)) for digest, size, name in
-        (line.split() for line in (FIXTURES / "qcow-datafile.txt").read_text().splitlines())}
+        (line.split() for line in (FIXTURES / "qcow-datafile.txt").read_text(encoding="utf-8").splitlines())}
 
 
 @pytest.fixture

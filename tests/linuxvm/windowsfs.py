@@ -68,7 +68,7 @@ def make_one(kind, seed, folder):
     guest.mount(path, mnt.encode(), driver, "loop,ro," + options.split(",shortname=")[0] + (",shortname=winnt" if driver == "vfat" else ""))
     listed = guest.view(mnt.encode())
     guest.umount(mnt.encode())
-    with open(f"{folder}/{seed}-{kind}.json", "w") as fh:
+    with open(f"{folder}/{seed}-{kind}.json", "w", encoding="utf-8") as fh:
         json.dump({"kind": kind, "seed": seed, "mkfs": command, "mount": options, "view": listed}, fh)
 
 
@@ -96,7 +96,7 @@ def make_disc(rng, kind, seed, folder, path, mnt):
     guest.mount(path, mnt.encode(), driver, "loop,ro," + options)
     listed = guest.view(mnt.encode())
     guest.umount(mnt.encode())
-    with open(f"{folder}/{seed}-{kind}.json", "w") as fh:
+    with open(f"{folder}/{seed}-{kind}.json", "w", encoding="utf-8") as fh:
         json.dump({"kind": kind, "seed": seed, "mkfs": command, "mount": options, "view": listed}, fh)
 
 
@@ -160,7 +160,7 @@ def compare_all(folder):
 
     total, seen = collections.Counter(), collections.Counter()
     for made in sorted(Path(folder).glob("*.json")):
-        result = json.loads(made.read_text())
+        result = json.loads(made.read_text(encoding="utf-8"))
         report = compare.Report()
         kind = result["kind"]
         fat = kind.startswith(("fat", "exfat"))

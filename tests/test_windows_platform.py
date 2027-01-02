@@ -132,8 +132,8 @@ def test_stale_gui_results_are_cleaned_and_live_ones_kept(env):
     directory.mkdir(parents=True)
     dead = directory / f"{finished.pid}-job1-deadbeef.jsonl"
     live = directory / f"{os.getppid()}-job1-cafef00d.jsonl"
-    dead.write_text("{}")
-    live.write_text("{}")
+    dead.write_text("{}", encoding="utf-8")
+    live.write_text("{}", encoding="utf-8")
     assert not analysis._pid_alive(finished.pid) and analysis._pid_alive(os.getppid())
     analysis.clean_stale_results()
     assert not dead.exists() and live.exists()
@@ -643,6 +643,16 @@ def test_no_text_is_read_or_written_in_the_locales_encoding():
              for folder in ("cdexp", "tools") for path in sorted((root / folder).rglob("*.py"))
              if "static" not in path.parts for line, what in _text_io_without_an_encoding(path)]
     assert found == []
+
+
+@pytest.mark.parametrize("folder", ["tests", "bench", "docs"])
+def test_nor_do_the_tests_read_or_write_a_file_so(folder):
+    """Two tests that read cdexp's own source failed on Windows alone, once one file had a letter with a byte that cp1252 does not define
+    (2027-01-02). The output of programs is left out here: that of the system's own ones is in the system's encoding."""
+    root = Path(__file__).parent.parent
+    files = sorted((root / folder).rglob("*.py"))
+    found = [f"{path.relative_to(root)}:{line}: {what}" for path in files for line, what in _text_io_without_an_encoding(path) if what != "a subprocess in text mode"]
+    assert files and found == []
 
 
 def test_a_folder_is_removed_past_read_only_files(tmp_path):

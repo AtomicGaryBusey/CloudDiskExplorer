@@ -35,7 +35,7 @@ def _image(name: str) -> bytes:
 
 def _listing() -> dict:
     want = {}
-    for line in (FIXTURES / "erofs-files.txt").read_text().splitlines():
+    for line in (FIXTURES / "erofs-files.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("link "):
             path, target = line[5:].split(" -> ")
             want[path[1:]] = ("symlink", target)
@@ -155,7 +155,7 @@ NEWER = ["lzma", "deflate", "bigpcluster", "ztailpacking", "fragments", "all"]
 
 def _newer_listing(name: str = "erofs-newer") -> dict:
     want = {}
-    for line in (FIXTURES / f"{name}-files.txt").read_text().splitlines():
+    for line in (FIXTURES / f"{name}-files.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("link "):
             path, target = line[5:].split(" -> ")
             want[path[1:]] = ("symlink", target)
@@ -519,7 +519,7 @@ def test_a_file_whose_index_is_all_zeros_says_so(env, capsys):
     assert files.EROFS_NO_INDEX in capsys.readouterr().out
     cli.main(["cp", str(path), "/first", "-o", str(env / "out")])
     assert next((env / "out").rglob("first")).read_bytes() == given
-    assert any(files.EROFS_NO_INDEX in p.read_text(errors="replace") for p in (env / "out").rglob("*") if p.is_file() and p.name != "first")
+    assert any(files.EROFS_NO_INDEX in p.read_text(errors="replace", encoding="utf-8") for p in (env / "out").rglob("*") if p.is_file() and p.name != "first")
     cli.main(["stat", str(path), "/"])
     assert files.EROFS_NO_INDEX not in capsys.readouterr().out
 
@@ -555,7 +555,7 @@ def test_a_file_whose_part_of_the_packed_inode_leads_into_the_superblock_says_so
     cli.main(["stat", str(path), "/f0"])
     assert files.EROFS_INTO_SUPERBLOCK in capsys.readouterr().out
     cli.main(["cp", str(path), "/f0", "-o", str(env / "out")])
-    assert any(files.EROFS_INTO_SUPERBLOCK in p.read_text(errors="replace") for p in (env / "out").rglob("*") if p.is_file() and p.name != "f0")
+    assert any(files.EROFS_INTO_SUPERBLOCK in p.read_text(errors="replace", encoding="utf-8") for p in (env / "out").rglob("*") if p.is_file() and p.name != "f0")
 
 
 @pytest.mark.parametrize("name", [*KINDS, "dedupe", "interlaced", "inline-tail", "newer-all", "newer-fragments", "newer-ztailpacking",

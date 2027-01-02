@@ -43,8 +43,8 @@ def test_the_yara_command(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, CONTENTS)
     rules = tmp_path / "rules"
     rules.mkdir()
-    (rules / "a.yar").write_text(RULES)
-    (rules / "notes.md").write_text("not rules")                       # a folder gives its rule files only
+    (rules / "a.yar").write_text(RULES, encoding="utf-8")
+    (rules / "notes.md").write_text("not rules", encoding="utf-8")                       # a folder gives its rule files only
     result = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)]), lambda m: None)
     rows = list(result.rows)
     got = sorted((r["path"], r["rule"]) for r in rows)
@@ -73,7 +73,7 @@ def test_the_yara_command(tmp_path, monkeypatch):
 def test_rules_that_do_not_compile_or_are_missing(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, {"/a.txt": b"a"})
     bad = tmp_path / "bad.yar"
-    bad.write_text("rule x { condition: nothing_declared }")
+    bad.write_text("rule x { condition: nothing_declared }", encoding="utf-8")
     with pytest.raises(SystemExit, match="do not compile"):
         ops.run_yara(session, types.SimpleNamespace(rules=[str(bad)]), lambda m: None)
     with pytest.raises(SystemExit, match="no such file"):
@@ -85,12 +85,12 @@ def test_rules_that_do_not_compile_or_are_missing(tmp_path, monkeypatch):
 
 
 def test_includes_work_from_files_and_are_refused_in_rule_text(tmp_path):
-    (tmp_path / "base.yar").write_text('rule base { strings: $a = "base" condition: $a }')
-    (tmp_path / "main.yar").write_text('include "base.yar"\nrule main { condition: base }')
+    (tmp_path / "base.yar").write_text('rule base { strings: $a = "base" condition: $a }', encoding="utf-8")
+    (tmp_path / "main.yar").write_text('include "base.yar"\nrule main { condition: base }', encoding="utf-8")
     rules, sources, _ = yarascan.compile_rules([str(tmp_path / "main.yar")])
     assert sources == 1 and [m["rule"] for m in yarascan.Scanner(rules).scan(b"the base", "/x")] == ["base", "main"]
     secret = tmp_path / "secret.txt"
-    secret.write_text("rule leaked { condition: true }")
+    secret.write_text("rule leaked { condition: true }", encoding="utf-8")
     with pytest.raises(yarascan.RulesError, match="include"):
         yarascan.compile_rules(text=f'include "{secret}"\nrule x {{ condition: true }}')
 
@@ -159,7 +159,7 @@ def test_a_file_that_reads_longer_than_its_size_is_cut_off_while_read(tmp_path, 
 
     monkeypatch.setattr(files, "stream", endless)
     rules = tmp_path / "r.yar"
-    rules.write_text("rule every_file { condition: true }")
+    rules.write_text("rule every_file { condition: true }", encoding="utf-8")
     result = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)], max_size=10_000), lambda m: None)
     assert list(result.rows) == [] and result.summary["unreadable"] == 1 and len(taken) == 10
     assert any("more than 10000 bytes, though its size is 4" in n for n in result.notes)
@@ -172,7 +172,7 @@ def test_a_folder_and_a_file_in_it_give_the_file_once_and_its_size_is_checked_fi
 
     folder = tmp_path / "rules"
     folder.mkdir()
-    (folder / "a.yar").write_text('rule a { strings: $a = "MZ" condition: $a }')
+    (folder / "a.yar").write_text('rule a { strings: $a = "MZ" condition: $a }', encoding="utf-8")
     assert yarascan.rule_files([str(folder), str(folder / "a.yar"), str(folder / ".." / "rules" / "a.yar")]) \
         == [folder / "a.yar"]
     _rules, sources, _warnings = yarascan.compile_rules([str(folder), str(folder / "a.yar")])

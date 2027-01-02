@@ -61,11 +61,11 @@ def nsrl_db(path, rows):
 def sets(tmp_path, hashes):
     h = hashes
     bad = tmp_path / "bad.md5"           # md5sum: A, and E by SHA-256 (sha256sum form)
-    bad.write_text(f"# known bad\n{h[A]['md5']}  evil-a.txt\n{h[E]['sha256'].upper()}  evil-e.txt\n")
+    bad.write_text(f"# known bad\n{h[A]['md5']}  evil-a.txt\n{h[E]['sha256'].upper()}  evil-e.txt\n", encoding="utf-8")
     good_csv = tmp_path / "good.hashdeep"   # hashdeep: B and E
     good_csv.write_text("%%%% HASHDEEP-1.0\n%%%% size,md5,sha256,filename\n## made by hand\n"
                         f"{h[B]['size']},{h[B]['md5']},{h[B]['sha256']},good-b.txt\n"
-                        f"{h[E]['size']},{h[E]['md5']},{h[E]['sha256']},good-e.txt\n")
+                        f"{h[E]['size']},{h[E]['md5']},{h[E]['sha256']},good-e.txt\n", encoding="utf-8")
     # NSRL RDS v3 shape: C by its SHA-256; a row whose MD5 is D's but whose SHA-256 is not (hashset-3).
     fake_sha = hashlib.sha256(b"not on the disk").hexdigest().upper()
     db = nsrl_db(tmp_path / "RDS_ios.db", [
@@ -175,7 +175,7 @@ def test_a_set_that_cannot_be_read_is_refused(cdexp, multi_fs, tmp_path, kind):
     SQLite database without RDS's FILE table, a SQLite header followed by garbage, and random bytes."""
     p = tmp_path / f"set-{kind}"
     if kind == "no-hashes":
-        p.write_text("this is a note, not a hash list\nnor is this\n")
+        p.write_text("this is a note, not a hash list\nnor is this\n", encoding="utf-8")
     elif kind == "not-rds-sqlite":
         c = sqlite3.connect(p)
         c.execute("CREATE TABLE other (x TEXT)")

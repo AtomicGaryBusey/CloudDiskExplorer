@@ -79,7 +79,7 @@ def main():
     kept.mkdir(exist_ok=True)
     totals: dict = collections.defaultdict(lambda: {"cases": 0, "live": collections.Counter(),
                                                     "deleted": collections.Counter(), "classes": {}, "failed": []})
-    sink = open(args.out, "w") if args.out else None
+    sink = open(args.out, "w", encoding="utf-8") if args.out else None
 
     def take(results, folder):
         jobs = [(r, str(folder / f"{r['fs']}-{r['seed']}.img")) for r in results.values() if "error" not in r]
@@ -104,21 +104,21 @@ def main():
                 silent = "failed" in outcome or any(d[0].startswith("SILENT") for d in outcome["differences"])
                 if not args.again and (args.keep == "all" or args.keep == "silent" and silent):
                     shutil.move(folder / f"{name}.img", kept / f"{name}.img")
-                    (kept / f"{name}.json").write_text(json.dumps(results[case]))
+                    (kept / f"{name}.json").write_text(json.dumps(results[case]), encoding="utf-8")
 
     if args.again:
         wanted = {f"{f}-{s}" for f in args.fs for s in seeds_of(args.seeds)} if args.fs else None
         results = {}
         for path in sorted(kept.glob("*.json")):
             if wanted is None or path.stem in wanted:
-                r = json.loads(path.read_text())
+                r = json.loads(path.read_text(encoding="utf-8"))
                 results[r["case"]] = r
         take(results, kept)
     else:
         cases = [{"fs": f, "seed": s, **({"ending": args.ending} if args.ending else {})}
                  for f in args.fs for s in seeds_of(args.seeds)]
         if args.cases:
-            cases += json.loads(args.cases.read_text())
+            cases += json.loads(args.cases.read_text(encoding="utf-8"))
         for at in range(0, len(cases), args.per_boot):
             with tempfile.TemporaryDirectory(dir=args.work, prefix="batch-") as tmp:
                 batch = cases[at:at + args.per_boot]

@@ -62,7 +62,7 @@ def classes(args, fs, code=None):
     subprocess.run([sys.executable, str(HERE / "run.py"), str(args.build), str(args.work), fs, "--seeds", args.seeds,
                     "--again", "--out", str(out)], env=env, check=True, stdout=subprocess.DEVNULL)
     counts: dict = {}
-    for line in out.read_text().splitlines():
+    for line in out.read_text(encoding="utf-8").splitlines():
         outcome = json.loads(line)
         for what, _, _ in outcome.get("differences", ()):
             counts[what] = counts.get(what, 0) + 1

@@ -251,7 +251,7 @@ def test_cp_over_http_reports_a_file_it_could_not_read(tmp_path, monkeypatch, fa
     assert rows[0]["sha256"] and not rows[0]["notes"].startswith("NOT EXPORTED")
     assert rows[1]["notes"].startswith("NOT EXPORTED: HTTP 500") and "partial copy was removed" in rows[1]["notes"]
     assert rows[1]["sha256"] == rows[1]["output"] == rows[1]["size"] == ""
-    assert (out / "Windows" / "System32" / "hello.txt").read_text() == "hello from fat\n"
+    assert (out / "Windows" / "System32" / "hello.txt").read_text(encoding="utf-8") == "hello from fat\n"
     assert not (out / "big.bin").exists()
 
 

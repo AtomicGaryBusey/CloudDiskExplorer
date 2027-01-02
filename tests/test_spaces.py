@@ -977,7 +977,7 @@ def _logged(d):
     writer's log as the image's shadow copy held it), and the last write number the writer logged."""
     newest, last = {}, -1
     for name in ("writes-Regen.csv", "writes-during.csv"):
-        for line in (d / name).read_text().splitlines():
+        for line in (d / name).read_text(encoding="utf-8").splitlines():
             k, at, length, stamp = map(int, line.split(","))
             for block in range(at // 4096, (at + length) // 4096):
                 newest[block] = (stamp, k)
@@ -1080,7 +1080,7 @@ def test_the_parity_journal_marks_every_row_written_to_the_members(cut_pool, nam
     assert journal.source == "the write-back cache's second log" and journal.unit == row and not journal.unknown
     marked = {(start + k) // row for start, length in journal.marked for k in range(0, length, row)}
     written = set()
-    for line in (cut_pool / f"writes-{name}.csv").read_text().splitlines():
+    for line in (cut_pool / f"writes-{name}.csv").read_text(encoding="utf-8").splitlines():
         _k, at, length, _stamp = map(int, line.split(","))
         written.update(range(at // row, (at + length - 1) // row + 1))
     cached = set()

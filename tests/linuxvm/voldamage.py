@@ -671,7 +671,7 @@ def _(g):
     for _ in range(4):                      # each change raises its number
         g.sh(f"cryptsetup config {two} --label later")
     luks_format(g, one, 2, "--luks2-metadata-size 16k --luks2-keyslots-size 2m", secret="first 1")
-    Path("/tmp/new").write_text(PASS)
+    Path("/tmp/new").write_text(PASS, encoding="utf-8")
     g.sh(f"printf '%s' 'first 1' | cryptsetup luksAddKey -q --pbkdf pbkdf2 --pbkdf-force-iterations 1000 --key-file - "
          f"{one} /tmp/new")
     write_at(one, 32768, read_at(two, 32768, 32768))

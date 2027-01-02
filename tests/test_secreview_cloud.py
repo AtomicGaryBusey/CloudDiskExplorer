@@ -598,7 +598,7 @@ def test_an_unversioned_sources_cache_is_this_sessions_alone(tmp_path, monkeypat
         again = _open(httpd, tmp_path)                      # the same session: the same cache
         assert again.identity == first.identity and again.read(4) == b"AAAA" and again.stats.cache_hits == 1
         folder = first.cache_path
-        record = json.loads((folder / "source.json").read_text())
+        record = json.loads((folder / "source.json").read_text(encoding="utf-8"))
         assert (record["version"], record["reads_reused"]) == ("unversioned", True)
         first.close()
         again.close()
@@ -788,7 +788,7 @@ def test_a_source_not_strongly_versioned_is_asked_at_every_read(tmp_path, monkey
         assert not disk._memory and disk.store is None and disk.stats.cache_hits == 0
         assert disk.prefetch_ranges([(0, 2 * PAGE)]) == 0 and not disk.has_page(0)
         assert not (disk.cache_path / "chunks.bin").exists()
-        record = json.loads((disk.cache_path / "source.json").read_text())
+        record = json.loads((disk.cache_path / "source.json").read_text(encoding="utf-8"))
         assert record["reads_reused"] is False
         assert (disk.cache_path / "audit.jsonl").exists()   # what was asked of the source is still recorded
         disk.close()
@@ -928,7 +928,7 @@ def test_two_live_disks_of_one_source_each_say_how_they_themselves_read(tmp_path
         # their own folders and records
         assert first.identity != second.identity and first.cache_path != second.cache_path
         for disk in (reuser, asker):
-            assert json.loads((disk.cache_path / "source.json").read_text())["reads_reused"] is disk.reuse
+            assert json.loads((disk.cache_path / "source.json").read_text(encoding="utf-8"))["reads_reused"] is disk.reuse
         assert (reuser.cache_path / "chunks.bin").exists() and not (asker.cache_path / "chunks.bin").exists()
         # the GUI's details: of the disk itself, also through a disk that wraps it
         url = f"http://127.0.0.1:{httpd.server_port}/image"
@@ -1014,20 +1014,20 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     from cdexp import azure, cli, private
 
     target = tmp_path / "elsewhere.txt"
-    target.write_text("not to be overwritten")
+    target.write_text("not to be overwritten", encoding="utf-8")
     secret = tmp_path / "sas" / "disk1"
     secret.parent.mkdir()
     # a link where the machine allows one (RTX, 2026-12-19: Developer Mode on, and this test skipped on every Windows
     # machine): portable.symlink skips only where Windows refuses a file link
     portable.symlink(secret.with_suffix(".tmp"), target)
     azure.write_secret(secret, "https://acct.blob.core.windows.net/c/b?sig=SECRET")
-    assert target.read_text() == "not to be overwritten" and "SECRET" in secret.read_text()
+    assert target.read_text(encoding="utf-8") == "not to be overwritten" and "SECRET" in secret.read_text(encoding="utf-8")
     with monkeypatch.context() as known:
         known.setattr("secrets.token_hex", lambda n: "00")
         portable.symlink(secret.with_name(".cdexp-00.tmp"), target)
         with pytest.raises(FileExistsError):
             azure.write_secret(secret, "https://acct.blob.core.windows.net/c/b?sig=OTHER")
-    assert target.read_text() == "not to be overwritten" and "SECRET" in secret.read_text()
+    assert target.read_text(encoding="utf-8") == "not to be overwritten" and "SECRET" in secret.read_text(encoding="utf-8")
 
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     sources = cli._sources_file()
@@ -1035,4 +1035,4 @@ def test_a_planted_link_in_a_secrets_temporary_file_is_removed_not_followed(tmp_
     portable.symlink(sources.with_suffix(".tmp"), target)
     with private.changing(sources) as saved:            # as `cdexp add` saves it
         saved["d"] = "/images/d.img"
-    assert target.read_text() == "not to be overwritten" and json.loads(sources.read_text()) == {"d": "/images/d.img"}
+    assert target.read_text(encoding="utf-8") == "not to be overwritten" and json.loads(sources.read_text(encoding="utf-8")) == {"d": "/images/d.img"}

@@ -18,7 +18,7 @@ from cdexp.archive import open_archive
 from test_gui import env, server  # noqa: F401 (fixtures)
 
 FIXTURES = Path(__file__).parent / "fixtures"
-EXPECTED = json.loads((FIXTURES / "aff4-encrypted.json").read_text())
+EXPECTED = json.loads((FIXTURES / "aff4-encrypted.json").read_text(encoding="utf-8"))
 PASSWORD = EXPECTED["password"]          # a test password made by the fixture's script, not a secret
 
 

@@ -282,7 +282,7 @@ def test_a_file_named_many_times_is_compared_once(sets):
     size = _open((folder / "base.vmdk").read_bytes()).size // 512
     path = folder / "many.vmdk"
     path.write_text("# Disk DescriptorFile\nversion=1\nCID=12345678\nparentCID=ffffffff\ncreateType=\"twoGbMaxExtentSparse\"\n"
-                    + f'RW {size} SPARSE "base.vmdk"\n' * 50)
+                    + f'RW {size} SPARSE "base.vmdk"\n' * 50, encoding="utf-8")
     disk = cli.open_any(str(path))
     assert len(disk.extents) == 50 and vmdk.compare_tables(disk)["tables"] == 2
     disk.close()

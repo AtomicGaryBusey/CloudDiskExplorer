@@ -27,7 +27,7 @@ def sets(tmp_path, monkeypatch):
     with tarfile.open(FIXTURES / "qcow-sets.tar.gz") as t:
         t.extractall(tmp_path, filter="data")
     want = {}
-    for line in (FIXTURES / "qcow-sets.txt").read_text().splitlines():
+    for line in (FIXTURES / "qcow-sets.txt").read_text(encoding="utf-8").splitlines():
         digest, size, name = line.split()
         want[name] = (digest, int(size))
     return tmp_path, want
@@ -258,7 +258,7 @@ def test_an_image_inside_an_archive_follows_no_backing_file_on_this_computer(set
 
 # tests/fixtures/make-qcow-luks.sh: a LUKS-encrypted qcow2 qemu-img made (LUKS1, aes-xts-plain64), with its test
 # password and the SHA-256 of the disk as qemu-img decrypts it
-LUKS = json.loads((FIXTURES / "qcow-luks.json").read_text())
+LUKS = json.loads((FIXTURES / "qcow-luks.json").read_text(encoding="utf-8"))
 
 
 def _luks_image(tmp_path) -> Path:
@@ -333,7 +333,7 @@ def test_gui_unlocks_an_encrypted_qcow2(tmp_path, env, server, monkeypatch):  # 
 
 # tests/fixtures/make-qcow-aes.sh: a qcow2 and a qcow version 1 image in qcow's old AES, as qemu-img 7.2 writes them,
 # with their test password and the SHA-256 of the disk as qemu-img decrypts each
-OLD_AES = json.loads((FIXTURES / "qcow-aes.json").read_text())
+OLD_AES = json.loads((FIXTURES / "qcow-aes.json").read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("name, version", [("aes.qcow2", 3), ("aes-v1.qcow", 1)])
@@ -383,7 +383,7 @@ def test_unlock_saves_an_old_aes_password_and_says_when_no_file_system_is_found(
 # tests/fixtures/make-qcow1.sh: QEMU's first qcow (version 1), as qemu-img 7.2 writes it, each disk's SHA-256 as
 # qemu-img convert reads it
 V1 = {line.split()[2]: (line.split()[0], int(line.split()[1]))
-      for line in (FIXTURES / "qcow1-sets.txt").read_text().splitlines()}
+      for line in (FIXTURES / "qcow1-sets.txt").read_text(encoding="utf-8").splitlines()}
 
 
 @pytest.mark.parametrize("name", sorted(V1))

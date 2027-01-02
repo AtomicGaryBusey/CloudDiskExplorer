@@ -15,7 +15,7 @@ from cdexp import cli, parallels
 import portable
 
 FIXTURES = Path(__file__).parent / "fixtures"
-FIXTURE = json.loads((FIXTURES / "parallels-bundle.json").read_text())
+FIXTURE = json.loads((FIXTURES / "parallels-bundle.json").read_text(encoding="utf-8"))
 ZERO = "{00000000-0000-0000-0000-000000000000}"
 G = ["{11111111-1111-1111-1111-111111111111}", "{22222222-2222-2222-2222-222222222222}",
      "{33333333-3333-3333-3333-333333333333}"]
@@ -87,7 +87,7 @@ def _expanding(sectors: int, clusters: dict, cluster: int = 8, ext: bool = False
 
 def _write(folder: Path, descriptor: str, files: dict) -> Path:
     folder.mkdir(parents=True)
-    (folder / "DiskDescriptor.xml").write_text(descriptor)
+    (folder / "DiskDescriptor.xml").write_text(descriptor, encoding="utf-8")
     for name, data in files.items():
         (folder / name).write_bytes(data)
     return folder

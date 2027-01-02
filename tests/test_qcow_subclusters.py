@@ -14,7 +14,7 @@ from cdexp import cli, qcow
 from cdexp.sparse import data_ranges
 
 FIXTURES = Path(__file__).parent / "fixtures"
-WANT = [line.split() for line in (FIXTURES / "qcow-subclusters.txt").read_text().splitlines()]
+WANT = [line.split() for line in (FIXTURES / "qcow-subclusters.txt").read_text(encoding="utf-8").splitlines()]
 
 
 @pytest.fixture

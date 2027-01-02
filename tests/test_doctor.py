@@ -160,7 +160,7 @@ def test_a_batch_file_cli_with_its_own_python_beside_it_is_said_to_run_through_t
         monkeypatch.setattr(external, name, lambda: None)
     monkeypatch.setattr(carve, "photorec", lambda: (_ for _ in ()).throw(carve.CarveError("none")))
     (tmp_path / "wbin").mkdir()
-    (tmp_path / "wbin" / "az.cmd").write_text('"%~dp0\\..\\python.exe" -IBm azure.cli %*\n')
+    (tmp_path / "wbin" / "az.cmd").write_text('"%~dp0\\..\\python.exe" -IBm azure.cli %*\n', encoding="utf-8")
     (tmp_path / "python.exe").write_bytes(b"")
     ran = []
     found = {f["item"]: f for f in doctor.program_findings(

@@ -112,7 +112,7 @@ def test_apples_mkbom_read_as_lsbom_reads_it(tmp_path):
     (root / "Applications" / "Zed").write_bytes(os.urandom(70000))
     (root / "Applications" / "Zed").chmod(0o755)
     (root / "Applications" / "a link").symlink_to("Tool.app/Contents/Info.plist")
-    (root / "Applications" / "café \U0001f600").write_text("x")
+    (root / "Applications" / "café \U0001f600").write_text("x", encoding="utf-8")
     out = tmp_path / "x.bom"
     subprocess.run(["mkbom", str(root), str(out)], check=True)
     entries = bom.read(out.read_bytes())

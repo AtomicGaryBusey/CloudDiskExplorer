@@ -568,7 +568,7 @@ def xfs_half_set(root, remount):
     """Files that are one hole, and a system that stops while it sets a large attribute of one: XFS writes the attribute's
     name, marked as not whole, then its value in blocks of its own, then takes the mark away, each in the log by itself. The file system is
     shut down in between, its log written first, and mounted again: tried until the mark is there to stay."""
-    with open("/proc/self/mounts") as mounts:
+    with open("/proc/self/mounts", encoding="utf-8") as mounts:
         device = next(line.split()[0] for line in mounts if line.split()[1] == root)
     for name in ("half", "whole"):
         write(f"{root}/{name}.bin", b"")

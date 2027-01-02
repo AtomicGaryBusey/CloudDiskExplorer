@@ -36,7 +36,7 @@ def _image(name: str) -> bytes:
 
 def _listing(name: str) -> dict:
     want = {}
-    for line in (FIXTURES / f"f2fs-{name}-files.txt").read_text().splitlines():
+    for line in (FIXTURES / f"f2fs-{name}-files.txt").read_text(encoding="utf-8").splitlines():
         if line.startswith("link "):
             path, target = line[5:].split(" -> ")
             want[path[1:]] = ("symlink", target)
@@ -352,7 +352,7 @@ def test_encrypted_names_as_linux_shows_them_without_the_key():
     of 64 "K" bytes), and each inode's name as Linux listed it with the key and after the key was removed. The no-key
     names (and the symlink's target) are what is shown, a long name's hashed form too; inodes match."""
     want, gone = {}, set()
-    for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text().splitlines():
+    for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text(encoding="utf-8").splitlines():
         kind, ino, path = line.split(" ", 2)
         if kind == "nokey" and path != ".":
             want[path[1:]] = int(ino)
@@ -371,7 +371,7 @@ def test_encrypted_names_as_linux_shows_them_without_the_key():
 def test_a_deleted_encrypted_file_is_named_as_linux_named_it():
     """make-f2fs-encrypted.sh deletes gone.txt by its no-key name, after listing it. f2fs-deleted names its older
     inode copy the same way: the no-key name of the encrypted name the inode keeps, with F2FS's dentry hash of it."""
-    deleted = [line.split(" ", 2) for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text().splitlines()
+    deleted = [line.split(" ", 2) for line in (FIXTURES / "f2fs-encrypted-names.txt").read_text(encoding="utf-8").splitlines()
                if line.startswith("deleted ")]
     assert len(deleted) == 1
     _, ino, path = deleted[0]

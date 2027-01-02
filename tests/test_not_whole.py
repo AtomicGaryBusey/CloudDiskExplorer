@@ -113,7 +113,7 @@ def test_the_words_of_every_reason_written_today_are_in_the_shared_list(env):  #
     """A manifest an older build began has no column, whichever build adds the row: its notes must still tell."""
     (env / "old").mkdir()
     old = env / "old" / "cdexp-manifest.csv"
-    old.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n")
+    old.write_text(",".join(files.MANIFEST_COLUMNS[:-1]) + "\r\n", encoding="utf-8")
     handle, write_row = files.open_manifest(old)
     with handle:
         row = dict.fromkeys(files.ROW_COLUMNS, "")
@@ -334,7 +334,7 @@ def test_the_seal_counts_them_and_verify_says_so_for_older_seals_too(env, monkey
     assert result["ok"] and "not_whole" not in result["statement"]["counts"] and result["not_whole"] == 1
     cli.main(["seal", "verify", str(path), "--trust", ",".join(trusted)])
     assert "note: 1 of the manifest's copies are not the whole files" in capsys.readouterr().out
-    with open(old, "a") as f:
+    with open(old, "a", encoding="utf-8") as f:
         f.write("changed\n")
     result = seal.verify(path, trusted)                             # not the sealed manifest: not counted
     assert not result["ok"] and "not_whole" not in result

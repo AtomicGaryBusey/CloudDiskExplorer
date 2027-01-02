@@ -57,5 +57,5 @@ def test_every_reader_parses_plists_through_it():
     """A direct plistlib.loads elsewhere would bring the held memory back for that reader."""
     package = Path(plists.__file__).parent
     direct = [f"{p.relative_to(package)}:{n}" for p in sorted(package.rglob("*.py")) if p.name != "plists.py"
-              for n, line in enumerate(p.read_text().splitlines(), 1) if re.search(r"plistlib\.loads?\(", line)]
+              for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1) if re.search(r"plistlib\.loads?\(", line)]
     assert direct == []

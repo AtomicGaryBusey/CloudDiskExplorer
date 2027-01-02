@@ -37,11 +37,11 @@ def _run(capsysbinary, *args) -> list[dict]:
 def test_three_forms_three_verdicts(volume, tmp_path, capsysbinary, record_property):
     image, contents = volume
     good_list = tmp_path / "good.md5"
-    good_list.write_text(f"# known good\n{hashlib.md5(contents['ea.txt']).hexdigest()}  ea.txt\n")
+    good_list.write_text(f"# known good\n{hashlib.md5(contents['ea.txt']).hexdigest()}  ea.txt\n", encoding="utf-8")
     bad_csv = tmp_path / "bad.hashdeep"
     data = contents["owned.txt"]
     bad_csv.write_text(f"%%%% HASHDEEP-1.0\n%%%% size,md5,sha256,filename\n## made by hand\n{len(data)},"
-                       f"{hashlib.md5(data).hexdigest()},{hashlib.sha256(data).hexdigest()},C:\\bad\\owned.txt\n")
+                       f"{hashlib.md5(data).hexdigest()},{hashlib.sha256(data).hexdigest()},C:\\bad\\owned.txt\n", encoding="utf-8")
     rds = tmp_path / "rds.db"
     db = sqlite3.connect(rds)
     db.execute("CREATE TABLE FILE (sha256 TEXT, sha1 TEXT, md5 TEXT, crc32 TEXT, file_name TEXT, file_size INT, "
@@ -77,7 +77,7 @@ def test_the_summary_counts_the_files_with_no_hash_by_why(volume, tmp_path, monk
 
     image, _ = volume
     known = tmp_path / "none.sha256"
-    known.write_text("1" * 64 + "  x\n")
+    known.write_text("1" * 64 + "  x\n", encoding="utf-8")
     real, why = files.stream, {"/ea.txt": files.CutShort("its archive ends"), "/owned.txt": files.NeverRead("1 sector"),
                                "/objid.txt": OSError(5, "bad")}
 
@@ -111,8 +111,8 @@ def test_the_summary_counts_the_files_with_no_hash_by_why(volume, tmp_path, monk
 def test_a_file_in_both_kinds_is_known_bad_and_big_files_can_be_skipped(volume, tmp_path, capsysbinary):
     image, contents = volume
     digest = hashlib.sha256(contents["ea.txt"]).hexdigest()
-    (tmp_path / "g.txt").write_text(digest + "\n")
-    (tmp_path / "b.txt").write_text(digest + "\n")
+    (tmp_path / "g.txt").write_text(digest + "\n", encoding="utf-8")
+    (tmp_path / "b.txt").write_text(digest + "\n", encoding="utf-8")
     rows = _run(capsysbinary, image, "--known-good", tmp_path / "g.txt", "--known-bad", tmp_path / "b.txt")
     assert [(r["path"], r["verdict"]) for r in rows] == [("/ea.txt", "known-bad")]
     rows = _run(capsysbinary, image, "--known-bad", tmp_path / "b.txt", "--max-size", 1, "--show", "all")
@@ -123,12 +123,12 @@ def test_set_forms_and_refusals(tmp_path):
     empty_md5, empty_sha1 = hashlib.md5(b"").hexdigest(), hashlib.sha1(b"").hexdigest()
     nsrl = tmp_path / "NSRLFile.txt"           # RDS 2.x: quoted CSV, a header naming SHA-1 and MD5
     nsrl.write_text('"SHA-1","MD5","CRC32","FileName","FileSize","ProductCode","OpSystemCode","SpecialCode"\n'
-                    f'"{empty_sha1.upper()}","{empty_md5.upper()}","00000000","empty.dat",0,1,"358",""\n')
+                    f'"{empty_sha1.upper()}","{empty_md5.upper()}","00000000","empty.dat",0,1,"358",""\n', encoding="utf-8")
     found = hashset.load("nsrl2", "known-good", str(nsrl))
     assert found.lookup({"sha1": {empty_sha1}, "md5": {empty_md5}}) == {("sha1", empty_sha1): "empty.dat",
                                                                        ("md5", empty_md5): "empty.dat"}
     with pytest.raises(hashset.HashSetError, match="no MD5, SHA-1 or SHA-256 hashes found"):
-        (tmp_path / "none.txt").write_text("hello\nworld\n")
+        (tmp_path / "none.txt").write_text("hello\nworld\n", encoding="utf-8")
         hashset.load("none", "known-good", str(tmp_path / "none.txt"))
     with pytest.raises(hashset.HashSetError, match="known-good or known-bad"):
         hashset.load("x", "good", str(nsrl))
@@ -148,7 +148,7 @@ def test_set_forms_and_refusals(tmp_path):
 def test_a_text_set_stops_at_its_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(hashset, "MAX_TEXT_HASHES", 2)
     path = tmp_path / "many.txt"
-    path.write_text("".join(hashlib.md5(bytes([n])).hexdigest() + "\n" for n in range(5)))
+    path.write_text("".join(hashlib.md5(bytes([n])).hexdigest() + "\n" for n in range(5)), encoding="utf-8")
     found = hashset.load("many", "known-bad", str(path))
     assert len(found.hashes["md5"]) == 2 and "only the first 2 hashes loaded" in found.notes[0]
 
@@ -160,7 +160,7 @@ def test_the_api_names_registered_sets_only(volume, tmp_path, server, capsysbina
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n", encoding="utf-8")
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     capsysbinary.readouterr()
     opts = analysis.Analyses._options("hashset", {"sets": "bad", "set_files": [["known-bad", "/etc/passwd"]]})
@@ -232,7 +232,7 @@ def test_a_known_bad_match_is_asked_about_before_download_and_marked(volume, tmp
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n", encoding="utf-8")
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     capsysbinary.readouterr()
     assert not settings.path().exists() and server.json("GET", "/api/settings") == {
@@ -279,7 +279,7 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n", encoding="utf-8")
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     capsysbinary.readouterr()
     server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
@@ -296,9 +296,9 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
     assert done["known_bad_compared"] == "no"
     # how much was looked up: nothing in a known-bad set, a part, the live files, all; and a lesser job after it takes nothing away
     good = tmp_path / "good.sha256"
-    good.write_text("1" * 64 + "  x\n")
+    good.write_text("1" * 64 + "  x\n", encoding="utf-8")
     clean = tmp_path / "clean.sha256"
-    clean.write_text("2" * 64 + "  y\n")
+    clean.write_text("2" * 64 + "  y\n", encoding="utf-8")
     cli.main(["hashsets", "add", "good", str(good), "--known-good"])
     cli.main(["hashsets", "add", "clean", str(clean), "--known-bad"])
     capsysbinary.readouterr()
@@ -343,7 +343,7 @@ def test_an_export_names_the_files_matched_to_a_known_bad_set(volume, tmp_path, 
 def test_an_index_built_again_while_files_are_hashed_was_not_compared(volume, tmp_path):
     image, _ = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text("2" * 64 + "  y\n")
+    listed.write_text("2" * 64 + "  y\n", encoding="utf-8")
     session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
     first = session.index.build_id()
 
@@ -375,7 +375,7 @@ def test_how_much_was_compared_is_said_of_the_index_that_was_read(server):  # no
 def test_a_volume_is_not_said_to_be_compared_where_a_file_was_passed_by(volume, tmp_path, capsysbinary, spoil, said):
     image, _ = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text("2" * 64 + "  y\n")
+    listed.write_text("2" * 64 + "  y\n", encoding="utf-8")
     session = cli.Session(SimpleNamespace(disk=str(image), volume="0"))
     if spoil:
         session.index.db.executescript(spoil)
@@ -420,7 +420,7 @@ def test_a_weak_hash_that_its_row_pairs_with_another_sha256_is_a_conflict_not_kn
     md5, sha1, sha256 = (hashlib.new(a, data).hexdigest() for a in ("md5", "sha1", "sha256"))
     other = hashlib.sha256(b"another file").hexdigest()
     planted = tmp_path / "planted.csv"
-    planted.write_text('"SHA-1","MD5","SHA256","FileName"\n' f'"","{md5.upper()}","{other.upper()}","known.bin"\n')
+    planted.write_text('"SHA-1","MD5","SHA256","FileName"\n' f'"","{md5.upper()}","{other.upper()}","known.bin"\n', encoding="utf-8")
     db = tmp_path / "planted.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE FILE (sha256 TEXT, sha1 TEXT, md5 TEXT, file_name TEXT)")
@@ -432,11 +432,11 @@ def test_a_weak_hash_that_its_row_pairs_with_another_sha256_is_a_conflict_not_kn
         assert rows["/ea.txt"]["verdict"] == "conflict"
         assert "conflict: md5 equal, sha256 differ: known.bin" in rows["/ea.txt"]["sets"]
     rds2 = tmp_path / "NSRLFile.txt"
-    rds2.write_text('"SHA-1","MD5","FileName"\n' f'"{sha1.upper()}","{md5.upper()}","ea.txt"\n')
+    rds2.write_text('"SHA-1","MD5","FileName"\n' f'"{sha1.upper()}","{md5.upper()}","ea.txt"\n', encoding="utf-8")
     rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", rds2)}
     assert rows["/ea.txt"]["verdict"] == "known-good" and "by sha1: ea.txt" in rows["/ea.txt"]["sets"]
     both = tmp_path / "both.csv"
-    both.write_text('"MD5","SHA256","FileName"\n' f'"{md5}","{other}","known.bin"\n' f'"{md5}","{sha256}","ea.txt"\n')
+    both.write_text('"MD5","SHA256","FileName"\n' f'"{md5}","{other}","known.bin"\n' f'"{md5}","{sha256}","ea.txt"\n', encoding="utf-8")
     rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", both)}
     assert rows["/ea.txt"]["verdict"] == "known-good"
 
@@ -449,12 +449,12 @@ def test_a_set_naming_sha384_is_looked_up_by_it_and_96_hex_digits_are_never_gues
     data = contents["ea.txt"]
     sha384 = hashlib.sha384(data).hexdigest()
     named = tmp_path / "named.csv"
-    named.write_text('"SHA384","FileName"\n' f'"{sha384.upper()}","ea.txt"\n')
+    named.write_text('"SHA384","FileName"\n' f'"{sha384.upper()}","ea.txt"\n', encoding="utf-8")
     rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", named, "--show", "all")}
     assert rows["/ea.txt"]["verdict"] == "known-good" and "by sha384: ea.txt" in rows["/ea.txt"]["sets"]
     assert rows["/ea.txt"]["sha384"] == sha384
     other = tmp_path / "other.csv"
-    other.write_text('"SHA384","FileName"\n' f'"{hashlib.sha384(b"x").hexdigest()}","x"\n')
+    other.write_text('"SHA384","FileName"\n' f'"{hashlib.sha384(b"x").hexdigest()}","x"\n', encoding="utf-8")
     db = tmp_path / "s.db"
     con = sqlite3.connect(db)
     con.execute("CREATE TABLE t (sha384 TEXT, sha256 TEXT, file_name TEXT)")
@@ -464,7 +464,7 @@ def test_a_set_naming_sha384_is_looked_up_by_it_and_96_hex_digits_are_never_gues
     rows = {r["path"]: r for r in _run(capsysbinary, image, "--known-good", db)}
     assert rows["/ea.txt"]["verdict"] == "conflict" and "sha256 equal, sha384 differ" in rows["/ea.txt"]["sets"]
     plain = tmp_path / "plain.txt"
-    plain.write_text(sha384 + "  ea.txt\n")
+    plain.write_text(sha384 + "  ea.txt\n", encoding="utf-8")
     with pytest.raises(hashset.HashSetError, match="no MD5, SHA-1 or SHA-256 hashes found"):
         hashset.load("plain", "known-good", str(plain))
 
@@ -492,7 +492,7 @@ def test_the_engineering_reviews_d1002_three_cases(tmp_path):
     assert imported[0][0] == bytes.fromhex(digest) and imported[0][2] == bytes.fromhex(md5)
 
     listing = tmp_path / "commented.csv"
-    listing.write_text(f"# exported 2026-12-15\n\nsha256,name\n{digest},bad.exe\n")
+    listing.write_text(f"# exported 2026-12-15\n\nsha256,name\n{digest},bad.exe\n", encoding="utf-8")
     assert hashset.load("commented", "known-bad", str(listing)).rows_for({"sha256": {digest}})
 
     assert ops.seconds_with_fraction(-500_000_000) == "-0.5"
@@ -509,7 +509,7 @@ def test_the_marks_of_a_saved_disk_outlast_the_server(volume, tmp_path, server, 
     image, contents = volume
     sha256 = hashlib.sha256(contents["owned.txt"]).hexdigest()
     listed = tmp_path / "bad.sha256"
-    listed.write_text(sha256 + "  owned.txt\n")
+    listed.write_text(sha256 + "  owned.txt\n", encoding="utf-8")
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
     job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
@@ -584,7 +584,7 @@ def test_the_marks_of_a_saved_disk_outlast_the_server(volume, tmp_path, server, 
     assert app.known_bad("web", "0", "/c") is None and app.times_forgotten("web") == at + 1
     # a link in a file that is away: not taken for another disk
     link = tmp_path / "link"
-    link.write_text("https://example.org/disk.vhd?sig=four")
+    link.write_text("https://example.org/disk.vhd?sig=four", encoding="utf-8")
     cli.main(["add", "web", f"@{link}"])
     assert App().known_bad("web", "0", "/c") == "s"
     link.rename(tmp_path / "away")
@@ -612,7 +612,7 @@ def test_a_job_says_when_the_marks_could_not_be_saved(volume, tmp_path, server, 
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n", encoding="utf-8")
     cli.main(["hashsets", "add", "bad", str(listed), "--known-bad"])
     server.json("POST", "/api/disks", {"name": "kb", "url": str(image)}, expect=201)
     job = server.json("POST", vol_url("kb", "0", "index"), {}, expect=202)["job"]
@@ -678,7 +678,7 @@ def test_the_commands_known_bad_files_are_marked_in_the_gui(volume, tmp_path, se
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n")
+    listed.write_text(hashlib.sha256(contents["owned.txt"]).hexdigest() + "  owned.txt\n", encoding="utf-8")
     cli.main(["add", "kb", str(image)])
     cli.main(["index", "kb"])
     app = server.app
@@ -784,7 +784,7 @@ def test_the_marks_are_kept_where_the_commands_output_ends_early(volume, tmp_pat
 
     image, contents = volume
     listed = tmp_path / "bad.sha256"
-    listed.write_text("".join(hashlib.sha256(contents[name]).hexdigest() + "\n" for name in ("owned.txt", "ea.txt")))
+    listed.write_text("".join(hashlib.sha256(contents[name]).hexdigest() + "\n" for name in ("owned.txt", "ea.txt")), encoding="utf-8")
     cli.main(["add", "kb", str(image)])
     cli.main(["index", "kb"])
 

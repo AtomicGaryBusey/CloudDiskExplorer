@@ -54,7 +54,7 @@ def test_only_what_was_named_is_deleted_and_only_with_yes(images, capsys):
     folders = {row["state"]: images / "cache" / row["folder"] for row in _asked(capsys)["folders"]}
     remote = images / "cache" / ("a" * 24)
     remote.mkdir()
-    (remote / "audit.jsonl").write_text("{}\n")
+    (remote / "audit.jsonl").write_text("{}\n", encoding="utf-8")
     _age(images / "cache")
     capsys.readouterr()
     cli.main(["cache", "--clear", "missing"])
@@ -78,7 +78,7 @@ def test_a_folder_in_use_or_whose_image_is_back_is_left(images, capsys):
     assert (done["deleted"], done["left"], done["status"]) == ([], [folder.name], 1) and folder.exists()
     _age(images / "cache")
     row = next(row for row in cachefolders.survey(images / "cache") if row["state"] == "missing")
-    (path, size, when), = json.loads((folder / cachefolders.RECORD).read_text())["files"]
+    (path, size, when), = json.loads((folder / cachefolders.RECORD).read_text(encoding="utf-8"))["files"]
     (images / "gone.zip").write_bytes(b"another")              # missing was asked for, and it is changed now
     assert cachefolders.clear(images / "cache", [row]) == ([], [row]) and folder.exists()
     (images / "gone.zip").write_bytes(bytes(size))
@@ -130,7 +130,7 @@ def test_what_could_not_be_removed_is_said_and_is_not_called_deleted(images, cap
 
     _age(images / "cache")
     cache = images / "cache"
-    (cache / "deleting-local-file").write_text("not ours")
+    (cache / "deleting-local-file").write_text("not ours", encoding="utf-8")
     with monkeypatch.context() as patch:
         patch.setattr(winpath, "remove_tree", lambda path: [f"{path}: refused"])
         done = _asked(capsys, "--clear", "missing", "--yes")
@@ -141,7 +141,7 @@ def test_what_could_not_be_removed_is_said_and_is_not_called_deleted(images, cap
     assert cli.main(["cache"]) in (None, 0) and "2 named like a folder that is being deleted" in capsys.readouterr().err
     done = _asked(capsys, "--clear", "missing", "--yes")        # no folder of that state now: what was left is still tried again
     assert (done["deleted"], done["left"], done["leftovers"], done["status"]) == ([], [], ["deleting-local-file"], 1)
-    assert not (cache / f"deleting-{folder}").exists() and (cache / "deleting-local-file").read_text() == "not ours"
+    assert not (cache / f"deleting-{folder}").exists() and (cache / "deleting-local-file").read_text(encoding="utf-8") == "not ours"
     with pytest.raises(SystemExit) as stop:
         cli.main(["cache", "--clear", "missing", "--yes"])
     assert stop.value.code == 1
@@ -155,7 +155,7 @@ def test_what_could_not_be_removed_is_said_and_is_not_called_deleted(images, cap
 def test_a_link_named_like_a_folder_being_deleted_is_not_followed(images, tmp_path):
     other = tmp_path / "other folder"
     other.mkdir()
-    (other / "keep.txt").write_text("x")
+    (other / "keep.txt").write_text("x", encoding="utf-8")
     try:
         (images / "cache" / "deleting-local-link").symlink_to(other, target_is_directory=True)
     except OSError:
@@ -204,12 +204,12 @@ def test_an_older_folder_is_told_by_the_version_of_its_indexes(images, capsys):
             db.execute("UPDATE meta SET value = '20' WHERE key = 'schema'")
         db.close()
     (second / "index-9.sqlite").write_bytes(b"not a database")       # not known: not called old
-    (third / cachefolders.RECORD).write_text('{"files": [["/x", "y"]], "source": 1}')
+    (third / cachefolders.RECORD).write_text('{"files": [["/x", "y"]], "source": 1}', encoding="utf-8")
     states = {row["folder"]: row["state"] for row in _asked(capsys)["folders"]}
     assert states == {first.name: "old", second.name: "unknown", third.name: "unknown"}
     # the next use of the image says what it is of again, also where the record was damaged
     for folder in (first, second, third):
-        (folder / cachefolders.RECORD).write_text("{")
+        (folder / cachefolders.RECORD).write_text("{", encoding="utf-8")
     cli.main(["ls", str(images / "kept.zip"), "/"])
     assert "present" in {row["state"] for row in _asked(capsys)["folders"]}
 
@@ -222,7 +222,7 @@ def test_every_file_of_an_image_counts_and_no_address_is_written(tmp_path):
     folder = tmp_path / "cache" / "local-1"
     folder.mkdir(parents=True)
     cachefolders.record(folder, "https://host.invalid/a?sig=secret", files)
-    assert "secret" not in (folder / cachefolders.RECORD).read_text()
+    assert "secret" not in (folder / cachefolders.RECORD).read_text(encoding="utf-8")
     (row,) = cachefolders.survey(tmp_path / "cache")
     assert (row["state"], row["source"], row["files"]) == ("present", None, [])
     parts[1].unlink()

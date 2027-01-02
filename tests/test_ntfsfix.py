@@ -65,7 +65,7 @@ def test_files_that_windows_compressed_are_read_whole(tmp_path):
     image.write_bytes(lzma.decompress(FIXTURE.with_suffix(".vhd.xz").read_bytes()))
     session = cli.Session(SimpleNamespace(disk=str(image), volume="0", rebuild=True))
     wrong, seen = [], 0
-    for line in FIXTURE.with_suffix(".txt").read_text().splitlines():
+    for line in FIXTURE.with_suffix(".txt").read_text(encoding="utf-8").splitlines():
         name, size, digest = line.split()
         entry = session.index.db.execute("SELECT * FROM entries WHERE name = ? AND deleted = 0", (name,)).fetchone()
         data = b"".join(files.stream(session.volume, session.disk, entry))

@@ -20,7 +20,7 @@ from cdexp import cli, extfix, files, fscrypt
 from test_gui import env, server, vol_url  # noqa: F401
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
-LINUX = json.loads((FIXTURES / "fscrypt-ext4.json").read_text())["without_key"]
+LINUX = json.loads((FIXTURES / "fscrypt-ext4.json").read_text(encoding="utf-8"))["without_key"]
 
 
 @pytest.fixture
@@ -83,7 +83,7 @@ def test_contents_that_leave_the_volume_are_said_to_be_encrypted(ext4, capsysbin
 def test_hashes_of_encrypted_contents_are_said_to_be_that(ext4, tmp_path, capsys):
     secret = next(p for p, w in LINUX.items() if p.startswith("secret/") and w["size"] == 4800)
     listed = tmp_path / "bad.txt"
-    listed.write_text("0" * 64 + "\n")
+    listed.write_text("0" * 64 + "\n", encoding="utf-8")
     cli.main(["hashset", str(ext4), "--known-bad", str(listed), "--show", "all", "--format", "json"])
     told = capsys.readouterr().out
     rows = {row["path"][1:]: row for row in (json.loads(told) if told.startswith("[") else map(json.loads, told.splitlines()))}
@@ -190,7 +190,7 @@ def test_a_download_says_that_its_bytes_are_encrypted(server, env, image, folder
     job = server.json("POST", vol_url("t", label, "index"), {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     if plain is None:
-        plain = next(f["path"] for f in json.loads((FIXTURES / "refs-2025-efs.json").read_text())["refs_efs"]["files"] if not f["path"].startswith("/efs"))
+        plain = next(f["path"] for f in json.loads((FIXTURES / "refs-2025-efs.json").read_text(encoding="utf-8"))["refs_efs"]["files"] if not f["path"].startswith("/efs"))
     for route in ("download", "view"):
         assert server.request("GET", vol_url("t", label, route, path=secret))[0].getheader("X-Cdexp-Encrypted") == how
         assert server.request("GET", vol_url("t", label, route, path=plain))[0].getheader("X-Cdexp-Encrypted") is None

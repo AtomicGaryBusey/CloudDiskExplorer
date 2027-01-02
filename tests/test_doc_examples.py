@@ -603,7 +603,7 @@ def test_the_guards_refuse(offline, tmp_path):
     try:
         (tmp_path / "inside").write_text("x", encoding="utf-8")
         with pytest.raises(AssertionError, match="outside"):
-            open(ROOT / "never-made", "w")
+            open(ROOT / "never-made", "w", encoding="utf-8")
         with pytest.raises(AssertionError, match="network"):
             socket.create_connection(("example.com", 80), timeout=1)
         with pytest.raises(AssertionError, match="program"):

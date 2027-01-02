@@ -81,7 +81,7 @@ def test_a_search(packed, command, tmp_path, capsys):
     path, opened = packed
     if command[0] == "yara":
         pytest.importorskip("yara_x")
-        (tmp_path / "r.yar").write_text('rule every_file { condition: filesize > 0 }')
+        (tmp_path / "r.yar").write_text('rule every_file { condition: filesize > 0 }', encoding="utf-8")
         command = [*command, str(tmp_path / "r.yar")]
     _find(path)
     opened.clear()
@@ -171,7 +171,7 @@ def test_a_search_of_what_is_not_packed_says_nothing_of_it(tmp_path, env, capsys
 def test_hashes_are_given_by_path_all_the_same(packed, tmp_path, capsys):
     path, opened = packed
     names = [row["path"] for row in _find(path)]
-    (tmp_path / "known.txt").write_text("0" * 32 + "\n")
+    (tmp_path / "known.txt").write_text("0" * 32 + "\n", encoding="utf-8")
     opened.clear()
     cli.main(["hashset", str(path), "--known-good", str(tmp_path / "known.txt"), "--show", "all", "--format", "json"])
     assert _in_order(opened)

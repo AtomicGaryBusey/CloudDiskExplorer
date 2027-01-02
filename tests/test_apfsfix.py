@@ -103,7 +103,7 @@ def test_clones_and_sparse_files_read_as_macos_read_them(tmp_path):
     sparse file's holes read as the container's superblock."""
     with lzma.open(FIXTURES / "apfs-clones.tar.xz") as src, tarfile.open(fileobj=src) as tar:
         tar.extractall(tmp_path, filter="data")
-    expected = json.loads((FIXTURES / "apfs-clones.json").read_text())
+    expected = json.loads((FIXTURES / "apfs-clones.json").read_text(encoding="utf-8"))
     disk = cli.open_any(str(tmp_path / "apfs-clones.dmg"))
     volume = next(v for v in volumes(disk) if "'CloneFix'" in v.description)
     fs = volume.fs

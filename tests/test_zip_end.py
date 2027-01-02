@@ -184,7 +184,7 @@ def test_an_encrypted_zip_opens_with_its_password(env, capsysbinary):
     with open(zipped, "r+b") as fh:
         fh.seek(-8192, io.SEEK_END)
         fh.write(alone.read_bytes())
-    (env / "password").write_text("lorem.txt")
+    (env / "password").write_text("lorem.txt", encoding="utf-8")
     read = []
     for source, label in ((zipped, "0:zip"), (str(alone), "0")):
         _command(capsysbinary, "unlock", source, "-v", label, "--password-file", str(env / "password"))

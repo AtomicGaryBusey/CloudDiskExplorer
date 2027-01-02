@@ -45,7 +45,7 @@ def _untar(name: str, folder) -> None:
 
 
 def _tank2_hashes() -> dict:
-    lines = (line.split(None, 1) for line in (FIXTURES / "zfs" / "tank2.sha256").read_text().splitlines())
+    lines = (line.split(None, 1) for line in (FIXTURES / "zfs" / "tank2.sha256").read_text(encoding="utf-8").splitlines())
     return {path[len("./enc"):]: digest for digest, path in lines if path.startswith("./enc/")}
 
 

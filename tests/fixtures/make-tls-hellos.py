@@ -79,6 +79,6 @@ with tempfile.TemporaryDirectory() as tmp:
                    check=True, capture_output=True)
     version = subprocess.run([OPENSSL, "version"], capture_output=True, text=True).stdout.strip()
     out = {"openssl": version, "cases": {case: run(case, groups, folder) for case, groups in CASES.items()}}
-(Path(__file__).parent / "tls-hellos.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
+(Path(__file__).parent / "tls-hellos.json").write_text(json.dumps(out, indent=1, sort_keys=True) + "\n", encoding="utf-8")
 print(json.dumps({k: (len(v["client_hello"]) // 2, len(v["server_flight"]) // 2, v["openssl_said"])
                   for k, v in out["cases"].items()}))

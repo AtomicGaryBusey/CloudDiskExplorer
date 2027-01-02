@@ -633,7 +633,7 @@ def test_split_sets(tmp_path, capsys, monkeypatch):
                                    "rar_multivolume_uncompressed_files.part01.rar"])
 def test_rar_volume_sets(first, monkeypatch, tmp_path):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
-    want = json.loads((HERE / "libarchive" / "volumes" / "volumes.json").read_text())[first]
+    want = json.loads((HERE / "libarchive" / "volumes" / "volumes.json").read_text(encoding="utf-8"))[first]
     disk = cli.open_any(str(HERE / "libarchive" / "volumes" / first))
     assert len(disk.disks) == want["parts"]
     fs = get_volume(disk, "0").fs
@@ -736,7 +736,7 @@ def test_decryption(tmp_path):
 
 def test_unlock_archive_cli_and_gui(tmp_path, monkeypatch, capsys, env, server):  # noqa: F811
     pw = tmp_path / "pw.txt"
-    pw.write_text("infected\n")
+    pw.write_text("infected\n", encoding="utf-8")
     cli.main(["add", "sealed", str(HERE / "encrypted-names.7z")])
     with pytest.raises(SystemExit):
         cli.main(["ls", "sealed", "/"])
@@ -789,7 +789,7 @@ def test_rar_unlock_with_two_passwords(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     pw = tmp_path / "pw.txt"
-    pw.write_text("password\npassword2\n")
+    pw.write_text("password\npassword2\n", encoding="utf-8")
     source = str(HERE / "libarchive" / "rar5_encrypted.rar")
     cli.main(["unlock", source, "-v", "0", "--password-file", str(pw)])
     for letter in "bd":
@@ -1149,7 +1149,7 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
     label = server.json("GET", "/api/disks/case")["volumes"][0]["label"]
     job = server.json("POST", f"/api/disks/case/volumes/{label}/index", {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
-    saved = (env / "config" / "sources.json").read_text()
+    saved = (env / "config" / "sources.json").read_text(encoding="utf-8")
     opened = server.json("POST", f"/api/disks/case/volumes/{label}/open-inner", {"path": "/images/floppy.img"},
                          expect=201)
     name = opened["name"]
@@ -1160,7 +1160,7 @@ def test_gui_opens_an_image_inside_a_saved_disk_without_saving_it(env, server, t
     job = server.json("POST", f"/api/disks/{name}/volumes/0/index", {}, expect=202)["job"]
     assert server.wait_job(job["id"])["status"] == "done"
     assert "README.TXT" in {row["name"] for row in server.json("GET", vol_url(name, "0", "ls", path="/"))}
-    assert (env / "config" / "sources.json").read_text() == saved          # nothing saved
+    assert (env / "config" / "sources.json").read_text(encoding="utf-8") == saved          # nothing saved
     listed = {d["name"]: d for d in server.json("GET", "/api/disks")}
     assert listed[name]["transient"] and "case" in listed
     for body, status in (({"path": "/images"}, 400), ({"path": "/nope.img"}, 404), ({}, 400)):
@@ -1256,7 +1256,7 @@ def test_gui_opens_an_image_inside_an_image_it_opened(env, server, tmp_path):  #
     with zipfile.ZipFile(evidence, "w") as z:
         z.writestr("images/middle.zip", middle.getvalue())
     server.json("POST", "/api/disks", {"name": "case", "url": str(evidence)}, expect=201)
-    saved = (env / "config" / "sources.json").read_text()
+    saved = (env / "config" / "sources.json").read_text(encoding="utf-8")
 
     def open_in(disk, path):
         label = server.json("GET", f"/api/disks/{disk}")["volumes"][0]["label"]
@@ -1271,7 +1271,7 @@ def test_gui_opens_an_image_inside_an_image_it_opened(env, server, tmp_path):  #
     job = server.json("POST", f"/api/disks/{floppy_disk['name']}/volumes/{label}/index", {}, expect=202)["job"]
     assert job is None or server.wait_job(job["id"])["status"] == "done"
     assert "README.TXT" in {r["name"] for r in server.json("GET", vol_url(floppy_disk["name"], label, "ls", path="/"))}
-    assert (env / "config" / "sources.json").read_text() == saved          # nothing saved at any level
+    assert (env / "config" / "sources.json").read_text(encoding="utf-8") == saved          # nothing saved at any level
     # Closing the middle image leaves the floppy open: its source names the saved disk, not the middle's handles
     server.json("DELETE", f"/api/disks/{middle_disk['name']}", expect=200)
     assert "hello from a floppy" in server.request("GET", vol_url(floppy_disk["name"], label, "download",
@@ -1445,7 +1445,7 @@ def test_encrypted_rar5_volume_sets(first, monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", "/nonexistent")
     made, real = [], tempfile.TemporaryFile
     monkeypatch.setattr(tempfile, "TemporaryFile", lambda *a, **k: made.append(real(*a, **k)) or made[-1])
-    want = json.loads((HERE / "rar7" / "manifest.json").read_text())
+    want = json.loads((HERE / "rar7" / "manifest.json").read_text(encoding="utf-8"))
     disk = cli.open_any(str(HERE / "rar7" / first))
     assert len(disk.disks) == want["sets"][first]
     volume = get_volume(disk, "0")

@@ -34,7 +34,7 @@ def _fs_volumes(tmp_path):
         with lzma.open(FIXTURES / archive) as src, tarfile.open(fileobj=src) as tar:
             tar.extractall(tmp_path, filter="data")
         disk = cli.open_any(str(tmp_path / image))
-        password = json.loads((FIXTURES / keys).read_text())["password"] if keys else None
+        password = json.loads((FIXTURES / keys).read_text(encoding="utf-8"))["password"] if keys else None
         for v in volumes(disk):
             if (v.tree or "").startswith("apfs:"):
                 vol = get_volume(disk, v.label, keys={v.label: {"password": password}} if password else {})

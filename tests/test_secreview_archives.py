@@ -284,13 +284,13 @@ def test_external_tool_output_is_capped_at_the_member_size(monkeypatch, tmp_path
     from cdexp.archive import Member, external
 
     script = tmp_path / "tool.py"       # 64 MiB of zeros, then it hangs
-    script.write_text("import sys, time\nsys.stdout.buffer.write(bytes(64 << 20))\nsys.stdout.flush()\ntime.sleep(60)\n")
+    script.write_text("import sys, time\nsys.stdout.buffer.write(bytes(64 << 20))\nsys.stdout.flush()\ntime.sleep(60)\n", encoding="utf-8")
     if sys.platform == "win32":         # Windows runs no #! script
         tool = tmp_path / "tool.cmd"
-        tool.write_text(f'@"{sys.executable}" "{script}" %*\n')
+        tool.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
     else:
         tool = tmp_path / "tool"
-        tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        tool.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
         tool.chmod(0o755)
     monkeypatch.setattr(external, "program", lambda name: str(tool) if name == "bsdtar" else None)
     member = Member(stored="a", kind="file", size=10, ref=1)
