@@ -558,3 +558,50 @@ def test_a_large_stream_read_in_part_is_read_from_the_regular_fat():
     compound = cfb.Compound(compound_file({"WordDocument": body, "\x05SummaryInformation": _summary()}, mini=False))
     item = next(e for e in compound.children(compound.root) if e.name == "WordDocument")
     assert compound.read(item, 100) == body[:100]
+
+
+def _raw(data: bytes) -> bytes:
+    return struct.pack("<I", len(data)) + data
+
+
+@pytest.mark.parametrize(("page", "codec", "text"), [
+    (10000, "mac_roman", "Résumé – été"), (10007, "mac_cyrillic", "Отчёт"), (1251, "cp1251", "Отчёт"), (20866, "koi8_r", "Отчёт"),
+    (28595, "iso8859_5", "Отчёт"), (932, "cp932", "表題"), (936, "gb18030", "标题"), (54936, "gb18030", "标题"), (949, "cp949", "제목"),
+    (950, "cp950", "標題"), (51932, "euc_jp", "表題"), (874, "cp874", "ชื่อ"), (1255, "cp1255", "כותרת"), (1256, "cp1256", "عنوان"),
+    (1200, "utf-16-le", "Отчёт 表題 😀"), (65001, "utf-8", "Отчёт 表題 😀")])
+def test_properties_in_the_code_page_that_they_name(page, codec, text):
+    end = b"\0\0" if codec == "utf-16-le" else b"\0"
+    stream = property_stream([(1, docmeta.VT_I2, struct.pack("<H", page)), (2, docmeta.VT_LPSTR, _raw(text.encode(codec) + end))])
+    assert docmeta.property_set(stream, docmeta.SUMMARY_NAMES) == {"title": text}
+
+
+@pytest.mark.parametrize(("page", "data", "text", "said"), [
+    (None, "été".encode("cp1252"), "été", "name no code page"), (0, "été".encode("cp1252"), "été", "name no code page"),
+    (4, "été".encode("cp1252"), "été", "the code page 4, which is not known here"),
+    (None, "Отчёт".encode(), "Отчёт", None), (None, b"plain", "plain", None), (4, b"plain", "plain", None)])
+def test_a_guess_of_the_character_set_is_said(page, data, text, said):
+    pages = [(1, docmeta.VT_I2, struct.pack("<H", page))] if page is not None else []
+    found = docmeta.property_set(property_stream([*pages, (2, docmeta.VT_LPSTR, _raw(data + b"\0")), (4, docmeta.VT_LPSTR, _raw(b"x\0"))]), docmeta.SUMMARY_NAMES)
+    assert found["title"] == text and ("encoding_note" in found) == bool(said)
+    assert not said or said in found["encoding_note"] and "a guess" in found["encoding_note"]
+
+
+def test_a_long_property_is_not_cut_inside_a_letter():
+    for page, codec, lead in ((932, "cp932", "a"), (65001, "utf-8", ""), (1200, "utf-16-le", "a")):
+        text = lead + ("😀" if page == 1200 else "表") * docmeta.MAX_TEXT
+        found = docmeta.property_set(property_stream([(1, docmeta.VT_I2, struct.pack("<H", page)), (2, docmeta.VT_LPSTR, _raw(text.encode(codec)))]), docmeta.SUMMARY_NAMES)
+        assert len(found["title"]) > 900 and text.startswith(found["title"]), page
+
+
+def test_an_odd_byte_after_utf_16_is_no_letter():
+    stream = property_stream([(1, docmeta.VT_I2, struct.pack("<H", 1200)), (2, docmeta.VT_LPSTR, _raw("été".encode("utf-16-le") + b"x"))])
+    assert docmeta.property_set(stream, docmeta.SUMMARY_NAMES) == {"title": "été"}
+
+
+def test_the_row_of_a_document_says_the_guess(monkeypatch):
+    data = compound_file({"\x05SummaryInformation": property_stream([(2, docmeta.VT_LPSTR, _raw("été".encode("cp1252")))])}, mini=True)
+    monkeypatch.setattr(ops, "_artifact_files", lambda session, opts, default, wanted: ({("/a.doc", 0): {"path": "/a.doc"}}, []))
+    monkeypatch.setattr(ops, "_read_capped", lambda session, row, limit: data)
+    result = ops.run_doc_meta(types.SimpleNamespace(volume=types.SimpleNamespace(fs_type="hfs")), types.SimpleNamespace(path=None), lambda m: None)
+    (row,) = result.rows
+    assert row["title"] == "été" and "name no code page: read as Windows-1252, which is a guess" in row["note"]

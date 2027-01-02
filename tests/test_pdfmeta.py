@@ -151,3 +151,17 @@ def test_an_update_that_packs_a_newer_info_wins_over_the_older_plain_one():
     found = docmeta.read(pdf(b"/Author (First Writer)") + update)
     assert found["author"] == "Second Writer" and found["revision"] == 2
     assert "an earlier revision's Info says author 'First Writer'" in found["pdf_note"]
+
+
+@pytest.mark.parametrize(("raw", "text"), [
+    (b"\xef\xbb\xbf" + "Отчёт 表題 😀".encode(), "Отчёт 表題 😀"), (b"\xfe\xff" + "Отчёт 😀".encode("utf-16-be"), "Отчёт 😀"),
+    (b"\xff\xfe" + "Отчёт".encode("utf-16-le"), "Отчёт"), ("été ÿ".encode("latin-1"), "été ÿ"),
+    (b"\x8dOne\x8e \x84 \xa0 5 \x90 \x80 \x92 \x93 \x95 \x9e \x18\x1f", "“One” — € 5 ’ • ™ ﬁ Ł ž ˘˜"), (b"a\x9fb\xad\x7f", "a\ufffdb\ufffd\ufffd"),
+    (b"\xfe\xff" + "\x1bjaJP\x1b表\x1bde\x1bä".encode("utf-16-be"), "表ä"), (b"\xfe\xff", None), (b"", None)])
+def test_text_strings_in_each_encoding(raw, text):
+    assert pdfmeta._string(raw) == text
+
+
+def test_a_long_text_string_is_not_cut_inside_a_letter():
+    for mark, codec in ((b"\xfe\xff", "utf-16-be"), (b"\xef\xbb\xbf", "utf-8")):
+        assert pdfmeta._string(mark + ("a" + "😀" * 2 * pdfmeta.MAX_TEXT).encode(codec)) == "a" + "😀" * (pdfmeta.MAX_TEXT - 1)

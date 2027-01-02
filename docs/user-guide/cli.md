@@ -3328,6 +3328,9 @@ of the file system. A person can also change these properties. A note marks a do
 
 For a PDF that was changed, earlier authors, programs, and dates are in the note.
 
+The properties of an old Office document are in the character set that the document names. If it names none, cdexp reads them as Windows-1252,
+and the note says that this is a guess.
+
 #### Deleted documents
 
 The column `recovery` says how far the bytes of a deleted document can be trusted: the clusters can have been used by

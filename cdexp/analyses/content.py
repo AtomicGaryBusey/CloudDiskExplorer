@@ -414,6 +414,7 @@ def run_doc_meta(session, opts, log) -> Result:
             note = "; ".join(filter(None, [note, f"created {(made - saved) // 1_000_000_000} s after its last save: "
                                                  f"the document's own times disagree (a clock changed, the "
                                                  f"properties edited, or a tool that set one and not the other)"]))
+        note = "; ".join(filter(None, [note, meta.get("encoding_note")]))
         why = meta.get("text_note")     # why there is no text_preview: always said (the MCP server's round r1110c)
         if not why and not meta.get("text_preview") and meta.get("format"):      # a document that was read
             why = f"no text preview: the text of this {meta['format']} document is not read here"

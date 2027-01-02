@@ -15,10 +15,13 @@ end in Z; EditTime is a duration, not a time.
 
 from __future__ import annotations
 
+import codecs
 import io
 import struct
 import uuid
 import zipfile
+
+from . import codepages
 
 MAX_FILE = 64 << 20             # bytes of a document read
 MAX_STREAM = 1 << 20            # bytes of a property-set stream read
@@ -48,15 +51,28 @@ OOXML = {"cp:lastModifiedBy": "last_saved_by", "dc:creator": "author", "dcterms:
 OOXML_APP = {"Application": "application", "Company": "company", "Manager": "manager", "TotalTime": "editing_time",
              "Pages": "pages", "Words": "words", "Characters": "characters", "Slides": "slides",
              "Template": "template"}
-CODE_PAGES = {1200: "utf-16-le", 65001: "utf-8", 1252: "cp1252"}
 
 
 def _filetime(value: int) -> int | None:
     return (value - FILETIME_EPOCH) * 100 if FILETIME_EPOCH < value < 0x7FFFFFFFFFFFFFFF else None
 
 
+def _in_code_page(raw: bytes, whole: bool, codec: str | None) -> tuple[str, bool]:
+    """(the text of a property up to its first NUL, whether its character set is a guess). Not `whole`: cut at MAX_TEXT, perhaps inside a letter."""
+    if codec is None:
+        text, guess = codepages.guessed(raw)
+        return text.split("\0", 1)[0], guess
+    if not whole:                               # the last letter may be there in part: left out, not shown as a wrong one
+        text = codecs.getincrementaldecoder(codec)("replace").decode(raw)
+        return codepages.HALF.sub("\ufffd", text).split("\0", 1)[0], False
+    if codec.startswith("utf-16"):
+        raw = raw[:len(raw) & ~1]
+    return codepages.text(raw, codec).split("\0", 1)[0], False
+
+
 def property_set(stream: bytes, names: dict) -> dict:
-    """The named properties of the first property set in a property-set stream ([MS-OLEPS] 2.21)."""
+    """The named properties of the first property set in a property-set stream ([MS-OLEPS] 2.21). Where a text's character set is a guess,
+    `encoding_note` says so."""
     out: dict = {}
     if len(stream) < 48 or stream[:2] != b"\xfe\xff":
         return out
@@ -81,10 +97,10 @@ def property_set(stream: bytes, names: dict) -> dict:
             continue
         kind = struct.unpack_from("<H", stream, at)[0]
         values[ident] = (kind, at + 4)
-    codepage = 1252
+    codepage = None
     if 1 in values and values[1][0] == VT_I2 and values[1][1] + 2 <= end:
         codepage = struct.unpack_from("<H", stream, values[1][1])[0]
-        codepage = {0xFDE9: 65001, 0x04B0: 1200}.get(codepage, codepage)
+    codec = codepages.number(codepage)
     for ident, (kind, at) in values.items():
         name = names.get(ident)
         if name is None:
@@ -99,14 +115,11 @@ def property_set(stream: bytes, names: dict) -> dict:
             elif kind == VT_LPSTR and at + 4 <= end:
                 length = min(struct.unpack_from("<I", stream, at)[0], MAX_TEXT, end - at - 4)
                 raw = stream[at + 4:at + 4 + length]
-                encoding = CODE_PAGES.get(codepage, f"cp{codepage}")
-                if encoding == "utf-16-le":
-                    raw = raw[:len(raw) & ~1]
-                try:
-                    text = raw.decode(encoding, "replace")
-                except LookupError:
-                    text = raw.decode("cp1252", "replace")
-                out[name] = text.split("\x00", 1)[0] or None
+                text, guess = _in_code_page(raw, length < MAX_TEXT, codec)
+                out[name] = text or None
+                if guess and text:
+                    out["encoding_note"] = (f"its properties name {'no code page' if not codepage else f'the code page {codepage}, which is not known here'}: "
+                                            f"read as Windows-1252, which is a guess")
             elif kind == VT_LPWSTR and at + 4 <= end:
                 chars = min(struct.unpack_from("<I", stream, at)[0], MAX_TEXT, (end - at - 4) // 2)
                 out[name] = stream[at + 4:at + 4 + 2 * chars].decode("utf-16-le", "replace").split("\x00", 1)[0] or None

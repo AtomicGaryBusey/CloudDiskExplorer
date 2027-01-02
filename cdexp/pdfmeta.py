@@ -52,12 +52,25 @@ def is_pdf(data: bytes) -> bool:
     return b"%PDF-" in data[:1024]
 
 
+# PDFDocEncoding where it is not Latin-1 (ISO 32000-1, Annex D.2); 0x7F, 0x9F and 0xAD have no letter
+DOC_LETTERS = {**dict(zip(range(0x18, 0x20), "\u02d8\u02c7\u02c6\u02d9\u02dd\u02db\u02da\u02dc")),
+               **dict(zip(range(0x80, 0x9F), "\u2022\u2020\u2021\u2026\u2014\u2013\u0192\u2044\u2039\u203a\u2212\u2030\u201e\u201c\u201d\u2018"
+                                             "\u2019\u201a\u2122\ufb01\ufb02\u0141\u0152\u0160\u0178\u017d\u0131\u0142\u0153\u0161\u017e")),
+               0xA0: "\u20ac", 0x7F: "\ufffd", 0x9F: "\ufffd", 0xAD: "\ufffd"}
+LANGUAGE = re.compile("\x1b[^\x1b]{2,8}\x1b")       # a language named inside a text in Unicode (7.9.2.2), which is no part of it
+
+
 def _string(raw: bytes) -> str | None:
-    if raw.startswith(b"\xfe\xff"):
-        text = raw[2:2 + 2 * MAX_TEXT].decode("utf-16-be", "replace")
+    """A text string (ISO 32000-2, 7.9.2.2): UTF-16 or UTF-8 by its mark, else PDFDocEncoding. UTF-16 with the other mark is against the rules, and
+    readers take it."""
+    raw = raw[:4 * MAX_TEXT + 4]
+    for mark, codec in ((b"\xfe\xff", "utf-16-be"), (b"\xff\xfe", "utf-16-le"), (b"\xef\xbb\xbf", "utf-8")):
+        if raw.startswith(mark):
+            text = LANGUAGE.sub("", raw[len(mark):].decode(codec, "replace"))
+            break
     else:
-        text = raw[:MAX_TEXT].decode("latin-1")
-    return text.split("\x00", 1)[0] or None
+        text = raw.decode("latin-1").translate(DOC_LETTERS)
+    return text[:MAX_TEXT].split("\x00", 1)[0] or None
 
 
 def _literal(data: bytes, at: int) -> tuple[bytes, int]:
