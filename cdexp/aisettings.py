@@ -86,6 +86,8 @@ NOT_USUAL = "(not in the usual form: read the file)"
 COMMANDS = ("command", "bash", "powershell", "windows", "linux", "osx", "macos", "commandwindows", "run", "script")
 ONE_SYSTEM = {"windows", "linux", "osx", "macos"}         # those whose value can have a part of the command alone: its arguments, its variables
 RUN_DEPTH = 8                   # parts in parts of one command
+MAX_MISSED = 10                 # places named in a note
+HOOK_FILES = ("hooks.json", "hooks.v1.json", "hooks.toml")
 URLS = ("url", "serverurl", "httpurl", "uri", "endpoint", "http")
 DATA = {*COMMANDS, "args", "env", "headers"}                # of a hook: what belongs to its command
 NO_EVENTS = {*SERVERS, *SERVERS_IN_MCP_FILE, "hooks", "env", "environment", "agent_servers", "enabledplugins"}      # of a file of hooks: what has its own rows
@@ -163,6 +165,15 @@ def _names(what: str, value) -> list[str]:
     return [f"{what}: {', '.join(kept)}{kept.more()}"]
 
 
+def _place(at: tuple) -> str:
+    """Where a value is, from the links (what it is in, its name)."""
+    names = bounded.Capped(8)
+    while at is not None:
+        names.add(str(at[1])[:100])
+        at = at[0]
+    return ("…." if names.dropped else "") + ".".join(reversed(list(names)))
+
+
 class Settings:
     """The rows of one file."""
 
@@ -172,6 +183,7 @@ class Settings:
         self.kinds: Counter = Counter()
         self.nodes = 0
         self.stopped = False
+        self.given: set[int] = set()                    # the values of the file that a row gives, by identity: the same value is the same text
 
     def add(self, kind: str, where: list[str], **fields) -> None:
         self.kinds[kind] += 1
@@ -253,45 +265,83 @@ class Settings:
             return True
         return False
 
-    @staticmethod
-    def _arguments(node: dict) -> list[tuple[str, int]]:
-        """(the arguments of a command as text, cut; their length), for each name that is `args` in any letters. They are cut here: as long as the file, they
-        would be copied for each name of a command."""
-        found = [" " + _line(args if isinstance(args, list) else [args]) for args in islice((v for k, v in node.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1)]
-        return [(one[:MAX_TEXT + 1], len(one)) for one in found] or [("", 0)]
+    def _given(self, value) -> tuple[str, int]:
+        """(a command or its arguments as text, cut; its length), of which a row will tell."""
+        self.given.add(id(value))
+        return self._told(value)
 
     @staticmethod
-    def _with(command: str, arguments: list[tuple[str, int]]) -> list[str]:
-        return [_cut(command[:MAX_TEXT + 1] + more, len(command) + length) for more, length in arguments]
+    def _told(value) -> tuple[str, int]:
+        text = _line(value)
+        return text[:MAX_TEXT + 1], len(text)
 
-    @staticmethod
-    def _run(node: dict, depth: int = 0) -> list[str]:
-        """Each command of a hook or a server, with its arguments. Names that differ in case alone are each given: an app reads one of them. What is there
-        and not understood is NOT_USUAL, and never left out."""
+    def _parts(self, node: dict, depth: int = 0) -> list[tuple]:
+        """(a command, its length, its arguments, their length) for each command of a hook or a server. Names that differ in case alone are each given: an
+        app reads one of them. What is there and not understood is NOT_USUAL, and never left out."""
         if depth > RUN_DEPTH:
-            return [NOT_USUAL]
-        arguments, got = Settings._arguments(node), []
+            return [(NOT_USUAL, len(NOT_USUAL), "", 0)]
+        raw = list(islice((v for k, v in node.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1))
+        own = [self._told(args) for args in raw]        # a long text is made once, for however many commands
+        bare, systems = [], []                          # of this computer's command, without what is for one system
         for key, value in node.items():
             low = str(key).lower()
             if low not in COMMANDS or not value:
                 continue
-            if isinstance(value, dict):         # {"command": {"path": …}}, {"windows": {"command": …}}
+            if not isinstance(value, dict):
+                bare.append((*self._given(value), "", 0))
+            elif low in ONE_SYSTEM:
+                systems.append(value)
+            else:                                       # {"command": {"path": …, "args": …}}
                 path = {"command": value["path"], **{k: v for k, v in value.items() if str(k).lower() == "args"}} if value.get("path") else {}
-                inner = (Settings._run(path, depth + 1) if path else []) + Settings._run(value, depth + 1)
-                if not inner and low in ONE_SYSTEM:         # other arguments for the command beside it
-                    own = [one for one in Settings._arguments(value) if one[1]]
-                    for outer in [_line(v) for k, v in node.items() if own and str(k).lower() == "command" and isinstance(v, (str, list)) and v][:MAX_COMMANDS]:
-                        inner += Settings._with(outer, own)
-                got += inner if inner or low in ONE_SYSTEM else [NOT_USUAL]
-            else:
-                got += Settings._with(_line(value), arguments)
+                bare += (self._parts(path, depth + 1) if path else []) + self._parts(value, depth + 1) or [(NOT_USUAL, len(NOT_USUAL), "", 0)]
+            if len(bare) + len(systems) > MAX_COMMANDS:
+                break
+        got = []
+        if any(not one[2] for one in bare):
+            self.given.update(map(id, raw))
+        for one in bare:
+            got += [one] if one[2] or not own else [(*one[:2], *args) for args in own]
+        for value in systems:                           # its own command, or other arguments for the command beside it
+            inner = self._parts(value, depth + 1)
+            if not inner:
+                others = [(self._given if bare else self._told)(args) for args in islice((v for k, v in value.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1)]
+                inner = [(*one[:2], *args) for one in bare for args in others]
+            got += inner
             if len(got) > MAX_COMMANDS:
                 break
-        return got
+        return got[:MAX_COMMANDS + 1]
 
-    @staticmethod
-    def _addresses_of(node: dict) -> list[str]:
-        found = (_text(value) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value)
+    def _run(self, node: dict) -> list[str]:
+        """Each command of a hook or a server, with its arguments."""
+        return [_cut(command + (" " + more if size else ""), length + (size + 1 if size else 0)) for command, length, more, size in self._parts(node)]
+
+    def _missed(self, value) -> None:
+        """Names each command and its arguments that no row gives. The files are free in their form, and an app can read what this table does not know:
+        so nothing that looks like a command is passed by without a word."""
+        keys = {*COMMANDS, "args", *(URLS if self.name in HOOK_FILES else ())}
+        missed, waiting, seen = bounded.Capped(MAX_MISSED), [(value, None)], 0
+        while waiting:
+            node, at = waiting.pop()
+            named = isinstance(node, dict)
+            plain = at is not None and str(at[1]).lower() in ("env", "environment", "headers")          # names of variables, not of settings
+            for key, one in node.items() if named else enumerate(node):
+                seen += 1
+                if seen > MAX_NODES:
+                    self.stopped = True
+                    waiting = []
+                    break
+                here = (at, key)
+                if named and not plain and one and isinstance(one, (str, list)) and str(key).lower() in keys:
+                    if id(one) not in self.given:
+                        missed.add(here)
+                elif isinstance(one, (dict, list)):
+                    waiting.append((one, here))
+        if missed:
+            self.notes.append(f"it has commands, arguments or addresses in places that cdexp does not know, and no row gives them: {', '.join(map(_place, missed))}"
+                              f"{missed.more()}: read the file")
+
+    def _addresses_of(self, node: dict) -> list[str]:
+        found = (_cut(*self._given(value)) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value)
         return list(islice(found, MAX_COMMANDS + 1))
 
     def _pairs(self, commands: list, addresses: list, said: list[str]) -> list[tuple]:
@@ -379,9 +429,10 @@ class Settings:
 
     def _events(self, value: dict) -> None:
         """A file of hooks: its events are in `hooks`, or at its top. Both are read: one must not hide the other. What has no hook is read as other settings are."""
-        if not any(str(key).lower() == "hooks" for key in value) and self._run(value):
-            self._hooks(value, [], None, None, 0)           # one hook, and no event
-            return
+        top = {key: one for key, one in value.items() if str(key).lower() in DATA or not isinstance(one, (dict, list))}
+        if self._run(top) or self._addresses_of(top):       # the file is one hook, also where it has more beside that
+            self._hooks(top, [], None, None, 0)
+            value = {key: one for key, one in value.items() if str(key).lower() not in DATA}
         others = {}
         for key, one in value.items():
             before = self.kinds["hook"]
@@ -392,12 +443,14 @@ class Settings:
         self.walk(others, [])
 
     def read(self, value) -> None:
-        if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict):
+        if self.name in HOOK_FILES and isinstance(value, dict):
             self._events(value)
         elif self.name == "trustedfolders.json" and isinstance(value, dict):
             self._listed("trustedfolders", "trustedfolders", value, ["(file)"])
         else:
             self.walk(value, [])
+        if isinstance(value, (dict, list)):
+            self._missed(value)
         for kind, count in self.kinds.items():
             if count > MAX_ROWS:
                 self.notes.append(f"{count - MAX_ROWS} more rows of the kind {kind} are not listed")

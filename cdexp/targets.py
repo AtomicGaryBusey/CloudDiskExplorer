@@ -352,11 +352,12 @@ def unmatched(names: list[str], selected: list, case_insensitive: bool) -> list[
 
 
 class Matcher:
-    """The patterns (in ASCII) that a path is of. Each pattern waits under the longest name in it that is written out, so that a path is compared with the
+    """The patterns that a path is of. Each pattern waits under the longest name in it that is written out, so that a path is compared with the
     few that it can be of: one set has hundreds of patterns, and a volume millions of paths."""
 
     def __init__(self, patterns: list[str], case_insensitive: bool):
         self.all = []
+        self.ascii = all(pattern.isascii() for pattern in patterns)
         self.by_name: dict[str, list] = {}
         for at, pattern in enumerate(patterns):
             one = (at, *compile_pattern(pattern, case_insensitive))
@@ -367,7 +368,7 @@ class Matcher:
 
     def of(self, path: str):
         """(the number of the pattern, its stream) for each, in their order."""
-        if path.isascii():
+        if self.ascii and path.isascii():
             one = sorted((one for name in {*path.lower().split("/")} for one in self.by_name.get(name, ())), key=lambda one: one[0])
         else:                           # re takes some letters as equal that lower() does not: K and the Kelvin sign
             one = self.all
@@ -413,14 +414,13 @@ def select(index, names: list[str], case_insensitive: bool, include_deleted: boo
     for entry in index.timeline(include_deleted=include_deleted):
         if not exported_as_file(entry):
             continue
-        found = matcher.of(entry["path"])
+        found = [(at, stream) for at, stream in matcher.of(entry["path"]) if not (
+            stream and listed_streams and stream not in json.loads(entry["streams"] or "{}"))]
         if left.all and left.of(entry["path"]):
             found = [one for one in found if one[0] not in others]
             if not found and apart is not None:
                 apart.append(entry)
         for _, stream in found:
-            if stream and listed_streams and stream not in json.loads(entry["streams"] or "{}"):
-                continue
             key = (entry["id"], stream)
             if key not in seen:
                 seen.add(key)

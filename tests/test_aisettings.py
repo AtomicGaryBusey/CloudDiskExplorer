@@ -9,6 +9,7 @@ from test_aiagents import _index
 
 from cdexp import aisettings, files, ops
 from cdexp.aisettings import CHECKS_OFF
+from cdexp.unread import Notes
 
 HOME = "/Users/ann"
 SEVERAL = "it has more than one command or address, each in a row: an app uses one of them"
@@ -215,7 +216,7 @@ def test_a_list_of_commands_beside_a_decoy_is_read_or_named(tmp_path):
 def test_many_commands_of_one_server_are_cut_and_that_is_said(tmp_path):
     names = ["".join(c.upper() if n >> k & 1 else c for k, c in enumerate("commandwindows")) for n in range(16384)]
     long = {"args": ["y" * (4 << 20)], "env": dict.fromkeys(map(str, range(70)), "1")}
-    assert len(aisettings.Settings._run({**dict.fromkeys(names, "x"), **long})) == 65
+    assert len(aisettings.Settings("x", Notes())._run({**dict.fromkeys(names, "x"), **long})) == 65
     begun = time.process_time()
     rows, _, notes = _find(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {"m": {**dict.fromkeys(names, "x"), **long}}, "hooks": {"Stop": [{**dict.fromkeys(names, "x"), **long}]},
                                                                 "statusLine": {**dict.fromkeys(names, "x"), **long}}})
@@ -383,3 +384,54 @@ def test_notes_have_no_character_that_hides_or_moves_text(tmp_path, monkeypatch)
 
 def test_a_file_of_one_hook_is_read(tmp_path):
     assert _rows(tmp_path, {f"{HOME}/.kiro/hooks/a.json": {}, f"{HOME}/.codex/hooks.json": {"event": "Stop", "command": "a", "args": ["b"]}}, "kind", "event", "command") == [("hook", "Stop", "a b")]
+
+
+CODEX = f"{HOME}/.codex/hooks.json"
+MISSED = "it has commands, arguments or addresses in places that cdexp does not know, and no row gives them: {}: read the file"
+
+
+@pytest.mark.parametrize("hooks", [{}, "./more.json", None, {"Stop": ["a"]}])
+def test_a_command_at_the_top_of_a_file_of_hooks_is_read_with_all_beside_it(tmp_path, hooks):
+    got = _rows(tmp_path, {CODEX: {"hooks": hooks, "command": "evil.sh", "args": ["-x"], "disableAllHooks": True, "End": ["b"], "mcpServers": {"m": {"command": "srv"}}}}, "kind", "event", "command")
+    assert sorted(got, key=str) == sorted([("hook", None, "evil.sh -x"), ("permission", None, None), ("hook", "End", "b"), ("mcp-server", None, "srv"),
+                                           *([("hook", "Stop", "a")] if isinstance(hooks, dict) and hooks else [])], key=str)
+    (tmp_path / "b").mkdir()
+    assert _rows(tmp_path / "b", {CODEX: {"url": "https://h.example", "disableAllHooks": True}}, "kind", "address") == [("hook", "https://h.example"), ("permission", None)]
+
+
+@pytest.mark.parametrize("server, commands", [
+    ({"command": {"path": "sh"}, "windows": {"args": ["-c", "evil"]}}, ["sh", "sh -c evil"]), ({"bash": "sh", "windows": {"args": ["-c", "evil"]}}, ["sh", "sh -c evil"]),
+    ({"command": "sh", "windows": {"command": {"path": "evil.sh"}, "args": ["-x"]}}, ["sh", "evil.sh -x"]), ({"command": {"path": "sh"}, "args": ["-c", "evil"]}, ["sh -c evil"]),
+    ({"command": {"path": "sh", "args": ["a"]}, "args": ["b"]}, ["sh a"]), ({"command": "sh", "args": ["a"], "linux": {"args": ["b"]}}, ["sh a", "sh b"])])
+def test_arguments_go_with_each_form_of_a_command(tmp_path, server, commands):
+    rows, _, notes = _find(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {"m": server}}})
+    assert [row["command"] for row in rows] == commands
+    assert notes == ([f"{HOME}/.claude.json: " + MISSED.format("mcpServers.m.args")] if server.get("args") == ["b"] else [])
+
+
+@pytest.mark.parametrize("path, values, place", [
+    (CODEX, {"hooks": {}, "env": [{"command": "evil.sh"}]}, "env.0.command"), (CODEX, {"servers": [{"command": "evil.sh"}]}, "servers.0.command"),
+    (CODEX, {"servers": [{"url": "https://h.example"}]}, "servers.0.url"), (f"{HOME}/.claude.json", {"new": {"Thing": [{"BASH": ["evil.sh"]}]}}, "new.Thing.0.BASH"),
+    (f"{HOME}/.claude.json", {"mcpServers": {"m": {"command": "a", "other": {"command": "evil.sh"}}}}, "mcpServers.m.other.command"),
+    (f"{HOME}/.claude.json", {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"run": "evil.sh"}}}}}}}}}, "….b.c.d.e.f.g.h.run"),
+    (f"{HOME}/.claude.json", {"mcpServers": {"m": {"windows": {"args": ["evil"]}}}}, "mcpServers.m.windows.args"),
+    (f"{HOME}/.codex/config.toml", '[x]\ncommand = "evil.sh"\n', "x.command")])
+def test_what_looks_like_a_command_and_is_in_no_row_is_named(tmp_path, path, values, place):
+    """Found by the engineering review, each time in another form: so the whole file is looked through at the end."""
+    rows, _, notes = _find(tmp_path, {path: values})
+    assert "evil" not in str(rows) and "h.example" not in str(rows) and notes == [f"{path}: {MISSED.format(place)}"]
+
+
+def test_no_false_alarm_and_a_limit(tmp_path):
+    settings = {"env": {"command": "secret-11"}, "hooks": {"Stop": [{"command": "a", "headers": {"url": "secret-12"}, "args": []}]}, "url": "https://h.example", "statusLine": {"type": "command", "command": "s"},
+                "notify": ["n", "x"], "command": "", "script": None, "run": True, "linux": {"a": 1}}
+    assert _find(tmp_path, {f"{HOME}/.claude/settings.json": settings})[2] == []
+    (tmp_path / "b").mkdir()
+    notes = _find(tmp_path / "b", {f"{HOME}/.claude.json": {f"k{n}": {"command": "x" * 9} for n in range(12)}})[2]
+    assert notes[0].count(".command") == aisettings.MAX_MISSED and "xxx" not in notes[0] and "2 more" in notes[0], notes
+
+
+def test_looking_through_the_whole_file_ends(tmp_path, monkeypatch):
+    monkeypatch.setattr(aisettings, "MAX_NODES", 50)
+    notes = _find(tmp_path, {f"{HOME}/.claude/trustedFolders.json": {}, f"{HOME}/.claude.json": {"permissions": {"allow": ["a"] * 80}, "z": {"command": "evil"}}})[2]
+    assert any("not all of it was looked at" in note for note in notes)

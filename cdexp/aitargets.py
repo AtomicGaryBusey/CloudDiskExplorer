@@ -43,5 +43,7 @@ def patterns() -> tuple[list[str], list[str]]:
                     taken.append(_anywhere(fixed + "/"))
             elif place.kind == "data" and place.path.startswith(DESKTOP):
                 taken += [f"{_anywhere(place.path)}/{store}/**" for store in STORES] + [f"{_anywhere(place.path)}/History*"]
-    taken += [f"/**/{source.tail}" for source in SOURCES if not source.inside]
+    for source in SOURCES:
+        inside = source.inside or ""        # a part of the path, which can begin or end within a name
+        taken.append("/**/" + (f"{'' if inside[0] == '/' else '*'}{inside.strip('/')}{'' if inside[-1] == '/' else '*'}/**/" if inside else "") + source.tail)
     return list(dict.fromkeys(taken)), list(dict.fromkeys(keys))

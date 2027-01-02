@@ -3035,6 +3035,8 @@ GitHub Copilot, Visual Studio Code, and others: those of an account, of a projec
 - `variables` has only names. Their values are often keys.
 - **A command or an address can have a key in it.** cdexp gives it as it is written. Look before you share the output.
 - A `command` of `(not in the usual form: read the file)` means that the file has a command that cdexp cannot take apart.
+- **A note names each command, argument, and address that no row gives.** cdexp does not know its place in the file, so it cannot
+  tell if the app uses it. Read the file.
 - **A hook in a file did not always run.** To see what ran, use [`execution`](#execution) and the sessions that
   [`ai-agents`](#ai-agents) lists.
 - A note names each file that cdexp did not read, for example a deleted one. [`limits`](#limits) names the settings that it

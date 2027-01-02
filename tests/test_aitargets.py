@@ -1,5 +1,6 @@
 """The sets of `collect` for AI agents and their keys (cdexp/aitargets.py), and how a path finds its patterns. All names are made up."""
 
+import fnmatch
 import types
 
 import pytest
@@ -46,6 +47,27 @@ def test_each_place_of_the_table_is_in_a_set_or_left_to_another(tmp_path, app):
 def test_each_settings_file_is_taken_in_a_project_too(tmp_path, source):
     path = "/work/app/" + source.tail.replace("*", "one")
     assert _collect(tmp_path, [path, "/work/app/other.json"])[0] == [path]
+
+
+@pytest.mark.parametrize("path", ["/etc/github-copilot/policy.d/one.json", "/ProgramData/GitHub-Copilot/policy.d/one.json", f"{HOME}/AppData/Roaming/Code/User/profiles/one/mcp.json",
+                                  f"{HOME}/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/mcp_settings.json"])
+def test_a_settings_file_with_a_common_name_is_taken_at_its_places_alone(tmp_path, path):
+    """The engineering review's finding of 2027-01-02: `ai-settings` read these, and the set left them out."""
+    assert any(fnmatch.fnmatch(path, "*/" + source.tail) and source.inside and source.inside in path.lower() for source in aisettings.SOURCES)
+    name = path.rpartition("/")[2]
+    assert _collect(tmp_path, [path, f"/work/policy.d/{name}", f"/work/{name}x", f"/other/profiles/one/{name}", f"/work/settings/{name}x"])[0] == [path]
+
+
+def test_a_stream_that_is_not_there_does_not_hide_a_key(tmp_path, monkeypatch):
+    monkeypatch.setitem(targets.TARGETS, "stream", {"description": "", "patterns": ["/Users/*/.codex/auth.json:nope"]})
+    auth = f"{HOME}/.codex/auth.json"
+    apart = []
+    assert list(targets.select(_index(tmp_path, [auth]), ["ai-agents", "stream"], True, listed_streams=True, apart=apart)) == []
+    assert [entry["path"] for entry in apart] == [auth]
+
+
+def test_a_pattern_with_other_letters_is_compared_with_every_path():
+    assert targets.Matcher(["/**/\u017fsh/id"], True).of("/Users/ann/ssh/id") == [(0, "")]
 
 
 def test_what_was_written_last_to_a_database_is_taken_too(tmp_path):
