@@ -149,7 +149,7 @@ export function rulesText(bytes: Uint8Array): string {
 
 /** The text and how it was read. With no encoding `chosen`: a byte order mark's, else UTF-16 where every second byte says so, else
  * UTF-8 where the bytes are valid in it, else the code page of the disk's own system (`system`, by Python's name), else Windows-1252. */
-export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system = "", source = ""): { text: string; encoding: string } {
+export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system = "", source = "", basis = "system"): { text: string; encoding: string } {
   const loose = (encoding: string, from = 0) => (DOS[encoding] ? dos(bytes.subarray(from), encoding)
     : new TextDecoder(encoding).decode(bytes.subarray(from), { stream: cut }));
   if (chosen) {
@@ -174,7 +174,7 @@ export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system =
   if (text !== null) return { text, encoding: "UTF-8" };
   const own = SYSTEM[system];
   const whose = own ? strict(bytes, own, cut) : null;
-  if (whose !== null) return { text: whose, encoding: `${ENCODINGS.find(([id]) => id === own)?.[1]}, as ${source} on this disk says (not valid UTF-8)` };
+  if (whose !== null) return { text: whose, encoding: `${ENCODINGS.find(([id]) => id === own)?.[1]}, ${basis === "system" ? "as" : "a guess:"} ${source} on this disk says${basis === "system" ? "" : " so"} (not valid UTF-8)` };
   const named = system && system !== "utf-8" ? `, and ${own ? "not valid in " : "cdexp's viewer cannot read "}${system}, which ${source} on this disk names` : "";
   return { text: loose("windows-1252"), encoding: `Windows-1252, a guess (not valid UTF-8${named})` };
 }

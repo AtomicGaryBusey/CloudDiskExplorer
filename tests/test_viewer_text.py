@@ -13,7 +13,7 @@ RUN = """
 import { readFileSync } from "node:fs";
 const { decodeText, ENCODINGS, DOS, rulesText, unseen, withCodes, readAs } = await import(process.argv[1]);
 const asked = JSON.parse(readFileSync(0, "utf-8"));
-console.log(JSON.stringify(asked.map(([data, cut, chosen, system, source]) => chosen === "row" ? readAs(system) : chosen === "unseen" ? [unseen(system), withCodes(system)] : chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system, source))
+console.log(JSON.stringify(asked.map(([data, cut, chosen, system, source, basis]) => chosen === "row" ? readAs(system) : chosen === "unseen" ? [unseen(system), withCodes(system)] : chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system, source, basis))
   .concat(ENCODINGS.map(([id]) => DOS[id] ? id : new TextDecoder(id).encoding))));
 """
 
@@ -177,3 +177,10 @@ def test_a_row_says_in_what_its_old_text_was_read():
             ({"text_encoding": "cp866", "text_encoding_basis": "chosen"}, "cp866, as chosen"), ({"text_encoding": "cp932", "text_encoding_basis": "copy"}, "cp932, as another copy says"),
             ({"text_encoding": "cp1251"}, "cp1251"), ({"text_encoding": "cp1251", "text_encoding_basis": "constructor"}, "cp1251, constructor"), ({"note": "x"}, ""), ({"text_encoding": None}, "")]
     assert _node([(b"", False, "row", row) for row, _ in rows])[:len(rows)] == [said for _, said in rows]
+
+
+def test_a_character_set_from_elsewhere_is_a_guess():
+    raw = "Привет".encode("cp1251")
+    one, two = _node([(raw, False, "", "cp1251", "/SYSTEM on volume 1", "copy"), (raw, False, "", "cp1251", "/SYSTEM", "system")])[:2]
+    assert one == {"text": "Привет", "encoding": "Windows-1251 (Cyrillic), a guess: /SYSTEM on volume 1 on this disk says so (not valid UTF-8)"}
+    assert two == {"text": "Привет", "encoding": "Windows-1251 (Cyrillic), as /SYSTEM on this disk says (not valid UTF-8)"}

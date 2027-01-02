@@ -827,10 +827,11 @@ class VolumeState:
             if session._index is not None:
                 session._index.db.close()
 
-    def text_encoding(self) -> tuple[str, str] | None:
-        """(the character set of text that is not in Unicode on this volume, the file that says so): its Windows' code page, else its Linux' locale, else those
-        of another volume. None where no system is known, or the volume is not indexed. A copy of a registry does not count: whose it is is not known. Kept
-        until the index is made again, as hives that cannot be read would be read again for each file that is viewed."""
+    def text_encoding(self) -> tuple[str, str, str] | None:
+        """(the character set of text that is not in Unicode on this volume, the file that says so, and "system", or "copy" for a guess): its Windows' code page,
+        else its Linux' locale, else those of another volume, and last a locale of its own that accounts other than root can change. None where no system is
+        known, or the volume is not indexed. A copy of a registry does not count: whose it is is not known. Kept until the index is made again, as hives that
+        cannot be read would be read again for each file that is viewed."""
         from .. import ansi, codepages, unixtext
         from .analysis import GuiSession
 
@@ -843,10 +844,10 @@ class VolumeState:
             for pages, locale in ((lambda: ansi.of_volume(*here), lambda: unixtext.of_volume(*here)), (session.code_pages, session.locale)):
                 found = pages()
                 if found and (found["basis"] == "system" or "volume" in found) and (codec := codepages.number(found["ansi"])):
-                    known = codec, found["source"]
-                else:
-                    known = (named := locale()) and named[:2]
-                if known:
+                    known = codec, found["source"], found["basis"]
+                elif named := locale():
+                    known = named[:3]
+                if known and known[2] == "system":
                     break
             self._text_encoding = known
             return known

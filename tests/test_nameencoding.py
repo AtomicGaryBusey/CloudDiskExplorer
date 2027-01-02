@@ -312,13 +312,16 @@ def test_a_deleted_raw_entry_and_a_label():
 
 HERE = {"ansi": 1251, "source": "/SYSTEM", "basis": "system"}
 COPY = {"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}
-OTHER = {"ansi": 1252, "source": "/SYSTEM on volume 1", "basis": "system"}
-KOI8 = ("koi8-r", "/etc/locale.conf")
+OTHER = {"ansi": 1252, "source": "/SYSTEM on volume 1", "basis": "copy", "volume": "1"}
+KOI8 = ("koi8-r", "/etc/locale.conf", "system")
+WRITABLE = ("koi8-r", "/etc/locale.conf", "copy", "accounts other than root can change that file")
+ELSEWHERE = ("koi8-r", "/etc/locale.conf on volume 1", "copy", "that volume can be another system's")
 
 
 @pytest.mark.parametrize(("here", "there", "found"), [
-    ((HERE, KOI8), (HERE, KOI8), ("cp1251", "/SYSTEM")), ((COPY, KOI8), (COPY, KOI8), KOI8), ((COPY, None), (COPY, None), None), ((None, None), (None, None), None),
-    (({**HERE, "ansi": 99999}, None), (None, None), None), ((None, KOI8), (OTHER, KOI8), KOI8), ((None, None), (OTHER, KOI8), ("cp1252", "/SYSTEM on volume 1"))])
+    ((HERE, KOI8), (HERE, KOI8), ("cp1251", "/SYSTEM", "system")), ((COPY, KOI8), (COPY, KOI8), KOI8), ((COPY, None), (COPY, None), None), ((None, None), (None, None), None),
+    (({**HERE, "ansi": 99999}, None), (None, None), None), ((None, KOI8), (OTHER, KOI8), KOI8), ((None, None), (OTHER, KOI8), ("cp1252", "/SYSTEM on volume 1", "copy")),
+    ((None, WRITABLE), (OTHER, WRITABLE), ("cp1252", "/SYSTEM on volume 1", "copy")), ((None, WRITABLE), (None, WRITABLE), WRITABLE[:3]), ((None, WRITABLE), (None, ELSEWHERE), ELSEWHERE[:3])])
 def test_the_character_set_of_text_for_the_viewer(monkeypatch, here, there, found):
     """The volume's own system comes first, a Linux beside a Windows too. Asked for once: a hive that cannot be read is not read for each file."""
     from cdexp import ansi, unixtext
@@ -368,4 +371,4 @@ def test_a_second_file_viewed_meanwhile_is_not_told_that_no_system_is_known(monk
         return {"basis": "system", "ansi": 1251, "source": "/SYSTEM"}
     monkeypatch.setattr(analysis, "GuiSession", lambda _: types.SimpleNamespace(volume=None, disk=None, index=None, _index=None, code_pages=lambda: None, locale=lambda: None))
     monkeypatch.setattr(ansi, "of_volume", pages)
-    assert state.VolumeState.text_encoding(volume) == ("cp1251", "/SYSTEM") == meanwhile[0] == volume._text_encoding
+    assert state.VolumeState.text_encoding(volume) == ("cp1251", "/SYSTEM", "system") == meanwhile[0] == volume._text_encoding

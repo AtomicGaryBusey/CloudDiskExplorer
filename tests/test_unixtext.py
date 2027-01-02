@@ -1,6 +1,8 @@
 """Lines of Linux text files that are no UTF-8 are read in the character set of the system's locale, or keep their bytes (cdexp/unixtext.py)."""
 
+import json
 import types
+from pathlib import Path
 
 import pytest
 
@@ -60,17 +62,17 @@ KOI, GREEK = b"LANG=ru_RU.KOI8-R\n", b"LANG=el_GR.ISO-8859-7\n"
 
 def _locales(monkeypatch, here, *others, fs_type="ext"):
     """cli.Session.locale of volumes whose files are given as {path: (content, mode, uid)}."""
-    from cdexp import files, linuxusers
+    from cdexp import files
 
     def volume(label, held):
-        rows = {path: {"path": path, "deleted": 0, "kind": "file", "size": 9, "attributes": mode, "ref": (path, label), "ntfs": None, "data": data, "uid": uid}
+        rows = {path: {"path": path, "deleted": 0, "kind": "file", "size": 9, "attributes": mode, "ref": path, "ntfs": None if uid is None or fs_type == "btrfs" else json.dumps({"uid": uid, "gid": 0}),
+                       "data": data, "uid": uid}
                 for path, (data, mode, uid) in held.items()}
-        fs = types.SimpleNamespace(get_inode=lambda ref: {"uid": rows[ref[0]]["uid"]})
+        fs = types.SimpleNamespace(entry=lambda ref: types.SimpleNamespace(uid=rows[ref]["uid"]))
         index = types.SimpleNamespace(lookup_all=lambda path: [rows[path]] if path in rows else [], db=types.SimpleNamespace(close=lambda: None))
         return label, types.SimpleNamespace(fs_type=fs_type, fs=fs), None, index
 
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([row["data"]]))
-    monkeypatch.setattr(linuxusers, "owner_of_node", lambda node: node)
     _, own, disk, index = volume("0", here)
     session = types.SimpleNamespace(volume=own, disk=disk, index=index, other_indexes=lambda: iter([lambda n=n, held=held: volume(str(n), held) for n, held in enumerate(others, 1)]))
     return cli.Session.locale(session)
@@ -79,10 +81,34 @@ def _locales(monkeypatch, here, *others, fs_type="ext"):
 CONF, DEFAULT = "/etc/locale.conf", "/etc/default/locale"
 
 
-@pytest.mark.parametrize(("mode", "uid", "basis"), [(0o100644, 0, "system"), (0o100646, 0, "copy"), (0o100664, 0, "copy"), (0o100644, 1000, "copy")])
-def test_a_locale_that_others_can_change_is_a_guess(monkeypatch, mode, uid, basis):
-    found = _locales(monkeypatch, {CONF: (KOI, mode, uid)})
-    assert (found.codec, found.source, found.basis) == ("koi8-r", CONF, basis) and bool(found.why) == (basis == "copy")
+@pytest.mark.parametrize("fs_type", ["ext", "xfs", "btrfs"])
+@pytest.mark.parametrize(("mode", "uid", "why"), [(0o100644, 0, ""), (0o100646, 0, "accounts other"), (0o100664, 0, "accounts other"), (0o100644, 1000, "accounts other"),
+                                                  (0o100644, None, "the owner or the mode of that file is not known"), (None, 0, "the owner or the mode"), (0o100666, None, "accounts other")])
+def test_a_locale_that_is_perhaps_not_roots_is_a_guess(monkeypatch, fs_type, mode, uid, why):
+    found = _locales(monkeypatch, {CONF: (KOI, mode, uid)}, fs_type=fs_type)
+    assert found[:3] == ("koi8-r", CONF, "copy" if why else "system") and found.why.startswith(why) and bool(found.why) == bool(why)
+
+
+@pytest.mark.parametrize("image", ["kernel-overlay-xfs.img.xz", "btrfs-check.img.xz", "linux-ext4.img.gz"])
+def test_the_owner_is_known_on_real_volumes(tmp_path, monkeypatch, image):
+    """Else the locale of every system on such a file system would be called a guess."""
+    import argparse
+
+    import fixturecopy
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "config.json")
+    name = tmp_path / "x.img"
+    if image.endswith(".xz"):
+        fixturecopy.unpack(Path(__file__).with_name("fixtures") / image, name)
+    else:
+        fixturecopy.gunzip(image, name)
+    session = cli.Session(argparse.Namespace(disk=str(name), volume="auto"))
+    try:
+        rows = [row for row in session.index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND NOT deleted LIMIT 50")]
+        whys = [unixtext._not_roots(session.volume, row) for row in rows]
+        assert rows and not any("not known" in why for why in whys)
+    finally:
+        session.close()
 
 
 def test_a_locale_that_only_root_can_change_comes_first(monkeypatch):

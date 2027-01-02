@@ -783,7 +783,7 @@ export const api = {
       .data,
   /** The character set of a volume's old names (FAT's short names, archives, discs without Joliet), and those to choose from. */
   encoding: async (disk: string, volume: string) =>
-    (await call<{ encoding: string | null; has_old_names: boolean; text_encoding?: string | null; text_encoding_source?: string | null; encodings: { name: string; label: string }[] }>("GET", `${volBase(disk, volume)}/encoding`)).data,
+    (await call<{ encoding: string | null; has_old_names: boolean; text_encoding?: string | null; text_encoding_source?: string | null; text_encoding_basis?: string | null; encodings: { name: string; label: string }[] }>("GET", `${volBase(disk, volume)}/encoding`)).data,
   /** Set it for one volume, or with volume null the whole disk; encoding null clears it. Such a volume must then be indexed again (`cdexp encoding`). */
   setEncoding: async (disk: string, volume: string | null, encoding: string | null, save = true) =>
     (await call<{ encoding: string | null; saved: boolean }>("POST", `/api/disks/${enc(disk)}/encoding`, { volume, encoding, save })).data,

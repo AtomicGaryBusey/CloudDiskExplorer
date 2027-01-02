@@ -1338,7 +1338,9 @@ The [character set of old names](../user-guide/cli.md#encoding) (feature `name-e
 - `GET`: `{"volume": "0", "encoding": "cp866", "has_old_names": true, "encodings": [{"name", "label"}]}`. `encoding` is `null` if none is set.
   `has_old_names` is `false` for a file system whose names are in Unicode: a character set changes nothing there. `encodings` has the usual ones.
   With feature `text-encoding`, `text_encoding` is the character set of the text in files that is not in Unicode: the ANSI code page of the Windows on the disk, or
-  the character set of its Linux. `text_encoding_source` is the file that says so. Both are `null` if no system is known, or if the volume is not indexed.
+  the character set of its Linux. `text_encoding_source` is the file that says so. `text_encoding_basis` is `system`, or
+  `copy` for a guess: the file is on another volume, or accounts other than root can change it. All three are `null` if no system is known, or if the volume is
+  not indexed.
 - `POST`: `{"encoding": "shift_jis", "volume": "0"}`. Without `volume`, for the whole disk. `"encoding": null` clears it. With `"save": false`, it
   lasts only while the server runs. Response: `{"disk", "volume", "encoding", "saved"}`, with the name that cdexp uses for it. `400 bad_encoding`.
 

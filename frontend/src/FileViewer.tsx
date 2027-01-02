@@ -68,7 +68,7 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
       (started) => started && notify(`Downloading ${displayName(entry.name)}`, "info"),
       (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
     );
-  const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? ""] as const), [disk, volume]);
+  const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? "", e.text_encoding_basis ?? "system"] as const), [disk, volume]);
   return <Viewer name={entry.name} stream={!!entry.stream} read={read} system={system} onDownload={download} {...rest} />;
 }
 
@@ -84,7 +84,7 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
   /** The first bytes; null when the examiner chose not to open a known-bad file. */
   read: () => Promise<Viewed | null>;
   /** The code page of the disk's own system, for text that is not in Unicode. */
-  system?: () => Promise<readonly [string, string]>;
+  system?: () => Promise<readonly [string, string, string]>;
   onDownload?: () => void;
   onClose: () => void;
   /** Open the file as a disk (Open inside), offered when its first bytes say cdexp can, whatever its name. */
@@ -96,7 +96,7 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
   const [tooLarge, setTooLarge] = useState(false);
   const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
   const [encoding, setEncoding] = useState("");          // the reader's choice; "": told from the bytes
-  const [page, setPage] = useState<readonly [string, string]>(["", ""]);          // and the file that says so
+  const [page, setPage] = useState<readonly [string, string, string]>(["", "", ""]);          // the file that says so, and whether it is the system's own
   useEffect(() => {
     let current = true;
     system?.().then((found) => current && setPage(found), () => undefined);          // not known: the viewer says that it guesses

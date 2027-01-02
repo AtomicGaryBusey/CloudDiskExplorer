@@ -2156,7 +2156,7 @@ class App:
         with volume.fs_lock:
             opened = volume.open_volume()
         text = volume.text_encoding()
-        return {"volume": label, "text_encoding": text and text[0], "text_encoding_source": text and cli._printable(text[1]), "encoding": opened.name_encoding, "has_old_names": opened.fs_type in nameencoding.KINDS,
+        return {"volume": label, "text_encoding": text and text[0], "text_encoding_source": text and cli._printable(text[1]), "text_encoding_basis": text and text[2], "encoding": opened.name_encoding, "has_old_names": opened.fs_type in nameencoding.KINDS,
                 "encodings": [{"name": codec, "label": whose} for codec, whose in nameencoding.OFFERED.items()]}
 
     def set_encoding(self, name, body) -> dict:

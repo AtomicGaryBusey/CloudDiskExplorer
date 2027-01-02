@@ -54,18 +54,21 @@ class Locale(NamedTuple):
     why: str = ""
 
 
-def _others_write(volume, row) -> bool:
-    """Whether the file's owner or mode lets an account other than root change it. False where the file system has neither, or it is not read here."""
-    from . import cli, linuxusers
+def _not_roots(volume, row) -> str:
+    """Why the file is perhaps not root's own word, by its owner and mode; "" where it is, or where the file system has neither."""
+    from . import cli
 
-    kind = getattr(volume, "fs_type", None)
-    mode, uid = row["attributes"] if kind in cli.POSIX_MODE_FS else None, cli._ntfs_extra(row).get("uid")
-    if kind == "ext" and row["ref"] is not None:
+    if getattr(volume, "fs_type", None) not in cli.POSIX_MODE_FS:
+        return ""
+    mode, uid = row["attributes"], cli._ntfs_extra(row).get("uid")
+    if uid is None and volume.fs_type == "btrfs":           # its index has the mode only
         try:
-            uid = (linuxusers.owner_of_node(volume.fs.get_inode(row["ref"])) or {}).get("uid")
+            uid = volume.fs.entry(row["ref"]).uid
         except Exception:
-            uid = None
-    return bool(uid) or bool((mode or 0) & 0o022)
+            pass
+    if uid or (mode or 0) & 0o022:
+        return "accounts other than root can change that file"
+    return "the owner or the mode of that file is not known" if uid is None or mode is None else ""
 
 
 def _named(data: bytes) -> str | None:
@@ -89,10 +92,12 @@ def of_volume(volume, disk, index) -> Locale | None:
                 codec = _named(b"".join(files.stream(volume, disk, row)))
             except Exception:
                 continue
-            if codec and not _others_write(volume, row):
+            if not codec:
+                continue
+            why = _not_roots(volume, row)
+            if not why:
                 return Locale(codec, path)
-            if codec and guess is None:
-                guess = Locale(codec, path, "copy", "accounts other than root can change that file")
+            guess = guess or Locale(codec, path, "copy", why)
     return guess
 
 
