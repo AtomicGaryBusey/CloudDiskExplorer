@@ -42,8 +42,8 @@ Many of these apps can be installed for one account or for all (the owner's requ
 ## Keys and sign-ins
 
 A row names the kind, the place and the length of a key, and never the key. That is a rule for the rows alone, and no promise about cdexp: reading, searching or
-exporting the file gives its bytes, as of any other file. cdexp shows other secrets that are evidence (password hashes, a password in a URL), so whether the keys of
-AI apps are treated in another way is the owner's decision. It is asked with the finished design.
+exporting the file gives its bytes, as of any other file. The owner decided this on 2027-01-01. cdexp shows some other secrets that are evidence (password hashes, a
+password in a URL). The keys of AI apps are treated in another way because results go into reports, exports and the conversations of AI agents.
 
 ## Test data
 
