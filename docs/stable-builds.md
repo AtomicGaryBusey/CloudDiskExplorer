@@ -221,7 +221,8 @@ Not verified: no command was run against a live AWS, Azure or Google Cloud accou
 `install.wim` or `install.esd`.
 
 The MCP server's build for it is `11a0e8b4` (`mcp-stable-20270102b`), whose suite passed against it on macOS (13,724 passed), Linux ARM64 (13,714 passed), Windows 11 x64 (13,683 passed) and Windows 11 ARM64 (13,713 passed, ended after the build was named), 0 failed on each. On Linux x64 one test of it failed (13,712 passed, 103 skipped, also ended after the build was named). That test
-looked at two logs of a carving while the server was between the two writes. The same file passed 8 of 8 times alone there, and the suite was not run again. The fault is in the test, which is repaired after `11a0e8b4`. Two
+compares the export folder before and after PhotoRec. The hashes that it recorded show one line more in the second of two logs, which the first log had before. So it very probably looked while the
+server was between its two writes: that order is inferred, as the writes have no times. Such an overlap, made by hand on macOS, gives the same failure. The same file passed 8 of 8 times alone on Linux x64, and the suite was not run again. The test is changed after `11a0e8b4`. Two
 earlier halves, `25b37084` and `d09447f1`, were withdrawn: they could read old text in one byte or two as UTF-16. Text in big-endian UTF-16 without a mark is often not recognised by `11a0e8b4`, as by the build before.
 
 ### stable-20270102: 33d03d04 (named 2027-01-01, tag object `274f0b81`)
