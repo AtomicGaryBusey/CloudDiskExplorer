@@ -350,3 +350,40 @@ def test_the_number_of_a_conversation_is_made_text_once_and_has_a_limit():
         events = tabs.codex(json.dumps([_chat(number, "https://a.test/", MS, *pages)]).encode(), notes)
         assert len(events) == 51 and {e.conversation for e in events} == {given} and len({id(e.conversation) for e in events}) == 1
         assert bool(notes) is (given is None or given.endswith("...")) and all("the ID of 1 conversation(s) is not given, or not whole" in n for n in notes)
+
+
+def test_a_made_up_session_file_holds_little_memory(monkeypatch):
+    monkeypatch.setattr(tabs, "MAX_HELD", 3)
+    first = page(1, 0, "https://a.test/a")
+    for records, name, said in (([(tabs.WINDOW_OF, i32(n, 1)) for n in range(5)], "Session_1", "the first 3 moves of a tab"),
+                                ([(tabs.CLOSED_WINDOW, i32(0, n, 0, 0)) for n in range(5)], "Tabs_1", "the first 3 closed windows")):
+        rows, notes = chromium(log(first, *records), name)
+        assert any(said in note for note in notes) and len(rows) == (name == "Session_1")
+        assert not chromium(log(first, *records[:3]), name)[1]
+    same = [(tabs.WINDOW_OF, i32(7, 1))] * 9                # the same window again is no move
+    assert not chromium(log(first, *same))[1]
+
+
+@pytest.mark.parametrize("command", [(tabs.PRUNED, i32(1, -10, 5)), (tabs.PRUNED, i32(1, 0, 0)), (tabs.PRUNED_FRONT, i32(1, 0))])
+def test_pages_that_cannot_be_taken_out_change_nothing(command):
+    rows, notes = chromium(log(*[page(1, n, f"https://a.test/{n}", n) for n in range(2)], command, page(1, 2, "https://a.test/2", 2)))
+    assert [row[0] for row in rows] == ["0", "1", "2"] and "page 1 of 3" in rows[0][3]
+    assert len(notes) == 1 and notes[0].startswith("1 record(s) cannot be read") and "The browser itself reads nothing behind" in notes[0]
+
+
+def test_a_true_is_no_number_of_a_conversation():
+    notes = []
+    event, = tabs.codex(json.dumps([_chat(True, "https://a.test/", MS)]).encode(), notes)
+    assert event.conversation is None and "the ID of 1 conversation(s)" in notes[0]
+
+
+def test_a_session_file_that_is_too_large_is_not_read(tmp_path, monkeypatch):
+    import test_browsers
+    monkeypatch.setattr(tabs, "MAX_SESSION", 40)
+    notes = []
+    assert tabs.firefox(b"mozLz40\0" + (5).to_bytes(4, "little") + b"x" * 60, notes) == [] and "more than the 40 that are read" in notes[0]
+    session = test_browsers._session(tmp_path, monkeypatch, {f"{CHROME}/Sessions/Session_1": log(page(1, 0, "https://a.test/"))})
+    from cdexp import files, ops
+    monkeypatch.setattr(files, "stream", lambda *a: pytest.fail("it was read"))
+    result = ops.run_browser_history(session, test_browsers._opts(kinds=["tab"]), lambda m: None)
+    assert list(result.rows) == [] and any("larger than 40" in note for note in result.notes)

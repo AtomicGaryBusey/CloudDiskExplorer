@@ -33,6 +33,7 @@ CODEX = re.compile(r"/browser-sidebar-page-states\.json$", re.IGNORECASE)
 SNSS = b"SNSS"
 PAGE, WINDOW_OF, PRUNED_BACK, SELECTED, PRUNED_FRONT, CLOSED, WINDOW_CLOSED, LAST_ACTIVE, PRUNED = 6, 0, 5, 7, 11, 16, 17, 21, 24        # Session_'s commands
 CLOSED_PAGE, RESTORED, OLD_CLOSED_WINDOW, CLOSED_TAB, CLOSED_WINDOW = 1, 2, 3, 4, 9           # those of Tabs_
+MAX_HELD = 200_000              # of windows in one file, and of moves of a tab to another window
 MAX_MOVED = 20_000_000          # pages gone through, in all, for the commands that take some out of a tab
 NEWEST_FIRST = ("/sessionstore.jsonlz4", "/recovery.jsonlz4", "/recovery.baklz4", "/previous.jsonlz4")      # then those of an upgrade
 
@@ -144,6 +145,7 @@ def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
 
     by_number: dict = {}
     by_window: dict = {}
+    held_windows = 0
     current, window_left = None, [0, None, None]            # of a closed window: its tabs still to come, its number, the time
     for number, content in commands():
         try:
@@ -163,6 +165,9 @@ def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
                         by_number.setdefault(window_left[1], []).append(current)
                 elif number in (CLOSED_WINDOW, OLD_CLOSED_WINDOW):
                     window, _, count = numbers(content[4 * (number == CLOSED_WINDOW):], 3)
+                    held_windows += 1
+                    if held_windows > MAX_HELD:
+                        raise _Full(f"only the first {MAX_HELD} closed windows read: what comes after is not")
                     window_left = [max(count, 0), window, int.from_bytes(content[16:24], "little", signed=True) or None if len(content) >= 24 else None]
                     by_number[window], current = [], None
                 elif number == CLOSED_PAGE and current is not None:
@@ -190,6 +195,9 @@ def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
                 window, tab = numbers(content, 2)
                 held = by_number.get(tab) or by_number.setdefault(tab, new("open tab"))
                 if held["window"] != window:
+                    held_windows += 1
+                    if held_windows > MAX_HELD:
+                        raise _Full(f"only the first {MAX_HELD} moves of a tab to a window read: what comes after is not")
                     held["window"] = window
                     by_window.setdefault(window, []).append(held)
             elif number == SELECTED:
@@ -204,8 +212,10 @@ def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
                 tab, first = numbers(content, 2)
                 count = numbers(content, 3)[2] if number == PRUNED else first if number == PRUNED_FRONT else 1 << 32
                 first = 0 if number == PRUNED_FRONT else first
+                if count <= 0 or number == PRUNED and first < 0:        # where the browser itself ends: CreateTabsAndWindows
+                    raise ValueError("no such pages")
                 held = by_number.get(tab)
-                if held is None or count <= 0:
+                if held is None:
                     continue
                 moved += len(held["pages"])
                 if moved > MAX_MOVED:
@@ -221,7 +231,7 @@ def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
         except ValueError:
             bad += 1
     if bad:
-        notes.append(f"{bad} record(s) cannot be read: each is shorter than what it holds")
+        notes.append(f"{bad} record(s) cannot be read: each is shorter than what it holds, or has a number that cannot be. The browser itself reads nothing behind the first of them")
     return _chromium_events(tabs)
 
 
@@ -284,7 +294,7 @@ def codex(data: bytes, notes: list[str]) -> list:
                 below += held.values() if isinstance(held, dict) else held if isinstance(held, list) else ()
                 continue
             number = held["conversationId"]         # made text once: it is in the row of each page
-            if isinstance(number, int) and number.bit_length() < 64:
+            if isinstance(number, int) and not isinstance(number, bool) and number.bit_length() < 64:
                 number = str(number)
             if not isinstance(number, str) or len(number) > MAX_ID:
                 odd += 1
@@ -310,6 +320,9 @@ def firefox(data: bytes, notes: list[str]) -> list:
     from .browsers import Event
     from .erofs import lz4_block
 
+    if len(data) > MAX_SESSION:
+        notes.append(f"it has {len(data)} bytes, more than the {MAX_SESSION} that are read")
+        return []
     size = int.from_bytes(data[8:12], "little")
     if size > MAX_SESSION:
         notes.append(f"it holds {size} bytes of text, more than the {MAX_SESSION} that are read")

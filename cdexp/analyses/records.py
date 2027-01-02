@@ -1182,8 +1182,9 @@ def run_browser_history(session, opts, log) -> Result:
         for path, row in sorted(found.items(), key=order):
             told = []
             try:
-                if (row["size"] or 0) > browsers.MAX_DATABASE:
-                    raise ValueError(f"{row['size']} bytes, larger than {browsers.MAX_DATABASE}")
+                limit = tabs.MAX_SESSION if tabs.is_session(path) else browsers.MAX_DATABASE
+                if (row["size"] or 0) > limit:
+                    raise ValueError(f"{row['size']} bytes, larger than {limit}")
                 data = b"".join(files.stream(session.volume, session.disk, row))
                 wal = read(path + "-wal", browsers.MAX_DATABASE)
             except Exception as exc:
