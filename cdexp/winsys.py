@@ -445,6 +445,9 @@ def _shutdown(system) -> dict:
     return found
 
 
+UNNAMED = "have no DisplayName (updates, components): not listed"      # every Windows has some: nothing is missing
+
+
 def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, room=None, cut=None) -> tuple[list[dict], list[str], int]:
     """The installed programs in the Uninstall keys: (programs, notes, subkeys with no DisplayName). Such a subkey (an
     update, a component, a leftover) is counted, not listed, as Windows' own list leaves it out. `user` and `hive`: the
@@ -497,7 +500,7 @@ def _programs(software, bases=UNINSTALL, user=None, hive=None, profile=None, roo
                              "written": registry.key_written_ns(sub), "key": f"{base}\\{sub.name}",
                              "wow64": "WOW6432Node" in base, "user": user, "hive": hive, "profile": profile})
         if unnamed:
-            notes.append(f"{of}{unnamed} subkeys of {base} have no DisplayName (updates, components): not listed")
+            notes.append(f"{of}{unnamed} subkeys of {base} {UNNAMED}")
         unnamed_total += unnamed
     return programs, notes, unnamed_total
 

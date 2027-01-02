@@ -462,6 +462,25 @@ def test_what_a_row_gives_is_not_named_again(tmp_path, values):
     assert _find(tmp_path, {f"{HOME}/.claude/settings.json": values})[2] == []
 
 
+@pytest.mark.parametrize("values, rows", [
+    ({"env": {"command": "v"}, "hooks": {"Stop": [{"command": "a"}]}}, ["environment", "hook"]), ({"environment": {"URL": "v"}, "command": "a"}, ["environment", "hook"]),
+    ({"env": {"command": "v"}, "other": 1}, ["environment"]), ({"mcpServers": {"command": "evil.sh", "run": ["a"]}}, ["mcp-server"] * 2)])
+def test_what_stands_beside_the_hooks_of_a_file_is_not_named_again(tmp_path, values, rows):
+    found, summary, notes = _find(tmp_path, {CODEX: values})
+    assert sorted(row["kind"] for row in found) == rows and summary["places_not_known"] == 0 and notes == []
+
+
+def test_a_trusted_folder_with_the_name_of_a_setting_is_not_named_again(tmp_path):
+    rows, summary, notes = _find(tmp_path, {f"{HOME}/.gemini/settings.json": {"trustedFolders": {"command": "allow"}}})
+    assert [row["kind"] for row in rows] == ["trusted"] and summary["places_not_known"] == 0 and notes == []
+
+
+def test_very_many_answers_of_opencode_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(aisettings, "MAX_NODES", 20)
+    rows, summary, _ = _find(tmp_path, {"/work/opencode.json": {"permission": {"bash": {str(n): "ask" for n in range(60)}}}})
+    assert len(rows) < 20 and summary["files_not_whole"] == 1
+
+
 def test_opencodes_answers_to_its_own_questions(tmp_path):
     rows, _, notes = _find(tmp_path, {f"{HOME}/.config/opencode/opencode.json": {"permission": {"edit": "ask", "bash": {"git *": "deny", "*": "allow"}}, "agent": {"a": {"permission": {"bash": "allow"}}}},
                                       "/work/opencode.json": {"permission": "allow"}, "/work/b/opencode.json": {"permission": {"bash": {"script": "ask"}}}, f"{HOME}/.claude/settings.json": {"permission": {"edit": "allow"}}})

@@ -133,6 +133,9 @@ def find(volume, disk, index) -> tuple[list[dict], list[str], Notes]:
         not_read.append(hive)
         notes.append(f"{hive}: {why}: AI apps in its list of installed programs can be missing")
 
+    def told(hive: str, its: list[str]) -> None:
+        notes.extend(note if hive in note else f"{hive}: {note}" for note in its if not note.endswith(winsys.UNNAMED))
+
     machine, more = winsys._each_installation(index, "software")
     if more:
         notes.append("more SOFTWARE hives than are read: programs installed for all accounts of some installations are missing")
@@ -140,12 +143,14 @@ def find(volume, disk, index) -> tuple[list[dict], list[str], Notes]:
         try:
             hive, _, _ = timezone.load_hive(volume, disk, index, row)
             cut: list = []
-            programs, _, _ = winsys._programs(hive, cut=cut)
+            programs, its, _ = winsys._programs(hive, cut=cut)
+            registry.add_lookup_notes(its, hive)
         except Exception as exc:
             missing(row["path"], winsys._hive_error(row["path"], exc))
             continue
         if cut:
             missing(row["path"], "not all of it was read")
+        told(row["path"], its)
         rows += filter(None, (_program(index, program, row["path"], where == "system") for program in programs))
     for read, one, what in ((winsys._accounts_programs, lambda p: _program(index, p, p["hive"]), "NTUSER.DAT"),
                             (winsys._accounts_packages, lambda p: _package(index, p), "UsrClass.dat")):
@@ -159,6 +164,7 @@ def find(volume, disk, index) -> tuple[list[dict], list[str], Notes]:
                 continue
             if not (held[2] if len(held) > 2 else got[2]):
                 missing(path, "not all of it was read")
+            told(path, got[1])
             rows += filter(None, map(one, got[0]))
     return rows, not_read, notes
 

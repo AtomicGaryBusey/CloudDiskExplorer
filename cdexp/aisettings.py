@@ -188,7 +188,7 @@ class Settings:
         self.not_known = 0      # places with a command, arguments or an address that no row gives
         self.given: set[tuple[int, object]] = set()     # (what it is in, its name) of each value that a row gives: a part of a file is not freed while it is read
         self.plain: set[tuple[int, object]] = set()     # and those whose names are of variables or headers
-        self.copy: tuple[dict, dict] | None = None      # a part that was made here, and the one of the file that it is from
+        self.copies: list[tuple[dict, dict]] = []       # each part that was made here, and the one of the file that it is from
 
     def add(self, kind: str, where: list[str], **fields) -> None:
         self.kinds[kind] += 1
@@ -256,6 +256,9 @@ class Settings:
             self._mark(value[key], tool)
             for form, answer in what.items() if isinstance(what, dict) else [(None, what)]:
                 self.nodes += 1
+                if self.nodes > MAX_NODES:
+                    self.stopped = True
+                    return
                 self._mark(what, form)
                 names = [str(name) for name in (tool, form) if name is not None]
                 self.add("permission", [*at, *names], name=_text(" ".join(names) or at[-1]), value=_text(answer), flag=CHECKS_OFF if answer == "allow" else None)
@@ -277,6 +280,7 @@ class Settings:
         if ends(TRUST):
             if isinstance(value, (list, dict)):
                 for one in value.items() if isinstance(value, dict) else ((v, None) for v in value):
+                    self._mark(value, one[0])
                     self.add("trusted", at, name=_text(one[0]), value=_text(one[1]))
             else:
                 self.add("trusted", at, name=_text(at[-2] if len(at) > 1 else at[-1]), value=_text(value))
@@ -286,7 +290,7 @@ class Settings:
     def _mark(self, node, key, plain: bool = False) -> None:
         """A row gives what is in `node` under this name."""
         if isinstance(node, dict):
-            (self.plain if plain else self.given).add((id(self.copy[1] if self.copy and node is self.copy[0] else node), key))
+            (self.plain if plain else self.given).add((id(next((of for copy, of in self.copies if copy is node), node)), key))
 
     def _given(self, node: dict, key) -> tuple[str, int]:
         """(a command or its arguments as text, cut; its length), of which a row will tell."""
@@ -401,6 +405,7 @@ class Settings:
                 self.stopped = True
                 return
             if not isinstance(server, dict):
+                self._mark(value, name)
                 self.add("mcp-server", [*at, str(name)], name=_text(name), note="its entry is not in the usual form: read the file")
                 continue
             inside = server.get("connection")
@@ -464,11 +469,11 @@ class Settings:
     def _events(self, value: dict) -> None:
         """A file of hooks: its events are in `hooks`, or at its top. Both are read: one must not hide the other. What has no hook is read as other settings are."""
         top = {key: one for key, one in value.items() if str(key).lower() in DATA or not isinstance(one, (dict, list))}
-        self.copy = (top, value)
+        others: dict = {}
+        self.copies = [(top, value), (others, value)]
         if self._run(top) or self._addresses_of(top):       # the file is one hook, also where it has more beside that
             self._hooks(top, [], None, None, 0)
             value = {key: one for key, one in value.items() if str(key).lower() not in DATA}
-        others = {}
         for key, one in value.items():
             before = self.kinds["hook"]
             if isinstance(one, (dict, list)) and str(key).lower() not in NO_EVENTS:

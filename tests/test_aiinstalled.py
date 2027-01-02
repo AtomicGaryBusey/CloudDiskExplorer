@@ -67,6 +67,30 @@ def test_an_app_installed_for_one_account_and_for_all_is_listed_for_both(tmp_pat
     assert "ai-agents-installed" in server.FEATURES
 
 
+def test_what_the_lists_say_of_themselves_is_told(tmp_path, monkeypatch):
+    """Notes of the reader of each list: here of keys whose names differ in case alone, of which Windows uses the first."""
+    def twice(base, *programs):
+        root = held = hw.Key("ROOT")
+        for part in base.split("\\")[:-1]:
+            held = held.key(part)
+        for name in (base.rpartition("\\")[2], base.rpartition("\\")[2].upper()):
+            last = held.key(name)
+        for key, values in programs:
+            entry = last.key(key)
+            for name, text in values.items():
+                entry.value(name, hw.REG_SZ, text)
+        return hw.hive(root)
+    _, result, _ = _run(tmp_path, monkeypatch, {SOFTWARE: twice(winsys.UNINSTALL[0]), ANN: twice(winsys.USER_UNINSTALL[0])}, ["/Users/ann/.claude.json"])
+    assert [sum(note.startswith(f"{path}: ") and "case" in note for note in result.notes) for path in (SOFTWARE, ANN)] == [1, 1]
+    (tmp_path / "b").mkdir()
+    monkeypatch.setattr(registry, "lookup_notes", lambda *hives: [f"{ANN}: said of it", "also said"])
+    hives = {path: read(("update", {"Publisher": "x"})) for path, read in ((SOFTWARE, _machine), (ANN, _user))} | {(classes := CLASSES.format("ann")): _classes()}
+    _, result, _ = _run(tmp_path / "b", monkeypatch, hives, ["/Users/ann/.claude.json"])
+    assert sorted(note for note in result.notes if "said" in note) == sorted([
+        f"{ANN}: said of it", f"{ANN}: also said", f"{SOFTWARE}: also said", f"{SOFTWARE}: {ANN}: said of it", f"{classes}: also said", f"{classes}: {ANN}: said of it"])
+    assert not any("DisplayName" in note for note in result.notes)      # an update without a name is in every Windows: nothing is missing
+
+
 def test_the_folder_of_an_entry_is_a_program_that_is_there(tmp_path, monkeypatch):
     """ZCode's folder for all accounts is in no place of the table: an entry names it."""
     entry = ("268ce9e6-a30b-5890-ad18-d4b3ebba5377", {"DisplayName": "ZCode 4.2.4", "InstallLocation": '"C:\\Program Files (x86)\\ZCode"'})
