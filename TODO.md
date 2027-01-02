@@ -1682,8 +1682,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   On Windows, macOS and Linux: what is installed (apps, packages, services, tasks, editor extensions, command-line tools), which policies are set (a policy
   that is not set is "not set", never "enabled"), blocks in the hosts file, and later the use itself (the app's Chromium profile, VS Code's chat stores,
   `~/.copilot`), and Recall when a machine with it is at hand. Installed is not used. Chats are private: their text only when asked for. Each name has to be
-  checked against the vendor's documents before it goes into the documentation. Steps: 1. the app's profile folder as a Chromium browser, the host names as a
-  flag, the places in the collection sets; 2. a `copilot` analysis of installs, policies and blocks; 3. use and conversations, with made-up chats as test
+  checked against the vendor's documents before it goes into the documentation. Steps: 1. (the app's profile folder is read as a
+  browser, and the collection sets have it, since 2027-01-01) the host names as a flag; 2. a `copilot` analysis of installs, policies and blocks; 3. use and conversations, with made-up chats as test
   data (cdexp has no LevelDB reader yet); 4. Recall.
 
 - **The Mac's GUI sweep hung for seven hours** (2026-12-13, `tools/ci.py run` at 04bf731d): after the `recycle_bin`

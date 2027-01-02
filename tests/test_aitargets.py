@@ -56,7 +56,8 @@ def test_what_was_written_last_to_a_database_is_taken_too(tmp_path):
 
 def test_folders_of_sessions_are_taken_whole_and_stores_of_desktop_apps(tmp_path):
     claude = f"{HOME}/Library/Application Support/Claude/"
-    paths = [f"{HOME}/.claude/projects/p/s/subagents/a.jsonl", claude + "IndexedDB/x/1.ldb", claude + "Partitions/p/Local Storage/leveldb/1.log", claude + "Session Storage/1"]
+    paths = [f"{HOME}/.claude/projects/p/s/subagents/a.jsonl", claude + "IndexedDB/x/1.ldb", claude + "Partitions/p/Local Storage/leveldb/1.log", claude + "Session Storage/1",
+             f"{HOME}/AppData/Local/Microsoft/Copilot/User Data/Default/History", f"{HOME}/AppData/Local/Microsoft/Copilot/User Data/Default/History-journal"]
     left = [claude + "Cache/1", claude + "Cookies", claude + "vm_bundles/x.img", f"{HOME}/.claude/local/node", f"{HOME}/.ollama/models/blobs/x", f"{HOME}/IndexedDB/x", f"{HOME}/.vscode/extensions/rooveterinaryinc.roo-cline/settings/x"]
     assert _collect(tmp_path, [*paths, *left], fs_type="apfs")[0] == sorted(paths)
 

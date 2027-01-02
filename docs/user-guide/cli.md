@@ -3577,7 +3577,7 @@ says if one is missing. In the other rows, a request that is split over two part
 ### browser-history
 
 Lists the history of web browsers: visits, searches, and downloads. It reads Chromium browsers (Chrome, Edge, Brave,
-Opera, Vivaldi), Firefox, Safari, and Internet Explorer.
+Opera, Vivaldi), Firefox, Safari, and Internet Explorer. It also reads the pages that Microsoft's Copilot app showed.
 
 It also reads Chromium browsers that it does not know by name, and the web pages that other apps show (WebView2, as Teams uses it).
 It finds them by the folders of a Chromium profile, and `browser` is then `Chromium-based (FOLDER)`.

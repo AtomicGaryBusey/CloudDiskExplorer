@@ -1350,7 +1350,8 @@ TOR = "/Users/alice/Desktop/Tor Browser/Browser/TorBrowser"
 @pytest.mark.parametrize("path,browser", [
     ("/Users/ann/AppData/Local/Packages/TheBrowserCompany.Arc_x/LocalCache/Local/Arc/User Data/Default/History", "Chromium-based (Arc)"),
     ("/Users/ann/AppData/Local/Packages/MSTeams_8wekyb3d8bbwe/LocalCache/Microsoft/MSTeams/EBWebView/WV2Profile_tfw/History", "Chromium-based (MSTeams)"),
-    ("/Users/ann/AppData/Local/Microsoft/Copilot/User Data/Profile 1/History", "Chromium-based (Copilot)"),
+    ("/Users/ann/AppData/Local/Microsoft/Copilot/User Data/Profile 1/History", "Microsoft Copilot"),
+    ("/Users/ann/AppData/Local/Microsoft/Copilot/Other/Default/History", "Microsoft Copilot"), ("/Users/ann/Microsoft/Copilots/x/Default/History", None),
     ("/App/User Data/Default/History", "Chromium-based (App)"), ("/Users/ann/AppData/Local/Google/Chrome/User Data/Default/History", "Chrome"),
     ("/User Data/Default/History", None), ("/Users/ann/User Data/History", None), ("/Users/ann/App/User Data/a/b/History", None), ("/History", None)])
 def test_a_chromium_profile_of_an_unknown_maker_is_known_by_its_folders(path, browser):

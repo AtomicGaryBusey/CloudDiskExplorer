@@ -14,7 +14,7 @@ from .aisettings import SOURCES
 
 TAKEN = {"sessions", "prompts", "copies", "settings", "steering", "schedule", "policy", "logs"}
 WHOLE = {"sessions", "session", "projects", "session-state"}        # folders of sessions: also taken with what the table does not count (subagents, attachments)
-STORES = ("Local Storage", "IndexedDB", "Session Storage")          # of an app that is Chromium inside: its conversations can be in them
+STORES = ("Local Storage", "IndexedDB", "Session Storage")          # of an app that is Chromium inside: its conversations can be in them, and `History` has the pages it showed
 DATABASE = re.compile(r"\.(?:db|sqlite|vscdb)$")
 DESKTOP = ("~/AppData/", "~/Library/Application Support/", "~/.config/")
 
@@ -42,6 +42,6 @@ def patterns() -> tuple[list[str], list[str]]:
                 if place.kind == "sessions" and "*" in place.path and fixed.rpartition("/")[2] in WHOLE:
                     taken.append(_anywhere(fixed + "/"))
             elif place.kind == "data" and place.path.startswith(DESKTOP):
-                taken += [f"{_anywhere(place.path)}/{store}/**" for store in STORES]
+                taken += [f"{_anywhere(place.path)}/{store}/**" for store in STORES] + [f"{_anywhere(place.path)}/History*"]
     taken += [f"/**/{source.tail}" for source in SOURCES if not source.inside]
     return list(dict.fromkeys(taken)), list(dict.fromkeys(keys))

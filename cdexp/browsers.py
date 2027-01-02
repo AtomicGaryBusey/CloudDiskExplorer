@@ -95,7 +95,7 @@ FIREFOX_STATES = {0: "in progress", 1: "complete", 2: "failed", 3: "cancelled", 
 CHROMIUM_VENDORS = [("/microsoft/edge", "Edge"), ("/microsoft edge", "Edge"), ("/microsoft-edge", "Edge"),
                     ("/google/chrome", "Chrome"), ("/google-chrome", "Chrome"), ("/bravesoftware/", "Brave"),
                     ("/chromium/", "Chromium"), ("/opera software/", "Opera"), ("/com.operasoftware.", "Opera"),
-                    ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi")]
+                    ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi"), ("/microsoft/copilot/", "Microsoft Copilot")]
 NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat", "index.dat")
 USER = re.compile(r"^/(?:users|documents and settings|home)/([^/]+)/", re.IGNORECASE)
 # Android keeps an app's data in /data/data/PACKAGE (account 0) and /data/user/N/PACKAGE, or without /data on an image of that volume
