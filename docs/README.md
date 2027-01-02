@@ -15,6 +15,7 @@ pages below.
 | [user-guide/install-mac.md](user-guide/install-mac.md) | All the steps for a Mac |
 | [user-guide/install-linux.md](user-guide/install-linux.md) | All the steps for Linux |
 | [user-guide/install-windows.md](user-guide/install-windows.md) | All the steps for Windows 11, on x64 and on ARM64 |
+| [user-guide/update.md](user-guide/update.md) | How to go to a newer release safely and how to go back, for cdexp and the MCP server, with rules for AI agents |
 | [user-guide/common-commands.md](user-guide/common-commands.md) | The commands that you use most, with examples |
 | [user-guide/aws-snapshots.md](user-guide/aws-snapshots.md) | Open an Amazon EBS snapshot, and make an evidence copy |
 | [user-guide/gcp-snapshots.md](user-guide/gcp-snapshots.md) | Open a Google Cloud snapshot through a reader VM, and what it costs |

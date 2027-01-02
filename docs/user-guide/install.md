@@ -26,7 +26,8 @@ A cloud account is necessary only for disks in that cloud.
 | Try the program | The newest code, as the page for your system shows |
 | Work on a case | A numbered release. Its files are signed, so you can make sure that they are correct. Read [Releases](../releasing.md) |
 
-[Release notes](../release-notes/index.md) tells you what changed in each version.
+[Release notes](../release-notes/index.md) tells you what changed in each version. [Update](update.md) tells you how to go to
+a newer one safely.
 
 **These pages describe version 0.1.2, of 1 January 2027.** Version 0.1.1 is older. For example, it does not have
 **Carve pictures…** in the graphical interface. To see which version you have, type `cdexp --version`.

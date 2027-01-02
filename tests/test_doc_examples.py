@@ -53,7 +53,7 @@ SKIP = [
     (r"--keyvault", "needs Azure Key Vault"),
     (r'^cdexp add \S+ "ebs://', "saves an EBS source, which reads the AWS profile"),
     (r"^cdexp gui", "starts the GUI server and runs until stopped"),
-    (r"^cdexp doctor$", "starts the helper programs it checks"),
+    (r"^(?:\.venv[/\\]\w+[/\\])?cdexp doctor$", "starts the helper programs it checks"),
     (r"--bek |--recovery-password ", "no BitLocker volume among the fixtures"),
     (r"^cdexp check-image ipod_nano_virgin\.aff", "reads every page of the AFF fixture, 15 s of this test's minute "
                                                    "(test_aff.py checks it)"),

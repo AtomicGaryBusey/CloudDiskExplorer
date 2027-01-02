@@ -53,6 +53,8 @@ To open the graphical interface, type `cdexp gui`. To try the program with a pra
 
 ## Update to the newest code
 
+For casework, do not use these commands. Go from one release to the next as [Update](update.md) tells you.
+
 ```sh
 git pull
 .venv/bin/pip install --only-binary :all: --require-hashes -r requirements.lock

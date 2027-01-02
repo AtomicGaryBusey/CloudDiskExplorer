@@ -72,6 +72,8 @@ PhotoRec and UnRAR have only x64 versions. On ARM64, Windows runs them with its 
 
 ## Update to the newest code
 
+For casework, do not use these commands. Go from one release to the next as [Update](update.md) tells you.
+
 ```powershell
 git pull
 .venv\Scripts\pip install --only-binary :all: --require-hashes -r requirements.lock
