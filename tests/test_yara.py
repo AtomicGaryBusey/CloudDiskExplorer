@@ -202,6 +202,14 @@ def test_under_without_its_leading_slash_is_the_roots_folder(tmp_path):
     assert len(ops._selected_files(ix, types.SimpleNamespace(under=None))) == 2
 
 
+@pytest.mark.parametrize("rule", [b'"ab\\\xe9cd"', b"/ab\\\xe9cd/"])
+def test_a_backslash_before_such_a_byte_is_a_fault_and_no_other_word(tmp_path, rule):
+    path = tmp_path / "a.yar"
+    path.write_bytes(b"rule a { strings: $a = " + rule + b" condition: $a }")
+    with pytest.raises(yarascan.RulesError, match="do not compile"):
+        yarascan.compile_rules([str(path)])
+
+
 @pytest.mark.parametrize("encode", [lambda text: text.encode("cp1251"), lambda text: "\ufeff".encode() + text.replace("Секрет", "secret").encode(),
                                     lambda text: b"\xff\xfe" + text.replace("Секрет", "secret").encode("utf-16-le")])
 def test_rules_in_an_old_character_set_and_with_a_byte_order_mark(tmp_path, monkeypatch, encode):

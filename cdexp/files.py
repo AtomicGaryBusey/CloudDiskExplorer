@@ -1927,7 +1927,7 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
         other = next((was for written, was in taken.items() if str(written).casefold() == folded), None)
         if other is None and not folded.isascii():
             form = textform.key(str(candidate))
-            other = next((was for written, was in taken.items() if textform.key(str(written)) == form), None)
+            other = next((was for written, was in taken.items() if not str(written).isascii() and textform.key(str(written)) == form), None)
     if other is not None and not other.startswith("/"):          # not a file of the evidence: the manifest
         return f"renamed: that output name is {other}'s"
     if other is not None and other != path and other.casefold() == path.casefold():

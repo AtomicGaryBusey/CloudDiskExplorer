@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import re
 from pathlib import Path
 
 MAX_RULES_TEXT = 16 << 20       # bytes of rule source, in all
@@ -40,13 +41,20 @@ def engine():
     return yara_x
 
 
+_ESCAPED = re.compile(r"(?<!\\)(\\+)[\udc80-\udcff]")
+
+
 def source(data: bytes) -> str:
     """The text of a rules file. Windows editors put a byte order mark before it, or save UTF-16. In a file of an old character set, each byte that is not
     UTF-8 becomes \\xNN, which finds that same byte, as YARA itself does: replaced by U+FFFD, a string with such letters found nothing without a word."""
     for mark, codec in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
         if data.startswith(mark):
-            return data[len(mark):].decode(codec, "backslashreplace" if codec == "utf-8" else "replace")
-    return data.decode("utf-8", "backslashreplace")
+            data = data[len(mark):]
+            if codec != "utf-8":
+                return data.decode(codec, "replace")
+            break
+    # after a backslash that escapes it, \\xNN would be the four characters: such a byte stays a fault, which the engine names
+    return _ESCAPED.sub(lambda m: m[1] + "\ufffd" if len(m[1]) % 2 else m[0], data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
 
 
 def rule_files(paths: list[str]) -> list[Path]:

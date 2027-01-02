@@ -117,6 +117,9 @@ def test_a_rules_file_is_read_as_the_command_reads_it():
     from cdexp import yarascan
 
     rule = 'rule a { strings: $a = "Секрет" condition: $a }'
-    files = [rule.encode(), rule.encode("utf-8-sig"), b"\xff\xfe" + rule.encode("utf-16-le"), b"\xfe\xff" + rule.encode("utf-16-be"), rule.encode("cp1251")]
+    files = [rule.encode(), rule.encode("utf-8-sig"), b"\xff\xfe" + rule.encode("utf-16-le"), b"\xfe\xff" + rule.encode("utf-16-be"), rule.encode("cp1251"),
+             b"rule a { strings: $a = /ab\xc3\xa9+z/ condition: $a } // \xe9", b"\xef\xbb\xbfrule a { condition: true } // \xe9\xef\xbb\xbf", b'"ab\\\xe9cd" "ab\\\\\xe9cd" \\\\\\\xe9 \\\xe9\xe9', b"\xe3\x81a\xff\xed\xa0\x80\xf0\x9f\x98\x80"]
     texts = _node([(raw, False, "rules") for raw in files])[:len(files)]
     assert texts[:4] == [rule] * 4 and texts == [yarascan.source(raw) for raw in files] and '"\\xd1\\xe5' in texts[4]
+    assert "/ab\u00e9+z/" in texts[5] and texts[6] == "rule a { condition: true } // \\xe9\ufeff"
+    assert texts[7] == '"ab\\\ufffdcd" "ab\\\\\\xe9cd" \\\\\\\ufffd \\\ufffd\\xe9'          # after an odd number of backslashes it would be four other characters

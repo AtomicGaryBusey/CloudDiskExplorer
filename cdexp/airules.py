@@ -134,7 +134,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                 said.append("not read")
             else:
                 used[app, user] += 4096         # what opening one costs, however small it is
-                data, more = bytearray(), False
+                data, more, whole = bytearray(), False, False
                 try:
                     for piece in read(entry):
                         used[app, user] += len(piece)
@@ -145,6 +145,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                     count["not_read"] += 1
                     said.append(f"not all read: {words(exc)[:200]}")
                 else:
+                    whole = True
                     count["read"] += 1
                     count["not_whole"] += more
                     if more:
@@ -153,8 +154,10 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                     texts, other = decoded(bytes(data))
                     flag, line, note = max(map(hidden, texts), key=lambda one: (one[0] is not None, one[2] is not None))
                 except (Exception, RecursionError) as exc:        # one file must not end the others
-                    texts, other, note = [], None, f"not looked through for hidden text, by a fault of cdexp: {type(exc).__name__}: {words(exc)[:200]}"
-                    count["not_read"] += 1
+                    texts, other, note = [bytes(data).decode("utf-8", "replace")], None, f"not looked through for hidden text, by a fault of cdexp: {type(exc).__name__}: {words(exc)[:200]}"
+                    if whole:                   # else it is counted already
+                        count["not_read"] += 1
+                        count["read"] -= 1
                 said += [one for one in (note, other) if one]
                 said += dict.fromkeys(one for text in texts for one in _said(path, text))
                 count["hidden"] += flag is not None

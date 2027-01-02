@@ -352,4 +352,4 @@ def test_a_fault_in_one_file_is_said_and_ends_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(airules, "decoded", lambda data: real(data) if data != b"bad" else [][0])
     rows, summary, _ = _find(tmp_path, {"/a/CLAUDE.md": "bad", "/b/CLAUDE.md": f"x{TAGS}"})
     assert [(row["path"], row["flag"]) for row in rows] == [("/a/CLAUDE.md", None), ("/b/CLAUDE.md", airules.HIDDEN)]
-    assert rows[0]["note"].startswith("not looked through for hidden text, by a fault of cdexp: IndexError") and summary["files_not_read"] == 1
+    assert rows[0]["note"].startswith("not looked through for hidden text, by a fault of cdexp: IndexError") and (summary["files_not_read"], summary["files_read"]) == (1, 1)

@@ -109,12 +109,25 @@ function unmarkedScript(bytes: Uint8Array): string | null {
   return fits.length === 1 ? fits[0][0] : null;
 }
 
-/** The text of a YARA rules file, as cdexp/yarascan.py source() reads it: a byte that is not UTF-8 becomes \\xNN, which finds that same byte. */
+// a character of UTF-8, or one byte that is none
+const UTF8 = /[\x00-\x7f]+|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\xe1-\xec\xee\xef][\x80-\xbf]{2}|\xed[\x80-\x9f][\x80-\xbf]|\xf0[\x90-\xbf][\x80-\xbf]{2}|[\xf1-\xf3][\x80-\xbf]{3}|\xf4[\x80-\x8f][\x80-\xbf]{2}|[\x80-\xff]/g; // eslint-disable-line no-control-regex
+
+/** The text of a YARA rules file, as cdexp/yarascan.py source() reads it: a byte that is not UTF-8 becomes \xNN, which finds that same byte. After a backslash
+ * that escapes it, it stays a fault, which the engine names. */
 export function rulesText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
-  return strict(bytes, "utf-8", false)
-    ?? Array.from(bytes, (b) => (b < 128 ? String.fromCharCode(b) : `\\x${b.toString(16)}`)).join("");
+  const text = strict(bytes, "utf-8", false);
+  if (text !== null) return text;
+  const mark = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
+  const binary = Array.from(bytes.subarray(mark), (b) => String.fromCharCode(b)).join("");
+  let slashes = 0;                    // at the end of what is before
+  return binary.replace(UTF8, (found) => {
+    const escaped = slashes % 2 === 1;
+    slashes = /\\*$/.exec(found.slice(-1000))?.[0].length ?? 0;
+    if (found.length === 1 && found >= "\x80") return escaped ? "\ufffd" : `\\x${found.charCodeAt(0).toString(16)}`;
+    return found < "\x80" ? found : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(found, (c) => c.charCodeAt(0)));
+  });
 }
 
 /** The text and how it was read. With no encoding `chosen`: a byte order mark's, else UTF-16 where every second byte says so, else
