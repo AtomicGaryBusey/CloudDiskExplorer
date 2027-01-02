@@ -12,7 +12,7 @@ import struct
 import pytest
 
 import hivewriter as hw
-from cdexp import winsys
+from cdexp import cli, winsys
 
 DOMAIN = (2000478354, 688789844, 1708537768)          # the Hacking Case computer's SID
 FT = 127380929034744736                                # 2004-08-27 15:08:23.474 UTC, Mr. Evil's last logon
@@ -446,6 +446,26 @@ def test_system_summary_shutdown_and_programs():
     assert found["notes"][0] == ("2 subkeys of Microsoft\\Windows\\CurrentVersion\\Uninstall have no DisplayName "
                                  "(updates, components): not listed")
     assert len(found["notes"]) == 2 and found["notes"][1].startswith("programs are those the Uninstall keys")
+
+
+@pytest.mark.parametrize(("values", "found"), [
+    ({"ACP": "1251", "OEMCP": "866", "MACCP": "10007"}, (1251, 866, 10007)), ({"ACP": "65001", "OEMCP": "65001", "MACCP": "65001"}, (65001,) * 3),
+    ({"ACP": "932"}, (932, None, None)), ({"ACP": "x", "OEMCP": "123456", "MACCP": "\u0661"}, None), ({}, None)])
+def test_the_code_pages_of_a_windows(values, found):
+    from cdexp import registry
+
+    root = hw.Key("SYSTEM")
+    root.key("Select").value("Current", hw.REG_DWORD, 2)
+    root.key("ControlSet001").key("Control").key("Nls").key("CodePage").value("ACP", hw.REG_SZ, "1252")         # not the set in use
+    page = root.key("ControlSet002").key("Control").key("Nls").key("CodePage").value("10000", hw.REG_SZ, "c_10000.nls")
+    for name, value in values.items():
+        page.value(name, hw.REG_SZ, value)
+    got = winsys.code_pages(registry.open_hive(hw.hive(root))[0])
+    assert got == (found and dict(zip(("ansi", "oem", "mac"), found), key="ControlSet002\\Control\\Nls\\CodePage"))
+    software = registry.open_hive(_xp_software())[0]
+    assert winsys.summary(software, registry.open_hive(hw.hive(root))[0])["code_pages"] == got and winsys.summary(software)["code_pages"] is None
+    lines = [line for line in cli.system_lines({**winsys.summary(software), "code_pages": got, "artifact": "/a", "location": None, "logs": [], "replay": {"dirty": False, "applied": 0, "format": "new", "notes": []}}) if "code pages" in line]
+    assert bool(lines) == bool(found) and (not found or f"ANSI {found[0]}, OEM {found[1] or '-'}" in lines[0])
 
 
 def _account(*programs):

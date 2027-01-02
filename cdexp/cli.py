@@ -4852,6 +4852,9 @@ def system_lines(finding: dict) -> list[str]:
                  + (f", {_time(finding['install_time'])} (InstallTime)" if finding.get("install_time") else ""))
     if finding.get("system_root"):
         lines.append(f"system root:     {_printable(finding['system_root'])}")
+    pages = finding.get("code_pages")
+    if pages:
+        lines.append(f"code pages:      ANSI {pages['ansi'] or '-'}, OEM {pages['oem'] or '-'}, Mac {pages['mac'] or '-'}  ({pages['key']})")
     logon = finding.get("last_logon")
     if logon:
         who = ", ".join(_printable(p) for p in (logon.get("display_name"), logon.get("sid")) if p)

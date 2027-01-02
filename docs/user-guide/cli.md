@@ -1690,7 +1690,7 @@ On Windows XP:
 
 #### On Windows
 
-Product, version, build, edition, registered owner, install date, last shutdown, last user, profiles, and programs. Times are
+Product, version, build, edition, registered owner, install date, code pages, last shutdown, last user, profiles, and programs. Times are
 UTC.
 
 - **Windows 11 names itself "Windows 10"** in the registry. A note says so for build 22000 and later.

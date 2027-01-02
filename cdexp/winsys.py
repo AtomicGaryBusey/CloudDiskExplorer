@@ -445,6 +445,23 @@ def _shutdown(system) -> dict:
     return found
 
 
+def code_pages(system) -> dict | None:
+    """The code pages of a Windows, from the control set of its SYSTEM hive that was last in use: {"ansi", "oem", "mac", "key"}, each page a number or
+    None. ANSI is that of programs with no Unicode, OEM that of the command line and of short names on FAT. None where the hive has none of them."""
+    try:
+        current = int(_values(registry.open_path(system, "Select"))["Current"])
+    except Exception:
+        return None
+    path = f"ControlSet{current:03}\\Control\\Nls\\CodePage"
+    key = _open(system, path)
+    values = _values(key) if key is not None else {}
+    found = {}
+    for name, value in (("ansi", "ACP"), ("oem", "OEMCP"), ("mac", "MACCP")):
+        text = (_text(values, value) or "").strip()
+        found[name] = int(text) if re.fullmatch("[0-9]{1,5}", text) else None
+    return {**found, "key": path} if any(found.values()) else None
+
+
 UNNAMED = "have no DisplayName (updates, components): not listed"      # every Windows has some: nothing is missing
 
 
@@ -677,11 +694,12 @@ def summary(software, system=None) -> dict:
     found["last_logon"] = last_logon(software)
     found["profiles"] = profiles(software)
     if system is not None:
+        found["code_pages"] = code_pages(system)
         shutdown = _shutdown(system)
         found["notes"] += shutdown.pop("notes")
         found.update(shutdown)
     else:
-        found.update(control_set=None, shutdown_key=None, shutdown_time=None)
+        found.update(control_set=None, shutdown_key=None, shutdown_time=None, code_pages=None)
         found["notes"].append("no SYSTEM hive read: last shutdown not shown")
     cut: list = []
     found["programs"], notes, found["programs_unnamed"] = _programs(software, cut=cut)

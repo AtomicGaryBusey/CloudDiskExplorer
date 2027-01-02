@@ -458,6 +458,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `system-code-pages` | `system`'s `code_pages` of a Windows |
 | `name-encoding` | the [character set of old names](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding): its routes |
 | `browser-older-copies` | `browser-history` rows' `older_copy`, with `same_as` where a newer database has the event too, and `summary.older_copies` and `summary.only_in_older_copies` |
 | `browser-driven-by` | `browser-history` reads the profiles that programs keep for an AI agent or a script: `driven_by`, and `summary.driven_by` |
@@ -1583,6 +1584,7 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
  "registered_owner": "Greg Schardt", "registered_organization": "N/A", "system_root": "C:\\WINDOWS",
  "install_date": 1092955707000000000, "install_time": null,
  "control_set": 1, "shutdown_key": "ControlSet001\\Control\\Windows", "shutdown_time": 1093621593109216400,
+ "code_pages": {"ansi": 1252, "oem": 437, "mac": 10000, "key": "ControlSet001\\Control\\Nls\\CodePage"},
  "programs": [{"name": "WinPcap 3.01 alpha", "version": null, "publisher": "Politecnico di Torino",
                "install_date": "08/27/2004", "install_location": "C:\\Program Files\\WinPcap",
                "uninstall_command": "\"C:\\Program Files\\WinPcap\\Uninstall.exe\" \"C:\\Program Files\\WinPcap\\install.log\"",
@@ -1596,6 +1598,8 @@ Response `200`: `{"volume", "fs_type", "found": [FINDING, ...]}`. A Windows find
 
 - A value that is missing, or not of the type that Windows writes, is `null`.
 - `install_date` and `install_time` (Windows 10 and later) are nanoseconds since 1970, in UTC.
+- `code_pages`: the character sets of programs with no Unicode (`ansi`), of the command line and of short names on FAT (`oem`), and of old Mac
+  files (`mac`). `null` if the `SYSTEM` hive was not read or has none (feature `system-code-pages`).
 - A program's `install_date` is text, as its installer wrote it. `written` is the last write of its key. `wow64` marks a 32-bit
   program on 64-bit Windows.
 - `system_component` is `true` when the value `SystemComponent` of the key is 1: Windows then leaves the program out of its own list of
