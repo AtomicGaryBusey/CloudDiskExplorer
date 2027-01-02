@@ -20,6 +20,8 @@ import re
 import struct
 import zlib
 
+from . import codepages
+
 MAX_STORE = 2 << 30
 MAX_INFLATED = 128 << 10        # bytes a compressed block may inflate to (a heap's page map offset is 16 bits)
 MAX_COMPRESSED = 72 << 10       # bytes of input a compressed block is read from
@@ -197,7 +199,7 @@ def properties(heap: Heap, subnode=None) -> dict:
             if len(nxt) >= MAX_PROPERTIES:
                 break
         hids = list(nxt)
-    found, visited = {}, 0
+    found, visited, held = {}, 0, {}            # held: the bytes of texts in a code page, which another property names
     for hid in hids:
         if visited >= MAX_PROPERTIES:
             break
@@ -214,12 +216,23 @@ def properties(heap: Heap, subnode=None) -> dict:
                 data = subnode(value)
                 if data is not None:
                     found[ident] = (kind, _decode(kind, data), "subnode")
+                    held[ident] = data if kind == PT_STRING8 else None
                     continue
             if data is None:
                 found[ident] = (kind, None, "subnode" if value & 0x1F else "another block")
                 continue
             found[ident] = (kind, _decode(kind, data), "heap")
+            held[ident] = data if kind == PT_STRING8 else None
+    page = codepages.number(_page(found, PR_MESSAGE_CODEPAGE)) or codepages.number(_page(found, PR_INTERNET_CPID))
+    for ident, data in held.items():
+        if page and data is not None:
+            found[ident] = (PT_STRING8, codepages.text(data[:MAX_TEXT], page), found[ident][2])
     return found
+
+
+def _page(found: dict, ident: int) -> int | None:
+    value = found.get(ident, (None, None))[1]
+    return value if isinstance(value, int) else None
 
 
 def _decode(kind: int, data: bytes):
@@ -255,6 +268,7 @@ MAX_CELLS = 65536                      # cells of one table read
 MAX_BLOCKS = 1_000_000                 # blocks indexed by their footers
 MAX_NODE_ENTRIES = 1_000_000           # node B-tree leaf entries indexed
 NID_RECIPIENTS, NID_ATTACHMENTS = 0x692, 0x671
+PR_INTERNET_CPID, PR_MESSAGE_CODEPAGE = 0x3FDE, 0x3FFD
 PR_BODY, PR_HTML, PR_RTF_COMPRESSED, PR_DISPLAY_NAME = 0x1000, 0x1013, 0x1009, 0x3001
 
 
@@ -648,7 +662,7 @@ def read(data: bytes, notes: list) -> list[dict]:
                                                               in props.items() if v is None and i in MESSAGE),
                "node": parts.get("nid"), "parent": parts.get("parent"), "folder": parts.get("folder"), "recipients": parts.get("recipients"),
                "attachments": parts.get("attachments"), "missing": parts.get("missing", []),
-               "html": props.get(PR_HTML, (None, None, None))[1],
+               "html": props.get(PR_HTML, (None, None, None))[1], "html_page": _page(props, PR_INTERNET_CPID),
                "rtf": props.get(PR_RTF_COMPRESSED, (None, None, None))[1]}
         for ident, name in MESSAGE.items():
             value = props.get(ident, (None, None, None))[1]
@@ -706,7 +720,7 @@ def as_messages(carved: list[dict], bodies: bool = False, folders: dict | None =
         body = m.get("body") if isinstance(m.get("body"), str) and m.get("body") else None
         form = "plain" if body is not None else None
         if body is None and isinstance(m.get("html"), (bytes, bytearray)) and m["html"]:
-            body, form = mailstore.html_text(bytes(m["html"])), "html"
+            body, form = mailstore.html_text(bytes(m["html"]), m.get("html_page")), "html"
         rtf_problem = None
         if body is None and isinstance(m.get("rtf"), (bytes, bytearray)) and m["rtf"]:
             # compressed RTF ([MS-OXRTFCP]), decompressed here: libpff does not for a carved message (rtfcomp)

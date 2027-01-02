@@ -45,6 +45,21 @@ def codec(label: str | None) -> str | None:
     return None
 
 
+# Numbers of code pages, as RTF, Outlook and OLE properties give them, where Python has no codec cpN that is the same
+NUMBERS = {10000: "mac_roman", 10001: "cp932", 10002: "cp950", 10003: "cp949", 10004: "mac_arabic", 10006: "mac_greek", 10007: "mac_cyrillic", 10008: "gb18030", 10017: "mac_cyrillic", 10029: "mac_latin2",
+           10079: "mac_iceland", 10081: "mac_turkish", 1200: "utf-16-le", 1201: "utf-16-be", 20127: "cp1252", 20866: "koi8_r", 20932: "euc_jp", 21866: "koi8_u", 28598: "iso8859_8",
+           38598: "iso8859_8", 50225: "iso2022_kr", 50227: "gb18030", 51932: "euc_jp", 51936: "gb18030", 51949: "cp949", 52936: "hz", 54936: "gb18030"}
+
+
+def number(value: int | None) -> str | None:
+    """Python's codec for the number of a code page; None where it is none that is known."""
+    if not isinstance(value, int) or value <= 0:
+        return None
+    if value in NUMBERS:
+        return NUMBERS[value]
+    return codec(f"iso-8859-{value - 28590}" if 28591 <= value <= 28605 else f"cp{value}")
+
+
 def _kept(error):
     if not isinstance(error, UnicodeDecodeError):
         raise error
@@ -80,7 +95,7 @@ NO_LETTER = re.compile("[\x80\xa0\xff\uf8f0-\uf8f3]")        # what Python gives
 KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa\u30fc]{2}")
 
 
-def _paired(data: bytes, name: str) -> str | None:
+def paired(data: bytes, name: str) -> str | None:
     """The text of `data` in one of PAIRS; None where it is no text in it."""
     try:
         given = data.decode(name)
@@ -91,7 +106,7 @@ def _paired(data: bytes, name: str) -> str | None:
 
 def _letters(data: bytes, name: str) -> list[int] | None:
     """The length in bytes of each letter of `data` in one of PAIRS; None where it is no text in it."""
-    if _paired(data, name) is None:
+    if paired(data, name) is None:
         return None
     out, at = [], 0
     while at < len(data):
@@ -132,7 +147,7 @@ def names(stored: list[tuple[bytes, str]], backslash: list[bool]) -> list[tuple[
 
     One program wrote them all, so they are read together. Two kana side by side are next to impossible in text of another character set, and then all
     is Shift JIS. Nothing as sure is known of the others, so the format's own page is given, as a guess."""
-    japanese = [_paired(data, "cp932") for data, _ in stored]
+    japanese = [paired(data, "cp932") for data, _ in stored]
     if all(given is not None for given in japanese) and any(KANA.search(given) for given in japanese):
         return [(data.decode("cp932"), ends, "its name says no character set: read as Shift JIS (cp932), because the archive's names have kana in it, which is a guess")
                 for (data, _), ends in zip(stored, backslash)]

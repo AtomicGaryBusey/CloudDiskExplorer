@@ -28,6 +28,7 @@ import sys
 
 from . import bulkhash
 from . import codepages
+from .rtftext import rtf_text
 from . import seeking
 
 MAX_STORE = 2 << 30            # bytes of a mail store read into memory and passed to the worker
@@ -319,10 +320,12 @@ def _lines(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
-def html_text(raw) -> str:
+def html_text(raw, page: int | None = None) -> str:
+    """The text of an HTML body. `page`: the number of the code page that the message gives for it (PidTagInternetCodepage), where it does."""
     if isinstance(raw, (bytes, bytearray)):
         raw = bytes(raw[:MAX_BODY_SOURCE])
-        raw = codepages.body(raw, html=True)[0]
+        named = codepages.number(page)
+        raw = codepages.text(raw, named) if named else codepages.body(raw, html=True)[0]
     parser = _HtmlText()
     try:
         parser.feed(str(raw)[:MAX_BODY_SOURCE])
@@ -330,68 +333,6 @@ def html_text(raw) -> str:
     except Exception:
         pass
     return _lines(parser.text())
-
-
-RTF_TOKEN = re.compile(rb"\\([a-z]{1,32})(-?\d{1,10})? ?|\\'([0-9a-fA-F]{2})|\\([^a-z])|([{}])|[\r\n]+|([^\\{}\r\n]+)")
-RTF_SKIP = {b"fonttbl", b"colortbl", b"stylesheet", b"info", b"pict", b"header", b"footer", b"listtable",
-            b"listoverridetable", b"rsidtbl", b"generator", b"xmlnstbl", b"themedata", b"datastore", b"latentstyles"}
-
-
-def rtf_text(raw) -> str:
-    """The text of an RTF body (Outlook's own, decompressed): \\par and \\line as line breaks, \\'hh as Windows-1252,
-    \\uN as Unicode; font, colour and style tables, pictures, and \\* destinations dropped."""
-    if isinstance(raw, str):
-        raw = raw.encode("cp1252", "replace")
-    raw = bytes(raw[:MAX_BODY_SOURCE])
-    out, stack, skip, uc, pending = [], [], False, 1, 0
-    star = False
-    for m in RTF_TOKEN.finditer(raw):
-        word, number, hexa, symbol, brace, text = m.groups()
-        if brace == b"{":
-            stack.append((skip, uc))
-            star = False
-            continue
-        if brace == b"}":
-            skip, uc = stack.pop() if stack else (False, 1)
-            continue
-        if symbol == b"*":
-            star = True
-            skip = True
-            continue
-        if word is not None:
-            if word in RTF_SKIP or star:      # \* makes the group of the control word after it one to skip
-                skip = True
-            star = False
-            if skip:
-                pass
-            elif word == b"uc" and number:
-                uc = max(0, min(int(number), 4))
-            elif word in (b"par", b"line", b"row", b"sect", b"page"):
-                out.append("\n")
-            elif word == b"tab" or word == b"cell":
-                out.append("\t")
-            elif word == b"u" and number:
-                out.append(chr(int(number) % 65536))
-                pending = uc
-            continue
-        if skip:
-            continue
-        if hexa is not None:
-            if pending:
-                pending -= 1
-            else:
-                out.append(bytes.fromhex(hexa.decode()).decode("cp1252", "replace"))
-        elif symbol is not None:
-            if symbol in (b"\\", b"{", b"}"):
-                out.append(symbol.decode())
-            elif symbol == b"~":
-                out.append(" ")
-        elif text is not None:
-            chunk = text.decode("cp1252", "replace")
-            if pending:
-                chunk, pending = chunk[pending:], max(0, pending - len(chunk))
-            out.append(chunk)
-    return _lines("".join(out))
 
 
 def _body_unread(message) -> bool:

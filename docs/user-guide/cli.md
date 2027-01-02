@@ -3773,6 +3773,10 @@ In mbox, `.dbx`, `.eml`, `.emlx`, and Maildir messages:
   `note` says that **this is a guess**: letters outside ASCII can be wrong. To read such a text in another character set, use its
   `offset`, or the file, and the GUI's viewer.
 
+Text in RTF, in Outlook stores and in `sticky-notes`, is read in the character set of each font, and else in that of the document. A deleted message
+that cdexp finds in an old Outlook store is read in the character set that the message names. Names and subjects of messages that are not deleted
+in a store of Outlook 97 to 2002 are still read as Windows-1252.
+
 > **Warning.** Version 0.1.2 and earlier give encoded subjects and names as they are stored, and they lose letters of some old
 > character sets. A search for a subject or a name in those results can miss a message. Read the mailbox again.
 
