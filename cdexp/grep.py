@@ -407,11 +407,11 @@ def refused(pattern: str, any_case: bool = False, as_bytes: bool = False, work: 
     return SLOW.format(why=why) if why else ""
 
 
-def compile_search(texts: list[str], hexes: list[str], regexes: list[str], ignore_case: bool):
+def compile_search(texts: list[str], hexes: list[str], regexes: list[str], ignore_case: bool, codecs: list[str] | tuple = ()):
     """(regex, {group: (pattern, encoding)}, overlap): one regex for every pattern, a named group each."""
     parts, names, overlap = [], {}, 1
     if texts or hexes:
-        literal, literal_names, longest = compile_patterns(texts, hexes, ignore_case)
+        literal, literal_names, longest = compile_patterns(texts, hexes, ignore_case, codecs)
         # compile_patterns names its groups p0, p1, ...: renamed here so regexes can follow
         for name, value in literal_names.items():
             names["l" + name[1:]] = value
@@ -467,13 +467,12 @@ def search(pieces, regex, names: dict, overlap: int, max_hits: int = MAX_FILE_HI
                     deferred = match.start()
                     break
                 pattern, encoding = names[match.lastgroup]
-                shown = encoding if encoding in ("utf-8", "utf-16le") else "utf-8"
                 before = data[max(0, match.start() - CONTEXT):match.start()]
                 after = data[match.end():match.end() + CONTEXT]
                 found += 1
                 yield {"offset": base + match.start(), "pattern": pattern, "encoding": encoding,
-                       "context": _shown(before, shown) + "[" + _shown(match.group()[:SPAN], shown) + "]"
-                       + _shown(after, shown), "more": found >= max_hits}
+                       "context": _shown(before, encoding) + "[" + _shown(match.group()[:SPAN], encoding) + "]"
+                       + _shown(after, encoding), "more": found >= max_hits}
                 if found >= max_hits:
                     return
             decided = base + (deferred if deferred is not None else limit)

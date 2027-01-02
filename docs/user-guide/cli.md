@@ -5024,7 +5024,7 @@ A few YARA rules are not accepted by the engine, and cdexp says which and why. I
 Searches the contents of the files of a volume.
 
 ```
-cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [--name GLOB] [--under FOLDER]
+cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [--encoding NAME]... [--name GLOB] [--under FOLDER]
            [--exclude GLOB]... [--deleted include|exclude|only] [--max-size BYTES] [--max-bytes BYTES]
            [--max-file-hits N] [--max-hits N] [--format csv|json] [-o FILE] DISK
 ```
@@ -5039,18 +5039,39 @@ cdexp grep web01 --text password -i --under /Users
 cdexp grep web01 --regex "[0-9]{3}-[0-9]{2}-[0-9]{4}" --name "*.txt" -o matches.csv
 ```
 
-`é` can be stored as one character, or as `e` and an accent. `--text` finds both, with `-i` and without. It looks for text in
-UTF-8 and UTF-16LE only: **text in an old character set, such as Windows-1251 or Shift JIS, is not found.** For such a text, give its
-bytes with `--hex`.
+`é` can be stored as one character, or as `e` and an accent. `--text` finds both, with `-i` and without.
+
+#### Words in old character sets
+
+`grep` and `free-search` look for each `--text` in UTF-8 and UTF-16LE. Old programs wrote other character sets, such as Windows-1251 for
+Russian or Shift JIS for Japanese. If a text has a letter outside ASCII, cdexp looks for it in these character sets too:
+
+- The two code pages of the Windows on the disk.
+- The character set in the language settings of the Linux on the disk.
+
+Use `--encoding` to name the character sets yourself. cdexp then uses those and not the ones of the disk. Use it if the disk has no system,
+or if its files come from another computer. `utf-16be` is a name that you can use.
+
+```sh
+cdexp grep usb01 --text "пароль" -i --encoding cp1251 --encoding koi8-r
+```
+
+- The `encoding` column gives the character set of each match, and `context` is read in it.
+- The notes name the character sets that were searched, and each text that one of them cannot write.
+- A word of one or two characters can match by chance in a file that is not text.
+- Character sets that change their state inside a text, such as ISO-2022-JP and UTF-7, cannot be searched.
+- A `--regex` is for the bytes as UTF-8 only.
 
 > **Warning.** Version 0.1.2 and earlier ignore the case of ASCII letters only, in `find`, `grep` and `free-search`, and find an
-> accented letter in one form only. Nothing in their output says so. Repeat a search for words with other letters.
+> accented letter in one form only. They look for text in UTF-8 and UTF-16LE only. Nothing in their output says so. Repeat a search for
+> words with other letters.
 
 #### Options of grep
 
 | Option | Meaning |
 |---|---|
 | `--text TEXT` | Text to find, as UTF-8 and as UTF-16LE. You can use it more than once |
+| `--encoding NAME` | Search for each `--text` in this character set too, such as `cp1251`. You can use it more than once. See [Words in old character sets](#words-in-old-character-sets) |
 | `--hex HEX` | Bytes to find, in hex |
 | `--regex REGEX` | A Python regular expression, on the bytes read as UTF-8 |
 | `-i`, `--ignore-case` | Do not distinguish between capital and small letters. In a `--regex`, only for ASCII letters |
@@ -5155,7 +5176,7 @@ Searches only the free space of a volume, where the data of a deleted file stays
 on ext, NTFS, FAT, and exFAT.
 
 ```
-cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [--format csv|json] [-o FILE] DISK
+cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--encoding NAME]... [--max-bytes N] [--format csv|json] [-o FILE] DISK
 ```
 
 #### Examples of free-search
@@ -5168,7 +5189,8 @@ cdexp free-search web01 --text "password" -i
 
 | Option | Meaning |
 |---|---|
-| `--text TEXT` | Text to find, as UTF-8 and UTF-16. Can be repeated |
+| `--text TEXT` | Text to find, as UTF-8 and UTF-16LE. Can be repeated |
+| `--encoding NAME` | Search for each `--text` in this character set too, such as `cp1251`. You can use it more than once. See [Words in old character sets](#words-in-old-character-sets) |
 | `--hex HEX` | Bytes to find. Can be repeated |
 | `-i` | Upper and lower case are the same |
 | `--max-bytes N` | Search only this many bytes of free space |

@@ -64,7 +64,7 @@ cdexp free-search -i --text password --text invoice web01
 ```
 
 cdexp searches only the space that the file system marks as free, on NTFS, ext2, ext3, ext4, FAT, and exFAT. It searches
-for text as UTF-8 and UTF-16LE, or for bytes with `--hex`. A result gives the offset and the bytes around the text. It
+for text as UTF-8 and UTF-16LE (and in [old character sets](cli.md#words-in-old-character-sets)), or for bytes with `--hex`. A result gives the offset and the bytes around the text. It
 does not tell you which file the data was in.
 
 ## Carve pictures

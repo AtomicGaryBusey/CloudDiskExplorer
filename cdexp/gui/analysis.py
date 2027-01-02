@@ -107,7 +107,7 @@ KINDS = {
                            "format": "csv",
                            "output": None}),
     "mft-search": (None, {"format": "csv", "output": None}),
-    "free-search": (("ext", "ntfs", "fat", "exfat"), {"text": None, "hex": None, "ignore_case": False, "max_bytes": None, "format": "csv",
+    "free-search": (("ext", "ntfs", "fat", "exfat"), {"text": None, "hex": None, "encoding": None, "ignore_case": False, "max_bytes": None, "format": "csv",
                            "output": None}),
     "search-index": (None, {"path": None, "stores": None, "grep": None, "text": False, "format": "csv",
                             "output": None}),
@@ -129,7 +129,7 @@ KINDS = {
     "yara": (None, {"rules": None, "rules_text": None, "name": None, "under": None, "exclude": None,
                     "deleted": "include", "max_size": None, "max_bytes": None, "timeout": None, "format": "csv",
                     "output": None}),
-    "grep": (None, {"text": None, "hex": None, "regex": None, "ignore_case": False, "name": None, "under": None,
+    "grep": (None, {"text": None, "hex": None, "regex": None, "encoding": None, "ignore_case": False, "name": None, "under": None,
                     "exclude": None, "deleted": "include", "max_size": None, "max_bytes": None, "max_file_hits": None,
                     "max_hits": None, "format": "csv", "output": None}),
     "spotlight": (None, {"deleted_only": False, "grep": None, "attributes": False, "format": "csv",
@@ -834,9 +834,9 @@ class Analyses:
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_request")
         elif kind == "free-search":
-            from .. import freesearch
+            from .. import freesearch, searchcodes
 
-            texts, hexes = strings("text") or [], strings("hex") or []
+            texts, hexes, encodings = strings("text") or [], strings("hex") or [], strings("encoding") or []
             if len(texts) + len(hexes) > 64:
                 raise ApiError(400, "at most 64 patterns", "bad_request")
             if not isinstance(body.get("ignore_case", False), bool):
@@ -845,10 +845,10 @@ class Analyses:
             if limit is not None and (not isinstance(limit, int) or isinstance(limit, bool) or limit < 1):
                 raise ApiError(400, "max_bytes must be a whole number of bytes", "bad_request")
             try:
-                freesearch.compile_patterns(texts, hexes, body.get("ignore_case") is True)
+                freesearch.compile_patterns(texts, hexes, body.get("ignore_case") is True, searchcodes.named(encodings))
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_request")
-            opts.update(text=texts, hex=hexes, ignore_case=body.get("ignore_case") is True, max_bytes=limit)
+            opts.update(text=texts, hex=hexes, ignore_case=body.get("ignore_case") is True, max_bytes=limit, encoding=encodings)
         elif kind == "exif":
             path = body.get("path")
             if isinstance(path, str):
@@ -984,8 +984,9 @@ class Analyses:
             if kind == "xfs-log":
                 opts["log_volume"] = text("log_volume") or None      # an external log's volume, this disk's
         elif kind == "grep":
-            from .. import grep
+            from .. import grep, searchcodes
 
+            encodings = strings("encoding") or []
             texts, hexes, regexes = strings("text") or [], strings("hex") or [], strings("regex") or []
             if len(texts) + len(hexes) + len(regexes) > 64:
                 raise ApiError(400, "at most 64 patterns", "bad_request")
@@ -1003,10 +1004,10 @@ class Analyses:
                 if why := grep.refused(regex, body.get("ignore_case") is True, as_bytes=True, work=work):
                     raise ApiError(400, f"regex {regex!r}: {why}", "bad_request")
             try:
-                grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True)
+                grep.compile_search(texts, hexes, regexes, body.get("ignore_case") is True, searchcodes.named(encodings))
             except ValueError as exc:
                 raise ApiError(400, str(exc), "bad_request")
-            opts.update(text=texts, hex=hexes, regex=regexes, ignore_case=body.get("ignore_case") is True,
+            opts.update(text=texts, hex=hexes, regex=regexes, encoding=encodings, ignore_case=body.get("ignore_case") is True,
                         name=text("name"), under=text("under"), exclude=strings("exclude") or [],
                         deleted=body.get("deleted", "include"))
         elif kind == "yara":

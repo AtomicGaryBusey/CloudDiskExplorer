@@ -722,14 +722,16 @@ def _no_match(session, opts, result, searched: int, failed: int, named: Capped) 
 def run_grep(session, opts, log) -> Result:
     """A content search of the volume's files (grep.py): the files the index selects by name, folder and deleted
     state, each read as the file system gives it, searched for text, hex bytes or regular expressions."""
-    from .. import files, grep
+    from .. import files, grep, searchcodes
 
     index = session.index
+    texts = list(getattr(opts, "text", None) or [])
     try:
-        regex, names, overlap = grep.compile_search(list(getattr(opts, "text", None) or []),
+        codecs, said_codecs = searchcodes.plan(session, texts, list(getattr(opts, "encoding", None) or []))
+        regex, names, overlap = grep.compile_search(texts,
                                                     list(getattr(opts, "hex", None) or []),
                                                     list(getattr(opts, "regex", None) or []),
-                                                    bool(getattr(opts, "ignore_case", False)))
+                                                    bool(getattr(opts, "ignore_case", False)), codecs)
     except ValueError as exc:
         raise SystemExit(f"grep: {exc}")
     if getattr(opts, "regex", None):        # text and hex alone are plain bytes, which no search is slow with
@@ -802,6 +804,8 @@ def run_grep(session, opts, log) -> Result:
             "brackets; text is searched as UTF-8 and UTF-16LE, a regular expression over the bytes as UTF-8 "
             f"(matches crossing a 4 MiB piece found up to {grep.SPAN} bytes long); a deleted file is searched where "
             "its contents can still be read; no match in a file not searched (too big, unreadable) says nothing")
+        result.summary["encodings"] = ["utf-8", "utf-16le", *codecs]
+        result.notes += said_codecs + searchcodes.not_written(texts, codecs, names)
         if getattr(opts, "ignore_case", False) and any(not r.isascii() for r in getattr(opts, "regex", None) or []):
             result.notes.append("in a regular expression, only the case of ASCII letters is ignored: other letters were searched for as they are "
                                 "written in it. --text finds the capitals of every script")

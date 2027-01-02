@@ -468,6 +468,7 @@ export function AnalysisDialog({
   const [sqliteStates, setSqliteStates] = useState<string[]>([]);
   const [freeHex, setFreeHex] = useState("");
   const [freeCase, setFreeCase] = useState(false);
+  const [freeEncodings, setFreeEncodings] = useState("");
   const [freeLimit, setFreeLimit] = useState("");
   const [grepRegex, setGrepRegex] = useState("");
   const [yaraRules, setYaraRules] = useState("");
@@ -581,6 +582,7 @@ export function AnalysisDialog({
     setExtractDeleted(false);
     setFreeCase(false);
     setFreeHex("");
+    setFreeEncodings("");
     setFreeLimit("");
     setFreeTexts("");
     setIntegrity(false);
@@ -784,12 +786,14 @@ export function AnalysisDialog({
       }
       case "grep": {
         const texts = lines(freeTexts), hexes = lines(freeHex), regexes = lines(grepRegex);
+        const encodings = freeEncodings.split(/[\s,]+/).filter(Boolean);
         if (!texts.length && !hexes.length && !regexes.length) return "Enter text, hex bytes or a regular expression to find.";
         if (hexes.some((h) => !/^([0-9a-fA-F]{2}\s*)+$/.test(h))) return "Hex bytes are pairs of hex digits, like 4d5a90.";
         const mib = freeLimit.trim();
         if (mib && !/^\d+$/.test(mib)) return "The size limit is a whole number of MiB.";
         return { ...(texts.length ? { text: texts } : {}), ...(hexes.length ? { hex: hexes } : {}),
                  ...(regexes.length ? { regex: regexes } : {}), ...(freeCase ? { ignore_case: true } : {}),
+                 ...(encodings.length ? { encoding: encodings } : {}),
                  ...(grepName.trim() ? { name: grepName.trim() } : {}), ...(fsePath.trim() ? { under: fsePath.trim() } : {}),
                  ...(lines(grepExclude).length ? { exclude: lines(grepExclude) } : {}),
                  ...(grepDeleted !== "include" ? { deleted: grepDeleted } : {}),
@@ -808,12 +812,14 @@ export function AnalysisDialog({
       }
       case "free-search": {
         const texts = lines(freeTexts), hexes = lines(freeHex);
+        const encodings = freeEncodings.split(/[\s,]+/).filter(Boolean);
         if (!texts.length && !hexes.length) return "Enter text or hex bytes to find.";
         if (hexes.some((h) => !/^([0-9a-fA-F]{2}\s*)+$/.test(h))) return "Hex bytes are pairs of hex digits, like 4d5a90.";
         const mib = freeLimit.trim();
         if (mib && !/^\d+$/.test(mib)) return "The limit is a whole number of MiB.";
         return { ...(texts.length ? { text: texts } : {}), ...(hexes.length ? { hex: hexes } : {}),
-                 ...(freeCase ? { ignore_case: true } : {}), ...(mib ? { max_bytes: Number(mib) * 1048576 } : {}) };
+                 ...(freeCase ? { ignore_case: true } : {}),
+                 ...(encodings.length ? { encoding: encodings } : {}), ...(mib ? { max_bytes: Number(mib) * 1048576 } : {}) };
       }
       case "evtx": {
         const ids = eventIds.split(/[\s,]+/).filter(Boolean);
@@ -1571,7 +1577,7 @@ export function AnalysisDialog({
               )}
               {kind === "grep" && (
                 <>
-                  <Field label="Text (--text)" hint="One per line; each searched as UTF-8 and as UTF-16LE">
+                  <Field label="Text (--text)" hint="One per line; each searched as UTF-8, as UTF-16LE and in the character sets below">
                     <Textarea className="mono" value={freeTexts} onChange={(_, d) => setFreeTexts(d.value)} rows={2} />
                   </Field>
                   <div style={{ display: "flex", gap: 8 }}>
@@ -1582,6 +1588,9 @@ export function AnalysisDialog({
                       <Textarea className="mono" value={grepRegex} onChange={(_, d) => setGrepRegex(d.value)} rows={1} />
                     </Field>
                   </div>
+                  <Field label="Character sets (--encoding)" hint="Names such as cp1251 or shift_jis; empty: those of the disk's own system, for letters outside ASCII">
+                    <Input className="mono" value={freeEncodings} placeholder="cp1251 koi8-r" onChange={(_, d) => setFreeEncodings(d.value)} />
+                  </Field>
                   <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (--ignore-case)" />
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Names (--name)" hint="* and ?, any case; empty: every file" style={{ flex: 1 }}>
@@ -1643,11 +1652,14 @@ export function AnalysisDialog({
               )}
               {kind === "free-search" && (
                 <>
-                  <Field label="Text (--text)" hint="One per line; each searched as UTF-8 and as UTF-16LE">
+                  <Field label="Text (--text)" hint="One per line; each searched as UTF-8, as UTF-16LE and in the character sets below">
                     <Textarea className="mono" value={freeTexts} onChange={(_, d) => setFreeTexts(d.value)} />
                   </Field>
                   <Field label="Bytes (--hex)" hint="One per line, in hex">
                     <Textarea className="mono" value={freeHex} onChange={(_, d) => setFreeHex(d.value)} />
+                  </Field>
+                  <Field label="Character sets (--encoding)" hint="Names such as cp1251 or shift_jis; empty: those of the disk's own system, for letters outside ASCII">
+                    <Input className="mono" value={freeEncodings} placeholder="cp1251 koi8-r" onChange={(_, d) => setFreeEncodings(d.value)} />
                   </Field>
                   <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (--ignore-case)" />
                   <Field label="At most (MiB of free space; --max-bytes)" hint="Empty: all of it">

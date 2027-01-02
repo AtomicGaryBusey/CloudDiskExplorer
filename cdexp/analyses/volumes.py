@@ -338,13 +338,15 @@ def _mft_search_said(result, volume, place, search, counts: dict) -> None:
 
 def run_free_search(session, opts, log) -> Result:
     """A keyword search of a volume's free blocks or clusters only (freesearch.py)."""
-    from .. import freesearch
+    from .. import freesearch, searchcodes
 
     volume, disk, notes = session.volume, session.disk, []
+    texts = list(getattr(opts, "text", None) or [])
     try:
-        regex, names, longest = freesearch.compile_patterns(list(getattr(opts, "text", None) or []),
+        codecs, said_codecs = searchcodes.plan(session, texts, list(getattr(opts, "encoding", None) or []))
+        regex, names, longest = freesearch.compile_patterns(texts,
                                                             list(getattr(opts, "hex", None) or []),
-                                                            bool(getattr(opts, "ignore_case", False)))
+                                                            bool(getattr(opts, "ignore_case", False)), codecs)
     except ValueError as exc:
         raise SystemExit(f"free-search: {exc}")
     log("reading what the file system marks free")
@@ -369,12 +371,13 @@ def run_free_search(session, opts, log) -> Result:
                                      max_bytes=limit, notes=notes):
             count += 1
             yield {**hit, "block": block_of(hit["offset"]), "disk_offset": place + hit["offset"] if place is not None else None}
-        result.summary.update(hits=count, free_bytes=free, runs=len(runs))
+        result.summary.update(hits=count, free_bytes=free, runs=len(runs), encodings=["utf-8", "utf-16le", *codecs])
         result.notes.append(f"{count} hit(s) in the space the file system marks free; offset is the volume's, "
                             f"disk_offset the disk's; context shows the bytes around each hit as text, the hit in "
                             f"brackets. What the free space held is not always a deleted file's: "
                             + ("ext-deleted names deleted files and their blocks, and " if volume.fs_type == "ext" else "")
                             + "owner says what holds an offset now")
+        result.notes += said_codecs + searchcodes.not_written(texts, codecs, names)
         result.notes.extend(notes)
 
     return _simple_result("free-search", FREE_SEARCH_COLUMNS, rows)

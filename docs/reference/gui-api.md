@@ -460,6 +460,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `search-encodings` | `encoding` of `grep` and `free-search`: words are found in old character sets too, by default in those of the disk's own system |
 | `old-texts` | `old_texts` in the summary of an analysis: text with no character set is read in the code page of the disk's Windows |
 | `system-code-pages` | `system`'s `code_pages` of a Windows |
 | `name-encoding` | the [character set of old names](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding): its routes |
@@ -2503,6 +2504,7 @@ Its notes name each database and table that could not be read, and each log that
 
 - `text`, `hex`, `regex`: lists of patterns, at most 64 (a regex with nested repetition, an alternation inside a repeat or a back-reference is refused, `400`: one could run without end; one that is not refused is stopped at a [time limit](#a-pattern-that-takes-too-long))
 - `ignore_case`: `true` to ignore the case of letters
+- `encoding`: names of character sets (at most 16) in which each `text` is searched for, beside UTF-8 and UTF-16LE. Without it, a text with letters outside ASCII is searched for in those of the disk's own system. A name that is not known, or a character set that changes its state inside a text, gives `400` (feature `search-encodings`)
 - `name` (a glob)
 - `under`: only files in this folder
 - `exclude` (a list of whole-path globs)
@@ -2514,7 +2516,7 @@ Its notes name each database and table that could not be read, and each log that
 
 **Rows:** One row per match: `path`, `offset`, `pattern`, `encoding`, `context`, `size`, `deleted`, `ref`, `note`
 
-- The summary counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (feature `grep`)
+- The summary gives `encodings`, the character sets that text was searched for in (feature `search-encodings`). It counts `selected`, `searched`, `files_with_hits`, `hits`, `bytes_searched`, `too_big`, `over_max_bytes`, `unreadable` and, where there are any, `errors_unexpected` (of those, the files that ended with an error cdexp did not expect: damage it does not know, or a fault of its own; feature `search-errors-unexpected`) (feature `grep`)
 
 **Formats:** `csv`, `json`
 
@@ -2950,6 +2952,7 @@ Numbers can be text with `0x` for hexadecimal.
 **Options:**
 
 - `text`, `hex` (lists; 64 patterns at most), `ignore_case`, `max_bytes`
+- `encoding`, and `encodings` in the summary: as for [`grep`](#grep) (feature `search-encodings`)
 - ext, and with feature `free-search-ntfs-fat-exfat` NTFS, FAT and exFAT
 
 **Rows:** One row per hit in the free space: `offset`, `disk_offset`, `block`, `pattern`, `encoding`, `context` (feature `free-search`)

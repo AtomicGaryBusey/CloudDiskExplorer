@@ -9342,6 +9342,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--regex", action="append", metavar="REGEX",
                    help="a Python regular expression over each file's bytes as UTF-8 (repeatable)")
     p.add_argument("-i", "--ignore-case", action="store_true", help="letters in any case (in a --regex: ASCII letters)")
+    p.add_argument("--encoding", action="append", metavar="NAME", help="search for --text in this character set too, such as cp1251 (repeatable; default: "
+                                                                       "those of the disk's own system, for letters outside ASCII)")
     p.add_argument("--name", metavar="GLOB", help="only files whose name matches (* and ?, any case; default *)")
     p.add_argument("--under", metavar="FOLDER", help="only files under this folder")
     p.add_argument("--exclude", action="append", metavar="GLOB",
@@ -9398,6 +9400,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")
     p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
     p.add_argument("-i", "--ignore-case", action="store_true", help="letters in any case")
+    p.add_argument("--encoding", action="append", metavar="NAME", help="search for --text in this character set too, such as cp1251 (repeatable; default: "
+                                                                       "those of the disk's own system, for letters outside ASCII)")
     p.add_argument("--max-bytes", type=int, metavar="N", help="search at most N bytes of free space")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")

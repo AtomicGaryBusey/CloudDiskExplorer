@@ -24,7 +24,7 @@ import re
 import time
 import unicodedata
 
-from . import textform
+from . import searchcodes, textform
 
 WINDOW = 64 << 20               # bytes of free space prefetched, then searched, at a time
 MAX_HITS = 10_000
@@ -209,8 +209,9 @@ def free_space(volume, notes: list) -> tuple[list[tuple[int, int]], object]:
             lambda offset: first + (offset - base) // unit)
 
 
-def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> tuple[re.Pattern, dict, int]:
-    """One regex for every pattern (a named group each), {group: (pattern, encoding)}, the longest pattern's length."""
+def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool, codecs: list[str] | tuple = ()) -> tuple[re.Pattern, dict, int]:
+    """One regex for every pattern (a named group each), {group: (pattern, encoding)}, the longest pattern's length. `codecs`: more character sets to
+    look for the texts in (searchcodes.py); one that has not all letters of a text is left out for it."""
     parts, names, longest = [], {}, 1
 
     def letter(char: str, encode) -> bytes:
@@ -230,6 +231,13 @@ def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> t
             parts.append(b"(?P<" + name.encode() + b">" + b"".join(letter(c, encode) for c in composed) + b")")
             names[name] = (text, encoding)
             longest = max(longest, sum(len(encode(c)) if c.isascii() else max(len(encode(form)) for form in textform.forms(c, ignore_case)) for c in composed))
+        for codec in codecs:
+            letters = [searchcodes.written(c, codec, ignore_case) for c in composed]
+            if all(letters):
+                name = f"p{len(names)}"
+                parts.append(b"(?P<" + name.encode() + b">" + b"".join(b"(?:" + b"|".join(map(re.escape, forms)) + b")" for forms in letters) + b")")
+                names[name] = (text, codec)
+                longest = max(longest, sum(max(map(len, forms)) for forms in letters))
     for value in hexes:
         raw = bytes.fromhex(value.replace(" ", ""))
         if not raw or len(raw) > MAX_PATTERN:
@@ -244,7 +252,7 @@ def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> t
 
 
 def _shown(raw: bytes, encoding: str) -> str:
-    text = raw.decode("utf-16-le", "replace") if encoding == "utf-16le" else raw.decode("utf-8", "replace")
+    text = raw.decode({"utf-16le": "utf-16-le", "bytes": "utf-8", "regex": "utf-8"}.get(encoding, encoding), "replace")
     return "".join(c if c.isprintable() else "." for c in text)
 
 
