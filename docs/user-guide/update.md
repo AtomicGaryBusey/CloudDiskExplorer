@@ -18,6 +18,8 @@ If an AI agent does the update for you, also read [If an AI agent does the updat
 | Results that the earlier version gave incorrectly | They stay incorrect in your exports and reports, until you do the analysis again |
 | The settings of the MCP server | They stay. The AI application keeps them |
 
+We did the steps of this page from version 0.1.1 to 0.1.2 and back, on a Mac, on Linux ARM64 and on Windows x64.
+
 ## Find out about a new release
 
 cdexp does not look for new versions and does not tell you about them. Use one of these methods:
@@ -233,7 +235,9 @@ The older version has the faults that the newer one corrected.
 |---|---|
 | `Your local changes to the following files would be overwritten by checkout` | You changed files of the program. Keep your changes in a different place, or install the new version in a new folder |
 | `You are not currently on a branch`, from `git pull` | You use a release. To get the newest code again, and not a release, type `git switch main` first |
-| `WinError 32`, on Windows | cdexp or the MCP server is in operation. Stop it. Then do the two `pip` commands again |
+| `WinError 32` or `os error 32`, on Windows | cdexp or the MCP server is in operation. Stop it. Then do the two `pip` commands again, or the `uv sync` command for the server |
+| `Failed to remove contents in a temporary directory`, on Windows | cdexp was in operation during the installation. The new version is installed, but the program that runs is still the old one. Stop it. Then do the two `pip` commands again |
+| `To update, run:` and a command with `--upgrade pip` | This is about `pip`, not about cdexp. It is not necessary |
 | `pip` stops with an error about a hash | Do not continue, and do not remove `--require-hashes`. Try again later. If the error stays, [tell us](https://github.com/AtomicGaryBusey/CloudDiskExplorer/issues) |
 | The version is the old one | A different installation is first on your PATH. Use the full path of `cdexp` in the `.venv` folder |
 | The agent shows the old version | The old server is in operation. Close the AI application fully and start it again |
