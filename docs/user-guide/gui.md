@@ -872,6 +872,9 @@ you what that is.
 **Results.** When an analysis finishes, its results open in a tab. The tab shows the coverage and counts that the CLI prints,
 the notes, and the rows in pages of 500.
 
+If the text of a row is not in Unicode on the disk, the table has the column `text read as`. It gives the character set that the
+text was read in, and how that is known. If it is a guess, compare the text with the disk. CSV files do not have this column.
+
 - **Save as** writes the results in each of the formats of the command. The file is the same, byte for byte, as the output of the
   command line with the same options.
 - Beside that file, the browser saves `NAME.provenance.json`, as the CLI writes beside an `--output` file. It gives the analysis,

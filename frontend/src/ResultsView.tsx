@@ -8,6 +8,7 @@ import { ANALYSIS_TITLES } from "./AnalysisDialogs";
 import { CarvedViewer } from "./FileViewer";
 import { formatCount, printable } from "./format";
 import { PathText } from "./PathText";
+import { readAs } from "./text";
 
 export interface ResultsTabState {
   id: string;
@@ -122,6 +123,8 @@ export function ResultsView({
           !(typeof v === "object" && !Array.isArray(v) && Object.keys(v as object).length === 0),
       )
     : [];
+  // Only where a row of this page has it: most results have no text in an old character set
+  const old = !!page && !page.columns.some((c) => c.key === "text_encoding") && page.rows.some((row) => readAs(row));
   // The job message already ends with the notes; list only the ones it doesn't repeat.
   const notes = (summary?.notes ?? []).filter((n) => !(job.message ?? "").includes(n));
 
@@ -216,6 +219,7 @@ export function ResultsView({
                           {c.label}
                         </th>
                       ))}
+                      {old && <th scope="col">text read as</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -234,6 +238,7 @@ export function ResultsView({
                             </td>
                           );
                         })}
+                        {old && <td>{printable(readAs(row))}</td>}
                       </tr>
                     ))}
                   </tbody>

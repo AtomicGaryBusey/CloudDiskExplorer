@@ -11,9 +11,9 @@ import pytest
 MODULE = Path(__file__).resolve().parent.parent / "frontend" / "src" / "text.ts"
 RUN = """
 import { readFileSync } from "node:fs";
-const { decodeText, ENCODINGS, DOS, rulesText, unseen, withCodes } = await import(process.argv[1]);
+const { decodeText, ENCODINGS, DOS, rulesText, unseen, withCodes, readAs } = await import(process.argv[1]);
 const asked = JSON.parse(readFileSync(0, "utf-8"));
-console.log(JSON.stringify(asked.map(([data, cut, chosen, system, source]) => chosen === "unseen" ? [unseen(system), withCodes(system)] : chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system, source))
+console.log(JSON.stringify(asked.map(([data, cut, chosen, system, source]) => chosen === "row" ? readAs(system) : chosen === "unseen" ? [unseen(system), withCodes(system)] : chosen === "rules" ? rulesText(new Uint8Array(Buffer.from(data, "base64"))) : decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system, source))
   .concat(ENCODINGS.map(([id]) => DOS[id] ? id : new TextDecoder(id).encoding))));
 """
 
@@ -170,3 +170,10 @@ def test_damaged_utf_16_and_many_backslashes_in_a_rules_file():
         _node([(b"\xff\xfe" + b"\x00\xd8a\0", False, "rules")])
     with pytest.raises(yarascan.RulesError, match="a.yar: the UTF-16 is damaged at byte 6"):
         yarascan.source(b"\xff\xfea\0b\0\x00\xd8a\0", "a.yar")
+
+
+def test_a_row_says_in_what_its_old_text_was_read():
+    rows = [({"text_encoding": "cp1251", "text_encoding_basis": "system"}, "cp1251, as the system says"), ({"text_encoding": "cp932", "text_encoding_basis": "guessed"}, "cp932, a guess"),
+            ({"text_encoding": "cp866", "text_encoding_basis": "chosen"}, "cp866, as chosen"), ({"text_encoding": "cp932", "text_encoding_basis": "copy"}, "cp932, as another copy says"),
+            ({"text_encoding": "cp1251"}, "cp1251"), ({"text_encoding": "cp1251", "text_encoding_basis": "constructor"}, "cp1251, constructor"), ({"note": "x"}, ""), ({"text_encoding": None}, "")]
+    assert _node([(b"", False, "row", row) for row, _ in rows])[:len(rows)] == [said for _, said in rows]

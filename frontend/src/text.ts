@@ -201,3 +201,12 @@ export function unseen(text: string): string {
 
 /** The text with the code of each of them in its place. */
 export const withCodes = (text: string): string => text.replace(UNSEEN, (found) => `\u27e8${codeOf(found)}\u27e9`);
+
+const BASIS: Record<string, string> = { system: "as the system says", copy: "as another copy says", guessed: "a guess", chosen: "as chosen" };
+
+/** In which character set a result's row was read, where its text was not in Unicode: "cp1251, a guess". */
+export function readAs(row: Record<string, unknown>): string {
+  const { text_encoding: name, text_encoding_basis: basis } = row;
+  if (typeof name !== "string" || !name) return "";
+  return typeof basis === "string" && basis ? `${name}, ${Object.hasOwn(BASIS, basis) ? BASIS[basis] : basis}` : name;
+}
