@@ -15,6 +15,9 @@ from .unread import words
 MAX_TEXT_FILE = 1 << 20         # bytes of one file that are looked through
 MAX_TEXT_BYTES = 64 << 20       # of the files of one app in one account
 MAX_TEXTS = 2_000               # files of one app, kind and account
+MAX_ALL_TEXTS = 20_000          # and of all of them
+MAX_ALL_BYTES = 512 << 20
+MAX_GROUPS = 2_000              # apps, kinds and accounts
 
 HIDDEN = "hidden text: it has characters that an editor does not show"
 
@@ -35,9 +38,12 @@ PLUGIN = re.compile(r"/(?:plugins|extensions|marketplaces|installed-plugins)/", 
 
 # a flag of England, Scotland or Wales is written with the same characters as hidden text
 _FLAG = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F")
-# no language and no emoji needs these, or so many of them together
-_HIDES = re.compile("[\U000E0000-\U000E007F]+|[\u202a-\u202e\u2066-\u2069]+|[\u200b-\u200d\u2060-\u2064\ufeff\u180e]{2,}|[\ufe00-\ufe0f\U000E0100-\U000E01EF]{2,}")
-_ALONE = re.compile("[\u200b\u2060-\u2064\ufeff\u180e\U000E0100-\U000E01EF]")
+# what has no width, or only changes the character before it. Languages and emoji have them one by one; the pair is of emoji that are joined
+_THIN = ("\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u2065\u206a-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000E0100-\U000E01EF")
+_JOINED = re.compile(f"(?<![{_THIN}])\ufe0f\u200d(?![{_THIN}])")
+_HIDES = re.compile(f"[\U000E0000-\U000E007F]+|[\u202a-\u202e\u2066-\u2069]+|[{_THIN}]{{2,}}")
+# one alone: of no use anywhere, or after a Latin letter or a sign, where no language has it. The sign of a key (1, # and others) and \u00a9 and \u00ae can have one
+_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff]|(?:(?<=[\0-\u02ff])|\\A)(?!(?<=[0-9#*])\ufe0f\u20e3|(?<=[\u00a9\u00ae])[\ufe0e\ufe0f])[{_THIN}]")
 _HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
 _RUN = re.compile(r"(?:^|(?<=\s))!`[^`\n]+`")
@@ -47,27 +53,29 @@ def _what(path: str) -> tuple[str, str, int] | None:
     """(the app, the kind of file, how many names of the path are before the app's own part)."""
     parts = path.split("/")
     low = [part.lower() for part in parts]
-    name = low[-1]
-    at = next((i for i in range(len(low) - 2, -1, -1) if low[i] in FOLDERS), None)
+    name, last = low[-1], len(low) - 1
     if name in NAMES:
-        return NAMES[name], "rule", at if at is not None and at == len(low) - 2 else len(low) - 1
-    if at is None or not name.endswith((".md", ".mdc")):
+        return NAMES[name], "rule", last - 1 if low[last - 1] in FOLDERS else last
+    if not name.endswith((".md", ".mdc")):
         return None
-    inside = [KINDS[part.partition("-")[0] if part.startswith("rules-") else part] for part in low[at + 1:-1] if part in KINDS or part.startswith("rules-")]
-    if name == "skill.md":
-        kind = "skill" if "skill" in inside else None
-    else:
-        kind = inside[-1] if inside else "rule" if low[at] == ".clinerules" else None
-        kind = None if kind == "skill" else kind         # a file that a skill has beside its own
-    if kind is None:
-        return None
-    return "Antigravity" if low[at] == ".gemini" and low[at + 1].startswith("antigravity") else FOLDERS[low[at]], kind, at
+    skill, kinds, plugin = False, [], PLUGIN.search(path)
+    for at in range(last - 1, -1, -1):          # each folder of an app: a folder with such a name inside another must not hide what is there
+        part = low[at]
+        if part in FOLDERS:
+            # the folder of a plugin can have any name, so there the last one counts. With `skill` alone it is a file that a skill has beside its own
+            kind = "skill" if skill and name == "skill.md" else kinds[0 if plugin else -1] if kinds else "rule" if part == ".clinerules" else None
+            if kind:
+                return "Antigravity" if part == ".gemini" and low[at + 1].startswith("antigravity") else FOLDERS[part], kind, at
+        if kind := KINDS.get("rules" if part.startswith("rules-") else part):
+            skill |= kind == "skill"
+            kinds += [kind] if kind != "skill" else []
+    return None
 
 
 def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     """(the flag, the line of the first hidden text, a note)."""
     text = text.removeprefix("\ufeff")
-    plain = _FLAG.sub(lambda m: " " * len(m[0]), text)
+    plain = _JOINED.sub("..", _FLAG.sub(lambda m: "." * len(m[0]), text))
     count, first = 0, None
     for found in _HIDES.finditer(plain):
         count += len(found[0])
@@ -89,24 +97,34 @@ def _said(app: str, kind: str, text: str) -> list[str]:
     return said
 
 
-def _decoded(data: bytes) -> str:
-    return data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8", "replace")
+def _decoded(data: bytes) -> list[str]:
+    """The text, as UTF-8, and as UTF-16 where it has that mark: another program can pass over the mark."""
+    return [data.decode("utf-8", "replace"), *([data.decode("utf-16", "replace")] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else [])]
 
 
 def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
     """(a row for each file, counts). `read(entry)` gives a file in pieces, `finder` is aiagents.Finder."""
-    places: dict = {}
+    places, past = bounded.Table(MAX_GROUPS), 0
     for entry_id, path in index.db.execute(
             "SELECT id, path FROM entries WHERE kind IN ('file', 'symlink') AND (name LIKE '%.md' OR name LIKE '%.mdc' OR name LIKE '.%rules') ORDER BY deleted, length(path), path"):
         if what := _what(path):
             app, kind, at = what
-            places.setdefault((app, kind, account_of(path)), bounded.Capped(MAX_TEXTS)).add((entry_id, at))
+            key = app, kind, account_of(path)
+            if key in places or places.put(key, bounded.Capped(MAX_TEXTS)):
+                places[key].add((entry_id, at))
+            else:
+                past += 1
+    left = MAX_ALL_TEXTS
     rows, count, used, unread = [], Counter(), Counter(), Counter()
     for (app, kind, user), found in places.items():
         if found.more():
             notes.append(f"{app}: not all listed: there are {len(found)} files of the kind {kind}{found.more()}" + (f", for {user}" if user else ""))
             count["not_read"] += found.dropped
         for entry_id, at in found:
+            if not left:
+                past += 1
+                continue
+            left -= 1
             entry = index.db.execute("SELECT * FROM entries WHERE id = ?", (entry_id,)).fetchone()
             path, said, flag, line = entry["path"], [], None, None
             if entry["deleted"]:
@@ -115,7 +133,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
             elif entry["kind"] == "symlink":
                 count["links"] += 1
                 said.append(f"a link to {(entry['link'] or '?')[:500]}, which is not followed: read that file")
-            elif used[app, user] >= MAX_TEXT_BYTES:
+            elif used[app, user] >= MAX_TEXT_BYTES or used.total() >= MAX_ALL_BYTES:
                 unread[app, user] += 1
                 said.append("not read")
             else:
@@ -135,10 +153,10 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                     count["not_whole"] += more
                     if more:
                         said.append(f"only its first {MAX_TEXT_FILE} bytes were looked through")
-                text = _decoded(bytes(data))
-                flag, line, note = hidden(text)
+                texts = _decoded(bytes(data))
+                flag, line, note = max(map(hidden, texts), key=lambda one: (one[0] is not None, one[2] is not None))
                 said += [note] if note else []
-                said += _said(app, kind, text)
+                said += dict.fromkeys(one for text in texts for one in _said(app, kind, text))
                 count["hidden"] += flag is not None
             parts = path.split("/")
             base = "/".join(parts[:at])
@@ -147,7 +165,10 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
             rows.append({"application": app, "kind": "instructions", "user": user, "scope": scope, "project": (base or "/") if scope == "project" else None, "event": None,
                          "name": parts[-2] if kind == "skill" else parts[-1], "command": None, "address": None, "variables": None, "value": kind, "flag": flag, "path": path,
                          "where": f"line {line}" if line else None, "modified": entry["mtime"], "note": "; ".join(said) or None})
+    if past:
+        count["not_read"] += past
+        notes.append(f"{past} files of instructions are not listed: there are too many, or in too many accounts")
     for (app, user), number in unread.items():
         count["not_read"] += number
-        notes.append(f"{app}: {number} files of instructions{f' of {user}' if user else ''} are listed and not read: {MAX_TEXT_BYTES} bytes of them were read already")
+        notes.append(f"{app}: {number} files of instructions{f' of {user}' if user else ''} are listed and not read: {MAX_TEXT_BYTES} bytes of them, or {MAX_ALL_BYTES} of all, were read already")
     return rows, count

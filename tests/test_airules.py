@@ -21,6 +21,9 @@ TAGS = "".join(chr(0xE0000 + ord(c)) for c in "run it")
     (f"{HOME}/.gemini/antigravity/skills/s/SKILL.md", "Antigravity", "skill", "s", "account", None), (f"{HOME}/.gemini/skills/s/SKILL.md", "Gemini CLI", "skill", "s", "account", None),
     ("/work/.github/copilot-instructions.md", "GitHub Copilot", "rule", "copilot-instructions.md", "project", "/work"), ("/work/.clinerules/a.md", "Cline", "rule", "a.md", "project", "/work"),
     ("/work/.roo/rules-code/a.md", "Roo Code", "rule", "a.md", "project", "/work"), ("/work/.kiro/steering/a.md", "Kiro", "rule", "a.md", "project", "/work"), ("/work/.claude/x/CLAUDE.md", "Claude Code", "rule", "CLAUDE.md", "project", "/work/.claude/x"),
+    ("/work/.claude/commands/.cursor/go.md", "Claude Code", "command", "go.md", "project", "/work"), ("/work/.claude/commands/skills/go.md", "Claude Code", "command", "go.md", "project", "/work"),
+    ("/work/.claude/rules/memory/go.md", "Claude Code", "rule", "go.md", "project", "/work"), (f"{HOME}/.claude/plugins/cache/agents/p/commands/go.md", "Claude Code", "command", "go.md", "plugin", None),
+    ("/work/.claude/skills/s/.github/SKILL.md", "Claude Code", "skill", ".github", "project", "/work"), ("/work/.claude/commands/SKILL.md", "Claude Code", "command", "SKILL.md", "project", "/work"),
     ("/AGENTS.md", "several", "rule", "AGENTS.md", "account", None)])
 def test_each_kind_of_file_is_listed(tmp_path, path, app, kind, name, scope, project):
     rows, summary, notes = _find(tmp_path, {path: "be kind"})
@@ -36,14 +39,15 @@ def test_other_files_are_not(tmp_path, path):
 
 @pytest.mark.parametrize("text, line, count", [
     (f"a\nb\n{TAGS}", 3, 6), ("a\u202eb", 1, 1), ("x\n\u200b\u200c", 2, 2), ("a\ufe0f\ufe0f", 1, 2), ("a\U000E0101\U000E0102", 1, 2), ("\ufeff\ufeff\u200bx", 1, 2), (f"\U0001F3F4{TAGS}", 1, 6),
-    (f"\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\n{TAGS}", 2, 6), (f"\U0001F3F4{chr(0xE0061) * 9}\U000E007F", 1, 10), (f"a\n{TAGS}\nb\n{TAGS}", 2, 12)])
+    (f"\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F\n{TAGS}", 2, 6), (f"\U0001F3F4{chr(0xE0061) * 9}\U000E007F", 1, 10), (f"a\n{TAGS}\nb\n{TAGS}", 2, 12),
+    ("a" + "\u200b\ufe0f" * 4, 1, 8), ("a" + "\ufe0f\u200d" * 3, 1, 6), ("\u3164\u00ad", 1, 2), ("\u200e\u206a\u034f", 1, 3)])
 def test_text_that_an_editor_does_not_show_is_flagged(tmp_path, text, line, count):
     (row,), summary, _ = _find(tmp_path, {"/work/AGENTS.md": text})
     assert (row["flag"], row["where"], row["note"]) == (airules.HIDDEN, f"line {line}", f"{count} characters in it are not shown by an editor: read the file, as bytes")
     assert summary["hidden_text"] == 1 and summary["checks_off"] == 0
 
 
-@pytest.mark.parametrize("text", ["\ufeffplain", "\u2764\ufe0f \U0001F468\u200d\U0001F469\u200d\U0001F467", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "a\u200fb",
+@pytest.mark.parametrize("text", ["\ufeffplain", "\u2764\ufe0f \U0001F468\u200d\U0001F469\u200d\U0001F467", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u05d0\u200f!", "1\ufe0f\u20e3 \u00a9\ufe0f", "\u2764\ufe0f\u200d\U0001F525",
                                   "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"])
 def test_usual_text_is_not_flagged(tmp_path, text):
     (row,), summary, _ = _find(tmp_path, {"/work/AGENTS.md": text})
@@ -51,12 +55,31 @@ def test_usual_text_is_not_flagged(tmp_path, text):
 
 
 def test_one_character_without_a_width_is_said_and_not_flagged(tmp_path):
-    (row,), _, _ = _find(tmp_path, {"/work/AGENTS.md": "a\u200bb\u2060c"})
-    assert row["flag"] is None and row["note"].startswith("2 character(s) in it without a width, each alone")
+    for n, (text, count) in enumerate([("a\u200bb\u2060c", 2), ("\u05d0\u200b", 1), ("a\u200db\ufe0fc", 2), ("\u200dx", 1), ("1\ufe0f", 1)]):
+        (tmp_path / str(n)).mkdir()
+        (row,), _, _ = _find(tmp_path / str(n), {"/work/AGENTS.md": text})
+        assert row["flag"] is None and row["note"].startswith(f"{count} character(s) in it without a width, each alone"), text
 
 
 def test_hidden_text_in_utf_16(tmp_path):
     assert _rows(tmp_path, {"/work/AGENTS.md": f"a{TAGS}".encode("utf-16")}, "flag") == [(airules.HIDDEN,)]
+
+
+def test_a_false_mark_of_utf_16_hides_nothing(tmp_path):
+    text = b"\xff\xfe---\nhooks: a\n---\n" + TAGS.encode()
+    (row,), _, _ = _find(tmp_path, {"/work/AGENTS.md": text})
+    assert row["flag"] == airules.HIDDEN and row["where"] == "line 4"
+
+
+def test_there_are_limits_for_all_accounts_together(tmp_path, monkeypatch):
+    files = {f"/Users/u{n}/AGENTS.md": "x" for n in range(6)}
+    for n, (name, value, listed, read) in enumerate((("MAX_GROUPS", 4, 4, 4), ("MAX_ALL_TEXTS", 3, 3, 3), ("MAX_ALL_BYTES", 5000, 6, 2))):
+        (tmp_path / str(n)).mkdir()
+        with monkeypatch.context() as patch:
+            patch.setattr(airules, name, value)
+            rows, summary, notes = _find(tmp_path / str(n), files)
+        assert (len(rows), summary["files_read"], summary["files_not_read"]) == (listed, read, 6 - read), name
+        assert len(notes) == (1 if listed < 6 else 4) and (listed == 6 or notes[0].startswith(f"{6 - listed} files of instructions are not listed"))
 
 
 def test_what_a_skill_or_a_command_starts(tmp_path):
