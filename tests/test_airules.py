@@ -115,6 +115,7 @@ def test_many_characters_each_alone_are_flagged():
     assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, f"99 {USUAL}")
     assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, f"99 {USUAL}")
     assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, f"6 {USUAL}")
+    assert airules.hidden("1\ufe0f\u20e3 \u00a9\ufe0f \u00ae\ufe0e") == (None, None, f"3 {USUAL}")
     for base in " \u2014\u2022\u2001\u2028\u2800\u3000\u0645":
         assert airules.hidden(f"{base}\ufe01" * 32)[0] == airules.HIDDEN, ascii(base)
     assert airules.hidden("\U0001F525\ufe01" * 32)[0] == airules.HIDDEN
