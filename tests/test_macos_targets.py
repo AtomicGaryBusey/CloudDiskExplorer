@@ -43,7 +43,7 @@ def test_the_other_browsers_and_ds_store_files_are_collected_and_mail_is_not():
     """The set had Safari, Chrome and Firefox alone (2026-12-30). Mail and Messages stay out of it: they are
     large and private, and `cp` takes them when they are wanted."""
     support = "/Users/a/Library/Application Support/"
-    wanted = [support + "Microsoft Edge/Default/History", support + "Microsoft Edge/Profile 2/History-journal",
+    wanted = ["/private/var/folders/ab/cd/T/cursor-browser-history-x/history.sqlite", support + "Microsoft Edge/Default/History", support + "Microsoft Edge/Profile 2/History-journal",
               support + "BraveSoftware/Brave-Browser/Default/History", support + "Vivaldi/Default/History",
               support + "com.operasoftware.Opera/History", support + "com.operasoftware.Opera/Default/History",
               "/.DS_Store", "/Users/a/Desktop/.DS_Store", "/Users/a/Documents/x/y/.DS_Store"]

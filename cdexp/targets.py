@@ -63,6 +63,7 @@ TARGETS: dict[str, dict] = {
             "/{system}/{profile}/AppData/Local/ms-playwright-mcp/**/History*", "/{system}/{profile}/AppData/Local/ms-playwright-mcp/**/places.sqlite*",
             "/{system}/{profile}/AppData/Local/ms-playwright/daemon/**/History*", "/{system}/{profile}/.cache/chrome-devtools-mcp/**/History*",
             "/{system}/{profile}/**/antigravity-browser-profile/**/History*",
+            "/{system}/{profile}/AppData/Local/Temp/**/cursor-browser-history-*/history.sqlite*",          # a copy of the person's history
             "/{system}/{profile}/AppData/Roaming/Opera Software/*/History*",
             "/{system}/{profile}/Local Settings/Application Data/**/User Data/*/History*",
             "/{system}/{profile}/AppData/Roaming/Mozilla/Firefox/Profiles/*/places.sqlite*",
@@ -167,6 +168,7 @@ TARGETS: dict[str, dict] = {
             "/Users/*/Library/Caches/ms-playwright-mcp/**/History*", "/Users/*/Library/Caches/ms-playwright-mcp/**/places.sqlite*",
             "/Users/*/Library/Caches/ms-playwright/daemon/**/History*", "/Users/*/.cache/chrome-devtools-mcp/**/History*",
             "/Users/*/.gemini/**/antigravity-browser-profile/**/History*",
+            "/private/var/folders/*/*/T/cursor-browser-history-*/history.sqlite*",
             "/Users/*/Library/Application Support/BraveSoftware/*/*/History*",
             "/Users/*/Library/Application Support/Vivaldi/*/History*",
             "/Users/*/Library/Application Support/com.operasoftware.*/History*",

@@ -172,6 +172,7 @@ WINDOWS_PLACES = [
     "Windows/AppCompat/Programs/RecentFileCache.bcf", "WINDOWS/system32/wbem/Repository/FS/OBJECTS.DATA", "ProgramData/ssh/administrators_authorized_keys"]
 PROFILE_PLACES = [
     "NTUSER.DAT", "ntuser.dat.LOG1", "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/Visual Studio Code Host_history.txt", ".ssh/known_hosts",
+    "AppData/Local/Temp/cursor-browser-history-Ab12/history.sqlite",
     "AppData/Local/Google/Chrome Beta/User Data/Default/History-wal", "AppData/Local/Packages/X_1/LocalCache/Local/Arc/User Data/Default/History",
     "AppData/Local/Microsoft/Teams/EBWebView/Default/History", "AppData/Roaming/Opera Software/Opera Stable/History",
     "AppData/Local/Packages/Mozilla.Firefox_n/LocalCache/Roaming/Mozilla/Firefox/Profiles/a.default/places.sqlite-wal",

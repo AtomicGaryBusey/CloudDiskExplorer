@@ -104,7 +104,10 @@ CHROMIUM_VENDORS = [("/microsoft/edge", "Edge"), ("/microsoft edge", "Edge"), ("
                     ("/google/chrome", "Chrome"), ("/google-chrome", "Chrome"), ("/bravesoftware/", "Brave"),
                     ("/chromium/", "Chromium"), ("/opera software/", "Opera"), ("/com.operasoftware.", "Opera"),
                     ("/.config/opera", "Opera"), ("/vivaldi/", "Vivaldi"), ("/microsoft/copilot/", "Microsoft Copilot")]
-NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat", "index.dat")
+NAMES = ("History", "places.sqlite", "History.db", "WebCacheV01.dat", "index.dat", "history.sqlite")
+# Cursor copies the history of Chrome, Edge, Brave, Arc and Firefox to the temporary folder to count the visits to known web apps, and deletes the copy, or one
+# that was left, an hour later at the earliest (read in the program, 3.37.9, 2027-01-02). The browser that it is from is not in the name
+COPIED = [(re.compile(r"/cursor-browser-history-[^/]+/history\.sqlite$", re.IGNORECASE), "Cursor")]
 USER = re.compile(r"^/(?:users|documents and settings|home)/([^/]+)/", re.IGNORECASE)
 # Android keeps an app's data in /data/data/PACKAGE (account 0) and /data/user/N/PACKAGE, or without /data on an image of that volume
 # alone. A Chromium browser's profiles are in its app_chrome, app_sbrowser (Samsung), app_opera or the like
@@ -166,6 +169,11 @@ def snapshot_of(path: str) -> tuple[str, str] | None:
     return (f"{found[1]}/{found[3]}/{found[4]}", found[2]) if found else None
 
 
+def copied_by(path: str) -> str | None:
+    """The program that made this database as a copy of a person's history, as its folder and name say."""
+    return next((program for pattern, program in COPIED if pattern.search(path)), None)
+
+
 def driven_by(path: str) -> str | None:
     """The program that keeps this profile for an AI agent or a script, as the names of its folders say."""
     lower = path.lower()
@@ -196,6 +204,8 @@ def browser_of(path: str, profile: bool = False) -> str | None:
     if name == "places.sqlite":
         return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
                 else "Firefox")
+    if name == "history.sqlite" and (program := copied_by(path)):
+        return f"copied by {program}"
     if name == "history.db" and "/library/safari/" in lower:
         return "Safari"
     if name == "webcachev01.dat":
@@ -510,6 +520,7 @@ def _finish(events: list[Event], wanted: set, derive: bool = True, fragment_only
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
                                    transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns,
                                    modified_ns=e.modified_ns, state_local_ns=e.state_local_ns,
+                               visit_source=e.visit_source, from_device=e.from_device,
                                    search_from=f"decoded from the visit's URL: {where}"))
         events += found
     events = [e for e in events if e.kind in wanted]

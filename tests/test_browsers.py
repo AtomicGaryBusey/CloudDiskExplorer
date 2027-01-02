@@ -1809,3 +1809,80 @@ def test_a_synced_search_is_one_visit_in_the_count(tmp_path, monkeypatch):
     con.close()
     result = ops.run_browser_history(_session(tmp_path, monkeypatch, {CHROME: path.read_bytes()}), _opts(), lambda m: None)
     assert [(r["kind"], r["visit_source"]) for r in result.rows] == [("visit", browsers.SYNCED), ("search", browsers.SYNCED)] and result.summary["visit_sources"] == {browsers.SYNCED: 1}
+
+
+@pytest.mark.parametrize("url", ["https://www.google.com/search?q=words", "https://www.google.com/#q=words"])
+def test_a_search_decoded_from_an_address_keeps_the_mark_of_its_visit(tmp_path, monkeypatch, url):
+    """From a commit's security review: the search was given as one made here."""
+    make_safari(tmp_path / "s")
+    con = sqlite3.connect(tmp_path / "s")
+    con.execute("UPDATE history_items SET url=?", (url,))
+    con.execute("UPDATE history_visits SET origin=1")
+    con.commit()
+    con.close()
+    (tmp_path / "c").write_bytes(_history(tmp_path / "made", [(1, url)]))
+    con = sqlite3.connect(tmp_path / "c")
+    con.execute("DELETE FROM keyword_search_terms")
+    con.execute("CREATE TABLE visit_source(id INTEGER PRIMARY KEY,source INTEGER NOT NULL)")
+    con.execute("INSERT INTO visit_source VALUES (1,0)")
+    con.execute("ALTER TABLE visits ADD COLUMN originator_cache_guid TEXT")
+    con.execute("UPDATE visits SET originator_cache_guid='phone=='")
+    con.commit()
+    con.close()
+    _, safari, _ = _read(tmp_path / "s")
+    _, chrome, _ = _read(tmp_path / "c")
+    assert [(e.kind, e.visit_source, e.from_device) for e in safari] == [(kind, browsers.SAFARI_SYNCED, None) for kind in ("visit", "search")]
+    assert [(e.kind, e.visit_source, e.from_device) for e in chrome] == [(kind, browsers.SYNCED, "phone==") for kind in (("visit", "search") if "#" in url else ("visit",))]     # Chromium keeps the words of the other kind itself
+
+
+TEMP = "/Users/ann/AppData/Local/Temp/cursor-browser-history-Ab12Cd/history.sqlite"
+
+
+def test_the_copy_of_a_history_that_cursor_left(tmp_path, monkeypatch):
+    """The visits that Ann's own histories have too are marked, whichever browser they are of; Bob's history does not count."""
+    made = {"/Users/ann/AppData/Local/Google/Chrome/User Data/Default/History": [A], "/Users/bob/AppData/Local/Google/Chrome/User Data/Default/History": [B], TEMP: [A, B]}
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    result = ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None)
+    rows = [(r["url"], r["browser"], r["user"], r["same_as"]) for r in result.rows if r["copied_by"] == "Cursor"]
+    assert rows == [(A[1], "Chromium-based (copied by Cursor)", "ann", list(made)[0]), (B[1], "Chromium-based (copied by Cursor)", "ann", None)]
+    assert (result.summary["program_copies"], result.summary["only_in_program_copies"]) == (1, 1) and "older_copies" not in result.summary and "same_as" not in result.summary
+    assert any("by Cursor: 1 event(s) that are in no history read here" in n for n in result.notes) and "driven_by" not in result.summary
+    once = [r["url"] for r in ops.run_browser_history(session, _opts(kinds=["visit"], visits_once=True), lambda m: None).rows if r["copied_by"]]
+    assert once == [B[1]]
+
+
+def test_the_copy_in_a_mac_s_temporary_folder_can_be_of_any_account(tmp_path, monkeypatch):
+    made = {"/Users/bob/Library/Application Support/Google/Chrome/Default/History": [A], "/private/var/folders/ab/cd/T/cursor-browser-history-x/history.sqlite": [A, B]}
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    rows = [(r["url"], r["user"], r["same_as"]) for r in ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None).rows if r["copied_by"]]
+    assert rows == [(A[1], None, list(made)[0]), (B[1], None, None)]
+
+
+def test_cursor_s_copy_of_firefox_and_other_files_of_that_name(tmp_path, monkeypatch):
+    make_firefox(tmp_path / "f")
+    session = _session(tmp_path, monkeypatch, {TEMP: (tmp_path / "f").read_bytes(), "/Users/ann/app/history.sqlite": _history(tmp_path / "h", [A])})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert {(r["browser"], r["copied_by"]) for r in result.rows} == {("Firefox (copied by Cursor)", "Cursor")} and result.summary["databases"] == 1
+
+
+def test_what_is_left_out_is_counted_for_each_kind_of_copy(tmp_path, monkeypatch):
+    made = {f"{EDGE}/Default/History": [A], f"{EDGE}/Snapshots/158.0/Default/History": [A, B], TEMP.replace("/ann/", f"/{browsers.user_of(EDGE + '/')}/"): [A, B]}
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    result = ops.run_browser_history(session, _opts(kinds=["visit"], visits_once=True), lambda m: None)
+    assert len(list(result.rows)) == 2
+    older, copied = (next(n for n in result.notes if words in n) for words in ("older copies that the browser made", "copies of a person's history"))
+    assert older.endswith("; visits_once: 1 of them left out") and copied.endswith("; visits_once: 2 of them left out")
+
+
+def test_a_search_that_only_the_program_s_copy_has_is_not_put_with_one_that_is_still_there(tmp_path, monkeypatch):
+    url = "https://www.google.com/search?q=same"
+    made = {"/Users/ann/AppData/Local/Google/Chrome/User Data/Default/History": [(1, url)], TEMP: [(1, url), (2, url)]}
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    rows = [bool(r["same_as"]) for r in ops.run_browser_history(session, _opts(kinds=["search"]), lambda m: None).rows if r["copied_by"]]
+    assert sorted(rows) == [False, True]
+
+
+def test_a_folder_that_is_named_gives_no_other_program_s_history_sqlite(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {TEMP: _history(tmp_path / "a", [A]), "/Users/ann/app/history.sqlite": _history(tmp_path / "b", [B])})
+    rows = list(ops.run_browser_history(session, _opts(path=["/Users/ann"]), lambda m: None).rows)
+    assert {r["url"] for r in rows} == {A[1]}

@@ -3712,6 +3712,11 @@ because it was old. A note gives the number of these rows for each copy.
 - An agent can also use the profile of a person. Only the agent that is built into Chrome marks its visits (see below).
 - browser-use can begin with a copy of the profile of a person. The visits in it can then be from before the agent used it.
 
+**A copy that Cursor made.** The AI editor Cursor can copy the history of other browsers to the temporary folder of the account
+(`cursor-browser-history-*/history.sqlite`). It deletes the copy later, but a copy can be left. cdexp reads it, and `copied_by` is then `Cursor`.
+**These are visits of the person, not of an AI agent.** `same_as` names a history of this account that has the same event.
+A row without `same_as` was removed from the history since, or is from a browser whose history is not on the volume.
+
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by
 the AI agent that is built into Chrome. Safari marks a synced visit. Apple does not document this mark, so cdexp takes its meaning from the APOLLO project.

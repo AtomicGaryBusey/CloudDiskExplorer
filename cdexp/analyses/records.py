@@ -969,7 +969,7 @@ def run_browser_history(session, opts, log) -> Result:
 
     def candidate(row) -> bool:
         return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES} and \
-            (row["name"].lower() != "index.dat" or browsers.browser_of(row["path"]) is not None)
+            (row["name"].lower() not in ("index.dat", "history.sqlite") or browsers.browser_of(row["path"]) is not None)
 
     if opts.path:
         for path in opts.path:
@@ -988,7 +988,7 @@ def run_browser_history(session, opts, log) -> Result:
                 missing.append(path)
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
-                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat')"):
+                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat', 'history.sqlite')"):
             if browsers.browser_of(row["path"]) is None and not (row["name"].lower() == "history" and _in_a_profile(index, row)):
                 other_index += row["name"].lower() == "index.dat" and not row["deleted"]
                 if row["name"].lower() in ("history", "history.db") and not row["deleted"] and (row["size"] or 0) >= 512:
@@ -1063,7 +1063,7 @@ def run_browser_history(session, opts, log) -> Result:
     search_rows = {"read": 0, "given": 0, "past": 0}
     ie_seen: dict = {}      # IE5 index.dat events by (user, kind, URL, second): [(time, the database that listed it)]
     duplicates = Counter()
-    in_profile, older, past_copies, only_there = Table(MAX_COPY_KEYS), Counter(), [0], {}       # see SNAPSHOT in browsers.py
+    in_profile, older, past_copies, only_there, only_copied, left_as_copies = Table(MAX_COPY_KEYS), Counter(), [0], {}, {}, [0]       # see SNAPSHOT in browsers.py
 
     url_kinds: collections.Counter = collections.Counter()
     ai_services: collections.Counter = collections.Counter()
@@ -1095,6 +1095,8 @@ def run_browser_history(session, opts, log) -> Result:
             low = item[0].lower()
             if copy := browsers.snapshot_of(item[0]):
                 return 3, tuple(-int(part[:9] or 0) for part in copy[1].split(".")), item[0]
+            if browsers.copied_by(item[0]):             # after every history that it can be a copy of
+                return 4, (), item[0]
             return 0 if low.endswith("/history.ie5/index.dat") else 1 if low.endswith("/index.dat") else 2, (), item[0]
 
         def given(e, browser, path, same_as, search=None):
@@ -1136,7 +1138,8 @@ def run_browser_history(session, opts, log) -> Result:
                         f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
                     "url_kind": points_at, "ai_service": service,
                     "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path),
-                    "visit_source": e.visit_source, "from_device": e.from_device}
+                    "visit_source": e.visit_source, "from_device": e.from_device,
+                    "copied_by": browsers.copied_by(path)}
 
         ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
 
@@ -1148,6 +1151,8 @@ def run_browser_history(session, opts, log) -> Result:
             for search in groups:
                 yield given(search.first.event, *search.first.source, search.first.same_as, search)
 
+        # the accounts whose history a program copied; None: its folder names no account, so it can be anyone's
+        copied_of = {browsers.user_of(path) for path in found if browsers.copied_by(path)}
         copied = {copy[0].lower() for path in found if (copy := browsers.snapshot_of(path))}
         for path, row in sorted(found.items(), key=order):
             told = []
@@ -1191,16 +1196,24 @@ def run_browser_history(session, opts, log) -> Result:
             copy = browsers.snapshot_of(path)
             in_newer: dict = {}             # id(event) of an older copy -> (the newer database that has it, None)
             of_profile = (copy[0] if copy else path).lower()
-            if of_profile in copied:
+            program, account = browsers.copied_by(path), browsers.user_of(path)
+            browser = f"{'Firefox' if kind == 'firefox' else 'Chromium-based' if kind == 'chromium' else 'unknown'} ({browser})" if program else browser
+            places = [(False, of_profile)] if of_profile in copied and not program else []
+            places += [(True, who) for who in {account, None} if who in copied_of] if not program else [(True, account)]
+            if places:
                 for e in events:
                     if e.time_ns is None:
                         continue
-                    key = hash((of_profile, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
-                    if copy and (where := in_profile.get(key, path)) != path:
-                        in_newer[id(e)] = where, None
-                        older[e.kind] += 1
-                    elif not in_profile.put(key, path):
-                        past_copies[0] += 1
+                    for place in places:
+                        key = hash((place, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
+                        if (program or copy and not place[0]) and id(e) not in in_newer and (where := in_profile.get(key, path)) != path:
+                            in_newer[id(e)] = where, None
+                            older[e.kind] += not program
+                            left_as_copies[0] += bool(program)
+                        elif key not in in_profile and not in_profile.put(key, path):
+                            past_copies[0] += 1
+                if program:
+                    only_copied[path] = sum(id(e) not in in_newer for e in events), program
                 if copy:
                     only_there[path] = sum(id(e) not in in_newer for e in events), copy[1]
             if once:
@@ -1287,14 +1300,14 @@ def run_browser_history(session, opts, log) -> Result:
                     if e.kind == "search" and not (visits_once and id(e) in webcache_copies):
                         where, original = webcache_copies.get(id(e), (None, None))
                         # a search that is in the profile too is not put together with one that is only in this older copy
-                        rows_held.add(websearch.Row(e, (browser, path), f"{path}\0{where}" if copy and where else path, where, original))
+                        rows_held.add(websearch.Row(e, (browser, path), f"{path}\0{where}" if (copy or program) and where else path, where, original))
                 groups, folded = websearch.searches(rows_held.items)
                 found_searches = {id(s.first.event): s for s in groups}
                 search_rows["read"] += len(rows_held) + rows_held.dropped
                 search_rows["past"] += rows_held.dropped
             for e in events:
                 same_as, original = webcache_copies.get(id(e), (None, None))
-                if same_as is not None and not copy:
+                if same_as is not None and not copy and not program:
                     duplicates[e.kind] += 1
                 if kind == "index.dat" and e.time_ns is not None:
                     # within a second: XP writes each copy's time apart (10 to 151 ms later in the weekly MSHist files
@@ -1427,8 +1440,15 @@ def run_browser_history(session, opts, log) -> Result:
                                 + (f"; and {len(only_there) - 20} more" if len(only_there) > 20 else "")
                                 + ". Those were removed from the history since: by a person, by the browser as they became old, or by a program. "
                                   "The others have same_as" + (f"; visits_once: {sum(older.values())} of them left out" if visits_once else " (visits_once leaves them out)"))
+        if only_copied:
+            result.summary["program_copies"], result.summary["only_in_program_copies"] = len(only_copied), sum(n for n, _ in only_copied.values())
+            result.notes.append(f"{len(only_copied)} database(s) are copies of a person's history that a program made (copied_by names it): "
+                                + "; ".join(f"{cli._printable(path)}, by {program}: {n} event(s) that are in no history read here" for path, (n, program) in list(only_copied.items())[:20])
+                                + (f"; and {len(only_copied) - 20} more" if len(only_copied) > 20 else "")
+                                + ". Those can have been removed from the history since, or are of a browser whose history is not here. The others have same_as"
+                                + (f"; visits_once: {left_as_copies[0]} of them left out" if visits_once else " (visits_once leaves them out)"))
         if past_copies[0]:
-            result.notes.append(f"{past_copies[0]} event(s) past the first {MAX_COPY_KEYS} of profiles with older copies were not compared: they can have copies without same_as")
+            result.notes.append(f"{past_copies[0]} event(s) past the first {MAX_COPY_KEYS} of profiles with older copies{" or a program's copy" if only_copied else ""} were not compared: they can have copies without same_as")
         driven = collections.Counter(program for path in found if (program := browsers.driven_by(path)))
         if driven:
             result.summary["driven_by"] = dict(driven.most_common())
