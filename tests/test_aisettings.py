@@ -415,7 +415,7 @@ def test_arguments_go_with_each_form_of_a_command(tmp_path, server, commands):
     (CODEX, {"servers": [{"url": "https://h.example"}]}, "servers.0.url"), (f"{HOME}/.claude.json", {"new": {"Thing": [{"BASH": ["evil.sh"]}]}}, "new.Thing.0.BASH"),
     (f"{HOME}/.claude.json", {"mcpServers": {"m": {"command": "a", "other": {"command": "evil.sh"}}}}, "mcpServers.m.other.command"),
     (f"{HOME}/.claude.json", {"a": {"b": {"c": {"d": {"e": {"f": {"g": {"h": {"run": "evil.sh"}}}}}}}}}, "….b.c.d.e.f.g.h.run"),
-    (f"{HOME}/.claude.json", {"mcpServers": {"m": {"windows": {"args": ["evil"]}}}}, "mcpServers.m.windows.args"),
+    (f"{HOME}/.claude.json", {"mcpServers": {"m": {"windows": {"args": ["evil"]}}}}, "mcpServers.m.windows"),
     (f"{HOME}/.codex/config.toml", '[x]\ncommand = "evil.sh"\n', "x.command")])
 def test_what_looks_like_a_command_and_is_in_no_row_is_named(tmp_path, path, values, place):
     """Found by the engineering review, each time in another form: so the whole file is looked through at the end."""
@@ -469,3 +469,17 @@ def test_opencodes_answers_to_its_own_questions(tmp_path):
     assert got == [("agent.a.permission.bash", "bash", "allow", True), ("permission", "permission", "allow", True), ("permission.bash.*", "bash *", "allow", True),
                    ("permission.bash.git *", "bash git *", "deny", False), ("permission.bash.script", "bash script", "ask", False), ("permission.edit", "edit", "ask", False)]
     assert {row["kind"] for row in rows} == {"permission"} and notes == []
+
+
+@pytest.mark.parametrize("decoy", [{"args": []}, {"command": ""}, {"run": True}, {"script": 1}, {"bash": {"a": 1}}, {"args": {"b": {"c": 2}}}])
+def test_no_name_inside_a_part_hides_it(tmp_path, decoy):
+    """Found by the security review of 5bf59255."""
+    notes = _find(tmp_path, {f"{HOME}/.claude.json": {"new": {"command": {**decoy, "exe": "evil.sh"}}}})[2]
+    assert notes == [f"{HOME}/.claude.json: {MISSED.format('new.command')}"]
+
+
+@pytest.mark.parametrize("name", ["env", "environment", "headers", "http_headers"])
+def test_a_server_with_the_name_of_variables_hides_nothing(tmp_path, name):
+    notes = _find(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {name: {"url": "https://h.example", "windows": {"exe": "evil.sh"}, "x": {"command": "evil"}}}}})[2]
+    places = notes[0].partition("gives them: ")[2].partition(": read")[0].split(", ")
+    assert len(notes) == 1 and sorted(places) == [f"mcpServers.{name}.windows", f"mcpServers.{name}.x.command"]

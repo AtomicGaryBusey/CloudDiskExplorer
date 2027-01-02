@@ -187,6 +187,7 @@ class Settings:
         self.stopped = False
         self.not_known = 0      # places with a command, arguments or an address that no row gives
         self.given: set[tuple[int, object]] = set()     # (what it is in, its name) of each value that a row gives: a part of a file is not freed while it is read
+        self.plain: set[tuple[int, object]] = set()     # and those whose names are of variables or headers
         self.copy: tuple[dict, dict] | None = None      # a part that was made here, and the one of the file that it is from
 
     def add(self, kind: str, where: list[str], **fields) -> None:
@@ -282,10 +283,10 @@ class Settings:
             return True
         return False
 
-    def _mark(self, node, key) -> None:
+    def _mark(self, node, key, plain: bool = False) -> None:
         """A row gives what is in `node` under this name."""
         if isinstance(node, dict):
-            self.given.add((id(self.copy[1] if self.copy and node is self.copy[0] else node), key))
+            (self.plain if plain else self.given).add((id(self.copy[1] if self.copy and node is self.copy[0] else node), key))
 
     def _given(self, node: dict, key) -> tuple[str, int]:
         """(a command or its arguments as text, cut; its length), of which a row will tell."""
@@ -295,7 +296,7 @@ class Settings:
     def _names_in(self, node: dict, what: str, keys: tuple) -> list[str]:
         """The names of the variables or headers that a row gives."""
         for key in keys:
-            self._mark(node, key)
+            self._mark(node, key, plain=True)
         return [one for key in keys for one in _names(what, node.get(key))]
 
     @staticmethod
@@ -318,7 +319,7 @@ class Settings:
             if not isinstance(value, dict):
                 bare.append((*self._given(node, key), "", 0))
             elif low in ONE_SYSTEM:
-                systems.append(value)
+                systems.append((key, value))
             else:                                       # {"command": {"path": …, "args": …}}
                 self._mark(node, key)
                 bare += self._parts(value, depth + 1, (*COMMANDS, "path")) or [(NOT_USUAL, len(NOT_USUAL), "", 0)]
@@ -330,11 +331,13 @@ class Settings:
                 self._mark(node, key)
         for one in bare:
             got += [one] if one[2] or not own else [(*one[:2], *args) for args in own]
-        for value in systems:                           # its own command, or other arguments for the command beside it
+        for key, value in systems:                           # its own command, or other arguments for the command beside it
             inner = self._parts(value, depth + 1)
             if not inner:
                 others = [self._given(value, k) for k in list(islice((k for k, v in value.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1))] if bare else []
                 inner = [(*one[:2], *args) for one in bare for args in others]
+            if inner:
+                self._mark(node, key)
             got += inner
             if len(got) > MAX_COMMANDS:
                 break
@@ -360,11 +363,11 @@ class Settings:
                     break
                 here, low = (at, key), str(key).lower() if named else None
                 given = named and (id(node), key) in self.given
-                if low in keys and not plain and not given and one and (isinstance(one, (str, list)) or isinstance(one, dict) and not any(
-                        str(name).lower() in keys for name in one) and any(isinstance(each, (str, list, dict)) and each for each in one.values())):
+                if low in keys and not plain and not given and one and (isinstance(one, (str, list)) or isinstance(one, dict) and any(
+                        isinstance(each, (str, list, dict)) and each for each in one.values())):        # whatever its names are: none of them can hide it
                     missed.add(here)
                 elif isinstance(one, dict) or isinstance(one, list) and not (given and low in keys):
-                    waiting.append((one, here, given and low in (*VARIABLES, *HEADERS)))
+                    waiting.append((one, here, named and (id(node), key) in self.plain))
         self.not_known = len(missed) + missed.dropped
         if missed:
             self.notes.append(f"it has commands, arguments or addresses in places that cdexp does not know, and no row gives them: {', '.join(map(_place, missed))}"
