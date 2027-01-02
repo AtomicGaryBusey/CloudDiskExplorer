@@ -20,6 +20,7 @@ import struct
 import types
 
 import pytest
+from urllib.parse import quote
 from workcount import at_most
 
 from cdexp import browsers, cli, files, ops
@@ -1681,3 +1682,30 @@ def test_tor_folders_are_a_few_and_each_once(tmp_path, monkeypatch):
     monkeypatch.setattr(browsers, "MAX_TOR", 1)
     found, more = browsers.tor_browsers(index)
     assert len(found) == 1 and more is True
+
+
+@pytest.mark.parametrize(("url", "terms", "known"), [
+    ("https://www.google.co.jp/search?ie=Shift_JIS&q={}".format(quote("日本語 検索".encode("cp932"))), "日本語 検索", "read as cp932, which the address names"),
+    ("https://search.yahoo.co.jp/search?p={}&ei=EUC-JP".format(quote("日本語".encode("euc_jp"))), "日本語", "read as euc_jp, which the address names"),
+    ("https://www.google.co.jp/search?ie=ISO-2022-JP&q={}".format(quote("日本語".encode("iso2022_jp"))), "日本語", "read as iso2022_jp"),
+    ("http://www.baidu.com/s?wd={}".format(quote("电脑 取证".encode("gbk"))), "电脑 取证", "read as gb18030, which is a guess"),
+    ("http://www.baidu.com/s?ie=utf-8&wd={}".format(quote("电脑")), "电脑", None),
+    ("http://yandex.ru/yandsearch?text={}".format(quote("отчёт".encode("cp1251"))), "отчёт", "read as cp1251, which is a guess"),
+    ("http://yandex.ru/yandsearch?text={}".format(quote("отчёт")), "отчёт", None),
+    ("http://www.google.de/search?q=caf%E9", "café", "read as cp1252, which is a guess"),
+    ("https://www.google.com/search?ei=AbCdEf-12&q=caf%C3%A9+au+lait", "café au lait", None),
+    ("https://www.google.com/search?ie=ISO-8859-1&q=plain", "plain", None),
+    ("https://www.google.com/search?ie=Shift_JIS&q=%E3%81%82%E3%81%82%FF", "ああ\ufffd", None),                    # not that, and UTF-8 but for one byte
+    ("https://www.google.com/search?ie=windows-1253&q=%D2x", "Òx", "read as cp1252, which is a guess"),   # cp1253 has no such letter
+    ("https://www.google.com/search?ie=utf-7&q=%2BAGEA&x=1", "+AGEA", None), ("https://www.google.com/search?q=&q=b&q=c", "b", None),
+    ("https://www.google.com/search?ie=Shift_JIS&q=a#ie=windows-1251&q={}".format(quote("отчёт".encode("cp1251"))), "отчёт", "in the fragment, read as cp1251")])
+def test_the_words_of_a_search_in_the_character_set_of_its_address(url, terms, known):
+    found, where = browsers.search_match(url)
+    assert found == terms and (known in where if known else "read as" not in where)
+    "\n".join((found, where)).encode("utf-8")
+
+
+def test_a_search_in_the_fragment_in_an_old_character_set_still_names_the_earlier_one():
+    url = "https://www.google.com/search?q=before#ie=windows-1251&q={}".format(quote("отчёт".encode("cp1251")))
+    assert "'before'" in browsers.earlier_in_query(url) and "'отчёт'" in browsers.earlier_in_query(url)
+    assert browsers.search_match("https://www.google.com/search?" + "a=1&" * 200 + "q=x") == (None, None)

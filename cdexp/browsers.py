@@ -64,6 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from . import codepages
 from .bounded import Distinct
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -521,6 +522,11 @@ SEARCH_ENGINES = [
 ]
 
 
+# The character set of an address that names none, at engines that long had another than UTF-8 in their country
+OLD_PAGES = ((re.compile(r"(?:^|\.)baidu\.com$"), "gb18030"), (re.compile(r"(?:^|\.)yandex\."), "cp1251"), (re.compile(r"(?:^|\.)yahoo\.co\.jp$"), "euc_jp"))
+NAMES_ENCODING = ("ie", "ei", "enc", "charset")         # parameters that name the character set of a search's words; ei is something else at Google
+
+
 # Registrable domains that serve advertisements or measure visits, and nothing a person goes to: a browser that records a
 # page's frames as visits (Internet Explorer) fills with them. Kept short: a company whose site people also visit at the
 # same domain (criteo.com, outbrain.com, taboola.com) is here only by a host name of its ad service, if at all.
@@ -699,7 +705,7 @@ def earlier_in_query(url: str | None) -> str | None:
     MCP server's round r1112: "intellectual property theft" beside ...q=information+leakage+cases... read as a
     wrong pairing). None for any other URL."""
     terms, where = search_match(url)
-    if not terms or not (where or "").endswith("fragment"):
+    if not terms or ", in the fragment" not in (where or ""):
         return None
     from urllib.parse import urlsplit
 
@@ -730,12 +736,48 @@ def title_of_another_search(title: str | None, terms: str | None) -> str | None:
             f"title, which a later search in the same page set")
 
 
+def _query_fields(query: str) -> dict[str, bytes]:
+    """{name: the bytes of its first value that is not empty} of a query string; ValueError where it has more than 200 fields."""
+    from urllib.parse import unquote_plus, unquote_to_bytes
+
+    if query.count("&") >= 200:
+        raise ValueError("more fields than a search page's query has")
+    out: dict[str, bytes] = {}
+    for field in query.split("&"):
+        name, _, value = field.partition("=")
+        if value:
+            out.setdefault(unquote_plus(name), unquote_to_bytes(value.replace("+", " ").encode("utf-8", "replace")))
+    return out
+
+
+def _search_words(raw: bytes, host: str, fields: dict[str, bytes]) -> tuple[str, str]:
+    """(the words of a search, how their character set is known, "" for UTF-8). Each engine and each time had its own: the address names it (ie=), or
+    the bytes are UTF-8 throughout, or it is a guess."""
+    if raw.isascii() and b"\x1b" not in raw:           # (ISO-2022-JP is ASCII with escapes)
+        return raw.decode("ascii"), ""
+    for name in NAMES_ENCODING:
+        codec = codepages.codec(fields.get(name, b"").decode("ascii", "replace"))
+        if codec and codec != "utf-8":
+            try:
+                words = codepages.HALF.sub("\ufffd", raw.decode(codec))
+            except ValueError:
+                break                       # the address is wrong about it
+            if re.search("[\uf8f0-\uf8f3]", words):         # Python's private letters for bytes that are none
+                break
+            return words, f", read as {codec}, which the address names"
+    text, guess = codepages.guessed(raw)
+    if not guess:
+        return text, ""
+    codec = next((codec for pattern, codec in OLD_PAGES if pattern.search(host)), None)
+    return (codepages.text(raw, codec) if codec else text), f", read as {codec or 'cp1252'}, which is a guess: the address names no character set"
+
+
 def search_match(url: str | None) -> tuple[str | None, str | None]:
     """(the terms of a search, where in `url` they are: "HOST's NAME parameter, in the query" or "... the fragment"),
     when `url` is a known search engine's results page; else (None, None)."""
     if not url or "?" not in url and "#" not in url:
         return None, None
-    from urllib.parse import parse_qs, urlsplit
+    from urllib.parse import urlsplit
 
     try:
         parts = urlsplit(url[:8192])
@@ -749,13 +791,14 @@ def search_match(url: str | None) -> tuple[str | None, str | None]:
         # query string (search?q=earlier...#q=latest, the cdexp MCP server's round 32 on the Data Leakage PC)
         for query, part in ((parts.fragment, "fragment"), (parts.query, "query")):
             try:
-                values = parse_qs(query, max_num_fields=200)
+                values = _query_fields(query)
             except ValueError:            # more fields than that: not a search page's query
                 continue
             for name in names:
-                terms = " ".join((values.get(name) or [""])[0].split())
+                words, known = _search_words(values.get(name, b""), host, values)
+                terms = " ".join(words.split())
                 if terms:
-                    return terms[:1000], f"{host}'s {name} parameter, in the {part}"
+                    return terms[:1000], f"{host}'s {name} parameter, in the {part}{known}"
     return None, None
 
 
