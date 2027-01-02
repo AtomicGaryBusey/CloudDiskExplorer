@@ -308,7 +308,7 @@ def run_lnk(session, opts, log) -> Result:
                                 + "; give a folder as PATH, or --all, to read them")
         result.notes.append(f"{len(found)} shortcut file(s); times are UTC: target_* from the shortcut's header (the "
                             f"target's times when the shortcut was last written), lnk_* the .lnk file's own (from "
-                            f"the index); ANSI strings read as Windows-1252; drive_type, volume_serial and "
+                            f"the index); drive_type, volume_serial and "
                             f"volume_label are the shortcut's own record of the target's volume (its LinkInfo "
                             f"VolumeID), as Windows saw it when it wrote the shortcut: a USB drive that does not "
                             f"report itself as removable is \"fixed\"; "
@@ -396,7 +396,7 @@ def run_jumplists(session, opts, log) -> Result:
                                 f"file are not rows of their own: `times` says how many of each the file holds")
         result.notes.append(f"{len(found)} jump list file(s); times are UTC; mru_position is the entry's place in "
                             f"DestList (0 first); access_count is recorded from DestList version 2 (Windows 10) on; "
-                            f"application is from a short table of common AppIDs; ANSI strings read as Windows-1252")
+                            f"application is from a short table of common AppIDs")
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 
@@ -465,9 +465,7 @@ def run_shellbags(session, opts, log) -> Result:
                             f"folder's NTFS created time read against its shell item's agrees), rounded up to 2 "
                             f"seconds. On a FAT or exFAT volume, which records its writer's local clock, Windows "
                             f"converted that to UTC by the machine's zone when it read it. A modified time before the "
-                            f"created time is a copy's: a copy keeps the modified time and gets a new created time. "
-                            f"A name kept only in ANSI (a share's, a drive's, an item with no long name) is read as "
-                            f"Windows-1252: the code page it was written in is not recorded")
+                            f"created time is a copy's: a copy keeps the modified time and gets a new created time")
         result.notes.extend(_ops.not_read_paths(session, missing))
         result.notes.extend(problems)
 

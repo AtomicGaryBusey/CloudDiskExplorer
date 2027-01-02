@@ -1773,29 +1773,48 @@ class Session:
         if self._zone is ...:
             from . import zoneofrecord
 
-            base = self.index_path.parent
-
-            def others():
-                for vol in volumes(self.disk, detect=False):
-                    path = base / index_file_name(vol.label)
-                    if vol.label == self.volume.label or not path.exists():
-                        continue
-
-                    def opener(vol=vol, path=path):
-                        index = open_index(path)
-                        try:
-                            if not index.complete:
-                                raise ValueError("an index being built")
-                            if other_kind(index.meta(), vol) or other_source(index.meta(), self.disk):
-                                raise ValueError("an index of what an earlier build took the volume for")
-                            return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
-                        except BaseException:   # resolve closes the index it is given; this one it never got
-                            index.db.close()
-                            raise
-                    yield opener
             self._zone = zoneofrecord.resolve(CONFIG, self.disk_name, self.volume.label, self.volume, self.disk,
-                                              self.index, others())
+                                              self.index, self.other_indexes())
         return self._zone
+
+    def other_indexes(self):
+        """For each other volume of the disk that is indexed, a function that gives (label, volume, disk, index). Who calls it closes the index."""
+        base = self.index_path.parent
+        for vol in volumes(self.disk, detect=False):
+            path = base / index_file_name(vol.label)
+            if vol.label == self.volume.label or not path.exists():
+                continue
+
+            def opener(vol=vol, path=path):
+                index = open_index(path)
+                try:
+                    if not index.complete:
+                        raise ValueError("an index being built")
+                    if other_kind(index.meta(), vol) or other_source(index.meta(), self.disk):
+                        raise ValueError("an index of what an earlier build took the volume for")
+                    return vol.label, get_volume(self.disk, vol.label, keys=self.keys), self.disk, index
+                except BaseException:   # who calls it closes the index it is given; this one it never got
+                    index.db.close()
+                    raise
+            yield opener
+
+    def code_pages(self) -> dict | None:
+        """The code pages of this volume's Windows, or of the one on another indexed volume of the disk (ansi.of_volume)."""
+        from . import ansi
+
+        found = ansi.of_volume(self.volume, self.disk, self.index)
+        for other in () if found else self.other_indexes():
+            try:
+                label, volume, disk, index = other()
+            except Exception:
+                continue
+            try:
+                found = ansi.of_volume(volume, disk, index)
+            finally:
+                index.db.close()
+            if found:
+                return {**found, "source": f"{found['source']} on volume {label}"}
+        return found
 
     def indexed_volumes(self) -> list:
         """(label, disk offset, size, run) of each volume one range of the disk holds, as ops.place_findings takes

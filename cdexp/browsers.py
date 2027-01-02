@@ -64,7 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from . import codepages
+from . import ansi, codepages
 from .bounded import Distinct
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -1047,7 +1047,7 @@ def read_index_dat(data: bytes, notes: list[str], kinds) -> list[Event]:
         if not 0x58 <= where < len(record):
             continue
         stop = record.find(b"\x00", where, where + MAX_INDEX_URL)
-        url, user = webcache_url(record[where:stop if stop >= 0 else where + MAX_INDEX_URL].decode("cp1252", "replace"))
+        url, user = webcache_url(ansi.text(record[where:stop if stop >= 0 else where + MAX_INDEX_URL]))
         if not url:
             continue
         number = (at - INDEX_HEADER) // INDEX_BLOCK

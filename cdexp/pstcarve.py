@@ -20,7 +20,7 @@ import re
 import struct
 import zlib
 
-from . import codepages
+from . import ansi, codepages
 
 MAX_STORE = 2 << 30
 MAX_INFLATED = 128 << 10        # bytes a compressed block may inflate to (a heap's page map offset is 16 bits)
@@ -244,7 +244,7 @@ def _decode(kind: int, data: bytes):
     if kind == PT_STRING:
         return data[:2 * MAX_TEXT].decode("utf-16-le", "replace")
     if kind == PT_STRING8:
-        return data[:MAX_TEXT].decode("cp1252", "replace")
+        return ansi.text(data[:MAX_TEXT])
     return data[:MAX_TEXT]
 
 

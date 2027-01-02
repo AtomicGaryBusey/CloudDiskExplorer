@@ -28,10 +28,10 @@ import uuid
 
 from dissect.cstruct import cstruct
 
+from . import ansi as ansi_page
 from .names import decode_utf16, escape_lone_surrogates
 
 MAX_ITEMS = 512        # shell items in one list (a path deeper than this is not a real one)
-CODE_PAGE = "cp1252"   # the system code page an ANSI name was written in is not recorded; read as Windows-1252
 
 bag_def = """
 enum ROOTFOLDER_ID : uint8 {
@@ -380,13 +380,9 @@ def dos_ns(value: int) -> int | None:
 
 
 def ansi(raw: bytes) -> str:
-    """An ANSI string in CODE_PAGE, the five bytes it does not define (0x81, 0x8D, 0x8F, 0x90, 0x9D) as the control
-    characters of the same numbers, as Windows reads them: every byte can be told from the text, so a name written in
-    another code page can be read again in that one."""
-    try:
-        return raw.decode(CODE_PAGE)
-    except UnicodeDecodeError:
-        return "".join(bytes([b]).decode(CODE_PAGE, "ignore") or chr(b) for b in raw)
+    """A string in the system's ANSI code page (ansi.py). In a page of single bytes, those that it does not define (in Windows-1252 0x81, 0x8D, 0x8F,
+    0x90, 0x9D) are the control characters of the same numbers, as Windows reads them: every byte can be told from the text."""
+    return ansi_page.text(raw)
 
 
 def _wide(fh) -> str:

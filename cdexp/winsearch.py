@@ -13,7 +13,7 @@ plain. Windows 7's indexed text (System_Search_AutoSummary) is scrambled: each b
 XORed with a mask from 0x05000113 XOR the value's length, and with its own index, as libyal's libesedb documents it
 (Joachim Metz). Its first byte then says how the rest is kept, as libesedb's esedbtools/windows_search.c reads it: bit 1, XPRESS
 Huffman ([MS-XCA] 2.2) after a 16-bit size; then 0, UTF-16 compressed in runs ([count][high byte][count low
-bytes] ...); 1, 8-bit text in the system's code page (Windows-1252 here, libesedb's default); 4, narrow text.
+bytes] ...); 1, 8-bit text in the system's code page (ansi.py); 4, narrow text.
 
 A database whose header says it was not shut down cleanly (the service was running) is read as its pages are: changes
 only in its transaction logs (MSS*.log) are not applied, and a note says so. Windows 11 keeps the index in a SQLite
@@ -25,7 +25,7 @@ from __future__ import annotations
 import re
 import struct
 
-from . import xpress
+from . import ansi, xpress
 from .names import decode_utf16
 from .unread import unanswered
 
@@ -90,8 +90,8 @@ def text(raw) -> str | None:
     kind &= ~2
     if kind == 0:
         result = _runs(body)
-    elif kind == 1:                 # 8-bit text in the system's code page (libesedb's default: Windows-1252)
-        result = body[:MAX_TEXT].decode("cp1252", "replace")
+    elif kind == 1:                 # 8-bit text in the system's code page
+        result = ansi.text(body[:MAX_TEXT])
     elif kind == 4:                 # uncompressed narrow text, as libesedb exports it
         result = body[:MAX_TEXT].decode("utf-8", "replace")
     else:

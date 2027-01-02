@@ -296,6 +296,7 @@ A background task: an index build, an export, or an analysis.
 
 | Field | Type | Meaning |
 |---|---|---|
+| `old_texts` | object | In the result summary only. The texts that are not in Unicode and do not say their character set: `texts` (how many), `encoding` (the one that they were read in), `basis` (`system`: the code page of the disk's Windows; `guessed`: no Windows was found), and `source` (the path of the `SYSTEM` file, or `null`). Absent if there are none (feature `old-texts`) |
 | `source_failures` | object | The disk's source did not answer: `reads`, `files`, `paths` (the first 100), `index_folders` (folders that the index could not list: build it again with `rebuild`), and `stopped` and `stopped_reason` (`source-gone`, `files-in-a-row`; treat any other word as "ended early"). `files_at_least` marks more than 1,000,000 files, and `later_error` gives an error that came after. After an early end, later data was not looked at, and summary values that are set at the end are **absent, not 0**. The result summary has the same, and its first note starts `INCOMPLETE:`. Damage of the disk is not in this field |
 | `read_failures` | number | Reads that failed after every retry: what they held is missing from the rows. Run the job again |
 | `failed_reads` | array | With `read_failures`: `source`, `file` (a short code for one file of the set), `offset`, `length`; the first 100 |
@@ -458,6 +459,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `old-texts` | `old_texts` in the summary of an analysis: text with no character set is read in the code page of the disk's Windows |
 | `system-code-pages` | `system`'s `code_pages` of a Windows |
 | `name-encoding` | the [character set of old names](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding): its routes |
 | `browser-older-copies` | `browser-history` rows' `older_copy`, with `same_as` where a newer database has the event too, and `summary.older_copies` and `summary.only_in_older_copies` |

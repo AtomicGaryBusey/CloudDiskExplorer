@@ -22,6 +22,8 @@ import re
 import struct
 from dataclasses import dataclass
 
+from . import ansi
+
 INFO2_HEADER = 20
 INFO2_RECORD_SIZES = (800, 280)
 MAX_INFO2 = 64 << 20        # an INFO2 larger than this is not read (80,000 records)
@@ -61,19 +63,19 @@ def parse_info2(data: bytes) -> list[Item]:
     items = []
     for at in range(INFO2_HEADER, len(data) - size + 1, size):
         record = data[at:at + size]
-        ansi = record[:260]
+        path_bytes = record[:260]
         number, drive = struct.unpack_from("<II", record, 260)
         filetime, physical = struct.unpack_from("<QI", record, 268)
-        purged = ansi[0] == 0
+        purged = path_bytes[0] == 0
         wide = _utf16(record[280:800]) if size == 800 else ""
         # A purged record's ANSI path lost its first character; the UTF-16 path (Windows 2000 on) keeps it
-        narrow = ansi[1 if purged else 0:].split(b"\0", 1)[0].decode("cp1252", "replace")
+        narrow = ansi.text(path_bytes[1 if purged else 0:].split(b"\0", 1)[0])
         if wide:
             path, note = wide, None
         else:
             path = ("?" + narrow) if purged else narrow
-            note = "the path's first character was zeroed when it was purged; ANSI code page read as Windows-1252" \
-                if purged else "ANSI code page read as Windows-1252"
+            note = "the path's first character was zeroed when it was purged; the path is in the ANSI code page" \
+                if purged else "the path is in the ANSI code page"
         items.append(Item(f"INFO2 v{version}", path, _ns(filetime), physical, number,
                           chr(ord("A") + drive) if drive < 26 else None, purged, note))
     return items

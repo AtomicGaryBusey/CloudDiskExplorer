@@ -748,6 +748,16 @@ cdexp prefetch web01 /Windows.old/Windows/Prefetch
 `clock-changes` has the same note, but takes no path: use `evtx` for those logs. `execution` and `launched` read the registry of every
 Windows on the volume. When there is more than one, a note names them, and `launched` adds their runs together.
 
+### Text that is not in Unicode
+
+Old Windows programs wrote text in the ANSI code page of their system, and the text does not say which one. Examples are the names in shortcuts, in the
+Recycle Bin of Windows XP, and in the folders of Outlook Express.
+
+- cdexp reads such text in the code page of the Windows on the same volume. If there is none, it uses the Windows on another indexed volume of the disk.
+  [`system`](#system) shows this code page.
+- If cdexp finds no Windows, it reads the text as Windows-1252, and a note says that **this is a guess**.
+- A note says how many texts were read this way, and in which code page. The code page can be wrong for a file that came from another computer.
+
 ### Timestamps
 
 cdexp shows times in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `-` means none, `?` out of range.
@@ -3954,8 +3964,7 @@ drive type, volume serial number, and label; the name of the computer that the t
 the USB device that belongs to the volume, when [`usb`](#usb) can pair it (`usb_pairing` says when this is only likely or not proven).
 
 **The times of the target are those that the shortcut recorded when it was last written**, not the times of the file now.
-A USB drive can show as a fixed drive. Text that has no Unicode form is read as Windows-1252, which can be wrong for other
-languages. The column `note` says what is damaged, or when two parts of a shortcut name different targets.
+A USB drive can show as a fixed drive. Text that has no Unicode form is read [as the disk's Windows wrote it](#text-that-is-not-in-unicode). The column `note` says what is damaged, or when two parts of a shortcut name different targets.
 
 **A shortcut can hide the command that it runs.** Windows uses only the first 260 characters of the description, the relative path, the
 working folder, and the icon. It reads the next texts from that position, not from the end of the long text. Thus a shortcut

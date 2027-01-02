@@ -1,0 +1,93 @@
+"""Texts that are not in Unicode and do not say their character set: those that a Windows program wrote in the system's ANSI code page (names in
+shortcuts and in the Recycle Bin's INFO2, Outlook Express' lists, strings in event logs and in Internet Explorer's index).
+
+The page is that of the Windows on the same volume, else of the one on another indexed volume of the disk, from its SYSTEM hive. It is looked up at the
+first text with a letter outside ASCII, so that most runs never read a hive for it. With no such Windows the texts are read as Windows-1252, and the
+result says that this is a guess. Either way the page is that of this system: a file that was made on another computer can have another.
+"""
+
+from __future__ import annotations
+
+import json
+
+from . import codepages
+
+META = "code_pages-1"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
+GUESS = "cp1252"
+SAID = "texts that are not in Unicode: "
+
+
+def of_volume(volume, disk, index) -> dict | None:
+    """winsys.code_pages of the first Windows on a volume (its own folders first) that has an ANSI page, with the hive's path as "source"."""
+    from . import timezone, winsys
+
+    try:
+        kept = index.meta().get(META)
+    except Exception:
+        kept = None
+    if kept is not None:
+        return json.loads(kept) or None
+    found, whole = None, True
+    for row in timezone.config_hives(index, "system")[0]:
+        try:
+            pages = winsys.code_pages(timezone.load_hive(volume, disk, index, row)[0])
+        except Exception:
+            whole = False           # perhaps not given this time: asked again in the next run
+            continue
+        if pages and codepages.number(pages["ansi"]):
+            found = {**pages, "source": row["path"]}
+            break
+    if found or whole:
+        try:
+            index.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (META, json.dumps(found or {})))
+            index.db.commit()
+        except Exception:
+            pass
+    return found
+
+
+class Page:
+    """The ANSI page for one run of an analysis, and how many texts were read in it."""
+
+    def __init__(self, sessions):
+        self.sessions = [one for one in sessions if hasattr(one, "code_pages")]
+        self.texts, self._found = 0, ...
+
+    def found(self) -> dict | None:
+        if self._found is ...:
+            self._found = None              # (the look-up itself reads no such text)
+            if len(self.sessions) == 1:     # of two that are compared, whose text it is is not known here
+                self._found = self.sessions[0].code_pages()
+        return self._found
+
+    def text(self, raw: bytes) -> str:
+        found = self.found()
+        self.texts += 1
+        return codepages.text(raw, codepages.number(found["ansi"]) if found else GUESS)
+
+    def tell(self, result) -> None:
+        """Say it in an ops.Result: in its summary, `old_texts`, and in a note."""
+        if not self.texts:
+            return
+        found = self.found()
+        codec = codepages.number(found["ansi"]) if found else GUESS
+        result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": "system" if found else "guessed", "source": found and found["source"]}
+        from .cli import _printable
+
+        why = (f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found
+               else "which is a guess: the code page of a Windows was not found here")
+        result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), f"{SAID}{self.texts} read as {codec}, {why}"]
+
+
+def text(raw: bytes) -> str:
+    """A text in the system's ANSI code page, for the analysis that runs now."""
+    if raw.isascii():
+        return raw.decode("ascii")
+    from . import account
+
+    run = account.current()
+    while run is not None:
+        if run.page is not None:
+            return run.page.text(raw)
+        run = run.outer
+    return codepages.text(raw, GUESS)

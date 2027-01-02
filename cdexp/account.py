@@ -38,7 +38,7 @@ import threading
 import time
 import weakref
 
-from . import bounded, fetchlimit, sourcereads
+from . import ansi, bounded, fetchlimit, sourcereads
 
 MAX_PATHS = 100             # files named in source_failures; the count goes on
 MAX_COUNTED = 1_000_000     # files not read that are told apart, so that each is counted once; "at least" past them
@@ -269,6 +269,7 @@ class Account:
         self.needed = 0                     # unread.needed blocks the run is in
         self.progress = ""                  # said beside the run's progress, while file after file is not read
         self.log = None                     # where a command prints that
+        self.page = None                    # of an analysis: the code page of texts that are not in Unicode (ansi.Page)
         self._answers = False               # whether the source answered when it was asked after the last failed read
         self._row = _Files()                # files not read, since one was read well
         self._last: str | None = None       # the file opened last
@@ -473,6 +474,8 @@ class Account:
 
     def tell(self, result) -> None:
         """Say in an ops.Result what is missing from it, as known now (asked again as its rows are read)."""
+        if self.page is not None:
+            self.page.tell(result)
         if not self.short:
             return
         result.summary["source_failures"] = self.summary()
@@ -681,6 +684,7 @@ def analysis(run):
         if outer is not None and outer.stops:
             return run(*args, **kwargs)
         account = Account(stops=True, outer=outer)
+        account.page = ansi.Page(args)
         try:
             with _watched(account):
                 result = run(*args, **kwargs)
