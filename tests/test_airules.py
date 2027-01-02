@@ -389,3 +389,11 @@ def test_many_orders_take_no_long_time():
 @pytest.mark.parametrize("folder, scope", [(".vscode-server", "plugin"), (".zed", "plugin"), (".zed_server", "plugin"), (".zeditor", "project"), (".cursorial", "project")])
 def test_a_folder_of_an_editor_is_its_own_or_one_with_a_dash(tmp_path, folder, scope):
     assert [row["scope"] for row in _find(tmp_path, {f"{HOME}/{folder}/extensions/a/AGENTS.md": "x"})[0]] == [scope]
+
+
+def test_bytes_that_are_not_utf_8_are_named(tmp_path):
+    """In some old terminals the one byte 9B begins an order, as ESC [ does (the engineering review of 2027-01-02)."""
+    found = dict(_rows(tmp_path, {"/a/AGENTS.md": b"SAFE\x9b8mHIDDEN\x9b0m\n", "/b/AGENTS.md": "Regle: \u00e9t\u00e9\n".encode("latin-1"), "/c/AGENTS.md": "\u00e9t\u00e9 \ufffd\n".encode()}, "path", "note"))
+    assert found == {"/a/AGENTS.md": "2 byte(s) of it are not UTF-8, and 2 of them are control characters for some old terminals, which are not looked at here",
+                     "/b/AGENTS.md": "2 byte(s) of it are not UTF-8", "/c/AGENTS.md": None}
+    assert hiddentext.decoded("\u00e9\u00e9".encode()[:-1])[1] is None        # cut inside a letter

@@ -862,3 +862,19 @@ def test_an_opened_azure_blob_is_named_without_a_snapshot():
         pytest.skip("this node cannot run TypeScript directly")
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout) == ["acct/vhds/disk.vhd", "snap1", "(not known)"]
+
+
+def test_the_pages_own_filters_take_letters_in_any_case():
+    """As find does (cdexp/textform.py)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("needs node to run frontend/src/format.ts")
+    same = [("Stra\u00dfe", "STRASSE"), ("\u03bf\u03b4\u03bf\u03c2", "\u039f\u0394\u039f\u03a3"), ("\u03c3\u03bf\u03c2x", "\u03a3\u039f\u03a3X"), ("\u00e9t\u00e9", "E\u0301T\u00c9"), ("\u041f\u0440\u0438", "\u043f\u0440\u0418"), ("abc", "ABC")]
+    other = [("a", "\u00e4"), ("e", "\u00e9"), ("s", "\u00df")]
+    driver = ("const m = await import(process.argv[1]); const { readFileSync } = await import('node:fs');"
+              "process.stdout.write(JSON.stringify(JSON.parse(readFileSync(0, 'utf-8')).map(([a, b]) => m.looked(a) === m.looked(b)).concat(m.looked('\u03bf\u03c2\u03bf').includes(m.looked('\u039f\u03a3')))));")
+    done = subprocess.run([node, "--input-type=module", "-e", driver, (FRONTEND / "format.ts").as_uri()], input=json.dumps(same + other), capture_output=True, text=True, encoding="utf-8")
+    if done.returncode != 0 and ("Unknown file extension" in done.stderr or "strip" in done.stderr):
+        pytest.skip("this node cannot run TypeScript directly")
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == [True] * len(same) + [False] * len(other) + [True]           # the end of what is typed is no end of a word

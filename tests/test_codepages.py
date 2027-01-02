@@ -137,7 +137,7 @@ def test_the_headers_of_a_message_are_decoded():
 def test_an_address_in_the_name_of_a_sender_is_not_the_senders(name):
     row = _mail(f"From: {name} <other@a.test>".encode())
     assert ops._mail_address(row) == row["sender_address"] == "other@a.test"
-    assert "its From header has an address in it that is not the sender's: the sender's is 'other@a.test'" in row["note"]
+    assert "its From header has another address in it too, in a name or as a second author: the sender's is taken to be 'other@a.test'" in row["note"]
     for usual in ("other@a.test <Other@a.test>", "Ann <other@a.test>", "other@a.test"):
         row = _mail(b"From: " + usual.encode())
         assert row["sender_address"].lower() == "other@a.test" and row["note"] is None
@@ -171,7 +171,7 @@ def test_an_address_is_whole(header, address):
 
 @pytest.mark.parametrize("name", ["other@a.testing", "another@a.test", "other@a.test boss@bank.test", "other@a.tes"])
 def test_an_address_that_is_like_the_senders_is_another(name):
-    assert "is not the sender's" in _mail(f'From: "{name}" <other@a.test>'.encode())["note"]
+    assert "has another address in it too" in _mail(f'From: "{name}" <other@a.test>'.encode())["note"]
 
 
 def test_no_text_has_half_of_a_surrogate_pair():

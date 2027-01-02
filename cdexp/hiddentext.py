@@ -5,6 +5,7 @@ that is not there counts, whatever it is. The first form of this had a list of w
 
 from __future__ import annotations
 
+import codecs
 import re
 from collections import Counter
 
@@ -100,7 +101,11 @@ def decoded(data: bytes) -> tuple[list[str], str | None]:
     like control characters, so these are left out of the first reading, and the note says how many. They stay where the mark is a false one: one part
     that is clearly in single bytes shows it for the whole file. In a file with no such part a shorter text of this kind can be missed: the note is there for it."""
     if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
-        return [data.decode("utf-8", "replace")], None
+        # half a letter at the end is left out: the file can be longer than what is looked through
+        wrong = [c for c in codecs.getincrementaldecoder("utf-8")("surrogateescape").decode(data) if "\udc80" <= c <= "\udcff"]
+        orders = sum(c <= "\udc9f" for c in wrong)
+        return [data.decode("utf-8", "replace")], f"{len(wrong)} byte(s) of it are not UTF-8" + (
+            f", and {orders} of them are control characters for some old terminals, which are not looked at here" if orders else "") if wrong else None
     try:
         plain = b"\0" not in data and bool(data[2:].decode("utf-8"))
     except UnicodeDecodeError:

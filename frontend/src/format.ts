@@ -160,9 +160,9 @@ export function stampedFolder(home: string, disk: string, what?: string): string
   return [home.replace(/[\\/]+$/, ""), "cdexp-export", name].join(sep);
 }
 
-/** Text as a filter compares it: small letters, and an accent in one form (a file system can keep é as e and an accent). */
+/** Text as a filter compares it: letters in any case (ß and SS, σ and ς are the same), and an accent in one form (a file system can keep é as e and an accent). */
 export function looked(text: string): string {
-  return text.normalize("NFC").toLowerCase();
+  return text.toUpperCase().toLowerCase().replace(/ς/g, "σ").normalize("NFC");
 }
 
 /** What an opened Azure disk reads: its snapshot's name, or ACCOUNT/CONTAINER/BLOB for a page blob opened, which has

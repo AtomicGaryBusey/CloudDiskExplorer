@@ -3108,7 +3108,8 @@ GitHub Copilot, Visual Studio Code, and others: those of an account, of a projec
 - **`flag` also shows hidden text in a file of instructions.** Such a file can have characters that an editor does not show. An
   attacker can use them to give an agent an order that the owner does not see. `where` is the line of the first one.
 - **A file without a `flag` can have hidden text too.** `note` gives the number of characters without a width that are usual where
-  they stand, as in some languages and in emoji, and of unusual blanks. A message can be written with these too.
+  they stand, as in some languages and in emoji, and of unusual blanks. A message can be written with these too. `note` also gives
+  the number of bytes that are not UTF-8. Some old terminals take a part of them as control characters.
 - cdexp finds the files of instructions by their names and folders. It does not show what they say, and does not judge it. Read the file.
 - **A hook in a file did not always run.** To see what ran, use [`execution`](#execution) and the sessions that
   [`ai-agents`](#ai-agents) lists.

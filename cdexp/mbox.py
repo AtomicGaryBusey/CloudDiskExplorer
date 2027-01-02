@@ -405,7 +405,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if not address and "@" in (of_sender or ""):
         notes.append("the address of its sender could not be read from its From header")
     if address and {a.casefold().strip(".'") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".'")}:
-        notes.append(f"its From header has an address in it that is not the sender's: the sender's is {address[:200]!r}")
+        notes.append(f"its From header has another address in it too, in a name or as a second author: the sender's is taken to be {address[:200]!r}")
     notes.extend(of_charset[:3])
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
