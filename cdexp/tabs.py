@@ -8,10 +8,14 @@ Firefox does not write private windows there. The files can also hold cookies an
 Chromium (components/sessions/core/): Sessions/Session_TIME (windows and tabs; Apps_TIME for those of web apps) and Tabs_TIME (closed a short time before); before 2021
 "Current Session", "Last Session", "Current Tabs" and "Last Tabs" in the profile. Each is a log of commands after "SNSS" and a version, and is replayed here as the browser
 does it, with one difference: a page that the log took out of a tab again is given too. A page can hold form data (its page state), which is not read. No incognito window is there.
+
+Codex, the app for an AI agent, has a browser beside its chats, and keeps in browser-sidebar-page-states.json which pages were open in which conversation. What it holds was read
+from the app's own check of it (version 26.1218), not seen in use: what is around the pages, and whether a time is a number or a text, is not known, so each form is taken.
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
 
@@ -24,6 +28,7 @@ MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 # A session file of Firefox by its path: the profile's own one, and those in sessionstore-backups
 FIREFOX = re.compile(r"/(?:sessionstore\.jsonlz4|sessionstore-backups/(?:recovery\.(?:jsonlz4|baklz4)|previous\.jsonlz4|upgrade\.jsonlz4-[^/]*))$", re.IGNORECASE)
 CHROMIUM = re.compile(r"/(?:sessions(?:_encrypted)?/(session|tabs|apps)_([0-9]{1,20})|(current|last) (session|tabs))$", re.IGNORECASE)
+CODEX = re.compile(r"/browser-sidebar-page-states\.json$", re.IGNORECASE)
 SNSS = b"SNSS"
 PAGE, WINDOW_OF, PRUNED_BACK, SELECTED, PRUNED_FRONT, CLOSED, WINDOW_CLOSED, LAST_ACTIVE, PRUNED = 6, 0, 5, 7, 11, 16, 17, 21, 24        # Session_'s commands
 CLOSED_PAGE, RESTORED, OLD_CLOSED_WINDOW, CLOSED_TAB, CLOSED_WINDOW = 1, 2, 3, 4, 9           # those of Tabs_
@@ -46,7 +51,7 @@ def profile_of(path: str) -> str:
 
 
 def is_session(path: str) -> bool:
-    return bool(FIREFOX.search(path) or CHROMIUM.search(path))
+    return bool(FIREFOX.search(path) or CHROMIUM.search(path) or CODEX.search(path))
 
 
 class _Full(Exception):
@@ -243,6 +248,52 @@ def _list(value) -> list:
 def _ms(value) -> int | None:
     """Milliseconds since 1970, as nanoseconds."""
     return int(value) * 10**6 if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 < value < 2**53 else None
+
+
+def _when(value) -> int | None:
+    """A time as JSON can hold it: milliseconds or seconds since 1970, or a text in ISO 8601 with its zone."""
+    if isinstance(value, str):
+        try:
+            found = datetime.datetime.fromisoformat(value)
+            return round(found.timestamp() * 1000) * 10**6 if found.tzinfo is not None else None
+        except (ValueError, OverflowError):
+            return None
+    found = _ms(value)
+    return found if found is None or value >= 10**11 else found * 1000
+
+
+def codex(data: bytes, notes: list[str]) -> list:
+    """An event of kind tab for each page that Codex keeps for a conversation, with the conversation's number. Its pageState, which can hold typed text, is not read."""
+    from .browsers import Event
+
+    if len(data) > MAX_SESSION:
+        notes.append(f"it has {len(data)} bytes, more than the {MAX_SESSION} that are read")
+        return []
+    try:
+        level = [json.loads(data.decode("utf-8-sig", "replace"))]
+    except (ValueError, RecursionError) as exc:
+        notes.append(f"its JSON cannot be read ({type(exc).__name__}: {exc})"[:300])
+        return []
+    events = Capped(MAX_PAGES)
+    for _ in range(MAX_DEPTH):
+        below: list = []
+        for held in level:
+            page = held.get("page") if isinstance(held, dict) else None
+            if not isinstance(page, dict) or "conversationId" not in held:
+                below += held.values() if isinstance(held, dict) else held if isinstance(held, list) else ()
+                continue
+            navigation = page.get("navigation")
+            others = [p for p in _list(navigation.get("entries") if isinstance(navigation, dict) else None) if p.get("url") != page.get("url")]
+            events.add(Event("tab", _when(page.get("updatedAt")), url=page.get("url"), title=page.get("title"), state="page of a conversation: the page shown", conversation=held["conversationId"]))
+            for other in others:
+                events.add(Event("tab", None, url=other.get("url"), title=other.get("title"), conversation=held["conversationId"],
+                                 state="page of a conversation: another page in the tab's history; its own time is not kept"))
+        level = below
+    if level:
+        notes.append(f"what is more than {MAX_DEPTH} deep in its JSON is not read")
+    if events.dropped:
+        notes.append(f"only the first {MAX_PAGES} pages read: {events.dropped} more are not given")
+    return events.items
 
 
 def firefox(data: bytes, notes: list[str]) -> list:

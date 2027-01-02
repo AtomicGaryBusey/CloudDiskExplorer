@@ -3736,6 +3736,8 @@ the next start. Chrome, Edge, and other Chromium browsers save them in the folde
 - More than one of the files can hold the same tab. The newest file is read first, and the rows of the others have `same_as`.
 - These files can also hold cookies and text that was typed in a form. cdexp does not show them. A note says when they are there.
 - Tabs of private windows are not in these files. The tabs of Safari are not read yet.
+- Codex, an app for an AI agent, has a browser beside its chats. Its file `browser-sidebar-page-states.json` keeps the pages that were open in a chat, and
+  `conversation` is then the ID of the chat. The file does not say if the person or the agent opened the page. cdexp knows this file from the app's code, and not yet from use.
 
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by

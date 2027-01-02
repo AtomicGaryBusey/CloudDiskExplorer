@@ -987,13 +987,10 @@ def run_browser_history(session, opts, log) -> Result:
             else:
                 missing.append(path)
     else:
-        names = {n.lower() for n in browsers.NAMES}
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
                                     "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat', 'history.sqlite', "
-                                    "'sessionstore.jsonlz4', 'recovery.jsonlz4', 'recovery.baklz4', 'previous.jsonlz4') OR kind = 'file' AND name LIKE 'upgrade.jsonlz4-%' OR kind = 'file' AND name COLLATE NOCASE IN "
+                                    "'sessionstore.jsonlz4', 'recovery.jsonlz4', 'recovery.baklz4', 'previous.jsonlz4', 'browser-sidebar-page-states.json') OR kind = 'file' AND name LIKE 'upgrade.jsonlz4-%' OR kind = 'file' AND name COLLATE NOCASE IN "
                                     "('Current Session', 'Last Session', 'Current Tabs', 'Last Tabs') OR kind = 'file' AND (name LIKE 'Session_%' OR name LIKE 'Tabs_%' OR name LIKE 'Apps_%')"):
-            if row["name"].lower() not in names and not tabs.is_session(row["path"]):
-                continue
             if browsers.browser_of(row["path"]) is None and not (row["name"].lower() == "history" and _in_a_profile(index, row) or
                                                                  tabs.CHROMIUM.search(row["path"]) and _in_a_profile(index, {"parent_path": tabs.profile_of(row["path"])})):
                 other_index += row["name"].lower() == "index.dat" and not row["deleted"]
@@ -1164,7 +1161,7 @@ def run_browser_history(session, opts, log) -> Result:
                         f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
                     "url_kind": points_at, "ai_service": service,
                     "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path),
-                    "visit_source": e.visit_source, "from_device": e.from_device,
+                    "visit_source": e.visit_source, "from_device": e.from_device, "conversation": e.conversation,
                     "copied_by": browsers.copied_by(path), "seconds_open": e.seconds_open, "seconds_viewed": e.seconds_viewed,
                     "key_presses": e.key_presses, "seconds_typing": e.seconds_typing, "seconds_scrolling": e.seconds_scrolling, "in_history": seen}
 
@@ -1235,7 +1232,7 @@ def run_browser_history(session, opts, log) -> Result:
             of_profile = (copy[0] if copy else path).lower()
             program, account = browsers.copied_by(path), browsers.user_of(path)
             browser = f"{'Firefox' if kind == 'firefox' else 'Chromium-based' if kind == 'chromium' else 'unknown'} ({browser})" if program else browser
-            session_file = kind in ("firefox-session", "chromium-session")            # several hold the same tabs
+            session_file = kind in ("firefox-session", "chromium-session", "codex-pages")            # several hold the same tabs
             if session_file:
                 of_profile = tabs.profile_of(path).lower()
             places = [(False, of_profile)] if (of_profile in copied or session_file) and not program else []

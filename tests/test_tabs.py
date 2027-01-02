@@ -301,3 +301,42 @@ def test_half_of_a_pair_in_a_title_can_be_written(tmp_path, monkeypatch):
     rows = list(result.rows)
     assert (rows[0]["url"], rows[0]["title"]) == ("https://a.test/\\uD800", "t\\uDC00")
     "".join(result.renderers["csv"](iter(rows), result.summary)).encode()
+
+
+CODEX = "/Users/ann/AppData/Roaming/Codex/browser-sidebar-page-states.json"
+
+
+def _chat(number, url, when=None, *entries):
+    return {"conversationId": number, "browserTabId": "t", "page": {"url": url, "title": "T", "updatedAt": when, "navigation": {"entries": [{"url": u, "title": "E", "pageState": "SECRET"} for u in entries]}}}
+
+
+@pytest.mark.parametrize("around", [lambda chats: chats, lambda chats: {"version": 1, "pages": chats}, lambda chats: {"pages": {str(n): c for n, c in enumerate(chats)}}])
+def test_the_pages_of_a_conversation_with_codex(tmp_path, monkeypatch, around):
+    chats = [_chat("c1", "https://a.test/", MS, "https://a.test/0", "https://a.test/"), _chat("c2", "https://a.test/", "2024-03-01T12:00:05.000Z"), _chat("c3", "https://b.test/", UNIX),
+             _chat("c4", "https://d.test/", "2024-03-01T12:00:05"), _chat("c5", 7, "x")]
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, {CODEX: json.dumps(around(chats)).encode()}), _opts(), lambda m: None)
+    rows = list(result.rows)
+    assert sorted((r["conversation"], r["url"], r["time"] and r["time"][:19], r["state"].split("; ")[0]) for r in rows) == [
+        ("c1", "https://a.test/", "2024-03-01T12:00:00", "page of a conversation: the page shown"), ("c1", "https://a.test/0", None, "page of a conversation: another page in the tab's history"),
+        ("c2", "https://a.test/", "2024-03-01T12:00:05", "page of a conversation: the page shown"), ("c3", "https://b.test/", "2024-03-01T12:00:00", "page of a conversation: the page shown"),
+        ("c4", "https://d.test/", None, "page of a conversation: the page shown"), ("c5", "7", None, "page of a conversation: the page shown")]
+    assert {(r["browser"], r["user"]) for r in rows} == {("Codex", "ann")} and "SECRET" not in repr((rows, result.notes))
+
+
+@pytest.mark.parametrize(("data", "said"), [(b"{", "its JSON cannot be read"), (b"[" * 200_000, "its JSON cannot be read"), (b"[" * 20 + b"1" + b"]" * 20, "deep in its JSON is not read"), (b" " * 300, "its JSON cannot be read")])
+def test_damaged_pages_of_codex_say_so(data, said):
+    notes = []
+    assert browsers.read(data, None, notes, path=CODEX) == ("codex-pages", []) and any(said in n for n in notes)
+
+
+def test_the_pages_of_codex_are_limited(monkeypatch):
+    monkeypatch.setattr(tabs, "MAX_PAGES", 2)
+    data, notes = json.dumps([_chat(str(n), f"https://a.test/{n}") for n in range(5)]).encode(), []
+    assert len(browsers.read(data, None, notes, path=CODEX)[1]) == 2 and notes == ["only the first 2 pages read: 3 more are not given"]
+    monkeypatch.setattr(tabs, "MAX_SESSION", 10)
+    assert tabs.codex(data, notes) == [] and "more than the 10 that are read" in notes[-1]
+
+
+def test_a_page_of_codex_with_no_conversation_is_looked_into_and_a_number_is_given_as_text():
+    data, notes = json.dumps({"page": {"url": "https://none.test/", "chats": [_chat(5, "https://a.test/")]}}).encode(), []
+    assert [(e.url, e.conversation) for e in browsers.read(data, None, notes, path=CODEX)[1]] == [("https://a.test/", "5")]

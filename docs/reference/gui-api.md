@@ -470,7 +470,7 @@ A flag says that this server has something that the first API did not have. Read
 | `browser-visit-source` | `browser-history` rows' `visit_source` and `from_device`, and `summary.visit_sources` |
 | `browser-copied-by` | `browser-history` reads the copy of a person's history that Cursor can leave: `copied_by`, with `same_as` where a history read here has the event too, and `summary.program_copies` and `summary.only_in_program_copies` |
 | `browser-page-use` | `browser-history`'s kind `use`, its columns `seconds_open`, `seconds_viewed`, `key_presses`, `seconds_typing`, and `seconds_scrolling`, and `summary.uses` and `summary.uses_without_visit` |
-| `browser-tabs` | `browser-history`'s kind `tab`, its column `in_history`, and `summary.tab_pages` and `summary.tab_pages_not_in_history` |
+| `browser-tabs` | `browser-history`'s kind `tab`, its columns `in_history` and `conversation`, and `summary.tab_pages` and `summary.tab_pages_not_in_history` |
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
 | `mail-sender-address` | `mail` rows of mbox, `.eml` and Maildir have `sender_address` |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
@@ -2289,6 +2289,7 @@ Works on any file system.
 | `seconds_open` | For a visit of a Chromium browser: how long the page was open, in front or not |
 | `seconds_viewed` | How long the page was in front. Chromium: for a visit. Firefox: for a row of kind `use` |
 | `key_presses`, `seconds_typing`, `seconds_scrolling` | Firefox, kind `use`: the keys pressed on the page, and the time spent on typing and on scrolling (feature `browser-page-use`) |
+| `conversation` | For a page in the browser of Codex: the ID of the chat that it was open in (feature `browser-tabs`) |
 | `in_history` | For a page of a tab: `true` when the history of the same profile has a visit of this address, `false` when it has none. `null` when that is not known, or for a page that no history records, such as `about:config` (feature `browser-tabs`) |
 | `url_accounts` | The accounts that the URL names, as `PARAMETER=VALUE`, with ` \| ` between them (feature `browser-url-accounts`) |
 

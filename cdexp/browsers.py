@@ -147,6 +147,7 @@ class Event:
                                     # Low and Medium History containers when IE copies one to the other
     visit_source: str | None = None     # how the visit came into the history, where the browser says so
     from_device: str | None = None  # the sync ID of the device that the visit was made on
+    conversation: str | None = None  # tab: the number of the chat with an AI agent that the page was open in
     seconds_open: float | None = None       # until the tab went to another page or was closed (Chromium)
     seconds_viewed: float | None = None     # in front, in the window in use
     key_presses: int | None = None          # on the page
@@ -194,6 +195,8 @@ def browser_of(path: str, profile: bool = False) -> str | None:
         path = tabs.profile_of(path) + "/History"
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
+    if tabs.CODEX.search(path):
+        return "Codex"
     if name == "history":
         known = next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
         if known is None and (app := ANDROID.search(lower)):        # an app that is not listed here is read too, by its package's name
@@ -453,7 +456,7 @@ def family(db, notes: list[str]) -> str | None:
 
 def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS, path: str = "") -> tuple[str | None, list[Event]]:
     """The events of one history database (and its log), sorted by time, and which kind of history it is. `path` is
-    needed for a session file of Chromium alone, whose name says what its records are. What
+    needed for a session file of Chromium, whose name says what its records are, and for the pages of Codex. What
     cannot be read goes in `notes`; nothing raises."""
     wanted = set(kinds)
     derive = "search" in wanted                   # searches decoded from visits' URLs need the visits read
@@ -469,6 +472,12 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS, path: st
         except Exception as exc:
             notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
             return "firefox-session", []
+    if tabs.CODEX.search(path):
+        try:
+            return "codex-pages", _finish(tabs.codex(data, notes), wanted, False)
+        except Exception as exc:
+            notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+            return "codex-pages", []
     if data.startswith(tabs.SNSS):
         try:
             return "chromium-session", _finish(tabs.chromium(data, notes, "tabs" in path.rsplit("/", 1)[-1].lower()), wanted, False)
@@ -849,7 +858,7 @@ def search_match(url: str | None) -> tuple[str | None, str | None]:
 
 
 TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
-               "user", "visit_source", "from_device")
+               "user", "visit_source", "from_device", "conversation")
 NUMBER_FIELDS = ("visit_count", "typed", "visit_id", "from_visit", "received_bytes", "total_bytes", "key_presses")
 
 
