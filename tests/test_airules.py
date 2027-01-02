@@ -91,8 +91,12 @@ def test_what_a_skill_or_a_command_starts(tmp_path):
 
 @pytest.mark.parametrize("path", ["/work/.claude/commands/.github/workflows/go.md", "/work/.claude/commands/AGENTS.md", "/work/plugins/x/.claude/commands/memory/go.md"])
 def test_no_name_of_a_folder_hides_a_command(tmp_path, path):
-    (row,), _, _ = _find(tmp_path, {path: "!`ls`"})
+    (row,), _, _ = _find(tmp_path, {path: "\ufeff!`ls`"})
     assert row["note"].startswith("it has 1 command(s)") and ("memory" not in path or row["value"] == "command")
+
+
+def test_the_first_lines_after_a_mark_are_read():
+    assert airules._said("/work/AGENTS.md", "\ufeff---\nhooks: a\n---\n") == ["its first lines have hooks: read the file"]
 
 
 def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
@@ -105,8 +109,22 @@ def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
 
 def test_many_characters_each_alone_are_flagged():
     assert airules.hidden("x\n" + "a\ufe01" * 32) == (airules.HIDDEN, 2, "32 characters in it have no width, each alone: read the file, as bytes")
-    assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, None) == airules.hidden("\u845b\U000E0100" * 99)
-    for text in ("\u0645\U000E0100", "\u0645\ufe01", "\u0645\u180e", "\u845b\u180b", "\u0645\ufff0"):
+    assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, None)
+    assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, "99 character(s) in it choose the form of an ideograph")
+    assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, None)
+    for base in " \u2001\u2028\u2800\u3000\u0645":
+        assert airules.hidden(f"{base}\ufe01" * 32)[0] == airules.HIDDEN, ascii(base)
+    assert airules.hidden("\U0001F525\ufe01" * 32)[0] == airules.HIDDEN
+
+
+def test_many_forms_of_ideographs_are_flagged():
+    forms = ["\u845b" + chr(0xE0100 + n) for n in range(9)]
+    assert airules.hidden("x\n" + "".join(forms)) == (airules.HIDDEN, 2, "9 characters in it choose 9 different forms of ideographs: read the file, as bytes")
+    assert airules.hidden("".join(forms[:8]))[0] is None
+
+
+def test_each_of_these_alone_is_said():
+    for text in ("\u0645\U000E0100", "\u0645\ufe01", "\u0645\u180e", "\u845b\u180b", "\u2800\ufe01", "\u0645\ufff0"):
         assert airules.hidden(text)[2].startswith("1 character(s)"), ascii(text)
 
 

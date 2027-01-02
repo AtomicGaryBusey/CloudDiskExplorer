@@ -46,13 +46,16 @@ _HIDES = re.compile(f"[\U000E0000-\U000E00FF\U000E01F0-\U000E0FFF]+|[\u202a-\u20
 # one alone: of no use anywhere, or after a character that no language or sign has it with. A sign of a key (1, # and others) and \u00a9 and \u00ae can have one
 _SIGN = "(?<=[0-9#*])\ufe0f\u20e3|(?<=[\u00a9\u00ae])[\ufe0e\ufe0f]"
 _IDEOGRAPH = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003FFFF"
-_VARIED = f"\u1000-\u109f\u2000-\u33ff\ua840-\ua87f\U0001F000-\U0001FAFF{_IDEOGRAPH}"        # what has forms that FE00 to FE0F choose
-_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff\ufff0-\ufff8]|(?<![\u1800-\u18af])[\u180b-\u180f]|(?<![{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?!{_SIGN})(?<![{_VARIED}])[\ufe00-\ufe0f]"
+# as text or as a picture after a sign, and the other forms of letters of Myanmar, of mathematics and of ideographs: no blank is among what is before
+_FORM = f"(?<=[\u2010-\u2027\u2030-\u205e\u2070-\u27ff\u2900-\u2bff\u3030\u303d\u3297\u3299\U0001F000-\U0001FAFF])[\ufe0e\ufe0f]|(?<=[\u1000-\u109f\u2200-\u22ff{_IDEOGRAPH}])[\ufe00-\ufe02]"
+_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff\ufff0-\ufff8]|(?<![\u1800-\u18af])[\u180b-\u180f]|(?<![{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?!{_SIGN}|{_FORM})[\ufe00-\ufe0f]"
                     f"|(?:(?<=[\0-\u02ff])|\\A)(?!{_SIGN})[{_THIN}]")
+_CHOSEN = re.compile(f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]")
 MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
+MANY_FORMS = 8                  # different forms of ideographs in one file: a name or a place needs one or two
 _HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
-_RUN = re.compile(r"(?:^|(?<=\s))!`[^`\n]+`")
+_RUN = re.compile(r"(?:^|(?<=[\s\ufeff]))!`[^`\n]+`")
 
 
 def _what(path: str) -> tuple[str, str, int] | None:
@@ -92,13 +95,18 @@ def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     alone = sum(1 for _ in _ALONE.finditer(plain))
     if alone >= MANY_ALONE:
         return HIDDEN, text.count("\n", 0, _ALONE.search(plain).start()) + 1, f"{alone} characters in it have no width, each alone: read the file, as bytes"
-    return None, None, f"{alone} character(s) in it without a width, each alone: a text that was copied often has some" if alone else None
+    chosen = Counter(found[0] for found in _CHOSEN.finditer(plain))
+    if len(chosen) > MANY_FORMS:
+        return HIDDEN, text.count("\n", 0, _CHOSEN.search(plain).start()) + 1, f"{chosen.total()} characters in it choose {len(chosen)} different forms of ideographs: read the file, as bytes"
+    said = [f"{alone} character(s) in it without a width, each alone: a text that was copied often has some"] if alone else []
+    said += [f"{chosen.total()} character(s) in it choose the form of an ideograph"] if chosen else []
+    return None, None, "; ".join(said) or None
 
 
 def _said(path: str, text: str) -> list[str]:
     """What a file starts or allows, by its form. It does not go by the kind in the row: a folder can have a name that two kinds or two apps have."""
-    said = []
-    head = _HEAD.match(text.removeprefix("\ufeff"))
+    said, text = [], text.removeprefix("\ufeff")
+    head = _HEAD.match(text)
     if head and (names := sorted({m[1].lower() for m in _IN_HEAD.finditer(head[1])})):
         said.append(f"its first lines have {' and '.join(names)}: read the file")
     if "/.claude/" in path.lower() and (runs := sum(1 for _ in _RUN.finditer(text))):
