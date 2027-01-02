@@ -9575,8 +9575,8 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                        help="one search row per terms in each database, however far apart, at the first time, with "
                             "times_seen and last_time")
     p.add_argument("--visits-once", action="store_true",
-                   help="each Internet Explorer visit once: the copies its daily and weekly MSHist files or containers "
-                        "keep of a visit listed first (same_as) are left out, and counted in a note")
+                   help="each visit once: the copies (same_as) that Internet Explorer's daily and weekly MSHist files or containers keep of a "
+                        "visit listed first, and that an older copy of a history has of a newer one, are left out, and counted in a note")
     p.add_argument("--no-ad-hosts", action="store_true",
                    help="leave out visits to a short list of advertising and visit-measuring hosts (doubleclick.net and "
                         "the like), counted by domain in a note; searches and downloads are always given")

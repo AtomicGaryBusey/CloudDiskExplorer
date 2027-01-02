@@ -1379,6 +1379,139 @@ def test_a_webcache_local_time_takes_the_zone_the_system_log_names_for_then():
     assert jumped.modified_ns == local
 
 
+def _history(path, urls):
+    """A Chromium History with one visit for each address, a minute apart by the number in front of it; an address with q= is a search."""
+    con = sqlite3.connect(path)
+    con.executescript(CHROME_SCHEMA)
+    for n, url in urls:
+        con.execute("INSERT INTO urls VALUES (?,?,?,1,0,?,0)", (n, url, "t", WEBKIT + n * 60_000_000))
+        con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (?,?,?,0,0)", (n, n, WEBKIT + n * 60_000_000))
+        if "q=" in url:
+            con.execute("INSERT INTO keyword_search_terms VALUES (2,?,?,?)", (n, url.split("q=")[1], url.split("q=")[1]))
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
+EDGE = "/Users/alice/AppData/Local/Microsoft/Edge/User Data"
+A, B, C_, D = (1, "https://a.test/"), (2, "https://b.test/"), (3, "https://www.google.com/search?q=gone"), (4, "https://www.google.com/search?q=here")
+
+
+def _older(tmp_path, monkeypatch, **options):
+    made = {f"{EDGE}/Default/History": [A, D], f"{EDGE}/Snapshots/99.0.1.2/Default/History": [A, B], f"{EDGE}/Snapshots/158.0.1.2/Default/History": [A, B, C_, D],
+            f"{EDGE}/Profile 1/History": [B]}
+    folder = tmp_path / str(len(list(tmp_path.iterdir())))
+    folder.mkdir()
+    session = _session(folder, monkeypatch, {path: _history(folder / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    opts = _opts(**{k: v for k, v in options.items() if k != "limit"})
+    result = ops.run_browser_history(session, opts, lambda m: None)
+    return list(result.rows), result
+
+
+def test_a_visit_in_an_older_copy_of_the_history_is_listed_once_and_what_was_removed_since_stands_out(tmp_path, monkeypatch):
+    """Edge keeps three older copies of a profile's files. They were listed as if each were a history of its own, so one visit came four times."""
+    rows, result = _older(tmp_path, monkeypatch)
+    live, newer, old = f"{EDGE}/Default/History", f"{EDGE}/Snapshots/158.0.1.2/Default/History", f"{EDGE}/Snapshots/99.0.1.2/Default/History"
+    got = {(r["database"], r["kind"], r["url"]): (r["same_as"], r["older_copy"]) for r in rows}
+    assert {r["browser"] for r in rows} == {"Edge"} and {r["profile"] for r in rows} == {"Default", "Profile 1"}
+    assert got[live, "visit", A[1]] == (None, None) and got[f"{EDGE}/Profile 1/History", "visit", B[1]] == (None, None)
+    assert got[newer, "visit", A[1]] == (live, "158.0.1.2") and got[newer, "visit", B[1]] == (None, "158.0.1.2") and got[newer, "visit", C_[1]] == (None, "158.0.1.2")
+    assert got[old, "visit", A[1]] == (live, "99.0.1.2") and got[old, "visit", B[1]] == (newer, "99.0.1.2")          # 158 is newer than 99
+    assert got[newer, "search", C_[1]] == (None, "158.0.1.2") and got[newer, "search", D[1]] == (live, "158.0.1.2")
+    assert result.summary["older_copies"] == 2 and result.summary["only_in_older_copies"] == 3 and "same_as" not in result.summary
+    assert any(f"{newer}: 3 event(s) that are in no newer one" in n and f"{old}: 0 event(s)" in n for n in result.notes)
+    assert not any("Internet Explorer event(s)" in n for n in result.notes)
+    rows, result = _older(tmp_path, monkeypatch, visits_once=True)
+    assert sorted((r["kind"], r["url"]) for r in rows if "/Snapshots/" in r["database"]) == [("search", C_[1]), ("visit", B[1]), ("visit", C_[1])]
+    assert any("5 of them left out" in n for n in result.notes)
+    monkeypatch.setattr("cdexp.analyses.records.MAX_COPY_KEYS", 1)
+    rows, result = _older(tmp_path, monkeypatch)
+    assert any("past the first 1 of profiles with older copies were not compared" in n for n in result.notes)
+
+
+def _places(tmp_path, monkeypatch, made):
+    """The databases whose rows are no copy of another, with each one's addresses."""
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / f"h{n}", urls) for n, (path, urls) in enumerate(made.items())})
+    result = ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None)
+    return sorted((r["database"].removeprefix(EDGE), r["url"]) for r in result.rows if not r["same_as"]), result
+
+
+def test_the_newest_older_copy_comes_first(tmp_path, monkeypatch):
+    made = {f"{EDGE}/Snapshots/{version}/Default/History": [A] for version in ("99.0.9", "158.0.9", "158.0.10", "157.0.11")}
+    assert _places(tmp_path, monkeypatch, made)[0] == [("/Snapshots/158.0.10/Default/History", A[1])]
+
+
+def test_only_the_same_visit_of_the_same_profile_is_a_copy(tmp_path, monkeypatch):
+    other = (A[0], "https://other.test/")
+    made = {f"{EDGE}/Default/History": [other], f"{EDGE}/Profile 1/History": [A], f"{EDGE}/Snapshots/158.0/Default/History": [A, B], f"{EDGE}/Snapshots/158.0/Profile 1/History": [A]}
+    assert _places(tmp_path, monkeypatch, made)[0] == [("/Default/History", other[1]), ("/Profile 1/History", A[1]),
+                                                       ("/Snapshots/158.0/Default/History", A[1]), ("/Snapshots/158.0/Default/History", B[1])]
+
+
+def test_a_visit_that_an_older_copy_has_twice_is_no_copy_of_itself(tmp_path, monkeypatch):
+    path = f"{EDGE}/Snapshots/158.0/Default/History"
+    _history(tmp_path / "twice", [A])
+    con = sqlite3.connect(tmp_path / "twice")
+    con.execute("INSERT INTO visits (id,url,visit_time,from_visit,transition) VALUES (9,1,?,0,0)", (WEBKIT + 60_000_000,))
+    con.commit()
+    con.close()
+    session = _session(tmp_path, monkeypatch, {path: (tmp_path / "twice").read_bytes()})
+    assert [r["same_as"] for r in ops.run_browser_history(session, _opts(), lambda m: None).rows] == [None, None]
+
+
+def test_a_profile_with_no_older_copy_holds_nothing_to_compare(tmp_path, monkeypatch):
+    monkeypatch.setattr("cdexp.analyses.records.MAX_COPY_KEYS", 0)
+    got, result = _places(tmp_path, monkeypatch, {f"{EDGE}/Default/History": [A]})
+    assert len(got) == 1 and not any("were not compared" in n for n in result.notes) and "older_copies" not in result.summary
+
+
+def test_an_older_copy_has_the_name_of_its_browser():
+    assert browsers.browser_of("/Users/ann/AppData/Local/Packages/MSTeams_8/LocalCache/MSTeams/EBWebView/Snapshots/158.0/Default/History") == "Chromium-based (MSTeams)"
+    assert browsers.browser_of("/Default/History", profile=True) == "Chromium-based" and browsers.browser_of("/History", profile=True) == "Chromium-based"
+
+
+def test_a_search_that_was_removed_is_not_hidden_in_one_that_is_still_there(tmp_path, monkeypatch):
+    still, gone = (1, "https://www.google.com/search?q=same"), (2, "https://www.google.com/search?q=same")
+    session = _session(tmp_path, monkeypatch, {f"{EDGE}/Default/History": _history(tmp_path / "a", [still]),
+                                               f"{EDGE}/Snapshots/158.0/Default/History": _history(tmp_path / "b", [still, gone])})
+    rows = [r for r in ops.run_browser_history(session, _opts(kinds=["search"]), lambda m: None).rows if r["older_copy"]]
+    assert sorted(bool(r["same_as"]) for r in rows) == [False, True]
+
+
+@pytest.mark.parametrize(("path", "program"), [
+    ("/Users/ann/AppData/Local/ms-playwright-mcp/mcp-chrome-1a2b3c4/Default/History", "Playwright MCP"), ("/home/ann/.cache/ms-playwright-mcp/mcp-chrome/Default/History", "Playwright MCP"),
+    ("/Users/ann/.cache/chrome-devtools-mcp/chrome-profile/Default/History", "Chrome DevTools MCP"), ("/Users/ann/AppData/Local/Temp/browser-use-chrome-x1/Default/History", "browser-use"),
+    ("/Users/ann/.gemini/antigravity-browser-profile/Default/History", "Antigravity"), ("/tmp/puppeteer_dev_chrome_profile-a/Default/History", "Puppeteer"),
+    ("/tmp/playwright_chromiumdev_profile-a/Default/History", "Playwright")])
+def test_the_history_of_an_agent_s_own_browser_is_read_and_named(tmp_path, monkeypatch, path, program):
+    session = _session(tmp_path, monkeypatch, {path: _history(tmp_path / "h", [A]), f"{EDGE}/Default/History": _history(tmp_path / "i", [B])})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert {(r["url"], r["browser"], r["driven_by"]) for r in result.rows} == {(A[1], f"Chromium-based ({program})", program), (B[1], "Edge", None)}
+    assert result.summary["driven_by"] == {program: 1} and "other_places" not in result.summary
+    assert any("copy of a person's profile" in n for n in result.notes) is (program == "browser-use")
+
+
+def test_the_agent_s_firefox_is_firefox():
+    path = "/Users/ann/AppData/Local/ms-playwright-mcp/mcp-firefox-1a2b3c4/places.sqlite"
+    assert browsers.browser_of(path) == "Firefox" and browsers.driven_by(path) == "Playwright MCP" and browsers.driven_by(CHROME) is None
+    assert browsers.driven_by("/Users/ann/not-ms-playwright-mcp/x/History") is None
+
+
+@pytest.mark.parametrize(("beside", "browser"), [(("Preferences", "Favicons"), "Chromium-based (kiosk)"), (("preferences", "WEB DATA"), "Chromium-based (kiosk)"),
+                                                 (("Preferences",), None), (("Preferences", "notes.txt"), None), ((), None),
+                                                 (("Preferences", "Favicons/x"), None), (("Preferences", "PREFERENCES"), None)])
+def test_a_profile_at_an_unknown_place_is_known_by_the_files_beside_its_history(tmp_path, monkeypatch, beside, browser):
+    session = _session(tmp_path, monkeypatch, {"/opt/kiosk/Default/History": _history(tmp_path / "h", [A]), **{f"/opt/kiosk/Default/{name}": b"x" for name in beside}})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert [r["browser"] for r in result.rows] == ([browser] if browser else []) and any("/opt/kiosk" in n or "not looked at" in n for n in result.notes) is (browser is None)
+
+
+@pytest.mark.parametrize(("path", "copy"), [("/a/Snapshots/158.0.1/Default/History", ("/a/Default/History", "158.0.1")), ("/a/SNAPSHOTS/9/P 1/history", ("/a/P 1/history", "9")),
+                                            ("/a/Snapshots/x/Default/History", None), ("/a/Snapshots/158/History", None), ("/a/Snapshots/158.0/Default/b/History", None)])
+def test_what_is_an_older_copy(path, copy):
+    assert browsers.snapshot_of(path) == copy
+
+
 TOR = "/Users/alice/Desktop/Tor Browser/Browser/TorBrowser"
 
 

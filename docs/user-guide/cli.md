@@ -3590,7 +3590,7 @@ Lists the history of web browsers: visits, searches, and downloads. It reads Chr
 Opera, Vivaldi), Firefox, Safari, and Internet Explorer. It also reads the pages that Microsoft's Copilot app showed.
 
 It also reads Chromium browsers that it does not know by name, and the web pages that other apps show (WebView2, as Teams uses it).
-It finds them by the folders of a Chromium profile, and `browser` is then `Chromium-based (FOLDER)`.
+It finds them by the folders of a Chromium profile, or by the files beside the history, and `browser` is then `Chromium-based (FOLDER)`.
 
 ```
 cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME]
@@ -3614,7 +3614,7 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 | `--after TIME`, `--before TIME` | Rows in this time window. A note counts those with no known time, which are left out |
 | `--search-urls` | One row for each address of a search, in place of one for each search |
 | `--search-once` | One row for each set of search words in a database, however far apart |
-| `--visits-once` | List each Internet Explorer visit once |
+| `--visits-once` | Leave out the rows with `same_as`: Internet Explorer's copies, and what an older copy of a history has in common with a newer one |
 | `--no-ad-hosts` | Leave out sites that only serve advertisements, and count them |
 | `--clock-corrected` | NTFS: also correct times written on a wrong clock |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
@@ -3637,7 +3637,18 @@ addresses, and for downloads the saved path, size, and state.
 
 Only live history files are read. A note counts deleted ones. Entries that were deleted from the history of Chrome,
 Firefox, or Safari are not recovered here; try [`sqlite`](#sqlite). Rows with `same_as` are copies of one visit (Internet
-Explorer): do not count them, or use `--visits-once`.
+Explorer, and older copies of a history): do not count them, or use `--visits-once`.
+
+**Older copies.** Microsoft Edge copies the history of each profile when a new version is installed, and keeps three copies as a rule.
+cdexp reads them too. `older_copy` is then the version that the copy is from. Where a newer database has the same event, `same_as` names
+that database. **A row with `older_copy` and without `same_as` was removed from the history since.** A person can have deleted it, or the browser,
+because it was old. A note gives the number of these rows for each copy.
+
+**Browsers that an AI agent uses.** Playwright MCP, Chrome DevTools MCP, browser-use, and similar programs keep a browser profile of their own.
+`driven_by` names the program, and a note counts the profiles. cdexp knows them by the names of their folders. Two limits:
+
+- An agent can also use the profile of a person. cdexp knows of no mark that tells these visits from the visits of the person.
+- browser-use can begin with a copy of the profile of a person. The visits in it can then be from before the agent used it.
 
 **Phones.** The browsers of Android (Chrome, Samsung Internet, Edge, Brave, Opera, Vivaldi, and other apps that keep a
 history as Chromium does) and of iOS (Safari, Chrome) are read. `user` is then `Android user 0` (the owner), another

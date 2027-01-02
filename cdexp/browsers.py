@@ -138,8 +138,35 @@ class Event:
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
 
-def browser_of(path: str) -> str | None:
-    """Which browser a history database's path says it is, from its name and folders (None: not a known place)."""
+# The older copies that a Chromium browser makes of a profile's databases at each new major version, three of them as a rule:
+# PROFILES/Snapshots/VERSION/PROFILE (chrome/browser/downgrade/; seen on Edge). What was deleted since can still be in one
+SNAPSHOT = re.compile(r"^(.*)/snapshots/([0-9][0-9.]{0,39})/([^/]+)/(history)$", re.IGNORECASE | re.DOTALL)
+# Where programs that let an AI agent or a script drive a browser keep its profile, apart from the person's (read in their sources, 2027-01-02,
+# except Antigravity's, whose name is in its program). The folder's name is all that tells it
+DRIVEN = [("/ms-playwright-mcp/", "Playwright MCP"), ("/ms-playwright/daemon/", "Playwright"), ("/playwright_chromiumdev_profile-", "Playwright"),
+          ("/playwright_firefoxdev_profile-", "Playwright"), ("/chrome-devtools-mcp/", "Chrome DevTools MCP"), ("/chrome-devtools-mcp-cli/", "Chrome DevTools MCP"),
+          ("/puppeteer_dev_chrome_profile-", "Puppeteer"), ("/browser-use-chrome-", "browser-use"), ("/agent-browser-chrome-", "agent-browser"),
+          ("/agent-browser-profile-", "agent-browser"), ("/antigravity-browser-profile/", "Antigravity")]
+COPIES_A_PERSON = ("browser-use",)      # these can begin with a copy of a person's profile, its History too
+
+
+def snapshot_of(path: str) -> tuple[str, str] | None:
+    """(the path of the database that `path` is an older copy of, the browser's version that it was made from), where it is in a folder of such copies."""
+    found = SNAPSHOT.match(path)
+    return (f"{found[1]}/{found[3]}/{found[4]}", found[2]) if found else None
+
+
+def driven_by(path: str) -> str | None:
+    """The program that keeps this profile for an AI agent or a script, as the names of its folders say."""
+    lower = path.lower()
+    return next((program for fragment, program in DRIVEN if fragment in lower), None)
+
+
+def browser_of(path: str, profile: bool = False) -> str | None:
+    """Which browser a history database's path says it is, from its name and folders (None: not a known place). `profile`: what is
+    beside it is a Chromium profile's, so it is one wherever it is."""
+    if copy := snapshot_of(path):
+        path = copy[0]
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
     if name == "history":
@@ -151,6 +178,10 @@ def browser_of(path: str) -> str | None:
         folders = path.rsplit("/", 4)
         if known is None and len(folders) == 5 and folders[2].lower() in ("user data", "ebwebview"):
             return f"Chromium-based ({folders[1]})"
+        if known is None and (program := driven_by(path)):
+            return f"Chromium-based ({program})"
+        if known is None and profile:
+            return f"Chromium-based ({folders[-3]})" if len(folders) > 3 and folders[-3] else "Chromium-based"
         return known
     if name == "places.sqlite":
         return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower

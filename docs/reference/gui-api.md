@@ -457,6 +457,10 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `browser-older-copies` | `browser-history` rows' `older_copy`, with `same_as` where a newer database has the event too, and `summary.older_copies` and `summary.only_in_older_copies` |
+| `browser-driven-by` | `browser-history` reads the profiles that programs keep for an AI agent or a script: `driven_by`, and `summary.driven_by` |
+| `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
+| `mail-sender-address` | `mail` rows of mbox, `.eml` and Maildir have `sender_address` |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
 | `collect-ai-agents` | the `collect` targets `ai-agents` and `ai-agents-keys`. The job's message names the files with sign-ins and keys that `ai-agents` left out |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
@@ -2248,12 +2252,17 @@ Works on any file system.
 | `times_seen`, `last_time` | The number of visits of this search, and the last one. Visits count as one search when they have the same terms, engine, and profile, and each is within 30 minutes of the one before |
 | `search_url_count` | How many URLs those visits have |
 | `search_copies` | Internet Explorer's own copies of those visits |
+| `older_copy` | The version of the browser that the database is an older copy from. `null` for a database in use. An event that a newer database has too has `same_as`. One without `same_as` was removed since (feature `browser-older-copies`) |
+| `driven_by` | The program that keeps this profile for an AI agent or a script, such as `Playwright MCP`, by the names of its folders. `null` is no proof that no agent used the profile (feature `browser-driven-by`) |
 | `url_accounts` | The accounts that the URL names, as `PARAMETER=VALUE`, with ` \| ` between them (feature `browser-url-accounts`) |
 
 The first four are `null` with `search_urls`.
 
 With `after` or `before`, the summary has `left_out_no_time` when that is not 0: the events that fit the other filters and have no time
 known in UTC. They are not among the rows, and a note says so (feature `left-out-no-time`).
+
+The summary has `older_copies` (databases), `only_in_older_copies` (events), and `driven_by` (the count of databases for each program), each only where
+there are some.
 
 `other_places` in the summary, when that is not 0: SQLite databases named `History` or `History.db` at places that are no browser's known
 here. They are not read unless `path` names them (feature `phone-places`).
