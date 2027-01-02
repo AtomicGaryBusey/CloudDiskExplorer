@@ -240,3 +240,13 @@ def test_sizes_and_times_past_what_sqlite_holds(tmp_path, monkeypatch):
     rows, _ = _run(tmp_path, monkeypatch, {"/Users/ann/.claude/projects/-x/1.jsonl": (most, 2**70, 2**70), "/Users/ann/.claude/projects/-x/2.jsonl": (most, -2**70, 5),
                                            "/Users/ann/.codex/a": (2**32 + 3, WHEN, WHEN)})
     assert [r["size"] for r in rows] == [2 * most, 2 * most, 2**32 + 3]
+
+
+def test_notes_have_no_character_that_hides_or_moves_text(tmp_path, monkeypatch):
+    monkeypatch.setattr(aiagents, "MAX_ENTRIES", 0)
+    _, result = _run(tmp_path, monkeypatch, ["/Users/a\u202e\n/.claude/a"])
+    assert any("\\u202e" in note for note in result.notes) and not set("\u202e\n") & set("".join(result.notes)), result.notes
+    monkeypatch.setattr(aiagents, "find", lambda _index: ([], {"with_a_program": [], "kinds": {}, "without_a_program": []}, aiagents.Notes(["a\u202e"])))
+    (tmp_path / "b").mkdir()
+    _, result = _run(tmp_path / "b", monkeypatch, [])
+    assert result.notes and "\u202e" not in "".join(result.notes), result.notes

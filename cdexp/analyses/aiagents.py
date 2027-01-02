@@ -29,7 +29,7 @@ def run_ai_agents(session, opts, log) -> Result:
                    "first_written": _ns_text(row["first_written"]), "last_written": _ns_text(row["last_written"])}
     result = _simple_result("ai-agents", AI_AGENT_COLUMNS, rows)
     result.summary.update(summary)
-    result.notes.extend(notes)
+    result.notes.extend(map(cli._printable, notes))         # paths are evidence
     if found:
         result.notes.append(
             "by the names and places of files: no file of an app was opened but the one that gives its version, so that a folder is there says nothing of what was asked or done. `last_written` is the "
@@ -44,4 +44,4 @@ def run_ai_agents(session, opts, log) -> Result:
                 f"no program was found of: {', '.join(summary['without_a_program'])}. It can have been removed, be a copy that needs no installation, or be at a place that "
                 "cdexp does not know; and another app can make such a folder. `system`, `launched` and `execution` show installed programs and what ran")
     return norows.explained(session, result, lambda: [
-        Looked("places of an AI agent or AI app", trouble=notes.troubles(), hint=f"cdexp knows the places of {len(aiagents.APPS)} apps; {unknown}")])
+        Looked("places of an AI agent or AI app", trouble=[*map(cli._printable, notes.troubles())], hint=f"cdexp knows the places of {len(aiagents.APPS)} apps; {unknown}")])

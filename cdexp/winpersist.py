@@ -588,17 +588,18 @@ class Finder:
         # None: not known, as its subkeys were not all read. It is then listed, and not taken as one that waits to be asked
         trigger = True if registry.fold("TriggerInfo") in below else False if whole else None
         driver = bool(kind & DRIVERS) and not kind & SERVICES
-        other, over = [], below.get(registry.fold("StartOverride"))
+        other, lost, over = [], False, below.get(registry.fold("StartOverride"))
         if over is not None and driver:         # a start of its own for each hardware configuration, by its number; of a service, Windows 11 passes it over
             held = self._values(over, left, path)
             unread = unread or not held.whole
             own = held.get(str(hardware)) if hardware is not None else None
+            lost = not held.whole and not isinstance(own, int)      # the one that Windows takes can be among what was not read: not left out
             if isinstance(own, int) and own != start:
                 other = [f"its Start is {said!r:.200}, and its StartOverride for this computer's hardware ({hardware}) is {own}, which Windows takes"]
                 said = start = own
             elif hardware is None and (differ := [f"{name[:20]}: {v}" for name, v in held.items() if isinstance(v, int) and v != start]):
                 other = [f"its StartOverride has other starts ({', '.join(differ[:5])}), and which of them Windows takes is not known: HardwareConfig has no LastId"]
-        if not self.every and not other and (start == 4 or start == 3 and trigger is False):
+        if not self.every and not other and not lost and (start == 4 or start == 3 and trigger is False):
             self.disabled += start == 4
             self.on_request += start == 3
             return True
@@ -615,6 +616,8 @@ class Finder:
         note = other if other or start in STARTS else [f"its Start is {said!r:.200}"]
         if unread:
             note.append("not all of its values were read: what it starts can be another program")
+        if lost:
+            note.append("its StartOverride was not all read: it can start at another time than is given here")
         if not whole:
             note.append("its subkeys were not all read: that it starts on a trigger, or runs a library, can be missing here")
         shown = values.get("DisplayName")

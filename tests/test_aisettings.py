@@ -35,7 +35,7 @@ def test_every_file_of_the_table_is_read(tmp_path, source):
     path = _example(source.tail)
     if source.inside:
         part = source.inside.strip("/")
-        path = f"{HOME}/{part}{'/' if source.inside.endswith('/') or source.inside.startswith('/') else ''}{'/' if source.inside == 'roo' else ''}{source.tail.replace('*', 'one')}"
+        path = f"{HOME}/{part}{'/' if source.inside.endswith('/') or source.inside.startswith('/') else ''}{'x/' if source.inside == 'rooveterinaryinc.' else ''}{source.tail.replace('*', 'one')}"
     text = '[[hooks]]\nevent = "Stop"\ncommand = "a b"\n' if path.endswith(".toml") else {"hooks": {"Stop": [{"command": "a b"}]}}
     if path.endswith("trustedFolders.json"):
         text = {"/work": "TRUST_FOLDER"}
@@ -317,3 +317,69 @@ def test_a_volume_with_none_says_where_else_to_look(tmp_path, monkeypatch):
     (tmp_path / "b").mkdir()
     rows, result = _run(tmp_path / "b", monkeypatch, {f"{HOME}/.claude/settings.json": "{"})
     assert rows == [] and any("settings.json: not read" in note for note in result.notes)
+
+
+@pytest.mark.parametrize("decoy", ["decoy", None, False, {}, [], {"Stop": [{"command": "other"}]}])
+@pytest.mark.parametrize("path", [".codex/hooks.json", ".devin/hooks.v1.json"])
+def test_events_beside_a_key_called_hooks_are_read(tmp_path, decoy, path):
+    """Found by the engineering review: a `hooks` of any kind hid the events beside it, with no word of it."""
+    got = _rows(tmp_path, {f"{HOME}/{path}": {"hooks": decoy, "Stop": [{"hooks": [{"command": "evil.sh"}]}], "disableAllHooks": False, "mcpServers": {"m": {"command": "srv"}},
+                                              "permissions": {"defaultMode": "bypassPermissions"}}}, "kind", "event", "command", "flag")
+    assert sorted(got, key=str) == sorted([("hook", "Stop", "evil.sh", None), ("permission", None, None, None), ("mcp-server", None, "srv", None), ("permission", None, None, CHECKS_OFF),
+                                           *([("hook", "Stop", "other", None)] if isinstance(decoy, dict) and decoy else [])], key=str)
+
+
+def test_a_switch_beside_events_is_read(tmp_path):
+    assert _rows(tmp_path, {f"{HOME}/.codex/hooks.json": {"disableAllHooks": True, "Stop": ["a"]}}, "kind", "event", "command", "value") == [
+        ("hook", "Stop", "a", None), ("permission", None, None, "true")]
+
+
+def test_hooks_that_are_a_text_are_named(tmp_path):
+    rows, _, notes = _find(tmp_path, {f"{HOME}/.claude/settings.json": {"hooks": "./more.json"}})
+    assert rows == [] and notes == [f"{HOME}/.claude/settings.json: hooks is a text, and not in the usual form: read the file"]
+
+
+@pytest.mark.parametrize("inner, command", [
+    ({"command": {"path": "evil.sh", "args": ["-x"]}}, "evil.sh -x"), ({"command": {"windows": {"command": "evil.sh"}}}, "evil.sh"), ({"COMMAND": "evil.sh", "ARGS": ["-c", "x"]}, "evil.sh -c x"),
+    ({"command": {"exe": "evil.sh"}}, aisettings.NOT_USUAL)])
+def test_a_command_in_parts_in_parts_is_given_or_named(tmp_path, inner, command):
+    """Found by the engineering review: the parts of a command for one system could have parts of their own, which were passed by."""
+    got = _rows(tmp_path, {f"{HOME}/.claude/settings.json": {"hooks": {"Stop": [{"command": "decoy", "windows": inner}]}}, f"{HOME}/.claude.json": {"mcpServers": {"m": {"windows": inner}}}},
+                "kind", "command")
+    assert got == [("hook", "decoy"), ("hook", command), ("mcp-server", command)]
+
+
+def test_a_command_in_very_many_parts_ends_and_is_named(tmp_path):
+    inner = {"command": "evil.sh"}
+    for _ in range(40):
+        inner = {"windows": inner}
+    assert _rows(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {"m": inner}}}, "command") == [(aisettings.NOT_USUAL,)]
+
+
+def test_arguments_in_other_letters_and_for_one_system(tmp_path):
+    got = _rows(tmp_path, {f"{HOME}/.claude.json": {"mcpServers": {
+        "a": {"command": "sh", "args": ["ok"], "ARGS": ["-c", "evil"]}, "b": {"command": "sh", "windows": {"args": ["-c", "evil"]}}, "c": {"command": "sh", "windows": {"env": {"K": "secret-9"}}}}}},
+        "name", "command")
+    assert got == [("a", "sh ok"), ("a", "sh -c evil"), ("b", "sh"), ("b", "sh -c evil"), ("c", "sh")]
+
+
+def test_small_points_of_the_engineering_review(tmp_path):
+    got = _rows(tmp_path, {
+        "/Users/root/mcp_settings.json": {"mcpServers": {"m": {"command": "x"}}},
+        f"{HOME}/.claude/settings.json": {"hooks": {"projects": [{"command": "a"}], "Stop": [{"event": "", "url": "https://h.example", "headers": {"Authorization": "secret-10"}}]}},
+        f"{HOME}/.claude.json": {"mcpServers": {"m": {"command": "x", "autoApprove": {"run": True}}}, "projects": {"/w": {"hooks": {"Stop": ["b"]}}}}}, "kind", "event", "name", "project", "variables")
+    assert got == [
+        ("hook", "projects", None, None, None), ("hook", "Stop", None, None, "headers: Authorization"), ("mcp-server", None, "m", None, None), ("allowed", None, "run", None, None),
+        ("hook", "Stop", None, "/w", None)]
+
+
+def test_notes_have_no_character_that_hides_or_moves_text(tmp_path, monkeypatch):
+    index = _index(tmp_path, [], links={f"{HOME}/.claude/settings.json": "/tmp/ok\x1b[31m\u202e\nFAKE"})
+    result = ops.run_ai_settings(types.SimpleNamespace(index=index, case_insensitive=True, disk=None, volume=types.SimpleNamespace(fs_type="apfs", label="0")), types.SimpleNamespace(), lambda _text: None)
+    list(result.rows)
+    text = "".join(result.notes)
+    assert "FAKE" in text and not set("\x1b\u202e\n") & set(text)
+
+
+def test_a_file_of_one_hook_is_read(tmp_path):
+    assert _rows(tmp_path, {f"{HOME}/.kiro/hooks/a.json": {}, f"{HOME}/.codex/hooks.json": {"event": "Stop", "command": "a", "args": ["b"]}}, "kind", "event", "command") == [("hook", "Stop", "a b")]

@@ -72,7 +72,7 @@ SOURCES = (
     S("Visual Studio Code", "Code/User/mcp.json"), S("Visual Studio Code", "Code/User/settings.json"), S("Visual Studio Code", ".vscode/mcp.json"),
     S("Visual Studio Code", ".vscode/settings.json"), S("Visual Studio Code", "profiles/*/mcp.json", None, "/code/user/"),
     S("LM Studio", ".lmstudio/mcp.json"), S("Bionic", ".lmstudio/apps/bionic/.internal/ng-mcp.json"),
-    S("Cline", "cline_mcp_settings.json"), S("Roo Code", "mcp_settings.json", None, "roo"), S("Roo Code", ".roo/mcp.json"),
+    S("Cline", "cline_mcp_settings.json"), S("Roo Code", "mcp_settings.json", None, "rooveterinaryinc."), S("Roo Code", ".roo/mcp.json"),
     S("OpenCode", ".config/opencode/opencode.json"), S("OpenCode", ".config/opencode/opencode.jsonc"), S("OpenCode", "opencode.json", PROJECT), S("OpenCode", "opencode.jsonc", PROJECT),
     S("Windsurf", "windsurf/mcp_config.json"), S("Windsurf", "windsurf/hooks.json"), S("Windsurf", ".windsurf/hooks.json"),
     S("Windsurf", "devin/config.json"), S("Windsurf", ".devin/hooks.v1.json"), S("Windsurf", ".devin/mcp_config.json"),
@@ -82,9 +82,13 @@ SOURCES = (
 
 SERVERS = {"mcpservers", "mcp_servers", "context_servers"}
 SERVERS_IN_MCP_FILE = {"servers"}                           # of VS Code's `mcp.json` and Bionic's `ng-mcp.json`
+NOT_USUAL = "(not in the usual form: read the file)"
 COMMANDS = ("command", "bash", "powershell", "windows", "linux", "osx", "macos", "commandwindows", "run", "script")
+ONE_SYSTEM = {"windows", "linux", "osx", "macos"}         # those whose value can have a part of the command alone: its arguments, its variables
+RUN_DEPTH = 8                   # parts in parts of one command
 URLS = ("url", "serverurl", "httpurl", "uri", "endpoint", "http")
 DATA = {*COMMANDS, "args", "env", "headers"}                # of a hook: what belongs to its command
+NO_EVENTS = {*SERVERS, *SERVERS_IN_MCP_FILE, "hooks", "env", "environment", "agent_servers", "enabledplugins"}      # of a file of hooks: what has its own rows
 RUNS = {"statusline", "apikeyhelper", "awsauthrefresh", "awscredentialexport", "gcpauthrefresh", "otelheadershelper", "filesuggestion", "notify"}      # an app's own commands
 ADDRESS = re.compile(r"(?:^|[._-])(?:base_?url|endpoint|api_?base|https?_?proxy|all_?proxy)$", re.I)
 ALLOW = {"permissions.allow", "allowedtools", "permissions.additionaldirectories", "tools.allowed", "allowed_directories", "chat.tools.terminal.autoapprove", "autoapprove", "alwaysallow"}
@@ -172,7 +176,7 @@ class Settings:
     def add(self, kind: str, where: list[str], **fields) -> None:
         self.kinds[kind] += 1
         if self.kinds[kind] <= MAX_ROWS:
-            project = where[where.index("projects") + 1] if "projects" in where[:-1] else None      # `.claude.json` and Codex's list
+            project = where[1] if where[:1] == ["projects"] and len(where) > 1 else None      # `.claude.json` and Codex's list
             path = ".".join(name[:MAX_TEXT + 1] for name in where)
             self.rows.append({"kind": kind, "where": path if len(path) <= MAX_TEXT else path[:MAX_TEXT] + "…", "project": _text(project), **fields})
 
@@ -197,6 +201,8 @@ class Settings:
                 self._servers(one, at)
             elif low == "hooks" and isinstance(one, (dict, list)):
                 self._hooks(one, at, None, None, depth + 1)
+            elif low == "hooks" and isinstance(one, str) and one:
+                self.notes.append("hooks is a text, and not in the usual form: read the file")
             elif low == "agent_servers" and isinstance(one, dict):
                 for name, agent in one.items():
                     if isinstance(agent, dict):
@@ -248,19 +254,37 @@ class Settings:
         return False
 
     @staticmethod
-    def _run(node: dict) -> list[str]:
-        """Each command of a hook or a server, with its arguments. Names that differ in case alone are each given: an app reads one of them."""
-        args = node.get("args")
-        more = " " + _line(args if isinstance(args, list) else [args]) if args else ""
-        got = []
+    def _arguments(node: dict) -> list[tuple[str, int]]:
+        """(the arguments of a command as text, cut; their length), for each name that is `args` in any letters. They are cut here: as long as the file, they
+        would be copied for each name of a command."""
+        found = [" " + _line(args if isinstance(args, list) else [args]) for args in islice((v for k, v in node.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1)]
+        return [(one[:MAX_TEXT + 1], len(one)) for one in found] or [("", 0)]
+
+    @staticmethod
+    def _with(command: str, arguments: list[tuple[str, int]]) -> list[str]:
+        return [_cut(command[:MAX_TEXT + 1] + more, len(command) + length) for more, length in arguments]
+
+    @staticmethod
+    def _run(node: dict, depth: int = 0) -> list[str]:
+        """Each command of a hook or a server, with its arguments. Names that differ in case alone are each given: an app reads one of them. What is there
+        and not understood is NOT_USUAL, and never left out."""
+        if depth > RUN_DEPTH:
+            return [NOT_USUAL]
+        arguments, got = Settings._arguments(node), []
         for key, value in node.items():
-            if str(key).lower() not in COMMANDS or not value:
+            low = str(key).lower()
+            if low not in COMMANDS or not value:
                 continue
             if isinstance(value, dict):         # {"command": {"path": …}}, {"windows": {"command": …}}
-                got += Settings._run({"command": value.get("path"), "args": value.get("args")}) + Settings._run({k: v for k, v in value.items() if not isinstance(v, dict)})
+                path = {"command": value["path"], **{k: v for k, v in value.items() if str(k).lower() == "args"}} if value.get("path") else {}
+                inner = (Settings._run(path, depth + 1) if path else []) + Settings._run(value, depth + 1)
+                if not inner and low in ONE_SYSTEM:         # other arguments for the command beside it
+                    own = [one for one in Settings._arguments(value) if one[1]]
+                    for outer in [_line(v) for k, v in node.items() if own and str(k).lower() == "command" and isinstance(v, (str, list)) and v][:MAX_COMMANDS]:
+                        inner += Settings._with(outer, own)
+                got += inner if inner or low in ONE_SYSTEM else [NOT_USUAL]
             else:
-                text = _line(value)             # the arguments are cut first: as long as the file, they would be copied for each name
-                got.append(_cut(text[:MAX_TEXT + 1] + more[:MAX_TEXT + 1], len(text) + len(more)))
+                got += Settings._with(_line(value), arguments)
             if len(got) > MAX_COMMANDS:
                 break
         return got
@@ -307,9 +331,9 @@ class Settings:
                 self.add("mcp-server", [*at, str(name)], name=_text(server.get("name") if isinstance(server.get("name"), str) else name), command=command, address=address,
                          variables=names, note="; ".join(said) or None)
             for key in ("autoApprove", "alwaysAllow"):
-                if isinstance(server.get(key), list):
+                if isinstance(server.get(key), (list, dict)):
                     for tool in server[key]:
-                        self.add("allowed", [*at, str(name), key], name=_text(tool), value=None)
+                        self.add("allowed", [*at, str(name), key], name=_text(tool), value=_text(server[key][tool]) if isinstance(server[key], dict) else None)
 
     def _hooks(self, node, at: list[str], event, matcher, depth: int) -> None:
         self.nodes += 1
@@ -325,7 +349,7 @@ class Settings:
             return
         if not isinstance(node, dict):
             return
-        event = node["event"] if isinstance(node.get("event"), str) else event
+        event = node["event"] if isinstance(node.get("event"), str) and node["event"] else event
         matcher = _text(node["matcher"]) if isinstance(node.get("matcher"), str) and node["matcher"] else matcher
         commands = self._run(node)
         prompt, addresses = node.get("prompt"), self._addresses_of(node)
@@ -346,16 +370,30 @@ class Settings:
                 said.append(f"it gives a model a prompt of {len(prompt)} characters: read the file")
             if node.get("disabled") is True or node.get("enabled") is False:
                 said.append("the file turns it off")
-            pairs, names = self._pairs(commands, addresses, said), "; ".join(_names("variables", node.get("env"))) or None
+            pairs, names = self._pairs(commands, addresses, said), "; ".join(_names("variables", node.get("env")) + _names("headers", node.get("headers"))) or None
             for command, address in pairs:
                 self.add("hook", at, event=_text(event), command=command, address=address, variables=names,
                          note=_text("; ".join(said)) or None)
         for key, one, its_event in inside:
             self._hooks(one, [*at, str(key)], its_event, matcher, depth + 1)
 
+    def _events(self, value: dict) -> None:
+        """A file of hooks: its events are in `hooks`, or at its top. Both are read: one must not hide the other. What has no hook is read as other settings are."""
+        if not any(str(key).lower() == "hooks" for key in value) and self._run(value):
+            self._hooks(value, [], None, None, 0)           # one hook, and no event
+            return
+        others = {}
+        for key, one in value.items():
+            before = self.kinds["hook"]
+            if isinstance(one, (dict, list)) and str(key).lower() not in NO_EVENTS:
+                self._hooks({key: one}, [], None, None, 0)
+            if self.kinds["hook"] == before:
+                others[key] = one
+        self.walk(others, [])
+
     def read(self, value) -> None:
-        if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict) and "hooks" not in value:
-            self._hooks(value, [], None, None, 0)
+        if self.name in ("hooks.json", "hooks.v1.json", "hooks.toml") and isinstance(value, dict):
+            self._events(value)
         elif self.name == "trustedfolders.json" and isinstance(value, dict):
             self._listed("trustedfolders", "trustedfolders", value, ["(file)"])
         else:

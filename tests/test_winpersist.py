@@ -1030,3 +1030,21 @@ def test_a_script_with_quoted_options_and_forms_of_a_path(tmp_path, monkeypatch)
     (tmp_path / "up").mkdir()
     rows, _ = _run(tmp_path / "up", monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": {"a": '"C:\\Windows\\.."', "b": '"C:\\Windows\\..\\x.exe"'}})})
     assert [r["target_state"] for r in rows] == ["not known: its path goes up with .."] * 2
+
+
+@pytest.mark.parametrize("start", [3, 4])
+@pytest.mark.parametrize("hardware", [{"HardwareConfig": {"LastId": 1}}, {}])
+def test_a_driver_whose_override_was_not_read_is_not_left_out(tmp_path, monkeypatch, start, hardware):
+    """Found by the engineering review: its own Start says that it does not start, and what was not read can say that it does."""
+    monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 20 * winpersist.VALUE_COSTS)
+    services = {"s": {"Type": 1, "Start": start}, "s\\StartOverride": {**{f"{n}": start for n in range(100, 140)}, "1": 0}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, hardware)})
+    assert [r["label"] for r in rows] == ["s"] and "its StartOverride was not all read: it can start at another time than is given here" in rows[0]["note"]
+    assert result.summary["left_out_disabled"] == result.summary["left_out_on_request"] == 0
+
+
+def test_a_driver_whose_own_start_was_read_is_left_out_as_it_says(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 20 * winpersist.VALUE_COSTS)
+    services = {"s": {"Type": 1, "Start": 3}, "s\\StartOverride": {"1": 3, **{f"{n}": 0 for n in range(100, 140)}}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
+    assert rows == [] and result.summary["left_out_on_request"] == 1
