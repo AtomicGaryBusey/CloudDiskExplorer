@@ -517,15 +517,17 @@ def ad_domain(host: str | None) -> str | None:
 
 
 # Services where a person writes to an AI, by their host, with what is under it; `/` and more: that page of a site that has much else. Each was opened on
-# 2027-01-01 and gave the service or sent on to it, except oaiusercontent.com, which OpenAI's help names as the place of files
+# 2027-01-01 and gave the service or sent on to it, except oaiusercontent.com, which OpenAI's help names as the place of files, and twitter.com, the former
+# name of x.com
 AI_SITES = {
     "claude.ai": "Claude", "claudeusercontent.com": "Claude", "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "oaiusercontent.com": "ChatGPT",
     "gemini.google.com": "Gemini", "bard.google.com": "Gemini", "aistudio.google.com": "Google AI Studio", "notebooklm.google.com": "NotebookLM",
-    "notebook.google.com": "NotebookLM", "copilot.microsoft.com": "Microsoft Copilot", "copilot.com": "Microsoft Copilot", "www.bing.com/chat": "Microsoft Copilot",
+    "notebook.google.com": "NotebookLM", "copilot.microsoft.com": "Microsoft Copilot", "copilot.com": "Microsoft Copilot", "bing.com/chat": "Microsoft Copilot",
     "copilot.cloud.microsoft": "Microsoft 365 Copilot", "m365.cloud.microsoft/chat": "Microsoft 365 Copilot", "github.com/copilot": "GitHub Copilot",
     "perplexity.ai": "Perplexity", "chat.deepseek.com": "DeepSeek", "chat.qwen.ai": "Qwen", "chat.qwenlm.ai": "Qwen", "kimi.com": "Kimi", "kimi.ai": "Kimi",
-    "kimi.moonshot.cn": "Kimi", "chat.z.ai": "Z.ai", "chat.mistral.ai": "Mistral", "grok.com": "Grok", "x.com/i/grok": "Grok", "meta.ai": "Meta AI", "poe.com": "Poe",
+    "kimi.moonshot.cn": "Kimi", "chat.z.ai": "Z.ai", "chat.mistral.ai": "Mistral", "grok.com": "Grok", "x.com/i/grok": "Grok", "twitter.com/i/grok": "Grok", "meta.ai": "Meta AI", "poe.com": "Poe",
     "duck.ai": "Duck.ai", "huggingface.co/chat": "HuggingChat"}
+AI_PAGES = [(*place.split("/", 1), name) for place, name in AI_SITES.items() if "/" in place]
 
 
 def ai_site(url: str | None) -> str | None:
@@ -535,10 +537,10 @@ def ai_site(url: str | None) -> str | None:
         return None
     labels = host.split(".")
     for n in range(max(0, len(labels) - 3), len(labels) - 1):
-        if found := AI_SITES.get(".".join(labels[n:])):
+        if "/" not in (place := ".".join(labels[n:])) and (found := AI_SITES.get(place)):
             return found
-    path = url[:8192].partition("://")[2].partition("/")[2].partition("?")[0].partition("#")[0].lower() + "/"
-    return next((name for place, name in AI_SITES.items() if "/" in place and host == place.partition("/")[0] and path.startswith(place.partition("/")[2] + "/")), None)
+    path = re.split(r"[?#]", url[:8192].partition("://")[2], maxsplit=1)[0].partition("/")[2].strip().lower() + "/"
+    return next((name for site, page, name in AI_PAGES if host in (site, f"www.{site}", f"mobile.{site}") and path.startswith(f"{page}/")), None)
 
 
 def host_of(url: str | None) -> str | None:

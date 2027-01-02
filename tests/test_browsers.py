@@ -983,7 +983,11 @@ def test_what_a_history_url_points_at(url, kind, host):
     ("https://github.com/copilot", "GitHub Copilot"), ("https://github.com/Copilot/c/1", "GitHub Copilot"), ("https://github.com/copilot-x/y", None), ("https://github.com/a/copilot", None),
     ("https://x.com/i/grok?a=b", "Grok"), ("https://x.com/i/groks", None), ("https://huggingface.co/chat#a", "HuggingChat"), (":Host: claude.ai", "Claude"), ("http://notclaude.ai/", None),
     ("https://claude.ai.example.org/", None), ("https://a.b.c.claude.ai/", "Claude"), ("https://ai/", None), ("https://openai.com/", None), ("ftp://claude.ai/", None),
-    ("https://h.example/?u=https://claude.ai/", None), ("https://" + "a." * 200 + "claude.ai/", None), ("file:///C:/claude.ai", None), ("https://[bad", None), ("", None), (None, None)])
+    ("https://h.example/?u=https://claude.ai/", None), ("https://" + "a." * 200 + "claude.ai/", None), ("file:///C:/claude.ai", None), ("https://[bad", None), ("", None), (None, None),
+    ("https://github.com?x=/copilot", None), ("https://github.com:443#a/copilot", None), ("https://user:pass@github.com?x=/copilot", None), ("https://x.com?next=/i/grok", None),
+    ("https://huggingface.co#a?b=/chat", None), ("https://github.com/copilot?x=/a#b", "GitHub Copilot"), (":Host: www.bing.com/chat", None), (":Host: foo.github.com/copilot", None), (":Host: github.com/copilot", None),
+    ("https://foo.github.com/copilot", None), ("https://bing.com/chat", "Microsoft Copilot"), ("https://www.bing.com/chat/", "Microsoft Copilot"), ("https://www.github.com/copilot", "GitHub Copilot"),
+    ("https://mobile.x.com/i/grok", "Grok"), ("https://twitter.com/i/grok", "Grok"), ("https://github.com/copilot\n", "GitHub Copilot"), ("https://evil-github.com/copilot", None)])
 def test_the_ai_service_of_an_address(url, service):
     assert browsers.ai_site(url) == service
 
