@@ -209,8 +209,22 @@ class ArchiveFS:
         if self._members is None:
             with damage():
                 self._members = self._scan()
+                self._name_together(self._members)
             self._by_ref = {m.ref: m for m in self._members}
         return self._members
+
+    def _name_together(self, members: list[Member]) -> None:
+        """Names in a character set that the archive does not name (info "_unnamed": their bytes, and the format's own code page), read with one another."""
+        from .. import codepages
+
+        unnamed = [m for m in members if "_unnamed" in m.info]
+        read = codepages.names([m.info["_unnamed"] for m in unnamed], [m.backslash for m in unnamed])
+        for n, m in enumerate(unnamed):                 # `zip` is a module of this package here
+            name, ends, said = read[n]
+            m.stored, m.backslash = name, ends
+            m.info["note"] = f"{m.info['note']}; {said}" if m.info.get("note") else said
+            if "_file_size" in m.info and not name.endswith(("/", "\\") if ends else "/"):
+                m.kind, m.size = "file", m.info["_file_size"]           # a folder only by its name's end, which was half of a letter
 
     def entries(self) -> list[Member]:
         """The tree: every member with its path, plus directories implied by paths below them."""
@@ -282,7 +296,7 @@ class ArchiveFS:
     def entry(self, ref: int) -> Member:
         with damage():
             found = self._by_ref.get(ref) if self._members is not None else self._member_at(ref)
-        if found is None:
+        if found is None or ("_unnamed" in found.info and self._members is None):       # its name is read with the others'
             self.members()
             found = self._by_ref.get(ref)
         if found is None:
@@ -371,6 +385,8 @@ class ArchiveFS:
             parts, _ = split_name(member.stored, member.backslash)
             if member.stored.rstrip("/") != "/".join(parts) or member.stored.startswith("/"):
                 out.append(("stored name", repr(member.stored)))
+            if "_unnamed" in member.info:           # so that it can be read in the right character set by hand
+                out.append(("name's bytes", member.info["_unnamed"][0][:1000].hex(" ")))
         for key, label in (("method", "compression"), ("packed", "packed size"), ("crc32", "CRC-32"), ("sha1", "SHA-1"),
                            ("encrypted", "encrypted"), ("solid", "solid"), ("mode", "mode"), ("owner", "owner"),
                            ("host", "made on"), ("time", "times from"), ("comment", "comment"), ("note", "note"), ("caution", "caution"), ("copies", "copies"),

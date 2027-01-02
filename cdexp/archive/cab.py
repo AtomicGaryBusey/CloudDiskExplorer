@@ -19,7 +19,7 @@ import struct
 import zlib
 
 from . import ArchiveError, ArchiveFS, Member, dos_time
-from .. import seeking
+from .. import codepages, seeking
 
 TYPES = {0: "none", 1: "MSZIP", 2: "Quantum", 3: "LZX"}
 FRAME = 32768
@@ -134,6 +134,8 @@ class CabFS(ArchiveFS):
                 seen.add(key)
                 m = Member(stored=name, kind="file", size=size, ref=len(out) + 1, backslash=True,
                            mtime=dos_time(date, time), attributes=attrs & 0x37)
+                if not attrs & 0x80 and not raw.isascii():
+                    m.info["_unnamed"] = raw, "cp1252"
                 if attrs & 0x40:
                     m.info["note"] = "marked to run after extraction (attribute 0x40)"
                 m.info["_folder"], m.info["_offset"] = gid, offset
@@ -283,7 +285,7 @@ def _cstring(block: bytes, at: int) -> tuple[str, int]:
         # an unterminated name: find's -1 made the next offset 0, and the folder table was read from the header's
         # start (the engineering review's D-523)
         raise ArchiveError("a cabinet header's name runs past the header (no NUL)")
-    return block[at:end].decode("cp1252", "replace"), end + 1
+    return codepages.text(block[at:end], "cp1252"), end + 1
 
 
 class BlockStream(io.RawIOBase):

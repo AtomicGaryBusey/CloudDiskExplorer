@@ -75,6 +75,78 @@ def guessed(data: bytes) -> tuple[str, bool]:
     return text(data, "cp1252"), True
 
 
+PAIRS = ("cp932", "gbk", "cp950", "cp949")      # Windows' code pages with letters of two bytes, whose second can be that of \\ (not in cp949)
+NO_LETTER = re.compile("[\x80\xa0\xff\uf8f0-\uf8f3]")        # what Python gives for a byte that none of them has a letter for
+KANA = re.compile("[\u3041-\u3096\u30a1-\u30fa\u30fc]{2}")
+
+
+def _paired(data: bytes, name: str) -> str | None:
+    """The text of `data` in one of PAIRS; None where it is no text in it."""
+    try:
+        given = data.decode(name)
+    except ValueError:
+        return None
+    return None if NO_LETTER.search(given) else given
+
+
+def _letters(data: bytes, name: str) -> list[int] | None:
+    """The length in bytes of each letter of `data` in one of PAIRS; None where it is no text in it."""
+    if _paired(data, name) is None:
+        return None
+    out, at = [], 0
+    while at < len(data):
+        size = 1
+        if data[at] >= 0x80:
+            try:
+                size = 2 if len(data[at:at + 2].decode(name)) == 1 else 1
+            except ValueError:
+                pass
+        out.append(size)
+        at += size
+    return out
+
+
+def _half_letters(data: bytes) -> set[int]:
+    """Where a \\ in a name of an unknown character set is the second half of a letter, and not the end of a folder: the name is text in one of PAIRS, and
+    in the letters of two bytes that stand side by side with it, one has two bytes outside ASCII. In Western text a letter outside ASCII mostly stands
+    alone, before one of ASCII (caf\x82\\menu.txt)."""
+    found: set[int] = set()
+    if b"\\" not in data or data.isascii():
+        return found
+    for name in PAIRS:
+        at, run, both = 0, [], False            # the \ in the letters of two bytes that stand together, and whether one is wholly outside ASCII
+        for size in (_letters(data, name) or []) + [1]:
+            if size == 2:
+                run += [at + 1] if data[at + 1] == 0x5C else []
+                both = both or data[at + 1] >= 0x80
+            else:
+                found.update(run if both else ())
+                run, both = [], False
+            at += size
+    return found
+
+
+def names(stored: list[tuple[bytes, str]], backslash: list[bool]) -> list[tuple[str, bool, str]]:
+    """The names of one archive that say nothing of their character set and are not UTF-8: for each (its text, whether \\ in that text ends a folder, what
+    to say of it). `stored`: the bytes, and the code page that the format has for them; `backslash`: whether the archive's maker ends folders with \\.
+
+    One program wrote them all, so they are read together. Two kana side by side are next to impossible in text of another character set, and then all
+    is Shift JIS. Nothing as sure is known of the others, so the format's own page is given, as a guess."""
+    japanese = [_paired(data, "cp932") for data, _ in stored]
+    if all(given is not None for given in japanese) and any(KANA.search(given) for given in japanese):
+        return [(data.decode("cp932"), ends, "its name says no character set: read as Shift JIS (cp932), because the archive's names have kana in it, which is a guess")
+                for (data, _), ends in zip(stored, backslash)]
+    out = []
+    for (data, own), ends in zip(stored, backslash):
+        said = f"its name says no character set: read as {own}, which is a guess"
+        if ends and (half := _half_letters(data)):
+            # the real ends of folders as /, so that the other ones stay in the name
+            data = bytes(0x2F if c == 0x5C and n not in half else c for n, c in enumerate(data))
+            ends, said = False, said + ". A \\ in it is half of a letter of an East Asian character set, and not the end of a folder"
+        out.append((text(data, own), ends, said))
+    return out
+
+
 META = re.compile(rb"""<meta\s[^>]{0,500}?charset\s{0,9}=\s{0,9}["']?\s{0,9}([A-Za-z0-9_.:-]{1,64})""", re.IGNORECASE)
 
 

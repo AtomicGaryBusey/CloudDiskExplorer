@@ -69,6 +69,18 @@ If the program is not installed, cdexp refuses the member and tells you which pr
 cdexp keeps the names as they are stored. It shows `..` as `\x2E\x2E` and never follows it. If an archive has the same path
 two times, the earlier copies have the names `NAME;1`, `NAME;2`, and so on.
 
+**Names in old character sets.** A zip, CAB or RAR 4 archive can have names that do not say their character set. Windows Explorer writes such
+names, and so do many older programs. cdexp reads them like this, and each file has a note that says so, because it is a guess:
+
+| The names | How cdexp reads them |
+|---|---|
+| All are valid Shift JIS, and one has two kana side by side | As Shift JIS (`cp932`), all of them |
+| Others | As the code page of the format: `cp437` for zip and RAR 4, `cp1252` for CAB. A name in Russian, Chinese, Korean, Greek or another script then shows wrong letters |
+
+In some East Asian letters, the second byte is that of a backslash. Where cdexp sees that a backslash is half of such a letter, it makes no folder
+of it, and the note says so. This is not always possible: with one such letter between letters of the Latin alphabet, a folder can show that is not in the archive.
+`stat` shows the bytes of such a name, so that you can read them in another character set.
+
 ## More information
 
 - [An image in an image](disk-formats.md#an-image-in-an-image): open an archive that is on a disk

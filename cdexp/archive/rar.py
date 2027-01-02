@@ -560,6 +560,11 @@ class RarFS(ArchiveFS):
                       host=HOSTS4.get(host, f"system {host}"))
         m.info["_method"] = 0 if method == 0x30 else method
         m.info["_unpver"], m.info["_dict"] = version, 0x10000 << ((flags >> 5) & 7)
+        if not flags & 0x0200:
+            try:
+                raw.decode("utf-8")
+            except UnicodeDecodeError:
+                m.info["_unnamed"] = raw, "cp437"
         if version:
             m.info["note"] = f"needs RAR {version // 10}.{version % 10} to extract"
         if flags & 0x0004:

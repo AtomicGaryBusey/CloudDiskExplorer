@@ -143,7 +143,7 @@ class LocalHeaders:
 
     def _member(self, at: int, flags, method, time, date, crc, packed, size, raw, extra, start) -> tuple[Member, int]:
         """The member of one header, and the offset after its data."""
-        from .zip import METHODS, _extras, _name
+        from .zip import METHODS, _extras, _name, _unnamed
 
         fields = _extras(extra)
         stated = (crc, packed, size)
@@ -158,6 +158,8 @@ class LocalHeaders:
         backslash = "\\" in name and "/" not in name and not {0x7875, 0x5855} & set(fields)
         m = Member(stored=name, kind="file", size=size, ref=self.ref + at, backslash=backslash)
         info = m.info
+        if _unnamed(raw, flags, fields.get(0x7075)):
+            info["_unnamed"] = raw, "cp437"
         info.update(method=METHODS.get(method, f"method {method}"), packed=packed, crc32=crc, offset=at,
                     note="listed from its local header" + (f"; {how}" if how else ""), _method=method, _disk=0,
                     _flags=flags, _raw_name=raw, _dostime=time, _central=stated, _local=True)

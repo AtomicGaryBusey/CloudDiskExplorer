@@ -164,6 +164,8 @@ EROFS_READER = "3"
 # ReiserFS, EROFS and F2FS: 1: names after or beside a damaged one, and files named "." or "..", are listed, each with
 # its note (they were left out)
 FOLDER_READER = "1"
+# The names in zip, CAB and RAR 4 archives that say no character set are read together: 1 had none of it (2027-01-02)
+ARCHIVE_READER = "2"
 # ReFS volumes indexed by this version of _build_refs. 1: files deleted within the metadata log listed under
 # /$LogOnly, deleted, one row per file; 2: a live entry the log deletes, renames or moves after the checkpoint says so
 # (recovery_note)
@@ -412,6 +414,8 @@ class Index:
         if meta.get("fs_type") == "xfs" and not (meta.get("volume") or "").endswith("@replayed") \
                 and meta.get("xfs_reader") != XFS_READER:
             return False   # inodes and folders not checked: built again (XFS volumes only)
+        if meta.get("fs_type") == "archive" and meta.get("archive_reader") != ARCHIVE_READER:
+            return False
         if meta.get("fs_type") == "refs" and meta.get("refs_reader") != REFS_READER:
             return False   # files deleted within the log not listed: built again (ReFS volumes only)
         if meta.get("fs_type") in FOLDER_READ and meta.get("folder_reader") != FOLDER_READER:
@@ -698,6 +702,7 @@ class Index:
         info["jffs2_reader"] = JFFS2_READER
         info["qnx_reader"] = QNX_READER
         info["ufs_reader"] = UFS_READER
+        info["archive_reader"] = ARCHIVE_READER
         info["ntfs_reader"] = NTFS_READER
         info["unix_reader"] = UNIX_READER
         info["replay_reader"] = REPLAY_READER

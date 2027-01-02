@@ -1697,7 +1697,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   about 50 places read old text as Western (cp1252, cp437, Latin-1), which gives wrong letters without a word for evidence from a Japanese, Russian, Greek or Arabic system.
   Done: the names of character sets (`codepages.py`), mail in mbox, `.dbx`, `.eml`, Maildir, and `find`, `grep`, `free-search` and given paths in capitals of every script and in both forms of an accent (`textform.py`) (2027-01-02).
   Next to each decoded text, in all readers at once (asked for by the MCP server): `encoding` and `encoding_basis` (`known`, `chosen`, `guessed`), the number of rows with a guess in the summary, and a route that gives the names of encodings.
-  1. **Audit** of each place that decodes text: done 2027-01-02. In this order: names in zip, CAB and RAR 4 archives (a `\` inside a double-byte letter makes a folder that is not there); RTF and ANSI Outlook
+  1. **Audit** of each place that decodes text: done 2027-01-02. In this order (names in zip, CAB and RAR 4 archives: done for Japanese, and no false folders, `tests/test_archivenames.py`;
+     the choice of a character set by the examiner is still to do, with step 2): RTF and ANSI Outlook
      stores; short names and labels of FAT; OLE properties with code pages of a Mac, KOI8 or ISO; PDF strings in UTF-8; search words in an address that names its encoding; the index of Outlook Express; Usenet articles;
      logs of Linux; ISO 9660 names with no Joliet; output in a locale that is not UTF-8.
   2. **One place that knows the code pages of a system** (Windows: `Nls\CodePage` in SYSTEM; Linux: the locale; old Macs: the script), and one list of encodings with their other names.

@@ -534,6 +534,8 @@ class ZipFS(ArchiveFS):
             info["_method"], info["_disk"], info["_flags"], info["_raw_name"] = method, disk, flags, raw
             info["_dostime"] = time
             info["_central"] = central
+            if _unnamed(raw, flags, fields.get(0x7075)):
+                info["_unnamed"] = raw, "cp437"
             if how:
                 info["note"] = how
             if comment:
@@ -549,6 +551,8 @@ class ZipFS(ArchiveFS):
                 m.attributes = eattr & 0xFFFF or None
             if name.endswith(("/", "\\") if m.backslash else "/") or (m.mode and stat.S_ISDIR(m.mode)) or \
                     (m.attributes and m.attributes & 0x10 and size == 0):
+                if "_unnamed" in info and raw.endswith(b"\\") and not (m.mode and stat.S_ISDIR(m.mode)) and not (m.attributes or 0) & 0x10:
+                    info["_file_size"] = size
                 m.kind, m.size = "dir", 0
             elif m.mode and stat.S_ISLNK(m.mode):
                 m.kind = "symlink"
@@ -895,6 +899,15 @@ def _ntfs_times(data: bytes):
     return None
 
 
+def _unnamed(raw: bytes, flags: int, unicode_extra: bytes | None) -> bool:
+    """Whether nothing says which character set a name is in: no flag, no Unicode field that is its own, and bytes that are not UTF-8."""
+    try:
+        raw.decode("utf-8")
+        return False
+    except ValueError:
+        return not flags & 0x800 and _name(raw, 0, unicode_extra)[0] == raw.decode("cp437")
+
+
 def _name(raw: bytes, flags: int, unicode_extra: bytes | None) -> tuple[str, str | None]:
     """A name's or a comment's text, and a note on it. `unicode_extra`: its Info-ZIP Unicode field (0x7075, 0x6375),
     good only while its CRC-32 is that of the bytes it stands for."""
@@ -911,4 +924,4 @@ def _name(raw: bytes, flags: int, unicode_extra: bytes | None) -> tuple[str, str
             return text, "name in UTF-8 without the UTF-8 flag"
         return text, None
     except UnicodeDecodeError:
-        return raw.decode("cp437"), None
+        return raw.decode("cp437"), None            # the caller reads it again with the archive's others, by codepages.names
