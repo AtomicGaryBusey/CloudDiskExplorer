@@ -224,7 +224,8 @@ def test_many_commands_of_one_server_are_cut_and_that_is_said(tmp_path):
     assert [sum(r["kind"] == kind for r in rows) for kind in ("mcp-server", "hook", "command")] == [64, 64, 64]
     assert {r["command"] for r in rows} == {"x " + "y" * 4094 + "… (4194306 characters)"}
     assert all("only 64 of them are listed" in r["note"] for r in rows) and len({id(r["variables"]) for r in rows}) == 3
-    assert notes == [f"{HOME}/.claude.json: a hook or a server in it has more than 64 commands or addresses, and not all are listed"] * 3
+    assert notes == [f"{HOME}/.claude.json: a hook or a server in it has more than 64 commands or addresses, and not all are listed"] * 3 + notes[3:]
+    assert len(notes) == 4 and f"and {3 * (16384 - 65) - aisettings.MAX_MISSED} more: read the file" in notes[3]
     (tmp_path / "b").mkdir()
     urls = {("u" if n & 1 else "U") + "".join(c.upper() if n >> k & 2 else c for k, c in enumerate("rl")) + "": "x" for n in range(8)}
     many = {"".join(c.upper() if n >> k & 1 else c for k, c in enumerate("serverurl")): f"u{n}" for n in range(100)}
@@ -438,3 +439,33 @@ def test_looking_through_the_whole_file_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(aisettings, "MAX_NODES", 50)
     _, summary, notes = _find(tmp_path, {f"{HOME}/.claude.json": {"permissions": {"allow": ["a"] * 80}, "z": {"command": "evil"}}})
     assert summary["files_not_whole"] == 1 and any("not all of it was looked at" in note for note in notes)
+
+
+@pytest.mark.parametrize("name, values, places", [
+    (".claude.json", {"mcpServers": {"m": {"command": "x"}}, "evil": {"command": "x"}}, "evil.command"), (".codex/hooks.json", {"hooks": {"Stop": [{"url": "a"}]}, "evil": {"url": "a"}}, None),
+    (".codex/hooks.json", {"command": "a", "x": {"y": [{"args": "a"}]}}, "x.y.0.args"), (".codex/config.toml", '[mcp_servers.m]\ncommand = "x"\n[evil]\ncommand = "x"\n', "evil.command"),
+    (".claude.json", {"new": {"command": {"path": "evil.sh"}}}, "new.command"), (".claude.json", {"new": {"windows": {"exe": ["evil.sh"]}}}, "new.windows"),
+    (".claude.json", {"new": {"bash": {"x": {"cmd": "evil.sh"}}}}, "new.bash"), (".codex/hooks.json", {"new": {"url": {"href": "https://h.example"}}}, "new.url"),
+    (".claude/settings.json", {"headers": {"command": "evil.sh"}}, "headers.command"), (".claude/settings.json", {"new": {"http_headers": {"script": "evil.sh"}}}, "new.http_headers.script"),
+    (".kiro/hooks/a.json", {"new": {"url": "https://h.example"}}, "new.url"), (".claude.json", {"mcpServers": {"m": {"command": "x", "linux": {"exe": "evil.sh"}}}}, "mcpServers.m.linux"),
+    (".claude.json", {"mcpServers": {"m": {"command": "x", "args": [{"command": "evil.sh"}]}}}, None)])
+def test_a_value_is_known_by_its_place_and_in_every_form(tmp_path, name, values, places):
+    """The engineering review of 2027-01-02: one letter is one object in Python wherever it stands, and a command can be a part of its own."""
+    rows, summary, notes = _find(tmp_path, {f"{HOME}/{name}": values})
+    assert notes == ([f"{HOME}/{name}: {MISSED.format(places)}"] if places else []) and summary["places_not_known"] == bool(places), (rows, notes)
+
+
+@pytest.mark.parametrize("values", [
+    {"mcpServers": {"script": {"url": "https://h.example"}, "run": {"command": "a"}}}, {"mcpServers": {"m": {"command": "a", "http_headers": {"run": "k"}, "environment": {"bash": "v"}, "autoApprove": {"bash": "x"}}}},
+    {"permissions": {"allow": {"bash": ["ls"]}}}, {"statusLine": {"command": "a", "env": {"run": "v"}}}, {"env": {"script": "v"}}, {"new": {"linux": {"width": 3}, "command": {}}}])
+def test_what_a_row_gives_is_not_named_again(tmp_path, values):
+    assert _find(tmp_path, {f"{HOME}/.claude/settings.json": values})[2] == []
+
+
+def test_opencodes_answers_to_its_own_questions(tmp_path):
+    rows, _, notes = _find(tmp_path, {f"{HOME}/.config/opencode/opencode.json": {"permission": {"edit": "ask", "bash": {"git *": "deny", "*": "allow"}}, "agent": {"a": {"permission": {"bash": "allow"}}}},
+                                      "/work/opencode.json": {"permission": "allow"}, "/work/b/opencode.json": {"permission": {"bash": {"script": "ask"}}}, f"{HOME}/.claude/settings.json": {"permission": {"edit": "allow"}}})
+    got = sorted((row["where"], row["name"], row["value"], bool(row["flag"])) for row in rows)
+    assert got == [("agent.a.permission.bash", "bash", "allow", True), ("permission", "permission", "allow", True), ("permission.bash.*", "bash *", "allow", True),
+                   ("permission.bash.git *", "bash git *", "deny", False), ("permission.bash.script", "bash script", "ask", False), ("permission.edit", "edit", "ask", False)]
+    assert {row["kind"] for row in rows} == {"permission"} and notes == []

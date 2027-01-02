@@ -89,6 +89,7 @@ RUN_DEPTH = 8                   # parts in parts of one command
 MAX_MISSED = 10                 # places named in a note
 HOOK_FILES = ("hooks.json", "hooks.v1.json", "hooks.toml")
 URLS = ("url", "serverurl", "httpurl", "uri", "endpoint", "http")
+VARIABLES, HEADERS = ("env", "environment"), ("headers", "http_headers")
 DATA = {*COMMANDS, "args", "env", "headers"}                # of a hook: what belongs to its command
 NO_EVENTS = {*SERVERS, *SERVERS_IN_MCP_FILE, "hooks", "env", "environment", "agent_servers", "enabledplugins"}      # of a file of hooks: what has its own rows
 RUNS = {"statusline", "apikeyhelper", "awsauthrefresh", "awscredentialexport", "gcpauthrefresh", "otelheadershelper", "filesuggestion", "notify"}      # an app's own commands
@@ -177,14 +178,16 @@ def _place(at: tuple) -> str:
 class Settings:
     """The rows of one file."""
 
-    def __init__(self, name: str, notes: Notes):
+    def __init__(self, name: str, notes: Notes, hooks: bool = False):
         self.name, self.notes = name.lower(), notes
+        self.hooks = hooks or self.name in HOOK_FILES           # a file of hooks: an address in it is one that it sends to
         self.rows: list[dict] = []
         self.kinds: Counter = Counter()
         self.nodes = 0
         self.stopped = False
         self.not_known = 0      # places with a command, arguments or an address that no row gives
-        self.given: set[int] = set()                    # the values of the file that a row gives, by identity: the same value is the same text
+        self.given: set[tuple[int, object]] = set()     # (what it is in, its name) of each value that a row gives: a part of a file is not freed while it is read
+        self.copy: tuple[dict, dict] | None = None      # a part that was made here, and the one of the file that it is from
 
     def add(self, kind: str, where: list[str], **fields) -> None:
         self.kinds[kind] += 1
@@ -222,13 +225,15 @@ class Settings:
                         self._command(agent, [*at, str(name)], name)
             elif low in RUNS and one:
                 self._command(one if isinstance(one, dict) else {"command": one}, at, key)
-            elif low in ("env", "environment") and isinstance(one, dict):
+            elif low in VARIABLES and isinstance(one, dict):
                 if one:
-                    self.add("environment", at, variables="; ".join(_names("variables", one)))
+                    self.add("environment", at, variables="; ".join(self._names_in(value, "variables", (key,))))
                 self._addresses(one, at)
             elif low == "enabledplugins" and isinstance(one, dict):
                 for name, on in one.items():
                     self.add("plugin", [*at, str(name)], name=_text(name), value=_text(on))
+            elif low == "permission" and self.name.startswith("opencode"):
+                self._answers(value, key, at)
             elif self._listed(path, low, one, at):
                 pass
             elif isinstance(one, (dict, list)):
@@ -244,6 +249,16 @@ class Settings:
             if isinstance(value, str) and value and ADDRESS.search(str(name)):
                 self.add("address", [*at, str(name)], name=_text(name), address=_text(value))
 
+    def _answers(self, value: dict, key, at: list[str]) -> None:
+        """OpenCode's answers to its own questions: one for all, one for a tool, or one for each form of a tool's command."""
+        for tool, what in value[key].items() if isinstance(value[key], dict) else [(None, value[key])]:
+            self._mark(value[key], tool)
+            for form, answer in what.items() if isinstance(what, dict) else [(None, what)]:
+                self.nodes += 1
+                self._mark(what, form)
+                names = [str(name) for name in (tool, form) if name is not None]
+                self.add("permission", [*at, *names], name=_text(" ".join(names) or at[-1]), value=_text(answer), flag=CHECKS_OFF if answer == "allow" else None)
+
     def _listed(self, path: str, low: str, value, at: list[str]) -> bool:
         """A setting about permission: whether it was one."""
         def ends(names):
@@ -255,6 +270,7 @@ class Settings:
             return True
         if ends(ALLOW) and isinstance(value, (list, dict)):
             for one in value.items() if isinstance(value, dict) else ((v, None) for v in value):
+                self._mark(value, one[0])
                 self.add("allowed", at, name=_text(one[0]), value=_text(one[1]))
             return True
         if ends(TRUST):
@@ -266,46 +282,58 @@ class Settings:
             return True
         return False
 
-    def _given(self, value) -> tuple[str, int]:
+    def _mark(self, node, key) -> None:
+        """A row gives what is in `node` under this name."""
+        if isinstance(node, dict):
+            self.given.add((id(self.copy[1] if self.copy and node is self.copy[0] else node), key))
+
+    def _given(self, node: dict, key) -> tuple[str, int]:
         """(a command or its arguments as text, cut; its length), of which a row will tell."""
-        self.given.add(id(value))
-        return self._told(value)
+        self._mark(node, key)
+        return self._told(node[key])
+
+    def _names_in(self, node: dict, what: str, keys: tuple) -> list[str]:
+        """The names of the variables or headers that a row gives."""
+        for key in keys:
+            self._mark(node, key)
+        return [one for key in keys for one in _names(what, node.get(key))]
 
     @staticmethod
     def _told(value) -> tuple[str, int]:
         text = _line(value)
         return text[:MAX_TEXT + 1], len(text)
 
-    def _parts(self, node: dict, depth: int = 0) -> list[tuple]:
+    def _parts(self, node: dict, depth: int = 0, names: tuple = COMMANDS) -> list[tuple]:
         """(a command, its length, its arguments, their length) for each command of a hook or a server. Names that differ in case alone are each given: an
         app reads one of them. What is there and not understood is NOT_USUAL, and never left out."""
         if depth > RUN_DEPTH:
             return [(NOT_USUAL, len(NOT_USUAL), "", 0)]
-        raw = list(islice((v for k, v in node.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1))
-        own = [self._told(args) for args in raw]        # a long text is made once, for however many commands
+        raw = list(islice((k for k, v in node.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1))
+        own = [self._told(node[key]) for key in raw]    # a long text is made once, for however many commands
         bare, systems = [], []                          # of this computer's command, without what is for one system
         for key, value in node.items():
             low = str(key).lower()
-            if low not in COMMANDS or not value:
+            if low not in names or not value:
                 continue
             if not isinstance(value, dict):
-                bare.append((*self._given(value), "", 0))
+                bare.append((*self._given(node, key), "", 0))
             elif low in ONE_SYSTEM:
                 systems.append(value)
             else:                                       # {"command": {"path": …, "args": …}}
-                path = {"command": value["path"], **{k: v for k, v in value.items() if str(k).lower() == "args"}} if value.get("path") else {}
-                bare += (self._parts(path, depth + 1) if path else []) + self._parts(value, depth + 1) or [(NOT_USUAL, len(NOT_USUAL), "", 0)]
+                self._mark(node, key)
+                bare += self._parts(value, depth + 1, (*COMMANDS, "path")) or [(NOT_USUAL, len(NOT_USUAL), "", 0)]
             if len(bare) + len(systems) > MAX_COMMANDS:
                 break
         got = []
         if any(not one[2] for one in bare):
-            self.given.update(map(id, raw))
+            for key in raw:
+                self._mark(node, key)
         for one in bare:
             got += [one] if one[2] or not own else [(*one[:2], *args) for args in own]
         for value in systems:                           # its own command, or other arguments for the command beside it
             inner = self._parts(value, depth + 1)
             if not inner:
-                others = [(self._given if bare else self._told)(args) for args in islice((v for k, v in value.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1)]
+                others = [self._given(value, k) for k in list(islice((k for k, v in value.items() if str(k).lower() == "args" and v), MAX_COMMANDS + 1))] if bare else []
                 inner = [(*one[:2], *args) for one in bare for args in others]
             got += inner
             if len(got) > MAX_COMMANDS:
@@ -319,31 +347,31 @@ class Settings:
     def _missed(self, value) -> None:
         """Names each command and its arguments that no row gives. The files are free in their form, and an app can read what this table does not know:
         so nothing that looks like a command is passed by without a word."""
-        keys = {*COMMANDS, "args", *(URLS if self.name in HOOK_FILES else ())}
-        missed, waiting, seen = bounded.Capped(MAX_MISSED), [(value, None)], 0
+        keys = {*COMMANDS, "args", *(URLS if self.hooks else ())}
+        missed, waiting, seen = bounded.Capped(MAX_MISSED), [(value, None, False)], 0
         while waiting:
-            node, at = waiting.pop()
+            node, at, plain = waiting.pop()             # plain: its names are those of variables, and not of settings
             named = isinstance(node, dict)
-            plain = at is not None and str(at[1]).lower() in ("env", "environment", "headers")          # names of variables, not of settings
             for key, one in node.items() if named else enumerate(node):
                 seen += 1
                 if seen > MAX_NODES:
                     self.stopped = True
                     waiting = []
                     break
-                here = (at, key)
-                if named and not plain and one and isinstance(one, (str, list)) and str(key).lower() in keys:
-                    if id(one) not in self.given:
-                        missed.add(here)
-                elif isinstance(one, (dict, list)):
-                    waiting.append((one, here))
+                here, low = (at, key), str(key).lower() if named else None
+                given = named and (id(node), key) in self.given
+                if low in keys and not plain and not given and one and (isinstance(one, (str, list)) or isinstance(one, dict) and not any(
+                        str(name).lower() in keys for name in one) and any(isinstance(each, (str, list, dict)) and each for each in one.values())):
+                    missed.add(here)
+                elif isinstance(one, dict) or isinstance(one, list) and not (given and low in keys):
+                    waiting.append((one, here, given and low in (*VARIABLES, *HEADERS)))
         self.not_known = len(missed) + missed.dropped
         if missed:
             self.notes.append(f"it has commands, arguments or addresses in places that cdexp does not know, and no row gives them: {', '.join(map(_place, missed))}"
                               f"{missed.more()}: read the file")
 
     def _addresses_of(self, node: dict) -> list[str]:
-        found = (_cut(*self._given(value)) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value)
+        found = (_cut(*self._given(node, key)) for key, value in node.items() if str(key).lower() in URLS and isinstance(value, str) and value)
         return list(islice(found, MAX_COMMANDS + 1))
 
     def _pairs(self, commands: list, addresses: list, said: list[str]) -> list[tuple]:
@@ -356,7 +384,7 @@ class Settings:
         return list(zip_longest(commands[:MAX_COMMANDS], addresses[:MAX_COMMANDS])) or [(None, None)]
 
     def _command(self, node: dict, at: list[str], name) -> None:
-        names, said = "; ".join(_names("variables", node.get("env"))) or None, []
+        names, said = "; ".join(self._names_in(node, "variables", ("env",))) or None, []
         for command, _ in self._pairs(self._run(node), [], said):
             if command:
                 self.add("command", at, name=_text(name), command=command, variables=names, note="; ".join(said) or None)
@@ -375,8 +403,8 @@ class Settings:
             inside = server.get("connection")
             both = [server, inside] if isinstance(inside, dict) else [server]           # Bionic's are in a part of their own: what both say is given
             commands, addresses = [one for node in both for one in self._run(node)], [one for node in both for one in self._addresses_of(node)]
-            names = [one for node in both for what, keys in (("variables", ("env", "environment")), ("headers", ("headers", "http_headers"))) for key in keys
-                     for one in _names(what, node.get(key))]
+            names = [one for node in both for what, keys in (("variables", VARIABLES), ("headers", HEADERS)) for one in self._names_in(node, what, keys)]
+            self._mark(value, name)
             said = ["the file turns it off"] if server.get("disabled") is True or server.get("enabled") is False else []
             pairs, names = self._pairs(commands, addresses, said), "; ".join(names) or None
             for command, address in pairs:
@@ -385,6 +413,7 @@ class Settings:
             for key in ("autoApprove", "alwaysAllow"):
                 if isinstance(server.get(key), (list, dict)):
                     for tool in server[key]:
+                        self._mark(server[key], tool)
                         self.add("allowed", [*at, str(name), key], name=_text(tool), value=_text(server[key][tool]) if isinstance(server[key], dict) else None)
 
     def _hooks(self, node, at: list[str], event, matcher, depth: int) -> None:
@@ -422,7 +451,7 @@ class Settings:
                 said.append(f"it gives a model a prompt of {len(prompt)} characters: read the file")
             if node.get("disabled") is True or node.get("enabled") is False:
                 said.append("the file turns it off")
-            pairs, names = self._pairs(commands, addresses, said), "; ".join(_names("variables", node.get("env")) + _names("headers", node.get("headers"))) or None
+            pairs, names = self._pairs(commands, addresses, said), "; ".join(self._names_in(node, "variables", ("env",)) + self._names_in(node, "headers", ("headers",))) or None
             for command, address in pairs:
                 self.add("hook", at, event=_text(event), command=command, address=address, variables=names,
                          note=_text("; ".join(said)) or None)
@@ -432,6 +461,7 @@ class Settings:
     def _events(self, value: dict) -> None:
         """A file of hooks: its events are in `hooks`, or at its top. Both are read: one must not hide the other. What has no hook is read as other settings are."""
         top = {key: one for key, one in value.items() if str(key).lower() in DATA or not isinstance(one, (dict, list))}
+        self.copy = (top, value)
         if self._run(top) or self._addresses_of(top):       # the file is one hook, also where it has more beside that
             self._hooks(top, [], None, None, 0)
             value = {key: one for key, one in value.items() if str(key).lower() not in DATA}
@@ -527,7 +557,7 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
                 continue
             count["read"] += 1
             mine = Notes()
-            settings = Settings(entry["name"], mine)
+            settings = Settings(entry["name"], mine, "hooks/" in source.tail)
             try:
                 settings.read(value)
             except (Exception, RecursionError) as exc:          # what was found until then is given
