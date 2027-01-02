@@ -871,19 +871,21 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     # with the Uninstall keys read: the programs that ran with none named in the summary (the MCP server's round r1219:
     # bettercap, Burp Suite and SDelete on the Windows 10 image, worked out by hand from the rows)
     from cdexp import winsys
+    from cdexp.gui import server
 
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [
         {"programs": [{"name": "Eraser 6.2", "install_location": "C:\\Program Files\\Eraser"}], "programs_not_read": ["kim", "ann"]}])
     keyed = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(),
                              lambda m: None)
     list(keyed.rows)
-    assert keyed.summary["ran_not_installed"] == sorted([long_exe, "CCleaner64.exe", "Notepad (64-bit)"])
-    assert any(n.startswith("3 program(s) ran with no Uninstall key matching them (summary.ran_not_installed)")
+    assert keyed.summary["ran_not_installed"] == sorted([long_exe, "CCleaner64.exe"])
+    # a jump list's AppID has no path to compare: that it has no Uninstall key is not known (the MCP server, 2027-01-01: Google Chrome, installed)
+    assert keyed.summary["ran_not_compared"] == ["Notepad (64-bit)"] and "launched-not-compared" in server.FEATURES
+    assert any(n.startswith("1 program(s) that only a jump list shows were not compared") for n in keyed.notes)
+    assert any(n.startswith("2 program(s) ran with no Uninstall key matching them (summary.ran_not_installed)")
                for n in keyed.notes)
     # the accounts whose own programs were not read, and a feature for it: a client knows an older answer, where every program
     # installed for one account alone is in ran_not_installed (the MCP server, 2027-01-01)
-    from cdexp.gui import server
-
     assert keyed.summary["programs_for_all_not_whole"] is False and keyed.summary["programs_accounts_left_out"] is False and keyed.summary["ran_installed_by_account"] == []
     assert keyed.summary["programs_not_read"] == ["ann", "kim"] and "system-user-programs" in server.FEATURES
     assert any("the NTUSER.DAT of 2 account(s) could not be read" in n and "(ann, kim)" in n for n in keyed.notes)
@@ -900,6 +902,15 @@ def test_launched_joins_the_sources_by_program(monkeypatch):
     jumped = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
     list(jumped.rows)
     assert jumped.summary["ran_installed_by_account"] == ["CCleaner64.exe"]
+    # a program that only a jump list shows, by the very name that the AppID has: for all accounts, and for one alone
+    for whose, claimed in ({}, []), ({"user": "u", "profile": "\\users\\u"}, ["Notepad (64-bit)"]):
+        monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index, whose=whose: [{"programs": [
+            {"name": "Notepad++", "install_location": None}, {"name": "NOTEPAD", "install_location": None, **whose}]}])
+        named = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)
+        row = {r["program"]: r for r in named.rows}["Notepad (64-bit)"]
+        assert row["uninstall_entry"] == ("NOTEPAD (for u alone)" if whose else "NOTEPAD") and "no path was compared" in row["uninstall_match"]
+        assert named.summary["ran_not_compared"] == [] and named.summary["ran_installed_by_account"] == claimed
+        assert "Notepad (64-bit)" not in named.summary["ran_not_installed"]
     assert own.summary["programs_for_all_not_whole"] and any("the programs for all accounts is not whole" in n for n in own.notes)
     monkeypatch.setattr(winsys, "find_system", lambda volume, disk, index: [{"error": "/x/SOFTWARE: damaged", "programs_for_all_not_whole": True}])
     none = ops.run_launched(types.SimpleNamespace(volume=None, disk=None, index=None), types.SimpleNamespace(), lambda m: None)

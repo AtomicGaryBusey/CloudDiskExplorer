@@ -492,8 +492,15 @@ def run_launched(session, opts, log) -> Result:
                 if row["note"] and row["note"].startswith("only the Shimcache"):
                     row["note"] = None
                 continue
+            # no path to compare, only a name that cdexp has for the AppID: an installed program is its own where it has that very name
+            named = app.partition(" (")[0].casefold()
+            own = [p for p in uninstall if p["name"].casefold() == named]
+            if own and not any(p in for_all for p in own):
+                by_account.add(app)
             # every column, empty where a jump list has nothing for it: a missing one stopped the CSV
             made.append({**dict.fromkeys(LAUNCHED_COLUMNS),
+                         "uninstall_entry": " | ".join(map(_entry_name, own[:3])) or None,
+                         "uninstall_match": "its name, which cdexp has for the AppID: no path was compared" if own else None,
                          "program": app, "ran": "yes", "last_run": got["last"], "last_run_from": "jumplists",
                          "users": " | ".join(sorted(got["users"])) or None,
                          "sources": "jumplists",
@@ -508,7 +515,10 @@ def run_launched(session, opts, log) -> Result:
         if not_whole:           # with no program read at all too: the lists below are then not there
             result.summary["programs_for_all_not_whole"] = True
         if uninstall:
-            loose = sorted(r["program"] for r in made if r["ran"] == "yes" and not r["uninstall_entry"])
+            free = [r for r in made if r["ran"] == "yes" and not r["uninstall_entry"]]
+            loose = sorted(r["program"] for r in free if r["sources"] != "jumplists")
+            apart = sorted(r["program"] for r in free if r["sources"] == "jumplists")
+            result.summary["ran_not_compared"] = apart[:MAX_RAN_NOT_INSTALLED]
             result.summary["ran_not_installed"] = loose[:MAX_RAN_NOT_INSTALLED]
             result.summary["programs_not_read"] = unread        # accounts whose own programs can be in that list
             result.summary["programs_accounts_left_out"] = accounts_left_out
@@ -521,6 +531,11 @@ def run_launched(session, opts, log) -> Result:
                     f"{len(claimed)} program(s) ran and match only an Uninstall key of one account (summary.ran_installed_by_account"
                     + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(claimed) > MAX_RAN_NOT_INSTALLED else "")
                     + "), not in ran_not_installed: that account, and any program that ran as it, can write such a key, so it is no proof of an installer")
+            if apart:
+                result.notes.append(
+                    f"{len(apart)} program(s) that only a jump list shows were not compared with the Uninstall keys (summary.ran_not_compared"
+                    + (f", the first {MAX_RAN_NOT_INSTALLED}" if len(apart) > MAX_RAN_NOT_INSTALLED else "")
+                    + "): a jump list has an AppID and no path, and no installed program has the very name that cdexp has for it. That says nothing of whether they were installed")
             if loose:
                 result.notes.append(
                     f"{len(loose)} program(s) ran with no Uninstall key matching them (summary.ran_not_installed"

@@ -460,6 +460,7 @@ A flag says that this server has something that the first API did not have. Read
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
+| `launched-not-compared` | `ran_not_compared` in the summary of a `launched` job: the programs that only a jump list shows. Without it, they are in `ran_not_installed`, also where they are installed |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
 | `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
 | `encrypted-said` | a download or `view` of a file that is encrypted by EFS or fscrypt has the header `X-Cdexp-Encrypted`; the notes of an export, a hash-set match and a bookmark's hash say it for EFS too |
@@ -2769,8 +2770,10 @@ The notes name the files that were not read. The summary has `files` and `unread
   the accounts it is registered for now). A package has no Uninstall key, so such a program stays in `ran_not_installed`
 - `note` (also why `prefetch_first` is later than `last_run`, where it is) (feature `launched`)
 
-**Summary:** where the Uninstall keys were read, `ran_not_installed` has the programs that ran and match no such key, and
-`programs_not_read` the accounts whose own installed programs could not be read, or not in full: theirs can be in that list.
+**Summary:** where the Uninstall keys were read, `ran_not_installed` has the programs that ran and match no such key.
+`ran_not_compared` has those that only a jump list shows: it has an AppID and no path, so cdexp compares the name alone (feature
+`launched-not-compared`). `programs_not_read` has the accounts whose own installed programs could not be read, or not in full:
+theirs can be in `ran_not_installed`.
 `programs_accounts_left_out` says that there are more accounts than are read, and `programs_for_all_not_whole` that the list for all
 accounts is not complete. `ran_installed_by_account` has the programs that match
 only a key of one account: that account can write such a key itself, so the key does not prove an installation (feature
