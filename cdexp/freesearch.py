@@ -22,7 +22,6 @@ from __future__ import annotations
 
 import re
 import time
-import unicodedata
 
 from . import searchcodes, textform
 
@@ -214,30 +213,26 @@ def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool, code
     look for the texts in (searchcodes.py); one that has not all letters of a text is left out for it."""
     parts, names, longest = [], {}, 1
 
-    def letter(char: str, encode) -> bytes:
-        if not char.isascii():
-            return b"(?:" + b"|".join(re.escape(encode(form)) for form in textform.forms(char, ignore_case)) + b")"
-        raw = re.escape(encode(char))
-        if ignore_case and char.isascii() and char.isalpha() and char.lower() != char.upper():
-            return b"(?:" + re.escape(encode(char.lower())) + b"|" + re.escape(encode(char.upper())) + b")"
-        return raw
+    def letter(forms: list[bytes]) -> bytes:
+        return b"(?:" + b"|".join(map(re.escape, forms)) + b")" if len(forms) > 1 else re.escape(forms[0])
 
     for text in texts:
         if not text or len(text) > MAX_PATTERN:
             raise ValueError("a text pattern must be 1 to 4096 characters")
-        composed = unicodedata.normalize("NFC", text)
+        letters = textform.forms(text, ignore_case)
         for encoding, encode in (("utf-8", lambda c: c.encode("utf-8")), ("utf-16le", lambda c: c.encode("utf-16-le"))):
             name = f"p{len(names)}"
-            parts.append(b"(?P<" + name.encode() + b">" + b"".join(letter(c, encode) for c in composed) + b")")
+            written = [[encode(form) for form in forms] for forms in letters]
+            parts.append(b"(?P<" + name.encode() + b">" + b"".join(map(letter, written)) + b")")
             names[name] = (text, encoding)
-            longest = max(longest, sum(len(encode(c)) if c.isascii() else max(len(encode(form)) for form in textform.forms(c, ignore_case)) for c in composed))
+            longest = max(longest, sum(max(map(len, forms)) for forms in written))
         for codec in codecs:
-            letters = [searchcodes.written(c, codec, ignore_case) for c in composed]
-            if all(letters):
+            written = [searchcodes.written(forms, codec) for forms in letters]
+            if all(written):
                 name = f"p{len(names)}"
-                parts.append(b"(?P<" + name.encode() + b">" + b"".join(b"(?:" + b"|".join(map(re.escape, forms)) + b")" for forms in letters) + b")")
+                parts.append(b"(?P<" + name.encode() + b">" + b"".join(map(letter, written)) + b")")
                 names[name] = (text, codec)
-                longest = max(longest, sum(max(map(len, forms)) for forms in letters))
+                longest = max(longest, sum(max(map(len, forms)) for forms in written))
     for value in hexes:
         raw = bytes.fromhex(value.replace(" ", ""))
         if not raw or len(raw) > MAX_PATTERN:

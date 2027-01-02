@@ -5076,7 +5076,8 @@ cdexp grep web01 --text password -i --under /Users
 cdexp grep web01 --regex "[0-9]{3}-[0-9]{2}-[0-9]{4}" --name "*.txt" -o matches.csv
 ```
 
-`é` can be stored as one character, or as `e` and an accent. `--text` finds both, with `-i` and without.
+`é` can be stored as one character, or as `e` and an accent. `--text` finds both, with `-i` and without. With `-i`, `ß` and `ss` are the same too, and so are
+`ﬁ` and `fi`: each finds the other.
 
 #### Words in old character sets
 

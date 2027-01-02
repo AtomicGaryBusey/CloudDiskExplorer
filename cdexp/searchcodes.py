@@ -45,10 +45,10 @@ def of_system(session) -> tuple[list[str], str]:
     return [codec for codec in dict.fromkeys(found) if codec and codec not in ALWAYS and not codec.startswith(STATEFUL)], " and ".join(sources)
 
 
-def written(char: str, codec: str, ignore_case: bool) -> list[bytes]:
-    """The bytes of each form of a letter (textform.forms) that the character set has."""
-    forms = textform.forms(char, ignore_case)
-    for form in [form for form in forms if len(form) > 2]:          # Vietnamese in cp1258: a letter with its first accent, then the other
+def written(forms: list[str], codec: str) -> list[bytes]:
+    """The bytes of each form of a letter (one list of textform.forms) that the character set has."""
+    forms = list(forms)
+    for form in [form for form in forms if len(form) > 2 and all(map(unicodedata.combining, form[1:]))]:          # Vietnamese in cp1258: a letter with its first accent, then the other
         for n in range(1, len(form)):
             forms.append(unicodedata.normalize("NFC", form[0] + form[n]) + form[1:n] + form[n + 1:])
     found = []

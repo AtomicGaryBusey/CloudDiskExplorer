@@ -140,3 +140,45 @@ def test_an_export_says_that_only_the_form_of_an_accent_differs(tmp_path):
     assert said == f"renamed: {composed} has the same name with its accents stored in another form (the output folder does not tell the two apart)"
     assert "already in the output folder" in files._clash_reason(tmp_path / "a/cafe.txt", "/a/cafe.txt", taken)
     assert files._clash_reason(tmp_path / "a/CAF\u00c9.txt", "/a/CAF\u00c9.txt", taken).startswith("renamed: case collision with")
+
+
+BOTH = [("STRASSE", "Straße"), ("straße", "STRASSE"), ("ẞ", "ss"), ("ẞ", "Ss"), ("i\u0307", "İ"), ("İ", "i\u0307"), ("FI", "ﬁ"), ("office", "oﬃce"), ("office", "oﬀice"), ("oﬃce", "ofﬁce"), ("s", "ſ"), ("k", "\u212a"),
+        ("\u212b", "Å"), ("Å", "\u212b"), ("σας", "ΣΑΣ"), ("µ", "Μ"), ("é", NFD("É"))]
+
+
+@pytest.mark.parametrize(("one", "other"), [pair for a, b in BOTH for pair in ((a, b), (b, a))])
+def test_what_has_one_key_is_found_from_each_side(tmp_path, one, other):
+    """From the engineering review of 2027-01-02: one of two such words was found with the other, and not the other with it."""
+    assert textform.key(one) == textform.key(other)
+    for codec in ("utf-8", "utf-16-le"):
+        regex, _, longest = freesearch.compile_patterns([one], [], True)
+        raw = b"\x01\x02" + other.encode(codec) + b"\x03\x04"
+        assert (found := regex.search(raw)) and found.start() == 2 and longest >= len(other.encode(codec)) and found.group() in (other.encode(codec), other.encode())
+        assert [hit["offset"] for hit in grep.search([raw], *grep.compile_search([one], [], [], True))] == [2]
+    opened = _index(tmp_path, [f"x{other}.txt", "other.txt"])
+    assert [row["name"] for row in opened.find(f"x{one}.*")] == [f"x{other}.txt"] and opened.other_form(f"/x{one}.txt")["name"] == f"x{other}.txt"
+    assert [row["name"] for row in content._selected_files(opened, types.SimpleNamespace(name=f"*{one}.txt"))] == [f"x{other}.txt"]
+
+
+@pytest.mark.parametrize("sign", ["\u212b", "\u212a", "\u2126", "\uf900", "Å", "é", NFD("é")])
+def test_a_sign_finds_itself_with_its_case_kept(sign):
+    regex, *_ = freesearch.compile_patterns([f"a{sign}b"], [], False)
+    assert regex.search(f"a{sign}b".encode()) and not regex.search(f"A{sign}b".encode())
+
+
+def test_with_the_case_kept_no_other_letter_is_found():
+    regex, *_ = freesearch.compile_patterns(["Kiss"], [], False)
+    assert regex.search(b"Kiss") and not any(regex.search(text.encode()) for text in ("kiss", "Kiß", "\u212aiss", "Kiſs"))
+    regex, *_ = freesearch.compile_patterns(["Å"], [], False)
+    assert regex.search("\u212b".encode())         # the same letter to Unicode
+    regex, *_ = freesearch.compile_patterns(["é"], [], False)
+    assert not regex.search("É".encode()) and not regex.search(b"e")
+
+
+@pytest.mark.parametrize(("pattern", "name", "found"), [("stra?e", "Straße", True), ("stra??e", "Straße", True), ("stra???e", "Straße", False), ("?", "é", True), ("?", NFD("é"), True), ("??", "ab", True)])
+def test_one_sign_of_a_pattern(pattern, name, found):
+    assert textform.matches(pattern, name) is found
+
+
+def test_what_ascii_alone_can_match():
+    assert [textform.other_than_ascii(p) for p in ("plain.com", "*.EXE", "k*", "Setup", "é", "*ﬁ*", "off", "FLY", "if")] == [False, False, True, True, True, True, True, True, False]

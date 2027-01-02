@@ -541,7 +541,7 @@ class Index:
     def other_form(self, path: str):
         """An entry whose path differs from one that is not here in capitals or in the form of its accents only, or None: for a message, never to
         be read in its place."""
-        if path.isascii():
+        if not textform.other_than_ascii(path):
             return None
         return next(iter(self._lookup_folded("/" + path.strip("/"), textform.key)), None)
 
@@ -621,19 +621,25 @@ class Index:
 
     def find(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """Entries whose name matches a * and ? pattern, in capitals of any script, and with its accents composed or decomposed."""
+        def like(text: str) -> str:
+            return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
+
         query, asked = "SELECT * FROM entries WHERE name LIKE ? ESCAPE '\\'", []
-        if not pattern.isascii():           # LIKE ignores the case of ASCII letters only. A name in ASCII alone cannot match in another way
+        if textform.other_than_ascii(pattern):
+            # a name in ASCII alone matches in another way than LIKE's only where the pattern's key is in ASCII and the pattern is not (ß: ss)
             self.db.create_function("cdexp_named", 2, textform.matches, deterministic=True) if not self._named else None
             self._named = True
             query, asked = query.replace("name LIKE", "(name LIKE") + " OR length(name) != length(CAST(name AS BLOB)) AND cdexp_named(?, name))", [pattern]
+            if not pattern.isascii() and (folded := textform.key(pattern)).isascii():
+                query, asked = query.replace("(name LIKE", "(name LIKE ? ESCAPE '\\' OR name LIKE"), [like(pattern), pattern]
+                pattern = folded
         if only_deleted:
             query += " AND deleted = 1"
         elif not include_deleted:
             query += " AND deleted = 0"
-        like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
         # a cursor: callers may stop early. By id where two entries share a path, so that every search of one build gives
         # them in one order, and a next page goes on where the last one ended
-        return self.db.execute(query + " ORDER BY path, id", (like, *asked))
+        return self.db.execute(query + " ORDER BY path, id", (like(pattern), *asked))
 
     def find_streams(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""

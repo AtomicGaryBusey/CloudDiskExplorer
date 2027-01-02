@@ -7,7 +7,7 @@ import unicodedata
 import pytest
 
 import test_ansi as made
-from cdexp import freesearch, grep, ops, searchcodes
+from cdexp import freesearch, grep, ops, searchcodes, textform
 from test_gui import env, server, vol_url             # noqa: F401
 
 PAGES = {"ansi": 1251, "oem": 866, "source": made.HIVE, "basis": "system"}
@@ -77,7 +77,7 @@ def test_no_more_than_sixteen():
 
 @pytest.mark.parametrize(("codec", "word"), [("cp932", "機密ソース"), ("gb18030", "机密"), ("cp949", "비밀"), ("cp1258", "bí mật"), ("cp1255", "סוד"), ("cp1253", "μυστικός")])
 def test_words_of_many_scripts_in_free_space(codec, word):
-    raw = b"\x01\x02" + b"".join(next(iter(searchcodes.written(c, codec, False))) for c in word) + b"\x03"
+    raw = b"\x01\x02" + b"".join(searchcodes.written(forms, codec)[0] for forms in textform.forms(word, False)) + b"\x03"
     assert unicodedata.normalize("NFC", raw[2:-1].decode(codec)) == word
     regex, names, longest = freesearch.compile_patterns([word], [], True, [codec])
     match = regex.search(raw)
@@ -91,8 +91,12 @@ def test_a_word_with_one_letter_that_a_set_has_not():
     assert list(names.values()) == [("aé", "utf-8"), ("aé", "utf-16le"), ("aé", "cp1252")]
 
 
+def test_letters_that_one_sign_stands_for_keep_their_order():
+    assert searchcodes.written(["FFI", "ffi"], "cp1252") == [b"FFI", b"ffi"]
+
+
 def test_a_letter_written_as_another_one_is_not_searched_for():
-    assert searchcodes.written("¥", "euc_jp", False) == [] and "¥".encode("euc_jp") == b"\\"          # it would find each backslash
+    assert searchcodes.written(["¥"], "euc_jp") == [] and "¥".encode("euc_jp") == b"\\"          # it would find each backslash
 
 
 def test_letters_that_are_longer_than_in_utf_8():

@@ -593,7 +593,7 @@ def _selected_files(index, opts) -> list:
         like = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
         params = (under, like)
     return [r for r in index.db.execute(query + " ORDER BY path", params)
-            if (fnmatch.fnmatchcase(r["name"].lower(), name.lower()) or not name.isascii() and textform.matches(name, r["name"]))
+            if (fnmatch.fnmatchcase(r["name"].lower(), name.lower()) or not (name.isascii() and r["name"].isascii()) and textform.matches(name, r["name"]))
             and not any(fnmatch.fnmatchcase(r["path"].lower(), e) for e in excludes)]
 
 
