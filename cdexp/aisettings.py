@@ -183,6 +183,7 @@ class Settings:
         self.kinds: Counter = Counter()
         self.nodes = 0
         self.stopped = False
+        self.not_known = 0      # places with a command, arguments or an address that no row gives
         self.given: set[int] = set()                    # the values of the file that a row gives, by identity: the same value is the same text
 
     def add(self, kind: str, where: list[str], **fields) -> None:
@@ -336,6 +337,7 @@ class Settings:
                         missed.add(here)
                 elif isinstance(one, (dict, list)):
                     waiting.append((one, here))
+        self.not_known = len(missed) + missed.dropped
         if missed:
             self.notes.append(f"it has commands, arguments or addresses in places that cdexp does not know, and no row gives them: {', '.join(map(_place, missed))}"
                               f"{missed.more()}: read the file")
@@ -531,6 +533,9 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
             except (Exception, RecursionError) as exc:          # what was found until then is given
                 count["not_whole"] += 1
                 mine.append(f"not all of it was understood: {words(exc)[:200]}")
+            else:
+                count["not_whole"] += settings.stopped
+            count["not_known"] += settings.not_known
             notes.extend(f"{entry['path']}: {note}" for note in mine)
             depth = source.tail.count("/")
             base = entry["parent_path"] if not depth else "/".join(entry["path"].split("/")[:-depth - 1])
@@ -547,6 +552,7 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
     kinds = Counter(row["kind"] for row in rows)
     summary = {"applications": sorted({row["application"] for row in rows}), "users": sorted({row["user"] for row in rows if row["user"]}), "kinds": dict(sorted(kinds.items())),
                "checks_off": sum(row["flag"] is not None for row in rows), "files_read": count["read"], "files_not_read": count["not_read"], "files_not_whole": count["not_whole"],
+               "places_not_known": count["not_known"],
                "files_deleted": count["deleted"], "links_not_followed": count["links"]}
     return rows, summary, notes
 

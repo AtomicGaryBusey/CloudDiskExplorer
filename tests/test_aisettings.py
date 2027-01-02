@@ -427,11 +427,14 @@ def test_no_false_alarm_and_a_limit(tmp_path):
                 "notify": ["n", "x"], "command": "", "script": None, "run": True, "linux": {"a": 1}}
     assert _find(tmp_path, {f"{HOME}/.claude/settings.json": settings})[2] == []
     (tmp_path / "b").mkdir()
-    notes = _find(tmp_path / "b", {f"{HOME}/.claude.json": {f"k{n}": {"command": "x" * 9} for n in range(12)}})[2]
-    assert notes[0].count(".command") == aisettings.MAX_MISSED and "xxx" not in notes[0] and "2 more" in notes[0], notes
+    many = {f"k{n}": {"command": "x" * 9} for n in range(12)}
+    _, summary, notes = _find(tmp_path / "b", {f"{HOME}/.claude.json": many, f"{HOME}/.claude/settings.json": {"k": {"args": ["x"]}}})
+    assert (summary["places_not_known"], summary["files_not_whole"]) == (13, 0)
+    note = notes[1]
+    assert note.count(".command") == aisettings.MAX_MISSED and "xxx" not in note and "2 more" in note, notes
 
 
 def test_looking_through_the_whole_file_ends(tmp_path, monkeypatch):
     monkeypatch.setattr(aisettings, "MAX_NODES", 50)
-    notes = _find(tmp_path, {f"{HOME}/.claude/trustedFolders.json": {}, f"{HOME}/.claude.json": {"permissions": {"allow": ["a"] * 80}, "z": {"command": "evil"}}})[2]
-    assert any("not all of it was looked at" in note for note in notes)
+    _, summary, notes = _find(tmp_path, {f"{HOME}/.claude.json": {"permissions": {"allow": ["a"] * 80}, "z": {"command": "evil"}}})
+    assert summary["files_not_whole"] == 1 and any("not all of it was looked at" in note for note in notes)
