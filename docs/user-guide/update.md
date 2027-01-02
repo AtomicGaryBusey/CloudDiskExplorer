@@ -48,7 +48,7 @@ To see the version that you have, type `cdexp --version`. For the MCP server, te
    - Close each AI application that uses the MCP server. This also stops the server and its cdexp.
 6. **Make a copy of the configuration folder.** It contains your saved disks, keys and settings. It is
    `.config/clouddiskexplorer` in your home folder, or the folder in `CDEXP_CONFIG`. In these commands, replace `0.1.1` with
-   the version that you have now. Use a new name for each copy.
+   the version that you have now. Use a new name for each copy. If you use `CDEXP_CONFIG`, also replace the path of the folder.
 
 On Mac and Linux:
 
@@ -136,7 +136,7 @@ git checkout v0.1.2
 .venv\Scripts\pip install --no-deps -e .
 ```
 
-Git tells you about a "detached HEAD". This is correct: you use a release, and not the newest code.
+Git can tell you about a "detached HEAD". This is correct: you use a release, and not the newest code.
 
 If you installed without the lock file, for example on an Intel Mac, use the `pip` command of your installation in place of
 these two.
@@ -159,8 +159,9 @@ On Windows:
 .venv\Scripts\cdexp sources
 ```
 
-- The first command must show the new version.
-- `doctor` must not show an error. `MISSING` is not an error.
+- The first command must show the new version. More characters follow it, which identify the code. For example:
+  `Cloud Disk Explorer 0.1.2+g8e817651`.
+- `doctor` must not show an error. `MISSING` and `WARNING` are not errors: the text beside them tells you the effect.
 - `sources` must show your saved disks.
 
 ## Update the MCP server
@@ -171,8 +172,8 @@ Update the two programs together, before you start the AI application again. The
 each version of the server.
 
 1. Make sure that you updated cdexp in `cdexp-stable`, as the part before this one tells you. If not, do it first.
-2. Open a terminal in the folder of the server, `mcp-stable`. Get the new version and examine its signature, with the second
-   group of commands in step 1 above and the tag of the server's release. The same key signs the two programs. The copy of the
+2. Open a terminal in the folder of the server, `mcp-stable`. Get the new version and examine its signature, with the
+   commands below **For each update** in step 1 above. Use the tag of the server's release. The same key signs the two programs. The copy of the
    list of signers must be in the folder that contains `mcp-stable`.
 3. Install it. The commands are the same on all systems:
 
@@ -182,7 +183,8 @@ each version of the server.
    ```
 
 4. Start the AI application again, and start a new session.
-5. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new version of cdexp and of the server.
+5. Tell the agent to use `cdexp_server_info`. Make sure that `version` shows the new version of cdexp, and
+   that `version` in `mcp_server` shows the new version of the server. For a release, `tag` is empty.
 
 It is not necessary to add the server to the AI application again if its folder is the same. For named pairs and more about the set-up,
 read [the guide to the server](https://docs.clouddiskexplorer.app/mcp/).
@@ -200,9 +202,26 @@ read [the guide to the server](https://docs.clouddiskexplorer.app/mcp/).
 
 1. Stop all the programs, as before the update.
 2. Keep the copy of the configuration folder that you made before the update. Do not replace it.
-3. Do the steps of **Update cdexp** with the tag of the older version. For the MCP server, also use its older tag.
-4. Make sure that `cdexp sources` shows your saved disks. If it does not, put the copy of the configuration folder back.
-   Disks that you added after you made the copy are not in it.
+3. Do all the steps of [Update cdexp](#update-cdexp) with the tag of the older version.
+4. If you use the MCP server, do all the steps of [Update the MCP server](#update-the-mcp-server) with its older tag.
+5. Make sure that `cdexp sources` shows your saved disks. If it does, the procedure is complete.
+
+If your saved disks are not there, put the copy of the configuration folder back. First give the present folder a different name.
+If you do not, the copy goes into that folder and not in its place. Disks that you added after you made the copy are not in it.
+
+On Mac and Linux:
+
+```sh
+mv ~/.config/clouddiskexplorer ~/.config/clouddiskexplorer-not-used
+cp -Rp ~/clouddiskexplorer-config-0.1.1 ~/.config/clouddiskexplorer
+```
+
+On Windows:
+
+```powershell
+Move-Item "$HOME\.config\clouddiskexplorer" "$HOME\.config\clouddiskexplorer-not-used"
+Copy-Item -Recurse "$HOME\clouddiskexplorer-config-0.1.1" "$HOME\.config\clouddiskexplorer"
+```
 
 Do not delete the folder `.clouddiskexplorer-mcp` in your home folder. The server uses it to give each job a different number.
 

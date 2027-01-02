@@ -16,6 +16,9 @@ Look at the version of Python with `python3 --version`.
 
 ## 2. Install Cloud Disk Explorer
 
+These commands install the newest code. For casework, install a release: after the `cd` command, type `git checkout v0.1.2`.
+[Update](update.md) tells you how to examine the signature of a release.
+
 ```sh
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
 cd CloudDiskExplorer
