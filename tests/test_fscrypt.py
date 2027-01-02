@@ -137,6 +137,10 @@ def test_a_folder_with_an_index_has_its_own_hash_version():
     stored = [base64.urlsafe_b64decode(p[5:] + "=" * (-len(p[5:]) % 4))[8:] for p in LINUX if p.startswith("many/")]
     seed = extfs.ExtFS(io.BytesIO(image)).sb.s_hash_seed
     assert names("many") == {fscrypt.nokey_name(name, *fscrypt.ext_hash(name, 5, seed)) for name in stored}
+    image[block * 4096 + 0x1C] = 0                                      # the oldest hash, with signed characters: version 0 is not "no hash"
+    assert image[0x400 + 0x160] & 2
+    image[0x400 + 0x160] &= ~2
+    assert names("many") == {fscrypt.nokey_name(name, *fscrypt.ext_hash(name, 0, seed)) for name in stored}
 
 
 def test_names_of_all_lengths():

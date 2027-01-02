@@ -449,7 +449,7 @@ def patch() -> None:
         else:
             blocks = _blocks(self, damage)
         sealed = self.inode.i_flags & c_ext.EXT4_ENCRYPT_FL
-        hashed = None                       # the version of an encrypted folder's hash; 0: it has none
+        hashed = None                       # the version of an encrypted folder's hash; -1: it has none
         for number, block in blocks:
             if sealed and hashed is None:
                 hashed = _hash_version(self, block)
@@ -462,17 +462,17 @@ def patch() -> None:
         """How Linux hashes a folder's names as it lists them (is_dx_dir): as its index says, or the superblock for one of one block."""
         sb = folder.extfs.sb
         if not sb.s_feature_compat & 0x20:              # dir_index
-            return 0
+            return -1
         indexed = folder.inode.i_flags & c_ext.EXT4_INDEX_FL
         if not indexed and folder.size > folder.extfs.block_size and not folder.inode.i_flags & c_ext.EXT4_INLINE_DATA_FL:
-            return 0
+            return -1
         version = first[0x1C] if indexed and len(first) > 0x1C else sb.s_def_hash_version
         return version + 3 if version <= 2 and sb.s_flags & 2 else version         # unsigned characters
 
     def _hash_of(folder, name: bytes, version: int, after: bytes) -> tuple[int, int]:
         if folder.inode.i_flags & CASEFOLD_FL:
             return struct.unpack("<II", after) if len(after) == 8 else (0, 0)
-        return version and fscrypt.ext_hash(name, version, folder.extfs.sb.s_hash_seed) or (0, 0)
+        return version >= 0 and fscrypt.ext_hash(name, version, folder.extfs.sb.s_hash_seed) or (0, 0)         # 0 is a version: the oldest one
 
     plain_link = extfs.INode.link.func
 

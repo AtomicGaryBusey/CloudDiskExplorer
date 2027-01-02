@@ -999,6 +999,13 @@ def test_an_override_can_turn_a_service_off_and_the_same_start_is_left_out(tmp_p
     assert result.summary["left_out_on_request"] == 1
 
 
+def test_an_override_that_was_not_read_is_said(tmp_path, monkeypatch):
+    monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 400)
+    services = {"s": {"Type": 16, "Start": 2, "ImagePath": "C:\\" + "a" * 300}, "s\\StartOverride": {"1": 4}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
+    assert rows[0]["schedule"] == "at boot" and rows[0]["note"].startswith("not all of its values were read") and result.summary["not_whole"] == [SYSTEM]
+
+
 def test_a_per_user_service_with_a_trigger_says_both(tmp_path, monkeypatch):
     rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"p": {"Type": 0x50, "Start": 2, "ImagePath": "C:\\p.exe"}, "p\\TriggerInfo\\0": {"Type": 1}})})
     assert rows[0]["schedule"] == "when any account signs in, and on a trigger"
