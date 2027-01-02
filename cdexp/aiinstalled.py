@@ -39,7 +39,7 @@ LISTED = (
     Listed("Cursor", "Anysphere", ("Cursor",), ("{DBDBDBDB-BDBD-BDBD-BDBD-BDBDBDBDBDBD}}_is1",)),
     Listed("Kimi Code", "Moonshot AI", ("Kimi Code",), ("8e1a5331-d39b-57b9-8da5-3dc7219b2990",)),
     Listed("Mistral Vibe", "Mistral AI", ("Mistral Vibe",), ("102a3a1f-fbe2-52e4-bb21-8e6b977cc08e",)),
-    Listed("Microsoft Copilot", "Microsoft", ("Microsoft Copilot",), (), (f"Microsoft.Copilot_{MICROSOFT}",)),
+    Listed("Microsoft Copilot", "Microsoft", ("Microsoft Copilot",), ("Microsoft Copilot",), (f"Microsoft.Copilot_{MICROSOFT}",)),
     Listed("Qwen", "Alibaba", ("Qwen",), ("{06DE022E-08DE-420E-A899-51B95EAA709B}_is1",)),
     Listed("DeepSeek Harness", "DeepSeek", ("DeepSeek Harness",), ("1bf39983-50d0-5fe0-9ef4-cece76f67c5e",)),
     Listed("LM Studio", "Element Labs", ("LM Studio",), ("c6dbe996-22a9-5998-b542-7abe33da3b83",)),

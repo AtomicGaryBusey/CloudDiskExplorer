@@ -246,3 +246,10 @@ def test_the_analysis_gives_an_apps_own_version(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", lambda _volume, _disk, _entry: iter([_plist("4.5")]))
     rows = _run(tmp_path, monkeypatch, {}, ["/Applications/Claude.app/Contents/Info.plist"])[2]
     assert [(r["kind"], r["version"]) for r in rows] == [("program", "4.5")]
+
+
+def test_microsoft_copilot_is_known_by_its_key(tmp_path, monkeypatch):
+    """Windows shows it as "Copilot", a name too common to go by. Found by the Windows ARM64 session on a real Windows 11."""
+    listed, _, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _machine(
+        ("Microsoft Copilot", {"DisplayName": "Copilot", "DisplayVersion": "1.2", "Publisher": "Microsoft Corporation"}), ("x", {"DisplayName": "Copilot"}), base=winsys.UNINSTALL[1])})
+    assert [(r["application"], r["version"]) for r in listed] == [("Microsoft Copilot", "1.2")]

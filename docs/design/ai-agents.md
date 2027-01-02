@@ -34,6 +34,7 @@ Many of these apps can be installed for one account or for all (the owner's requ
 | Settings set by an administrator | the account's `Software\Policies` | `Software\Policies`, `ProgramData`, `Program Files` |
 | Store package | data in the account's `AppData\Local\Packages` | the program in `Program Files\WindowsApps` |
 
+- The entries in the lists of installed programs were checked on 2027-01-01 with those that Windows 11 itself wrote for ten of these apps. Each was found, with its version. No other program of that computer was taken for one.
 - An app says for which account it is installed, or for all. The data is in the accounts' profiles in both cases, so an app installed for all can have been used by some only.
 - Both can be there at once, in two versions: both are given.
 - A data folder with no program found says that, and no more: the app was removed, is a portable copy, or another app made the folder.
