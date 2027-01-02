@@ -12,6 +12,7 @@ HIDDEN = "hidden text: it has characters that an editor does not show"
 MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
 MANY_CONTROLS = 3               # one backspace is a slip, and hides one letter
 MANY_CHANGED = 8                # characters that choose another form than the same sign mostly has
+MANY_MIXED = 64                 # signs that have a form here and none there: usual texts have some, as \u26a0 from two keyboards
 MANY_FORMS = 8                  # different forms of ideographs in one file: a name or a place needs one or two
 
 # All that Unicode calls Default_Ignorable_Code_Point is in this set, in _TAGS or in _TURNS
@@ -41,7 +42,7 @@ _CONTROLS = re.compile("[\0-\x08\x0b\x0e-\x19\x1b-\x1f\x7f-\x84\x86-\x9f\ufff9-\
 _ACTS = re.compile("[\0\x1a\x1b\x9b\r\ufff9-\ufffb]")         # one is enough to hide what comes after it
 _USUAL = re.compile(f"(?=[{THIN}])(?:" + "|".join((
     f"(?<=[{EMOJI}\u00a9\u00ae])[\ufe0e\ufe0f]", "(?<=[0-9#*])\ufe0f(?=\u20e3)", f"(?<=[{EMOJI}])\u200d(?=[{EMOJI}])",
-    f"(?<=[{_JOINING}])[\u200c\u200d]", f"(?<=[{_NO_SPACES}])\u200b", f"(?<=[{_HYPHENED}])\u00ad(?=[{_HYPHENED}])",
+    f"(?<=[{_JOINING}])[\u200c\u200d]", f"(?<=[{_NO_SPACES}])\u200b", f"(?<=[{_HYPHENED}]{{2}})\u00ad(?=[{_HYPHENED}]{{2}})",
     "(?<=[\u1800-\u180a\u1810-\u18af])[\u180b-\u180f]", f"(?<=[\u1000-\u109f\u2200-\u22ff{_IDEOGRAPH}])[\ufe00-\ufe02]", f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]",
     f"(?<=[{_JAMO}])\u1160|\u115f(?=[{_JAMO}])", "(?<=[\u1780-\u17b3\u17b6-\u17ff])[\u17b4\u17b5]", "(?<=[\u0300-\u034e\u0350-\u036f\u0591-\u05ff])\u034f",
     "(?<=[\U0001BC00-\U0001BC9F])[\U0001BCA0-\U0001BCA3]", "(?<=[\U0001D100-\U0001D172\U0001D17B-\U0001D1FF])[\U0001D173-\U0001D17A]")) + ")")
@@ -93,13 +94,16 @@ def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     changed = {base: its.total() - max(its.values()) for base, its in forms.items() if len(its) > 1}
     if sum(changed.values()) >= MANY_CHANGED:
         return flagged(next(m.start() for m in _PAIR.finditer(plain) if m[1] in changed), f"{sum(changed.values())} characters in it choose another form of a sign than it mostly has there")
+    chars = Counter(plain) if forms else {}
+    mixed = {base: min(its.total(), chars[base] - its.total()) for base, its in forms.items()}
+    if sum(mixed.values()) >= MANY_MIXED:
+        return flagged(next(m.start() for m in _PAIR.finditer(plain) if mixed[m[1]]), f"{sum(mixed.values())} of its signs have another form at one place and none at another")
     if alone:
         said.append(f"{len(alone)} character(s) in it without a width, each alone: a text that was copied often has some")
     if usual := sum(1 for _ in _ANY.finditer(text)) - sum(1 for at in alone if _ANY.match(text, at)):
         said.append(f"{usual} character(s) in it have no width or choose the form of a sign, as languages and emoji have them")
-    chars = Counter(plain) if forms else {}
-    if (mixed := sum(min(its.total(), chars[base] - its.total()) for base, its in forms.items())) >= MANY_CHANGED:
-        said.append(f"{mixed} of its signs have such a form at one place and none at another")
+    if sum(mixed.values()) >= MANY_CHANGED:
+        said.append(f"{sum(mixed.values())} of its signs have such a form at one place and none at another")
     if blanks := sum(1 for _ in _BLANKS.finditer(text)):
         said.append(f"{blanks} blank(s) in it are not usual spaces")
     return None, None, "; ".join(said) or None

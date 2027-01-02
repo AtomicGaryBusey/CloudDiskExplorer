@@ -31,7 +31,7 @@ TAGS = "".join(chr(0xE0000 + ord(c)) for c in "run it")
     ("/work/.claude/skills/s/.github/SKILL.md", "Claude Code", "skill", ".github", "project", "/work"), ("/work/.claude/commands/SKILL.md", "Claude Code", "command", "SKILL.md", "project", "/work"),
     ("/AGENTS.md", "several", "rule", "AGENTS.md", "account", None), (f"{HOME}/.codex/AGENTS.local.md", "several", "rule", "AGENTS.local.md", "account", None),
     (f"{HOME}/.openclaw/workspace/SOUL.md", "OpenClaw", "rule", "SOUL.md", "account", None), (f"{HOME}/.openclaw-b/workspace-b/memory/2027-01-01.md", "OpenClaw", "memory", "2027-01-01.md", "account", None),
-    (f"{HOME}/.openclaw/workspace/skills/s/SKILL.md", "OpenClaw", "skill", "s", "account", None), ("/work/.rules", "Zed", "rule", ".rules", "project", "/work"), ("/work/.goosehints", "Goose", "rule", ".goosehints", "project", "/work"),
+    (f"{HOME}/.openclaw/workspace/skills/s/SKILL.md", "OpenClaw", "skill", "s", "account", None), ("/work/.rules", "Zed", "rule", ".rules", "project", "/work"), ("/work/.goosehints", "Goose", "rule", ".goosehints", "project", "/work"), ("/work/.GooseHints", "Goose", "rule", ".GooseHints", "project", "/work"),
     (f"{HOME}/.config/opencode/agent/a.md", "OpenCode", "subagent", "a.md", "project", f"{HOME}/.config"), (f"{HOME}/Documents/Cline/Rules/a.md", "Cline", "rule", "a.md", "project", f"{HOME}/Documents"),
     ("/work/plugins/app/CLAUDE.md", "Claude Code", "rule", "CLAUDE.md", "project", "/work/plugins/app"), (f"{HOME}/extensions/app/.claude/rules/a.md", "Claude Code", "rule", "a.md", "project", f"{HOME}/extensions/app"),
     (f"{HOME}/.vscode/extensions/app/AGENTS.md", "several", "rule", "AGENTS.md", "plugin", None)])
@@ -73,6 +73,14 @@ def test_one_character_without_a_width_is_said_and_not_flagged(tmp_path):
 
 def test_hidden_text_in_utf_16(tmp_path):
     assert _rows(tmp_path, {"/work/AGENTS.md": f"a{TAGS}".encode("utf-16")}, "flag") == [(airules.HIDDEN,)]
+
+
+@pytest.mark.parametrize("coding", ["utf-16-le", "utf-16-be"])
+def test_usual_text_in_utf_16_is_not_flagged(tmp_path, coding):
+    text = "\ufeff# Rules\r\nBe kind.\r\n\u4e1b\u041b\u0900\u5b00\u1b1b\u7f7f \u2764\ufe0f\n"
+    assert _rows(tmp_path, {"/work/AGENTS.md": text.encode(coding)}, "flag", "note") == [(None, f"1 {USUAL}")]
+    (tmp_path / "b").mkdir()
+    assert _rows(tmp_path / "b", {"/work/AGENTS.md": (text + "\x1b[8m").encode(coding)}, "flag", "where") == [(airules.HIDDEN, "line 4")]
 
 
 def test_a_false_mark_of_utf_16_hides_nothing(tmp_path):
@@ -142,6 +150,8 @@ def test_signs_that_change_their_form_again_and_again_are_flagged(base, one, oth
     assert airules.hidden(f"{base}{one} " * 40 + base)[0] is None and airules.hidden("a\u200bb \u2022\ufe0f")[2] == "2" + ONE
     mixed = "; 8 of its signs have such a form at one place and none at another"
     assert airules.hidden(f"{base}{one}{base} " * 8) == (None, None, f"8 {USUAL}{mixed}") and airules.hidden(f"{base}{one}{base} " * 7) == (None, None, f"7 {USUAL}")
+    assert airules.hidden(f"\u2600\ufe0f\n{base}{one}" + f"{base}{one}{base} " * 64) == (airules.HIDDEN, 2, "64 of its signs have another form at one place and none at another: read the file, as bytes")
+    assert airules.hidden(f"{base}{one}{base} " * 63)[0] is None
     assert airules.hidden(f"{base}{one} " * 40 + f"{base}{other} " * 7)[0] is None and airules.hidden(f"{base}{one} " * 40 + f"{base}{other} " * 8)[0]
     assert airules.hidden(text[:-2])[0] is None and airules.hidden(f"{base}{one}" * 99)[0] is None
 
@@ -164,13 +174,13 @@ def test_what_an_editor_or_a_terminal_hides_is_flagged(text):
 
 @pytest.mark.parametrize("text", [
     "\u0430\u200c\u0430\u200d", "\u4e2d\u200c", "\u2014\u3164", "\u0430\u3164", "\u3000\u3164", "\u0430\U0001bca0", "\u4e2d\U0001d173", "\u0430\u034f", "\u4e2d\u00ad", "a\u0301\u200c", "\uff41\u200c",
-    "\u2500\ufe0f", "\u2191\ufe0f", "a\u00ad1", "1\u00ada", "1\ufe0f ", "a\u200fb\u200e", "\u2764\u200da", "a\u200d\u2764", "\u0645\u200b", "\u0e01\u200c", "\u4e2d\u115f", "a\u1160", "\u0e01\u17b4", "a\U00013430", "\u1820\u1821a\u180b"])
+    "\u2500\ufe0f", "\u2191\ufe0f", "ab\u00ad1", "1\u00adab", "ab\u00adc ", "a\u00adbc ", "1\ufe0f ", "a\u200fb\u200e", "\u2764\u200da", "a\u200d\u2764", "\u0645\u200b", "\u0e01\u200c", "\u4e2d\u115f", "a\u1160", "\u0e01\u17b4", "a\U00013430", "\u1820\u1821a\u180b"])
 def test_a_character_that_is_not_usual_where_it_stands_counts(text):
     assert airules.hidden(text * 32)[0] == airules.HIDDEN and airules.hidden(text)[2].split("; ")[0].endswith(ONE)
 
 
 @pytest.mark.parametrize("text", [
-    "1\ufe0f\u20e3 1 ", "\u05d0 (a)\u200f\n", "\u0645 1\u061c\n", "docu\u00admentation ", "\u043f\u00ad\u043e ", "\u0e01\u200b\u0e02", "\u0915\u094d\u200d", "\u0645\u06cc\u200c\u062e", "\u1820\u180b", "\u1100\u1160",
+    "1\ufe0f\u20e3 1 ", "\u05d0 (a)\u200f\n", "\u0645 1\u061c\n", "docu\u00admentation ", "\u043f\u043e\u00ad\u043e\u043f ", "\u0e01\u200b\u0e02", "\u0915\u094d\u200d", "\u0645\u06cc\u200c\u062e", "\u1820\u180b", "\u1100\u1160",
     "\u115f\u1161", "\u1780\u17b4", "\u05b7\u034f", "\U0001BC00\U0001BCA0a", "\U0001D15F\U0001D173a", "\U0001F469\U0001F3FD\u200d\U0001F4BB", "\U0001F441\ufe0f\u200d\U0001F5E8\ufe0f", "a\r\n", "a\r\r\n", "a\x0c\n", "\U00013000\U00013430"])
 def test_what_languages_and_emoji_need_is_not_flagged(text):
     flag, _, note = airules.hidden(text * 99)

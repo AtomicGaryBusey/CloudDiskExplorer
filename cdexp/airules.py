@@ -44,6 +44,9 @@ _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
 _RUN = re.compile(r"!`[^`\n]+`")                 # whatever is before it: which characters can be there is the app's to say
 
 
+_LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
+
+
 def patterns() -> list[str]:
     """The patterns of `collect` for these files. Of a skill all is taken: its programs are beside its text."""
     found = [f"/**/{name}" for name in WRITTEN] + ["/**/CLAUDE.*.md", "/**/AGENTS.*.md", "/**/GEMINI.*.md", "/**/QWEN.*.md", "/**/.clinerules/**/*.md", "/**/Cline/Rules/**/*.md"]
@@ -98,15 +101,18 @@ def _said(path: str, text: str) -> list[str]:
 
 
 def _decoded(data: bytes) -> list[str]:
-    """The text, as UTF-8, and as UTF-16 where it has that mark: another program can pass over the mark."""
-    return [data.decode("utf-8", "replace"), *([data.decode("utf-16", "replace")] if data[:2] in (b"\xff\xfe", b"\xfe\xff") else [])]
+    """The text, as UTF-8, and as UTF-16 where it has that mark: another program can pass over the mark. Half of the bytes of such a text
+    look like control characters, so the first reading is then without them."""
+    if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
+        return [data.decode("utf-8", "replace")]
+    return [data.translate(None, _LOW).decode("utf-8", "replace"), data.decode("utf-16", "replace")]
 
 
 def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
     """(a row for each file, counts). `read(entry)` gives a file in pieces, `finder` is aiagents.Finder."""
     places, past = bounded.Table(MAX_GROUPS), 0
     for entry_id, path in index.db.execute(
-            "SELECT id, path FROM entries WHERE kind IN ('file', 'symlink') AND (name LIKE '%.md' OR name LIKE '%.mdc' OR name LIKE '.%rules' OR name = '.goosehints') ORDER BY deleted, length(path), path"):
+            "SELECT id, path FROM entries WHERE kind IN ('file', 'symlink') AND (name LIKE '%.md' OR name LIKE '%.mdc' OR name LIKE '.%rules' OR name LIKE '.goosehints') ORDER BY deleted, length(path), path"):
         if what := _what(path):
             app, kind, at = what
             key = app, kind, account_of(path)
