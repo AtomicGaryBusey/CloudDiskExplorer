@@ -37,7 +37,7 @@ import json
 import posixpath
 import re
 
-from . import bounded
+from . import bounded, unixtext
 from . import files
 from .names import mode_text
 from .unread import Notes
@@ -294,7 +294,7 @@ class Reader:
             self.notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_FILE}: not read")
             return None
         try:
-            return b"".join(files.stream(self.volume, self.disk, row))[:MAX_FILE].decode("utf-8", "replace")
+            return unixtext.text(b"".join(files.stream(self.volume, self.disk, row))[:MAX_FILE])
         except Exception as exc:
             self.notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
             return None

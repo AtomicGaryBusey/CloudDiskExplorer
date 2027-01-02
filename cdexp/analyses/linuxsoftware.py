@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from .. import ops as _ops
 
-from .. import cli
+from .. import cli, unixtext
 from .. import norows
 from ..norows import Looked
 from ..unread import unread_because
@@ -132,14 +132,14 @@ def run_packages(session, opts, log) -> Result:
                               **({"source": update, "note": "from dpkg's journal: dpkg was interrupted before it put "
                                                             f"this in status, which says {before}"} if update else {})}
                              for pkg, arch, version, status, update, before in
-                             packages.dpkg_database(data.decode("utf-8", "replace"), updates))
+                             packages.dpkg_database(unixtext.text(data), updates))
                 elif name == "rpmdb.sqlite":
                     found = packages.rpm_sqlite(data, problems)
                 elif name.startswith("dpkg.log"):
-                    found = packages.dpkg_log(packages.decompress(data, name).decode("utf-8", "replace"), zone,
+                    found = packages.dpkg_log(unixtext.text(packages.decompress(data, name)), zone,
                                               times_seen, told)
                 else:
-                    found = packages.apt_history(packages.decompress(data, name).decode("utf-8", "replace"), zone,
+                    found = packages.apt_history(unixtext.text(packages.decompress(data, name)), zone,
                                                  times_seen, told)
                 for item in found:
                     commandline, when = item.get("commandline"), item.get("time")

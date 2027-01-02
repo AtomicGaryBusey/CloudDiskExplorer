@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from . import codepages
+from . import codepages, unixtext
 
 META = "code_pages-2"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
 GUESS = "cp1252"
@@ -55,6 +55,7 @@ class Page:
     def __init__(self, sessions):
         self.sessions = [one for one in sessions if hasattr(one, "code_pages")]
         self.texts, self._found = 0, ...
+        self.unix = unixtext.Reader(self.sessions[0].locale if len(self.sessions) == 1 and hasattr(self.sessions[0], "locale") else lambda: None)
 
     def found(self) -> dict | None:
         if self._found is ...:
@@ -80,6 +81,7 @@ class Page:
 
     def tell(self, result) -> None:
         """Say it in an ops.Result: in its summary, `old_texts`, and in a note."""
+        self.unix.tell(result)
         if not self.texts:
             return
         found, (codec, why) = self.found(), self.how()

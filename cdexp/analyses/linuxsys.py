@@ -6,7 +6,7 @@ import re as _re
 
 PRINTK_STAMP = _re.compile(r"^\[\s*\d{1,10}\.\d{1,9}\]")     # the kernel's own time since boot, as printk writes it
 
-from .. import bounded
+from .. import ansi, bounded, unixtext
 from .. import ops as _ops
 
 from .. import cli
@@ -791,7 +791,7 @@ def run_text_logs(session, opts, log) -> Result:
                 problems.append(unread_logs[-1])
                 continue
             cut: list[str] = []
-            lines = textlogs.parse(data.decode("utf-8", "replace"), cut)
+            lines = textlogs.parse(unixtext.text(data), cut)
             if cut:
                 unread_logs.append(f"{cli._printable(path)}: not read whole: {'; '.join(cut)}")
                 problems.append(unread_logs[-1])
@@ -969,8 +969,7 @@ def run_text_logs(session, opts, log) -> Result:
                                         "name = 'mirc.ini' COLLATE NOCASE ORDER BY path LIMIT 20"):
                 settings += 1
                 try:
-                    ident = textlogs.mirc_ini(_ops._read_capped(session, row, textlogs.MAX_MIRC_INI).decode("cp1252",
-                                                                                                       "replace"))
+                    ident = textlogs.mirc_ini(ansi.text(_ops._read_capped(session, row, textlogs.MAX_MIRC_INI)))
                 except Exception as exc:
                     problems.append(f"{cli._printable(row['path'])}: not read: {cli._printable(failed_because(exc))}")
                     continue

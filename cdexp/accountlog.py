@@ -19,7 +19,7 @@ import lzma
 import re
 import zoneinfo
 
-from . import bounded, files, linuxlogs, seeking, textlogs, timezone
+from . import bounded, files, linuxlogs, seeking, textlogs, timezone, unixtext
 from .account import NOT_READ
 from .unread import unanswered
 
@@ -258,7 +258,7 @@ def read(volume, disk, index, notes: list[str]) -> dict:
 def _read_one(out: dict, events, row, data: bytes, zone, boots: list, cut: list) -> None:
     """One log's account lines into `events`, and the file and its first and last times into `out`."""
     path = row["path"]
-    lines = textlogs.parse(data.decode("utf-8", "replace"), cut)
+    lines = textlogs.parse(unixtext.text(data), cut)
     said: set = set()
 
     def local_of(ns):

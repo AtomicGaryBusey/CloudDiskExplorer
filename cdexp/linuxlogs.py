@@ -29,6 +29,8 @@ import ipaddress
 import struct
 from dataclasses import dataclass
 
+from . import unixtext
+
 UTMP = struct.Struct("<hxxi32s4s32s256shhiii16s20x")
 UTMP_SIZE = UTMP.size                # 384
 UTMP64 = struct.Struct("<hxxi32s4s32s256shhqqq16s24x")
@@ -65,7 +67,7 @@ class Login:
 
 
 def _text(raw: bytes) -> str | None:
-    text = raw.split(b"\0", 1)[0].decode("utf-8", "replace")
+    text = unixtext.text(raw.split(b"\0", 1)[0])
     return text or None
 
 

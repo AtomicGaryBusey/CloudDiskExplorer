@@ -129,7 +129,7 @@ def test_hostile_utmp_does_not_raise():
     assert odd.type == "77" and "unknown record type" in odd.note and "microseconds" in odd.note
     assert odd.time_ns == 0xFFFFFFFF * NS               # a 32-bit time read unsigned (after 2038, not before 1970)
     bad_utf8 = list(linuxlogs.read_utmp(_utmp(7, sec=1) [:44] + b"\xff\xfe" + bytes(338), []))[0]
-    assert bad_utf8.user == "\ufffd\ufffd"
+    assert bad_utf8.user == "\\xff\\xfe"
 
 
 # -- lastlog, lastlog2 --------------------------------------------------------------------------------------------

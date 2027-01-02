@@ -1,0 +1,83 @@
+"""Lines of Linux text files that are no UTF-8 are read in the character set of the system's locale, or keep their bytes (cdexp/unixtext.py)."""
+
+import types
+
+import pytest
+
+import test_ansi as made
+from cdexp import account, ansi, cli, files, linuxusers, ops, unixtext
+
+LOG = "/var/log/auth.log"
+LINE = "Mar  3 10:00:0{} web sshd[7]: Failed password for invalid user {} from 192.0.2.7 port 5 ssh2\n"
+
+
+def _session(tmp_path, monkeypatch, contents, other=None):
+    session = made._session(tmp_path, monkeypatch, contents, other)
+    session.zone, session.disk_name = (lambda: None), "d"
+    session.locale = lambda: cli.Session.locale(session)
+    return session
+
+
+def _users(session):
+    opts = types.SimpleNamespace(path=[LOG], verbose=0, grep=None, program=None, since=None, until=None, year=2024, all=True, utc=False, limit=None, address=None, user=None)
+    result = ops.run_text_logs(session, opts, lambda *a: None)
+    return [row["user"] for row in result.rows], result
+
+
+@pytest.mark.parametrize(("place", "setting", "codec", "name"), [
+    ("/etc/default/locale", 'LANG="ru_RU.KOI8-R"\n', "koi8-r", "Иван"), ("/etc/locale.conf", "LANG=ja_JP.eucJP\n", "euc_jp", "山田"),
+    ("/etc/sysconfig/i18n", "LANG=en_US.UTF-8\nLC_ALL=de_DE.ISO-8859-1\n", "cp1252", "Jürgen")])
+def test_a_line_in_the_character_set_of_the_system(tmp_path, monkeypatch, place, setting, codec, name):
+    log = LINE.format(1, name).encode(codec) + LINE.format(2, name).encode() + LINE.format(3, "bob").encode()
+    users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, place: setting.encode()}))
+    assert users == [name, name, "bob"]
+    assert result.summary["old_lines"] == {"lines": 1, "encoding": codec, "source": place}
+    assert any(note.startswith(unixtext.SAID + f"1, read as {codec}, the character set that {place} names") for note in result.notes)
+
+
+@pytest.mark.parametrize("setting", [None, b"LANG=en_US.UTF-8\n", b"LANG=C\n", b"LANG=x.utf-16\n", b"LANG=x.nonsense\n"])
+def test_with_no_such_character_set_the_bytes_stay(tmp_path, monkeypatch, setting):
+    log = LINE.format(1, "J\udcfcrgen").encode("utf-8", "surrogateescape") + LINE.format(2, "Jürgen").encode()
+    users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, **({"/etc/locale.conf": setting} if setting else {})}))
+    assert users == ["J\\xfcrgen", "Jürgen"] and result.summary["old_lines"]["encoding"] is None
+    assert any("is given as \\xNN" in note for note in result.notes)
+
+
+def test_the_system_is_on_another_volume(tmp_path, monkeypatch):
+    log = LINE.format(1, "Иван").encode("koi8-r")
+    users, result = _users(_session(tmp_path, monkeypatch, {LOG: log}, {"/etc/locale.conf": b"LANG=ru_RU.KOI8-R\n"}))
+    assert users == ["Иван"] and result.summary["old_lines"]["source"] == "/etc/locale.conf on volume 1"
+
+
+def test_utf_8_asks_nothing_and_says_nothing(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {LOG: LINE.format(1, "Иван").encode()})
+    session.locale = lambda: 1 / 0
+    users, result = _users(session)
+    assert users == ["Иван"] and "old_lines" not in result.summary and not any(unixtext.SAID in note for note in result.notes)
+
+
+def test_the_names_of_accounts(tmp_path, monkeypatch):
+    contents = {"/etc/passwd": b"root:x:0:0:root:/root:/bin/sh\nivan:x:1000:1000:" + "Иван Петров".encode("koi8-r") + b":/home/ivan:/bin/sh\n",
+                "/etc/locale.conf": b"LANG=ru_RU.KOI8-R\n"}
+    index = made._index(tmp_path / "x", contents)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    first, *_ = linuxusers.find_accounts(None, None, index)
+    assert "Иван Петров" in str(first["users"]) and any(note.startswith(unixtext.SAID + "1, read as koi8-r") for note in first["notes"])
+
+
+def test_half_a_letter_is_not_half_a_surrogate_pair():
+    """What is given can be written as UTF-8 in every case."""
+    reader = unixtext.Reader(lambda: ("gb18030", "/x"))
+    reader.text(b"\xff\n\x81\n\xed\xa0\x80\n").encode("utf-8")
+    assert reader.lines == 3
+
+
+def test_the_note_stands_once():
+    run = account.Account(stops=True)
+    run.page = ansi.Page([])
+    result = types.SimpleNamespace(summary={}, notes=[])
+    with account.use(run):
+        for _ in range(2):
+            assert unixtext.text(b"\xff") == "\\xff"
+            run.tell(result)
+    assert len(result.notes) == 1 and result.summary == {"old_lines": {"lines": 2, "encoding": None, "source": None}}

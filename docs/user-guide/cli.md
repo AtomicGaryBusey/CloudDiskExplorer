@@ -759,6 +759,9 @@ Recycle Bin of Windows XP, and in the folders of Outlook Express.
   text as Windows-1252. In both cases a note says that **this is a guess**.
 - A note says how many texts were read this way, and in which code page. The code page can be wrong for a file that came from another computer.
 
+Text files of Linux, such as logs and `/etc/passwd`, are read as UTF-8. cdexp reads a line that is not UTF-8 in the character set that the system's
+`LANG` names. If that is UTF-8, or no file names one, each wrong byte shows as `\xNN`, and a note gives the number of lines.
+
 ### Timestamps
 
 cdexp shows times in UTC as `YYYY-MM-DDTHH:MM:SSZ`. `-` means none, `?` out of range.

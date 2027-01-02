@@ -1798,6 +1798,24 @@ class Session:
                     raise
             yield opener
 
+    def locale(self) -> tuple[str, str] | None:
+        """The character set of this volume's Linux or Unix, or of the one on another indexed volume of the disk (unixtext.of_volume)."""
+        from . import unixtext
+
+        found = unixtext.of_volume(self.volume, self.disk, self.index)
+        for other in () if found else self.other_indexes():     # /var or /home can be a volume of its own
+            try:
+                label, volume, disk, index = other()
+            except Exception:
+                continue
+            try:
+                found = unixtext.of_volume(volume, disk, index)
+            finally:
+                index.db.close()
+            if found:
+                return found[0], f"{found[1]} on volume {label}"
+        return found
+
     def code_pages(self) -> dict | None:
         """The code pages of this volume's Windows, or of the one on another indexed volume of the disk (ansi.of_volume)."""
         from . import ansi

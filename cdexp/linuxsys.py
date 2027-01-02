@@ -20,7 +20,7 @@ from __future__ import annotations
 import datetime
 import re
 
-from . import files
+from . import files, unixtext
 
 MAX_ETC_FILE = 1 << 20          # os-release, lsb-release, hostname and the like: larger is not read
 MAX_LOG = 64 << 20              # a kernel log, decompressed: larger is not read
@@ -61,7 +61,7 @@ def _followed(index, row, hops: int = 8):
 def _text(volume, disk, row, cap: int, notes: list, read: list | None = None) -> str | None:
     """The file's text, at most cap bytes (a .gz's unpacked); read, when given, gets the bytes read added to it."""
     data = _bytes(volume, disk, row, cap, notes, read)
-    return None if data is None else data.decode("utf-8", "replace")
+    return None if data is None else unixtext.text(data)
 
 
 def _bytes(volume, disk, row, cap: int, notes: list, read: list | None = None) -> bytes | None:

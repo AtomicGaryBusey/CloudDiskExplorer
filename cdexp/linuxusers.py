@@ -19,7 +19,7 @@ import stat as statmod
 from datetime import date, timedelta
 
 from . import accountlog
-from . import bounded
+from . import bounded, unixtext
 from . import files
 from .names import mode_text
 
@@ -328,7 +328,7 @@ def _read_text(volume, disk, row, notes: list[str]) -> str | None:
         notes.append(f"{row['path']}: {row['size']} bytes, larger than {MAX_ETC_FILE}; not read")
         return None
     try:
-        return b"".join(files.stream(volume, disk, row)).decode("utf-8", "replace")
+        return unixtext.text(b"".join(files.stream(volume, disk, row)))
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
         return None
@@ -532,6 +532,7 @@ def compare_backups(volume, disk, index, users: list[dict], passwd: str, shadow_
 MAX_PACKAGES_BY_NAME = 5       # installed packages named like an account, listed for it
 
 
+@unixtext.told
 def find_accounts(volume, disk, index) -> list[dict]:
     """The accounts of a Linux root on the volume (/etc/passwd), with shadow, group and sudoers; [] if none."""
     passwd_row = _row(index, "/etc/passwd")

@@ -23,7 +23,7 @@ from __future__ import annotations
 import datetime
 import re
 
-from . import bounded
+from . import bounded, unixtext
 from . import files
 
 MAX_FILE = 1 << 20              # a configuration file, or the part of a lease file read (its end: the newest leases)
@@ -204,7 +204,7 @@ def _text(volume, disk, row, notes: list, tail: bool = False) -> str | None:
     except Exception as exc:
         notes.append(f"{row['path']}: not read: {str(exc)[:200]}")
         return None
-    return data[:MAX_FILE].decode("utf-8", "replace")
+    return unixtext.text(data[:MAX_FILE])
 
 
 def parse_interfaces(text: str, source: str) -> list[dict]:
