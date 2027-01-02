@@ -62,7 +62,7 @@ def test_a_locale_that_is_not_utf8_elsewhere(monkeypatch, console, named, encodi
     """`cdexp find` ended with an error at the first name that the locale has no letter for, its list cut there."""
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setenv("PYTHONIOENCODING", named or "")
-    out = (_Console if console else io.TextIOWrapper)(io.BytesIO(), encoding="koi8-r")
+    out = (_Console if console else io.TextIOWrapper)(io.BytesIO(), encoding="koi8-r", newline="\n")            # as the system that it plays has it
     monkeypatch.setattr(sys, "stdout", out)
     cli._utf8_redirected_output()
     print("Отчёт é 😀")
