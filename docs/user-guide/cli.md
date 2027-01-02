@@ -5109,7 +5109,7 @@ cdexp grep usb01 --text "пароль" -i --encoding cp1251 --encoding koi8-r
 - A `--regex` is for the bytes as UTF-8 only.
 
 > **Warning.** Version 0.1.2 and earlier ignore the case of ASCII letters only, in `find`, `grep` and `free-search`, and find an
-> accented letter in one form only. They look for text in UTF-8 and UTF-16LE only. Nothing in their output says so. Repeat a search for
+> accented letter in one form only. Nothing in their output says so. They look for text in UTF-8 and UTF-16LE only. Repeat a search for
 > words with other letters.
 
 #### Options of grep
