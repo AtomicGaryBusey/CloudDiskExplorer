@@ -468,18 +468,18 @@ def test_a_message_that_is_a_forwarded_message_lists_it():
     (b"Content-Type: multipart/mixed; boundary=b", b"This is a multi-part message in MIME format." + b"\n" * 300 + b"SECRET\n" + _part(b"text/plain", b"x") + b"--b--\n", "SECRET"),
     (b"Content-Type: multipart/mixed; charset=idna", b"SECRET \xe9\n", "SECRET"),
     (b"Content-Type: text/plain\nContent-Disposition: \xe9", b"SECRET\n", "SECRET"),
-    (b"Content-Type: text/plain\nContent-Disposition: attachment; filename*=undefined''x", b"SECRET\n", None),
+    (b"Content-Type: text/plain\nContent-Disposition: attachment; filename*=undefined''x", b"SECRET\n", ["x"]),
     (b"Content-Type: text/plain; charset*=undefined''x", b"SECRET\n", "SECRET"),
     (b"Content-Type: text/plain\nContent-Transfer-Encoding: \xe9", b"SECRET\n", "SECRET"),
-    (b"Content-Type: application/zip; name*=undefined''x\nContent-Transfer-Encoding: \xe9", b"SECRET\n", None),
-    (b"Content-Type: text/plain; name=\"(a name that cannot be read)\"; charset=idna\nContent-Transfer-Encoding: base64", b"SECRET \xe9\n", None),
+    (b"Content-Type: application/zip; name*=undefined''x\nContent-Transfer-Encoding: \xe9", b"SECRET\n", ["x"]),
+    (b"Content-Type: text/plain; name=\"(a name that cannot be read)\"; charset=idna\nContent-Transfer-Encoding: base64", b"SECRET \xe9\n", ["(a name that cannot be read)"]),
     (b"Content-Type: text/plain; charset=idna\nContent-Transfer-Encoding: base64", b"SECRET \xe9\n", "SECRET"),
     (b"Content-Type: text/plain\nContent-Transfer-Encoding: base64", b"SECRET meet at nine\n", "SECRET meet at nine"),
 ])
 def test_no_header_made_to_be_strange_costs_a_message(headers, body, want):
     rows, notes = mbox.read(b"From - x\nSubject: a\n" + headers + b"\n\n" + body, "f", True)
     assert [r["subject"] for r in rows] == ["a"] and not notes
-    assert want in rows[0]["body"] if want else [a["name"] for a in rows[0]["attachments"]] == ["(a name that cannot be read)"]
+    assert want in rows[0]["body"] if isinstance(want, str) else [a["name"] for a in rows[0]["attachments"]] == want
 
 
 def test_a_part_that_is_no_text_is_listed_without_a_name():

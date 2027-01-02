@@ -18,7 +18,7 @@ import email.utils
 import datetime
 import re
 
-from . import eudora, mailstore
+from . import codepages, eudora, mailstore
 
 MAX_MBOX = 2 << 30              # bytes of an mbox read
 MAX_MESSAGES = 200_000
@@ -55,7 +55,7 @@ def _addresses(value) -> list[dict]:
         pairs = email.utils.getaddresses([str(value)])
     except Exception:
         return []
-    return [{"name": name or None, "address": address or None} for name, address in pairs if name or address]
+    return [{"name": codepages.words(name) or None, "address": address or None} for name, address in pairs if name or address]
 
 
 def _date(value) -> tuple[str | None, int | None]:
@@ -103,9 +103,32 @@ def _stored(part) -> str | None:
     return stored if isinstance(stored, str) else None
 
 
-def _text(part) -> str:
+def _raw(part, name: str) -> str | None:
+    """A header as it is stored, a byte outside ASCII as half of a surrogate pair: get() gives U+FFFD for each such byte."""
+    return next((str(value) for key, value in part.raw_items() if key.lower() == name.lower()), None)
+
+
+def _charset(part) -> str | None:
     try:
-        charset = part.get_content_charset() or "utf-8"
+        return part.get_content_charset()
+    except Exception:           # noqa: BLE001 - one that is none, in RFC 2231's form
+        return None
+
+
+def _header(part, name: str, charset: str | None, decoded: bool = True) -> str | None:
+    """A header's text. Not `decoded`: its encoded words stay, as what is in them is no part of how an address is written."""
+    value = _raw(part, name)
+    if value is None:
+        return None
+    value = " ".join(codepages.unescaped(value[:MAX_HEADER], charset).split())
+    return " ".join(codepages.words(value).split()) if decoded else value
+
+
+def _text(part, said: list | None = None) -> str:
+    """`said` gets what there is to say of its character set."""
+    try:
+        named = _charset(part)
+        charset = codepages.codec(named) or "utf-8"
         how, stored = str(part.get("Content-Transfer-Encoding") or "").strip().lower(), _stored(part)
         if stored is not None and how == "base64":
             payload = _unbased(stored, charset)
@@ -115,10 +138,10 @@ def _text(part) -> str:
                 payload += b"\n" + stored.encode("utf-8", "surrogateescape")          # what the decoder leaves out is in it
     except Exception:
         return ""
-    try:
-        return payload.decode(charset, "replace")
-    except (LookupError, ValueError):           # no codec of that name, or one that takes no such bytes whatever is asked (idna)
-        return payload.decode("cp1252", "replace")
+    text, note = codepages.body(payload, named, part.get_content_type() == "text/html")
+    if note and said is not None and note not in said:
+        said.append(note)
+    return text
 
 
 def _parts(msg):
@@ -147,8 +170,17 @@ def _attached(part) -> bool:
 
 def _name(part) -> str | None:
     try:
-        return part.get_filename()
-    except Exception:           # noqa: BLE001 - a character set that is none, in the name's own form (RFC 2231)
+        plain = email.message.Message()             # with its bytes outside ASCII as the letters they are
+        for header in ("Content-Disposition", "Content-Type"):
+            if value := _raw(part, header):
+                plain[header] = codepages.unescaped(value)
+        value = plain.get_param("filename", None, "content-disposition")
+        if value is None:
+            value = plain.get_param("name", None, "content-type")
+        if isinstance(value, tuple):                # RFC 2231: (character set, language, text), its bytes as Latin-1
+            return (codepages.body(value[2].encode("latin-1"), value[0])[0] if max(value[2], default="") <= "\xff" else value[2]).strip()
+        return None if value is None else codepages.words(email.utils.unquote(value)[:MAX_HEADER]).strip()
+    except Exception:           # noqa: BLE001 - one in no form that there is
         return "(a name that cannot be read)"
 
 
@@ -156,7 +188,7 @@ WORD = re.compile(r"\w{2,}|\d")
 MAX_WORDS = 10                  # of another form of the text, named in a note
 
 
-def _texts(msg) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
+def _texts(msg, said: list | None = None) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]]:
     """([("plain" or "html", text)] of the message's parts in order, [text that is outside its parts], [the other forms of a text
     that is given in one]). Of the forms of one text
     (multipart/alternative) one is given, the plain one if there is one; every other text part is. Until 2026-12-31 only
@@ -173,20 +205,20 @@ def _texts(msg) -> tuple[list[tuple[str, str]], list[str], list[tuple[str, str]]
                 outside.extend(text for text in (node.preamble, node.epilogue) if text)
             found = [walk(sub) for sub in node.get_payload() if hasattr(sub, "get_content_type")]
             if node.get_content_maintype() == "message":        # a report's fields are the headers of what is in it
-                found = [[("plain", "\n".join(f"{name}: {value}" for name, value in sub.items()))] + texts
+                found = [[("plain", "\n".join(f"{name}: {codepages.words(codepages.unescaped(str(value)[:MAX_HEADER]))}" for name, value in sub.raw_items()))] + texts
                          for sub, texts in zip(node.get_payload(), found)]
             if kind != "multipart/alternative":
                 return [text for texts in found for text in texts]
-            said = [texts for texts in found if any(text.strip() for _, text in texts)]
-            chosen = next((texts for texts in said if any(form == "plain" and text.strip() for form, text in texts)), said[0] if said else [])
-            others.extend(form for texts in said if texts is not chosen for form in texts)
+            filled = [texts for texts in found if any(text.strip() for _, text in texts)]
+            chosen = next((texts for texts in filled if any(form == "plain" and text.strip() for form, text in texts)), filled[0] if filled else [])
+            others.extend(form for texts in filled if texts is not chosen for form in texts)
             return chosen
         if node.get_content_maintype() == "multipart":          # its parts are not found: all of it is outside them
-            outside.append(_text(node))
+            outside.append(_text(node, said))
             return []
         if node.get_content_maintype() != "text" or _attached(node) and kind != "text/x-moz-deleted":
             return []
-        return [("html" if kind == "text/html" else "plain", _text(node))]
+        return [("html" if kind == "text/html" else "plain", _text(node, said))]
 
     texts = walk(msg)
     told = [str(text).encode("utf-8", "surrogateescape").decode("utf-8", "replace").strip() for text in outside]
@@ -233,7 +265,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     head, rest = (b"", raw) if not envelope else (raw[:cut], raw[cut + 1:]) if cut >= 0 else (raw[:MAX_ENVELOPE], raw[MAX_ENVELOPE:])
     parsed = (len(head) + 1 if envelope else 0) + MAX_MESSAGE         # how far into it
     msg = email.message_from_bytes(rest[:MAX_MESSAGE], policy=email.policy.compat32)
-    headers = {name: " ".join(str(msg.get(name) or "")[:MAX_HEADER].split()) or None
+    charset = next((named for part in itertools.islice(_parts(msg), MAX_PARTS) if (named := _charset(part))), None)
+    headers = {name: _header(msg, name, charset) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
     attachments, of_files = [], 0
@@ -257,7 +290,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         name = _name(part)
         if forwarded and not name:
             inner = part.get_payload(0) if isinstance(part.get_payload(), list) and part.get_payload() else None
-            subject = " ".join(str((inner or {}).get("Subject") or "").split())[:200] if inner is not None else ""
+            subject = (_header(inner, "Subject", _charset(inner)) or "")[:200] if inner is not None else ""
             name = f"{subject or 'forwarded message'}.eml"
         external = part.get("X-Mozilla-External-Attachment-URL")
         apart = part.get("X-Apple-Content-Length") is not None and not part.is_multipart() and not str(part.get_payload() or "").strip()
@@ -307,7 +340,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             of_files += 1
             if len(attachments) < mailstore.MAX_ATTACHMENTS:
                 attachments.append({"name": name, "size": length, "sha256": digest, **partial})
-    texts, outside, others = _texts(msg)
+    of_charset: list[str] = []
+    texts, outside, others = _texts(msg, of_charset)
     form = next((kind for kind, text in texts if text), None)
     shown, room = [], mailstore.MAX_BODY_SOURCE         # HTML costs time to read: so much of a message, not of each part
     for kind, text in texts:
@@ -325,9 +359,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         flags = int(str(status).strip(), 16) if status else 0
     except ValueError:
         flags = 0
-    sender = _addresses(headers["From"])
+    sender = _addresses(_header(msg, "From", charset, decoded=False))
     recipients = [dict(r, type=kind) for kind in ("To", "Cc")
-                  for r in _addresses(str(msg.get(kind) or "")[:MAX_HEADER])][:mailstore.MAX_RECIPIENTS]
+                  for r in _addresses(_header(msg, kind, charset, decoded=False))][:mailstore.MAX_RECIPIENTS]
     notes = []
     if flags & MOZILLA_DELETED:
         notes.append("deleted (X-Mozilla-Status 0x0008): still in the file, as the folder was not compacted since")
@@ -340,6 +374,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         if there:
             notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
                          + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
+    notes.extend(of_charset[:3])
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
                      f"at the end of the body, under a line that says so. It begins {outside[0][:100]!r}")

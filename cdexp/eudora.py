@@ -9,6 +9,8 @@ import email
 import email.policy
 import re
 
+from . import codepages
+
 STARTS = b"From ???@??? "
 # GetTimeMT(line, TRUE): spaces, any one word, spaces, a weekday, a month; each step takes all that it can, as there
 SEPARATOR = re.compile(rb"^From [ \t]*+[^ \t\r\n]*+[ \t]*+(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)[^ \t\r\n]*+[ \t]++"
@@ -52,10 +54,8 @@ def _of_bytes(charset: str) -> bool:
     """Whether text of this character set can be in a mailbox as it is, so that what is ASCII there stays so: not UTF-16, which
     Eudora turned into bytes, nor UTF-7."""
     plain = bytes(range(32, 92)) + bytes(range(93, 127)) + rb"\x41 \u0041 +AEE- ~{VP~}"
-    try:
-        return plain.decode(charset, "replace") == plain.decode("ascii")          # as mbox._text asks for it
-    except (LookupError, ValueError):
-        return False
+    name = codepages.codec(charset)                 # as mbox._text asks for it
+    return name is not None and codepages.text(plain, name) == plain.decode("ascii")
 
 
 def _asked(ask):

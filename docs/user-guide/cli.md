@@ -3750,6 +3750,20 @@ For mbox, `.dbx`, `.eml`, `.emlx`, and Maildir messages, cdexp gives:
 > **Warning.** Version 0.1.1 and earlier give only the first text part, and do not say that there is more. Text after an attachment
 > is not shown. If you read a mailbox with one of those versions, read it again.
 
+#### Character sets of a message
+
+In mbox, `.dbx`, `.eml`, `.emlx`, and Maildir messages:
+
+- The subject, the names of people, and the names of attachments are decoded, also if the message has them in an encoded form
+  (`=?UTF-8?B?...?=`). An encoded form that is damaged, or whose character set is not known, stays as it is.
+- A text is read in the character set that its headers name. If they name none, a page in HTML can name its own.
+- A text with no character set that is known is read as UTF-8 if it is valid UTF-8. If not, it is read as Windows-1252, and the
+  `note` says that **this is a guess**: letters outside ASCII can be wrong. To read such a text in another character set, use its
+  `offset`, or the file, and the GUI's viewer.
+
+> **Warning.** Version 0.1.2 and earlier give encoded subjects and names as they are stored, and they lose letters of some old
+> character sets. A search for a subject or a name in those results can miss a message. Read the mailbox again.
+
 #### Eudora mailboxes
 
 Eudora keeps each folder in an mbox of its own, such as `In.mbx` and `Out.mbx` (feature `mail-eudora`). Version 0.1.1 and earlier

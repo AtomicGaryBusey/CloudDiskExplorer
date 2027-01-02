@@ -27,6 +27,7 @@ import subprocess
 import sys
 
 from . import bulkhash
+from . import codepages
 from . import seeking
 
 MAX_STORE = 2 << 30            # bytes of a mail store read into memory and passed to the worker
@@ -321,11 +322,7 @@ def _lines(text: str) -> str:
 def html_text(raw) -> str:
     if isinstance(raw, (bytes, bytearray)):
         raw = bytes(raw[:MAX_BODY_SOURCE])
-        found = re.search(rb"charset=[\"']?([A-Za-z0-9_-]{1,40})", raw[:4096])
-        try:
-            raw = raw.decode(found.group(1).decode() if found else "utf-8")
-        except (LookupError, UnicodeDecodeError):
-            raw = raw.decode("cp1252", "replace")
+        raw = codepages.body(raw, html=True)[0]
     parser = _HtmlText()
     try:
         parser.feed(str(raw)[:MAX_BODY_SOURCE])

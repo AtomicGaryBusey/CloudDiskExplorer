@@ -1691,7 +1691,11 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   6. **Collection sets** for Windows, macOS and Linux. Files with cookies and sign-ins are in a set of their own, as the keys of AI apps are.
 - [ ] **Unicode and character sets in all parts of cdexp and of the MCP server** (owner's request, 2027-01-02). Names in every script work since 2026-12-14. What does not:
   about 50 places read old text as Western (cp1252, cp437, Latin-1), which gives wrong letters without a word for evidence from a Japanese, Russian, Greek or Arabic system.
-  1. **Audit** of each place that decodes text (begun; the MCP server audits its own).
+  Done: the names of character sets (`codepages.py`), and mail in mbox, `.dbx`, `.eml`, Maildir (2027-01-02).
+  1. **Audit** of each place that decodes text: done 2027-01-02. In this order: `find`, `grep -i` and a path that is given find capitals of every script, and composed and
+     decomposed forms (today ASCII capitals only, and an exact form); names in zip, CAB and RAR 4 archives (a `\` inside a double-byte letter makes a folder that is not there); RTF and ANSI Outlook
+     stores; short names and labels of FAT; OLE properties with code pages of a Mac, KOI8 or ISO; PDF strings in UTF-8; search words in an address that names its encoding; the index of Outlook Express; Usenet articles;
+     logs of Linux; ISO 9660 names with no Joliet; output in a locale that is not UTF-8.
   2. **One place that knows the code pages of a system** (Windows: `Nls\CodePage` in SYSTEM; Linux: the locale; old Macs: the script), and one list of encodings with their other names.
   3. **Each decoded text says its encoding and how it is known:** by the format, by the system, chosen by the examiner, or guessed. A guess is never given as a fact.
   4. **Search** finds a word in old encodings, in composed and decomposed form, and in capitals of every script, or says what it did not look for.
