@@ -990,9 +990,18 @@ def test_a_driver_with_a_start_for_each_hardware_configuration(tmp_path, monkeyp
     assert result.summary["left_out_on_request"] == result.summary["left_out_disabled"] == 0
 
 
-def test_an_override_can_turn_a_service_off_and_the_same_start_is_left_out(tmp_path, monkeypatch):
-    services = {"off": {"Type": 16, "Start": 2, "ImagePath": "C:\\a.exe"}, "off\\StartOverride": {"1": 4},
-                "ask": {"Type": 16, "Start": 3, "ImagePath": "C:\\b.exe"}, "ask\\StartOverride": {"1": 3, "0": 2}}
+def test_windows_passes_over_the_override_of_a_service(tmp_path, monkeypatch):
+    """Tried on Windows 11 (build 26200) by the Windows tester: a service starts by its Start, a kernel driver by its override."""
+    services = {"auto": {"Type": 16, "Start": 2, "ImagePath": "C:\\a.exe"}, "auto\\StartOverride": {"0": 3, "1": 3},
+                "ask": {"Type": 16, "Start": 3, "ImagePath": "C:\\b.exe"}, "ask\\StartOverride": {"0": 2, "1": 2},
+                "drv": {"Type": 1, "Start": 3}, "drv\\StartOverride": {"0": 2, "1": 2}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
+    assert {(r["label"], r["schedule"], bool(r["note"])) for r in rows} == {("auto", "at boot", False), ("drv", "at boot", True)}
+    assert result.summary["left_out_on_request"] == 1
+
+
+def test_an_override_can_turn_a_driver_off_and_the_same_start_is_left_out(tmp_path, monkeypatch):
+    services = {"off": {"Type": 1, "Start": 2}, "off\\StartOverride": {"1": 4}, "ask": {"Type": 1, "Start": 3}, "ask\\StartOverride": {"1": 3, "0": 2}}
     rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
     (row,) = rows
     assert (row["label"], row["schedule"], row["disabled"]) == ("off", "never", "disabled (StartOverride is 4)")
@@ -1001,7 +1010,7 @@ def test_an_override_can_turn_a_service_off_and_the_same_start_is_left_out(tmp_p
 
 def test_an_override_that_was_not_read_is_said(tmp_path, monkeypatch):
     monkeypatch.setattr(winpersist, "MAX_SERVICE_VALUES", 20 * winpersist.VALUE_COSTS)
-    services = {"s": {"Type": 16, "Start": 2, "ImagePath": "C:\\a.exe"}, "s\\StartOverride": {**{f"{n}": 2 for n in range(100, 140)}, "1": 4}}
+    services = {"s": {"Type": 1, "Start": 2}, "s\\StartOverride": {**{f"{n}": 2 for n in range(100, 140)}, "1": 4}}
     rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
     assert rows[0]["schedule"] == "at boot" and rows[0]["note"].startswith("not all of its values were read") and result.summary["not_whole"] == [SYSTEM]
 

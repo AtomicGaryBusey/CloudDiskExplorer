@@ -395,6 +395,7 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
         found = _sources(index, source)
         if found.more():
             notes.append(f"{source.app}: not all read: {source.tail} is in {len(found)} places{found.more()}")
+            count["not_read"] += found.dropped
         left = MAX_BYTES
         for entry in found:
             if entry["id"] in seen:

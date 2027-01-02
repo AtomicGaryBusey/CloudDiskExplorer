@@ -266,8 +266,9 @@ def test_the_limits_are_said_and_each_is_its_own(tmp_path, monkeypatch):
     monkeypatch.setattr(aisettings, "MAX_FILES", 1)
     monkeypatch.setattr(aisettings, "MAX_NAMES", 2)
     path = f"{HOME}/.claude/settings.json"
-    rows, _, notes = _find(tmp_path, {path: {"permissions": {"allow": list("abcd")}, "env": dict.fromkeys("abc", "1"), "hooks": {"Stop": [{"command": "h"}]}}, "/w/x/y/z/p/.claude/settings.json": {}})
+    rows, summary, notes = _find(tmp_path, {path: {"permissions": {"allow": list("abcd")}, "env": dict.fromkeys("abc", "1"), "hooks": {"Stop": [{"command": "h"}]}}, "/w/x/y/z/p/.claude/settings.json": {}})
     assert [(r["kind"], r["name"] or r["command"] or r["variables"]) for r in rows] == [("allowed", "a"), ("allowed", "b"), ("environment", "variables: a, b and 1 more"), ("hook", "h")]
+    assert (summary["files_read"], summary["files_not_read"]) == (1, 1)
     assert notes == ["Claude Code: not all read: .claude/settings.json is in 1 places and 1 more", f"{path}: 2 more rows of the kind allowed are not listed"]
 
 

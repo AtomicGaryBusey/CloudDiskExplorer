@@ -2340,10 +2340,11 @@ These columns are for Windows:
 By default, the result does not list services that are disabled, or that start only when a program asks for them. A note gives
 their number. Use `--all` to list them.
 
-**A start for each hardware configuration.** A service or a driver can have a key `StartOverride`, with a different start for a
-hardware configuration. Windows takes the value that has the number in `HardwareConfig`, `LastId`. If there is no such value, it
-takes `Start`. When the two are different, cdexp always lists the service. `schedule` is what Windows does, and the note has both
-values. We saw this for drivers on Windows 11, but did not examine it for other services.
+**A start for each hardware configuration.** A driver can have a key `StartOverride`, with a different start for a hardware
+configuration. Windows takes the value that has the number in `HardwareConfig`, `LastId`. If there is no such value, it takes
+`Start`. When the two are different, cdexp always lists the driver. `schedule` is what Windows does, and the note has both values.
+Windows does not use this key for a service, and thus cdexp does not use it. We tested both on Windows 11, for a kernel driver and for
+a service with its own process.
 
 **WMI event subscriptions.** Windows keeps them in the file `OBJECTS.DATA`, and not in the registry. A *filter* is the event to wait
 for. A *consumer* is what to start. A *binding* connects the two.

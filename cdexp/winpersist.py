@@ -587,8 +587,9 @@ class Finder:
         whole = not sub.problems.values and room_below[0] > 0 and count < MAX_KEYS_BELOW
         # None: not known, as its subkeys were not all read. It is then listed, and not taken as one that waits to be asked
         trigger = True if registry.fold("TriggerInfo") in below else False if whole else None
+        driver = bool(kind & DRIVERS) and not kind & SERVICES
         other, over = [], below.get(registry.fold("StartOverride"))
-        if over is not None:                    # a start of its own for each hardware configuration, by its number
+        if over is not None and driver:         # a start of its own for each hardware configuration, by its number; of a service, Windows 11 passes it over
             held = self._values(over, left, path)
             unread = unread or not held.whole
             own = held.get(str(hardware)) if hardware is not None else None
@@ -601,7 +602,6 @@ class Finder:
             self.disabled += start == 4
             self.on_request += start == 3
             return True
-        driver = bool(kind & DRIVERS) and not kind & SERVICES
         library, parameters = values.get("ServiceDll"), below.get(registry.fold("Parameters"))
         if not isinstance(library, str) and parameters is not None:
             held = self._values(parameters, left, path, ("ServiceDll",))
