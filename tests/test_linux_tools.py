@@ -99,10 +99,11 @@ def _login_records_against_utmpdump(seed, tmp_path):
     dumped = [line.fullmatch(text).groups() for text in _run("utmpdump", str(tmp_path / "wtmp")).splitlines()]
     assert len(dumped) == len(read[WIDE]) == len(records)
     for rec, raw, theirs in zip(read[WIDE], records, dumped):
-        # the names cdexp gives hold U+FFFD for a byte that is not UTF-8, so the bytes written stand for them here;
-        # that cdexp's text is those bytes' is asserted first
+        # the names cdexp gives hold \xNN for a byte that is not UTF-8 (so while no locale is named, as here: else they
+        # are read in its character set, tests/test_unixtext.py), so the bytes written stand for them here; that cdexp's
+        # text is those bytes' is asserted first
         texts = [raw[2], raw[3], raw[4], raw[5]]
-        assert [rec.line, rec.id, rec.user, rec.host] == [t.decode("utf-8", "replace") or None for t in texts]
+        assert [rec.line, rec.id, rec.user, rec.host] == [t.decode("utf-8", "backslashreplace") or None for t in texts]
         row, ident, user, host = (t.decode("utf-8", "surrogateescape") for t in texts)
         at = datetime.datetime(1970, 1, 1) + datetime.timedelta(microseconds=rec.time_ns // 1000)
         ours = (str([k for k, v in linuxlogs.UT_TYPES.items() if v == rec.type][0]), f"{rec.pid:05}",
