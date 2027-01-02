@@ -124,12 +124,31 @@ def test_the_headers_of_a_message_are_decoded():
 def test_an_address_in_the_name_of_a_sender_is_not_the_senders(name):
     row = _mail(f"From: {name} <other@a.test>".encode())
     assert ops._mail_address(row) == row["sender_address"] == "other@a.test"
-    assert "an address in it that is not the sender's: the address is 'other@a.test'" in row["note"]
+    assert "its From header has an address in it that is not the sender's: the sender's is 'other@a.test'" in row["note"]
     for usual in ("other@a.test <Other@a.test>", "Ann <other@a.test>", "other@a.test"):
         row = _mail(b"From: " + usual.encode())
         assert row["sender_address"].lower() == "other@a.test" and row["note"] is None
     assert _mail(b"From: boss@bank.test <other@a.test>")["sender"] == "boss@bank.test"
-    assert _mail(b"From: nobody")["sender_address"] is None and _mail(b"Subject: a")["sender_address"] is None
+    for none in (b"From: nobody", b"Subject: a", b"From: a@a.test b@a.test", b"From: =?utf-8?q?boss=40bank=2Etest?= ,"):
+        row = _mail(none)
+        assert row["sender_address"] == "" and ops._mail_address(row) is None and row["note"] is None
+
+
+@pytest.mark.parametrize("tail", ["<other@a.test>", "<other@a.test>,", "<other@a.test>;", "<other@a.test> x", "<x> <other@a.test>", "other@a.test"])
+def test_a_from_header_that_cannot_be_parsed_gives_no_address_of_a_name(tail):
+    for name in ("=?utf-8?q?boss=40bank=2Etest_=3Cboss=40bank=2Etest=3E?=", '"boss@bank.test <boss@bank.test>"'):
+        row = _mail(f"From: {name} {tail}".encode())
+        assert ops._mail_address(row) == "other@a.test" and "'other@a.test'" in row["note"], (name, row)
+
+
+def test_a_from_header_with_two_addresses():
+    assert _mail(b"From: Ann <ann@a.test>, Bob <bob@a.test>")["sender_address"] == "ann@a.test"            # two authors
+    assert _mail(b"From: <boss@bank.test> <other@a.test>")["sender_address"] == "other@a.test"
+
+
+@pytest.mark.parametrize("name", ["other@a.testing", "another@a.test", "other@a.test boss@bank.test", "other@a.tes"])
+def test_an_address_that_is_like_the_senders_is_another(name):
+    assert "is not the sender's" in _mail(f'From: "{name}" <other@a.test>'.encode())["note"]
 
 
 def test_no_text_has_half_of_a_surrogate_pair():

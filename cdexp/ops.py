@@ -795,6 +795,8 @@ def _mail_address(m) -> str | None:
     """A message's sender's address, casefolded: its own, else the one in its From header."""
     if m.get("sender_address") and "@" in m["sender_address"]:
         return m["sender_address"].strip().casefold()
+    if m.get("sender_address") == "":           # mbox.py has looked, in the header as it is stored
+        return None
     text = (m.get("header_from") or "")[:MAX_ADDRESS_TEXT]
     found = _ADDRESS.search(text) if "@" in text else None
     return (found[1] or found[2]).casefold() if found else None

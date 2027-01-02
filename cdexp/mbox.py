@@ -63,6 +63,22 @@ def _addresses(value) -> list[dict]:
     return [{"name": codepages.words(name) or None, "address": address or None} for name, address in pairs if name or address]
 
 
+QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+IN_TEXT = re.compile(r"""(?<![^\s<>,;:"'()\[\]])[^\s<>,;:"'()\[\]@]+@[^\s<>,;:"'()\[\]]+""")          # each tried once: from where a word begins
+
+
+def _sender_address(pairs: list[dict], stored: str | None) -> str:
+    """The address of a message's sender from its From header as it is stored: the first that is parsed; where none is, the last one between < and >,
+    or the only one there is; else "", so that nobody looks for one in the decoded text, where a name can have one."""
+    if pairs and IN_TEXT.fullmatch(pairs[0]["address"] or ""):
+        return pairs[0]["address"]
+    text = QUOTED.sub(" ", stored or "")
+    if marked := re.findall(r"<\s*([^<>\s]+@[^<>\s]+)\s*>", text):
+        return marked[-1]
+    bare = set(IN_TEXT.findall(codepages.WORD.sub(" ", text)))
+    return bare.pop() if len(bare) == 1 else ""
+
+
 def _date(value) -> tuple[str | None, int | None]:
     if not value:
         return None, None
@@ -364,7 +380,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         flags = int(str(status).strip(), 16) if status else 0
     except ValueError:
         flags = 0
-    sender = _addresses(_header(msg, "From", charset, decoded=False))
+    of_sender = _header(msg, "From", charset, decoded=False)
+    sender = _addresses(of_sender)
+    address = _sender_address(sender, of_sender)
     recipients = [dict(r, type=kind) for kind in ("To", "Cc")
                   for r in _addresses(_header(msg, kind, charset, decoded=False))][:mailstore.MAX_RECIPIENTS]
     notes = []
@@ -379,8 +397,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         if there:
             notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
                          + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
-    if sender and "@" in (sender[0]["name"] or "") and sender[0]["address"] and sender[0]["address"].lower() not in sender[0]["name"].lower():
-        notes.append(f"the name of its sender has an address in it that is not the sender's: the address is {sender[0]['address'][:200]!r}")
+    if address and {a.casefold().strip(".") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".")}:
+        notes.append(f"its From header has an address in it that is not the sender's: the sender's is {address[:200]!r}")
     notes.extend(of_charset[:3])
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
@@ -433,7 +451,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "cut_short": "; ".join(not_whole) or None,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
             # from the header as it is stored: a name that is decoded can have another address in it
-            "sender_address": sender[0]["address"] if sender and "@" in (sender[0]["address"] or "") else None,
+            "sender_address": address,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],
             "recipients": [{"name": r["name"], "address": r["address"], "type": r["type"].lower()}
