@@ -240,3 +240,30 @@ def test_each_change_waits_for_another_processs_and_keeps_it(what, tmp_path, mon
     after = json.loads(file.read_text())
     assert after.pop("other") == reader
     assert bool(after) is (what not in ("remove", "forget", "gcp"))
+
+
+def test_a_source_given_as_a_url_is_kept_by_its_hash(tmp_path):
+    """A zone or a character set for a disk given as a URL put the URL in the settings file, its SAS with it (the security review of 40f4a9a7)."""
+    url, renewed = ("https://user:pw@a.test/c/d.vhd?sv=1&sig=SECRET" + n for n in "12")
+    both = f"chain:{url}+/local/e.vhd"
+    for disk in (url, both):
+        nameencoding.choose(tmp_path, disk, "1", "cp866")
+        zoneofrecord.set_examiner_zone(tmp_path, disk, "1", "Asia/Tokyo")
+    for name in (nameencoding.FILE, zoneofrecord.ZONES_FILE):
+        text = (tmp_path / name).read_text()
+        assert len(json.loads(text)) == 2 and not any(secret in text for secret in ("SECRET", "pw@", "a.test"))
+    assert nameencoding.chosen(tmp_path, renewed) == {"1": "cp866"} and zoneofrecord.examiner_zone(tmp_path, renewed, "1").name == "Asia/Tokyo"
+    assert nameencoding.chosen(tmp_path, url.replace("d.vhd", "e.vhd")) == {}
+    nameencoding.choose(tmp_path, url, "1", None)
+    zoneofrecord.set_examiner_zone(tmp_path, renewed, "1", None)
+    assert nameencoding.chosen(tmp_path, url) == {} and zoneofrecord.examiner_zone(tmp_path, url, "1") is None
+    assert len(json.loads((tmp_path / zoneofrecord.ZONES_FILE).read_text())) == 1
+    assert private.setting_key("disk1") == "disk1" and private.setting_key("/a/b.img") == "/a/b.img"
+
+
+def test_a_zone_kept_under_a_url_is_still_read_and_moved_at_the_next_change(tmp_path):
+    url, file = "https://a.test/d.vhd?sig=SECRET", tmp_path / zoneofrecord.ZONES_FILE
+    file.write_text(json.dumps({url: {"1": "Asia/Tokyo"}}))
+    assert zoneofrecord.examiner_zone(tmp_path, url, "1").name == "Asia/Tokyo"
+    zoneofrecord.set_examiner_zone(tmp_path, url, "2", "UTC")
+    assert "SECRET" not in file.read_text() and list(json.loads(file.read_text()).values()) == [{"1": "Asia/Tokyo", "2": "UTC"}]

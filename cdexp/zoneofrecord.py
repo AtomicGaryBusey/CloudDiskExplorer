@@ -551,17 +551,22 @@ def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) ->
     from . import private
 
     with private.changing(config / ZONES_FILE) as found:
-        mine = found.setdefault(disk, {})
+        key = private.setting_key(disk)
+        earlier = found.pop(disk, None) if key != disk else None        # a URL was kept here as it was given, until 2027-01-02
+        mine = found.setdefault(key, earlier if isinstance(earlier, dict) else {})
         if zone is None:
             mine.pop(label or "*", None)
             if not mine:
-                found.pop(disk, None)
+                found.pop(key, None)
         else:
             mine[label or "*"] = zone
 
 
 def examiner_zone(config, disk: str, label: str) -> Zone | None:
-    mine = examiner_zones(config).get(disk) or {}
+    from . import private
+
+    zones = examiner_zones(config)
+    mine = zones.get(private.setting_key(disk)) or zones.get(disk) or {}
     text = mine.get(label) or mine.get("*")
     if not text:
         return None

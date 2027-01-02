@@ -9,6 +9,7 @@ written at all."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -316,6 +317,16 @@ def read_text(path) -> str:
                 raise
             time.sleep(0.02)
     raise AssertionError("unreachable")
+
+
+def setting_key(disk: str) -> str:
+    """What a disk is called in a settings file: its saved name or path, and for a source given as a URL a hash of it without its query and password.
+    The URL itself can be a credential (a SAS), which has no place there, and another one for the same evidence has the same settings."""
+    from .blob import redact_source
+
+    if "://" not in disk:
+        return disk
+    return "source-" + hashlib.sha256(redact_source(disk).encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
 def load(path) -> dict:

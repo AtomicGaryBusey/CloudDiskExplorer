@@ -49,7 +49,7 @@ def chosen(config, disk: str) -> dict:
         found = json.loads(private.read_text(config / FILE))
     except (OSError, ValueError):
         return {}
-    mine = found.get(disk) if isinstance(found, dict) else None
+    mine = found.get(private.setting_key(disk)) if isinstance(found, dict) else None
     out = {}
     for label, name in (mine.items() if isinstance(mine, dict) else ()):
         try:
@@ -65,13 +65,14 @@ def choose(config, disk: str, label: str | None, name: str | None) -> None:
 
     codec = parse(name) if name is not None else None
     with private.changing(config / FILE) as found:
-        mine = found.setdefault(disk, {})
+        key = private.setting_key(disk)
+        mine = found.setdefault(key, {})
         if codec is None:
             mine.pop(label or "*", None)
         else:
             mine[label or "*"] = codec
         if not mine:
-            found.pop(disk, None)
+            found.pop(key, None)
 
 
 def of(disk, label: str, fs_type: str | None) -> str | None:
