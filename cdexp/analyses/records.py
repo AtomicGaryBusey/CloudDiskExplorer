@@ -959,7 +959,7 @@ def run_browser_history(session, opts, log) -> Result:
     """Browser history (browsers.py): the visits, searches and downloads of every Chromium, Firefox and Safari
     history database, Internet Explorer WebCacheV01.dat and IE5 History.IE5 index.dat the index has (or those named, or under the folders
     named), each SQLite database with its write-ahead log applied in memory; filtered by kind and time as read."""
-    from .. import browsers, files, websearch
+    from .. import browsers, files, tabs, websearch
 
     index = session.index
     kinds = set(opts.kinds or browsers.KINDS)
@@ -968,7 +968,7 @@ def run_browser_history(session, opts, log) -> Result:
     elsewhere: list = []        # files named as a history is, at places that are no browser's known here
 
     def candidate(row) -> bool:
-        return row["kind"] == "file" and row["name"].lower() in {n.lower() for n in browsers.NAMES} and \
+        return row["kind"] == "file" and (row["name"].lower() in {n.lower() for n in browsers.NAMES} or tabs.FIREFOX.search(row["path"])) and \
             (row["name"].lower() not in ("index.dat", "history.sqlite") or browsers.browser_of(row["path"]) is not None)
 
     if opts.path:
@@ -988,7 +988,8 @@ def run_browser_history(session, opts, log) -> Result:
                 missing.append(path)
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
-                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat', 'history.sqlite')"):
+                                    "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat', 'history.sqlite', "
+                                    "'sessionstore.jsonlz4', 'recovery.jsonlz4', 'recovery.baklz4', 'previous.jsonlz4') OR kind = 'file' AND name LIKE 'upgrade.jsonlz4-%'"):
             if browsers.browser_of(row["path"]) is None and not (row["name"].lower() == "history" and _in_a_profile(index, row)):
                 other_index += row["name"].lower() == "index.dat" and not row["deleted"]
                 if row["name"].lower() in ("history", "history.db") and not row["deleted"] and (row["size"] or 0) >= 512:
@@ -1069,6 +1070,8 @@ def run_browser_history(session, opts, log) -> Result:
     ai_services: collections.Counter = collections.Counter()
     sources: collections.Counter = collections.Counter()        # a number that is not known is counted under one name: a crafted file can hold any number of them
     devices = Table(_ops.MAX_ACCOUNTS_COUNTED)
+    visited, whole_histories = Table(MAX_COPY_KEYS), set()      # the pages that the histories beside session files have; the profiles whose history was read whole
+    open_pages = [0, 0]     # the pages of tabs; of them, those that the history of the profile does not have
     used = [0, 0]           # Firefox's times on a page; of them, those of a page with no visit
     accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
     past_accounts = [0]
@@ -1096,9 +1099,19 @@ def run_browser_history(session, opts, log) -> Result:
             low = item[0].lower()
             if copy := browsers.snapshot_of(item[0]):
                 return 3, tuple(-int(part[:9] or 0) for part in copy[1].split(".")), item[0]
+            if tabs.FIREFOX.search(item[0]):            # after the history of its profile, the newest first
+                return 5, (tabs.rank(item[0]),), item[0]
             if browsers.copied_by(item[0]):             # after every history that it can be a copy of
                 return 4, (), item[0]
             return 0 if low.endswith("/history.ie5/index.dat") else 1 if low.endswith("/index.dat") else 2, (), item[0]
+
+        def seen_in(e, path) -> bool | None:
+            """Whether the history of the same profile has a visit of a tab's page. None: not known, or a page that is put in no history."""
+            profile = tabs.profile_of(path).lower()
+            if e.kind != "tab" or profile not in whole_histories or browsers.url_kind(e.url) != "web":
+                return None
+            found = hash((profile, e.url)) in visited
+            return None if visited.full and not found else found
 
         def given(e, browser, path, same_as, search=None):
             """An event's row; `search`: the search it is the first row of."""
@@ -1112,6 +1125,10 @@ def run_browser_history(session, opts, log) -> Result:
             service = browsers.ai_site(e.url)
             if service and not same_as:
                 ai_services[service] += 1
+            seen = seen_in(e, path)
+            if e.kind == "tab" and not same_as:
+                open_pages[0] += 1
+                open_pages[1] += seen is False
             if e.kind == "use":
                 used[0] += 1
                 used[1] += e.state == browsers.NO_VISIT
@@ -1122,7 +1139,7 @@ def run_browser_history(session, opts, log) -> Result:
             if search is not None:
                 search_rows["given"] += 1
             return {"browser": browser, "user": e.user or browsers.user_of(path),
-                    "profile": path.rsplit("/", 1)[0].rsplit("/", 1)[-1], "database": path, "kind": e.kind,
+                    "profile": tabs.profile_of(path).rsplit("/", 1)[-1], "database": path, "kind": e.kind,
                     "time": _microseconds(e.time_ns),
                     "url": e.url, "host": browsers.host_of(e.url), "title": e.title,
                     "search_terms": e.search_terms,
@@ -1144,7 +1161,7 @@ def run_browser_history(session, opts, log) -> Result:
                     "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path),
                     "visit_source": e.visit_source, "from_device": e.from_device,
                     "copied_by": browsers.copied_by(path), "seconds_open": e.seconds_open, "seconds_viewed": e.seconds_viewed,
-                    "key_presses": e.key_presses, "seconds_typing": e.seconds_typing, "seconds_scrolling": e.seconds_scrolling}
+                    "key_presses": e.key_presses, "seconds_typing": e.seconds_typing, "seconds_scrolling": e.seconds_scrolling, "in_history": seen}
 
         ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
 
@@ -1158,6 +1175,7 @@ def run_browser_history(session, opts, log) -> Result:
 
         # the accounts whose history a program copied; None: its folder names no account, so it can be anyone's
         copied_of = {browsers.user_of(path) for path in found if browsers.copied_by(path)}
+        with_tabs = {tabs.profile_of(path).lower() for path in found if tabs.FIREFOX.search(path)} if "tab" in kinds else set()
         copied = {copy[0].lower() for path in found if (copy := browsers.snapshot_of(path))}
         for path, row in sorted(found.items(), key=order):
             told = []
@@ -1171,7 +1189,15 @@ def run_browser_history(session, opts, log) -> Result:
                 unread.append(problems[-1])
                 continue
             try:
-                kind, events = browsers.read(data, wal, told, kinds)
+                of_tabs = tabs.profile_of(path).lower() in with_tabs
+                kind, events = browsers.read(data, wal, told, kinds | {"visit"} if of_tabs else kinds)
+                if of_tabs and kind == "firefox":           # its visits, asked for or not, to say which pages of its tabs it has
+                    if not norows.trouble_of(told):
+                        whole_histories.add(tabs.profile_of(path).lower())
+                    for e in events:
+                        if e.kind == "visit":
+                            visited.put(hash((tabs.profile_of(path).lower(), e.url)), True)
+                    events = [e for e in events if e.kind in kinds]
             except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
                 unread.append(problems[-1])
@@ -1180,7 +1206,7 @@ def run_browser_history(session, opts, log) -> Result:
             counts["wal_applied"] += any(t.startswith("write-ahead log applied") for t in told)
             if kind == "webcache" and any(t.startswith("ESE database state") for t in told):
                 told.append(_ese_logs_beside(session, path))
-            browser = browsers.browser_of(path, kind == "chromium" and _in_a_profile(index, row)) or {"chromium": "Chromium-based", "firefox": "Firefox",
+            browser = browsers.browser_of(path, kind == "chromium" and _in_a_profile(index, row)) or {"chromium": "Chromium-based", "firefox": "Firefox", "firefox-session": "Firefox",
                                                     "safari": "Safari", "webcache": "Internet Explorer",
                                                     "index.dat": "Internet Explorer"}.get(kind)
             if kind != "index.dat" and len(ie_searches):
@@ -1203,17 +1229,20 @@ def run_browser_history(session, opts, log) -> Result:
             of_profile = (copy[0] if copy else path).lower()
             program, account = browsers.copied_by(path), browsers.user_of(path)
             browser = f"{'Firefox' if kind == 'firefox' else 'Chromium-based' if kind == 'chromium' else 'unknown'} ({browser})" if program else browser
-            places = [(False, of_profile)] if of_profile in copied and not program else []
+            session_file = kind == "firefox-session"            # several hold the same tabs
+            if session_file:
+                of_profile = tabs.profile_of(path).lower()
+            places = [(False, of_profile)] if (of_profile in copied or session_file) and not program else []
             places += [(True, who) for who in {account, None} if who in copied_of] if not program else [(True, account)]
             if places:
                 for e in events:
-                    if e.time_ns is None:
+                    if e.time_ns is None and not session_file:
                         continue
                     for place in places:
                         key = hash((place, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
-                        if (program or copy and not place[0]) and id(e) not in in_newer and (where := in_profile.get(key, path)) != path:
+                        if (program or (copy or session_file) and not place[0]) and id(e) not in in_newer and (where := in_profile.get(key, path)) != path:
                             in_newer[id(e)] = where, None
-                            older[e.kind] += not program
+                            older[e.kind] += not program and not session_file
                             left_as_copies[0] += bool(program)
                         elif key not in in_profile and not in_profile.put(key, path):
                             past_copies[0] += 1
@@ -1312,7 +1341,7 @@ def run_browser_history(session, opts, log) -> Result:
                 search_rows["past"] += rows_held.dropped
             for e in events:
                 same_as, original = webcache_copies.get(id(e), (None, None))
-                if same_as is not None and not copy and not program:
+                if same_as is not None and not copy and not program and not session_file:
                     duplicates[e.kind] += 1
                 if kind == "index.dat" and e.time_ns is not None:
                     # within a second: XP writes each copy's time apart (10 to 151 ms later in the weekly MSHist files
@@ -1372,6 +1401,11 @@ def run_browser_history(session, opts, log) -> Result:
             result.notes.append("how visits came into the history, where the browser says so, by visit_source: " + ", ".join(f"{n} {what}" for what, n in sources.most_common())
                                 + (f"; {len(devices)}{' or more' if devices.full else ''} other device(s), by from_device" if len(devices) else "")
                                 + ". A visit synced from another device was not made on this computer, and its time is of that device's clock. A visit without such a mark can still be of a program")
+        if open_pages[0]:
+            result.summary["tab_pages"], result.summary["tab_pages_not_in_history"] = open_pages
+            result.notes.append(f"{open_pages[0]} page(s) of tabs that were open, or closed a short time before (kind tab; state says which). A tab has one time only, of the page that it showed: "
+                                "when it was last in front, or closed. Firefox keeps no private window there. More than one of its files can have the same tab: the others have same_as"
+                                + (f". {open_pages[1]} of these pages have no visit in the history of their profile (in_history false): those visits were removed, became old, or were not recorded" if open_pages[1] else ""))
         if used[0]:
             result.summary["uses"], result.summary["uses_without_visit"] = used
             result.notes.append(f"{used[0]} row(s) of kind use: a page of Firefox that was in front, with the seconds that it was looked at and the keys pressed on it. "

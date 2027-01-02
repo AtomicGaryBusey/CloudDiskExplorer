@@ -1686,7 +1686,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   1. **Research** (begun): the four kinds of machine, structure only. No address, title, cookie or form entry of a real person is written down, and nothing is decrypted.
   2. **Which browsers and profiles there are**, for which account, in which version, and which of them an agent's tool made.
      Done 2027-01-02: older copies of Edge, the profiles of agents' browsers that have a folder of their own, and `visit_source` (Chromium: synced, extension, import, its own agent; Safari: synced). Also the copy of a person's history that Cursor can leave in
-     the temporary folder, and the time on a page with the keys pressed (Firefox's `moz_places_metadata`; Chromium's times). Next: the pages of a chat in Codex.
+     the temporary folder, and the time on a page with the keys pressed (Firefox's `moz_places_metadata`; Chromium's times), and the tabs of Firefox's session files (`cdexp/tabs.py`). Next: the tabs of
+     Chromium (`Sessions/Session_*` and `Tabs_*`, SNSS version 3) and of Safari; a collection set of its own for session files, as they can hold cookies; the pages of a chat in Codex.
   3. **Readers:** open and recent tabs, bookmarks, form entries, cookies and saved sign-ins (the site and the times, never the value), extensions with their permissions,
      site permissions, downloads that `History` no longer has, cache, local storage and IndexedDB (the same LevelDB reader that the AI apps need), text of pages that a browser
      keeps for its own AI features.

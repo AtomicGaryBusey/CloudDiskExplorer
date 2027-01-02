@@ -3655,7 +3655,7 @@ It also reads Chromium browsers that it does not know by name, and the web pages
 It finds them by the folders of a Chromium profile, or by the files beside the history, and `browser` is then `Chromium-based (FOLDER)`.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host|use ...] [--after TIME] [--before TIME]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host|use|tab ...] [--after TIME] [--before TIME]
                       [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected]
                       [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
@@ -3672,7 +3672,7 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 | Option | Meaning |
 |---|---|
 | `PATH` | History databases or folders. Default: every one of the volume |
-| `--kind` | `visit`, `search`, `download`, `host`, or `use`. Can be repeated |
+| `--kind` | `visit`, `search`, `download`, `host`, `use`, or `tab`. Can be repeated |
 | `--after TIME`, `--before TIME` | Rows in this time window. A note counts those with no known time, which are left out |
 | `--search-urls` | One row for each address of a search, in place of one for each search |
 | `--search-once` | One row for each set of search words in a database, however far apart |
@@ -3723,6 +3723,15 @@ time in front. Firefox keeps this apart from the visits: each row of kind `use` 
 
 - Keys and scrolling point to a person. They are no proof, because a program that drives the browser can send keys too.
 - A page can have a row of kind `use` and no visit. `state` then says so: the visit was deleted, or it became old. A note counts these rows.
+
+**Open and recently closed tabs.** Firefox saves its tabs in `sessionstore.jsonlz4` and in the folder `sessionstore-backups`, to bring them back at
+the next start. Each page of a tab is a row of kind `tab`. `state` says if the tab was open, or was closed, and which of its pages it showed.
+
+- **A page can be there and not in the history.** `in_history` is then `false`. The visit was deleted, became old, or was not recorded.
+- A tab has one time, for the page that it showed: when it was last in front, or when it was closed. The pages before and after it have no time.
+- More than one of the files can hold the same tab. The newest file is read first, and the rows of the others have `same_as`.
+- These files can also hold cookies and text that was typed in a form. cdexp does not show them. A note says when they are there.
+- Tabs of private windows are not in these files. The tabs of Chromium browsers and of Safari are not read yet.
 
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by

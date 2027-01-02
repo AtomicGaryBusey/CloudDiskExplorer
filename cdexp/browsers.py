@@ -64,7 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from . import ansi, codepages
+from . import ansi, codepages, tabs
 from .bounded import Distinct
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -73,7 +73,7 @@ MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read 
 MAX_TABLE_ROWS = 2_000_000      # rows read from one table, at most
 WEBKIT_EPOCH = 11_644_473_600   # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH = 978_307_200         # seconds from 1970-01-01 to 2001-01-01
-KINDS = ("visit", "search", "download", "host", "use")     # host: IE's ":Host:" records, one per site a day, not visits; use: Firefox's times on a page
+KINDS = ("visit", "search", "download", "host", "use", "tab")     # host: IE's ":Host:" records, one per site a day, not visits; use: Firefox's times on a page; tab: tabs.py
 ESE_STATES = {1: "just created", 2: "dirty shutdown", 3: "clean shutdown", 4: "being converted", 5: "force detach"}
 FMTID_INTERNET_SITE = bytes.fromhex("a114020000000000c000000000000046")     # {000214A1-0000-0000-C000-000000000046}
 PID_INTSITE_TITLE = 16
@@ -186,7 +186,7 @@ def driven_by(path: str) -> str | None:
 
 
 def browser_of(path: str, profile: bool = False) -> str | None:
-    """Which browser a history database's path says it is, from its name and folders (None: not a known place). `profile`: what is
+    """Which browser a history's path says it is, from its name and folders (None: not a known place). `profile`: what is
     beside it is a Chromium profile's, so it is one wherever it is."""
     if copy := snapshot_of(path):
         path = copy[0]
@@ -206,7 +206,7 @@ def browser_of(path: str, profile: bool = False) -> str | None:
         if known is None and profile:
             return f"Chromium-based ({folders[-3]})" if len(folders) > 3 and folders[-3] else "Chromium-based"
         return known
-    if name == "places.sqlite":
+    if name == "places.sqlite" or tabs.FIREFOX.search(path):
         return ("Thunderbird" if "/thunderbird/" in lower else "Tor Browser" if "/torbrowser/data/" in lower
                 else "Firefox")
     if name == "history.sqlite" and (program := copied_by(path)):
@@ -460,6 +460,12 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
         except Exception as exc:
             notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
             return "index.dat", []
+    if data.startswith(tabs.MOZ_LZ4):
+        try:
+            return "firefox-session", _finish(tabs.firefox(data, notes), wanted, False)
+        except Exception as exc:
+            notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+            return "firefox-session", []
     if data[4:8] == ESE_MAGIC:
         db, kind = open_webcache(data, notes), "webcache"
     else:
