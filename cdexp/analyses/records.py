@@ -1056,6 +1056,7 @@ def run_browser_history(session, opts, log) -> Result:
     duplicates = Counter()
 
     url_kinds: collections.Counter = collections.Counter()
+    ai_services: collections.Counter = collections.Counter()
     accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
     past_accounts = [0]
 
@@ -1090,6 +1091,9 @@ def run_browser_history(session, opts, log) -> Result:
             points_at = browsers.url_kind(e.url)
             if points_at:
                 url_kinds[points_at] += 1
+            service = browsers.ai_site(e.url)
+            if service and not same_as:
+                ai_services[service] += 1
             if search is not None:
                 search_rows["given"] += 1
             return {"browser": browser, "user": e.user or browsers.user_of(path),
@@ -1111,7 +1115,7 @@ def run_browser_history(session, opts, log) -> Result:
                     "search_copies": None if search is None else search.copies,
                     "url_accounts": " | ".join(
                         f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
-                    "url_kind": points_at}
+                    "url_kind": points_at, "ai_service": service}
 
         ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
 
@@ -1303,6 +1307,10 @@ def run_browser_history(session, opts, log) -> Result:
                                       "`host` names, mail an Outlook item, program a browser's own page or help file, "
                                       "host record a name alone (Internet Explorer's: a site, or a computer whose files "
                                       "were opened)")
+        if ai_services:
+            result.summary["ai_services"] = dict(ai_services.most_common())
+            result.notes.append("rows with an address of an AI service, by ai_service: " + ", ".join(f"{n} {name}" for name, n in ai_services.most_common())
+                                + f". It goes by {len(browsers.AI_SITES)} addresses that cdexp lists, so others are possible. A visit does not show what was written there")
         if accounts:
             def when(ns):
                 return _microseconds(ns)

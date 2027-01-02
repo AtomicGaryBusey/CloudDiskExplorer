@@ -516,6 +516,31 @@ def ad_domain(host: str | None) -> str | None:
     return next((name for n in range(len(labels)) if (name := ".".join(labels[n:])) in AD_DOMAINS), None)
 
 
+# Services where a person writes to an AI, by their host, with what is under it; `/` and more: that page of a site that has much else. Each was opened on
+# 2027-01-01 and gave the service or sent on to it, except oaiusercontent.com, which OpenAI's help names as the place of files
+AI_SITES = {
+    "claude.ai": "Claude", "claudeusercontent.com": "Claude", "chatgpt.com": "ChatGPT", "chat.openai.com": "ChatGPT", "oaiusercontent.com": "ChatGPT",
+    "gemini.google.com": "Gemini", "bard.google.com": "Gemini", "aistudio.google.com": "Google AI Studio", "notebooklm.google.com": "NotebookLM",
+    "notebook.google.com": "NotebookLM", "copilot.microsoft.com": "Microsoft Copilot", "copilot.com": "Microsoft Copilot", "www.bing.com/chat": "Microsoft Copilot",
+    "copilot.cloud.microsoft": "Microsoft 365 Copilot", "m365.cloud.microsoft/chat": "Microsoft 365 Copilot", "github.com/copilot": "GitHub Copilot",
+    "perplexity.ai": "Perplexity", "chat.deepseek.com": "DeepSeek", "chat.qwen.ai": "Qwen", "chat.qwenlm.ai": "Qwen", "kimi.com": "Kimi", "kimi.ai": "Kimi",
+    "kimi.moonshot.cn": "Kimi", "chat.z.ai": "Z.ai", "chat.mistral.ai": "Mistral", "grok.com": "Grok", "x.com/i/grok": "Grok", "meta.ai": "Meta AI", "poe.com": "Poe",
+    "duck.ai": "Duck.ai", "huggingface.co/chat": "HuggingChat"}
+
+
+def ai_site(url: str | None) -> str | None:
+    """The AI service that a URL is of (AI_SITES), by whole names: notclaude.ai and claude.ai.example.org are none."""
+    host = (host_of(url) or "").rstrip(".")
+    if not host or len(host) > MAX_HOST or url_kind(url) not in ("web", "host record"):
+        return None
+    labels = host.split(".")
+    for n in range(max(0, len(labels) - 3), len(labels) - 1):
+        if found := AI_SITES.get(".".join(labels[n:])):
+            return found
+    path = url[:8192].partition("://")[2].partition("/")[2].partition("?")[0].partition("#")[0].lower() + "/"
+    return next((name for place, name in AI_SITES.items() if "/" in place and host == place.partition("/")[0] and path.startswith(place.partition("/")[2] + "/")), None)
+
+
 def host_of(url: str | None) -> str | None:
     """A URL's host, lower case, without its port or user (None: no host, as in file:///C:/...)."""
     if not url:

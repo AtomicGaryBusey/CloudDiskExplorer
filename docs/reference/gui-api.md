@@ -456,6 +456,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-settings` | the `ai-settings` analysis: what the settings of AI agents start, allow and trust |
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
+| `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
 | `collect-ai-agents` | the `collect` targets `ai-agents` and `ai-agents-keys`. The job's message names the files with sign-ins and keys that `ai-agents` left out |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
@@ -2239,7 +2240,7 @@ Works on any file system.
 **Rows:** One row per event, with `browser`, `user`, `profile`, `database`, `kind`, `time`, `url`, `title`, `search_terms`,
 `search_engine`, `search_from`, `visit_count`, `typed`, `transition`, `visit_id`, `from_visit`, `download_path`, `received_bytes`,
 `total_bytes`, `state`, `end_time`, `referrer`, `mime_type`, `same_as`, `url_kind` (what the URL points at, such as `web`; feature
-`browser-url-kind`), and:
+`browser-url-kind`), `ai_service` (the AI service that the URL is of, such as `Claude`; feature `browser-ai-service`), and:
 
 | Column | Meaning |
 |---|---|
@@ -2276,6 +2277,7 @@ here. They are not read unless `path` names them (feature `phone-places`).
 | `ad_hosts_left_out` | With `no_ad_hosts`: the rows left out, by domain |
 | `url_accounts` | Each account: `account`, `parameter`, `host`, `rows`, `first`, `last` |
 | `url_kinds` | The count of each `url_kind` |
+| `ai_services` | The count of each `ai_service`, without the copies that have `same_as`. It is left out where there is none |
 | `tor_browsers` | Each Tor Browser folder, used or not: `path`, `user`, `created`, `deleted`, `data_folders`, `started` (`null`: not known), `written_at_start`, `written_at_start_deleted`, `history` |
 
 Its notes name each database and table that could not be read, and each log that was applied.

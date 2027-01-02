@@ -3639,6 +3639,13 @@ of most phones is [encrypted](#encrypted-folders-of-ext4-and-f2fs-fscrypt), and 
 A database with the name `History` or `History.db` at a place that cdexp does not know is not read, and a note gives the
 number of them. To read one, give its path.
 
+#### Visits to AI services
+
+`ai_service` names the AI service that an address is of, for example `ChatGPT`, `Claude`, or `Microsoft Copilot`. A note gives the number of rows for each.
+cdexp knows the service by its address, from a short list. Other services are not named. A visit does not show what the person wrote there.
+
+The programs of such services are in [`ai-agents`](#ai-agents).
+
 #### One row for each search
 
 One search often leaves several addresses. By default, cdexp puts visits with the same words, engine, and profile into

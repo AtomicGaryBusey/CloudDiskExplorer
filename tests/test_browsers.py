@@ -977,6 +977,37 @@ def test_what_a_history_url_points_at(url, kind, host):
     assert (browsers.url_kind(url), browsers.host_of(url)) == (kind, host)
 
 
+@pytest.mark.parametrize("url, service", [
+    ("https://claude.ai/chat/1", "Claude"), ("https://www.Claude.ai.:443/", "Claude"), ("https://chatgpt.com/c/1", "ChatGPT"), ("https://files.oaiusercontent.com/a", "ChatGPT"),
+    ("https://copilot.cloud.microsoft/", "Microsoft 365 Copilot"), ("https://m365.cloud.microsoft/chat?a=1", "Microsoft 365 Copilot"), ("https://m365.cloud.microsoft/apps", None),
+    ("https://github.com/copilot", "GitHub Copilot"), ("https://github.com/Copilot/c/1", "GitHub Copilot"), ("https://github.com/copilot-x/y", None), ("https://github.com/a/copilot", None),
+    ("https://x.com/i/grok?a=b", "Grok"), ("https://x.com/i/groks", None), ("https://huggingface.co/chat#a", "HuggingChat"), (":Host: claude.ai", "Claude"), ("http://notclaude.ai/", None),
+    ("https://claude.ai.example.org/", None), ("https://a.b.c.claude.ai/", "Claude"), ("https://ai/", None), ("https://openai.com/", None), ("ftp://claude.ai/", None),
+    ("https://h.example/?u=https://claude.ai/", None), ("https://" + "a." * 200 + "claude.ai/", None), ("file:///C:/claude.ai", None), ("https://[bad", None), ("", None), (None, None)])
+def test_the_ai_service_of_an_address(url, service):
+    assert browsers.ai_site(url) == service
+
+
+def test_the_visits_to_ai_services_are_counted(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/Users/a/AppData/Local/Google/Chrome/User Data/Default/History": b"x"})
+    events = [browsers.Event("visit", 10**18, url=u) for u in ("https://claude.ai/", "https://claude.ai/new", "https://grok.com/", "https://h.example/")]
+    monkeypatch.setattr(browsers, "read", lambda *a, **k: ("History", events))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert [r["ai_service"] for r in result.rows] == ["Claude", "Claude", "Grok", None] and result.summary["ai_services"] == {"Claude": 2, "Grok": 1}
+    assert any(n.startswith("rows with an address of an AI service, by ai_service: 2 Claude, 1 Grok. ") for n in result.notes)
+    monkeypatch.setattr(browsers, "read", lambda *a, **k: ("History", events[3:]))
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    assert [r["ai_service"] for r in result.rows] == [None]
+    assert "ai_services" not in result.summary and not any("ai_service" in n for n in result.notes)
+
+
+def test_a_copy_of_a_visit_to_an_ai_service_is_not_counted(tmp_path, monkeypatch):
+    main, copy = (_index_dat([_url_record(f"{start} Mr. Evil@https://claude.ai/", FT, local)]) for start, local in (("Visited:", FT), (":2024030120240302:", FT - 5 * HOUR)))
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, {f"{IE_HISTORY}/index.dat": main, f"{IE_HISTORY}/MSHist012024030120240302/index.dat": copy}), _opts(), lambda m: None)
+    rows = [r for r in result.rows if r["ai_service"]]
+    assert [bool(r["same_as"]) for r in rows] == [False, True] and result.summary["ai_services"] == {"Claude": 1}
+
+
 def test_the_kinds_of_the_urls_are_counted(tmp_path, monkeypatch):
     """url_kind is on each row, counted in the summary, and a note names what is not a web site."""
     session = _session(tmp_path, monkeypatch, {"/Users/a/AppData/Local/Google/Chrome/User Data/Default/History": b"x"})
