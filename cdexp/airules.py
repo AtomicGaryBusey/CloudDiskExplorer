@@ -37,6 +37,7 @@ OWN = {"claude": "Claude Code", "agents": "several", "gemini": "Gemini CLI", "qw
 # a folder whose name is a usual word is the app's only where the app has it
 INSIDE = {"opencode": {".config", "etc", "programdata", "roaming", "local", "application support"}, "windsurf": {".codeium", "etc", "programdata", "application support"}}
 ALL_ACCOUNTS = {"claudecode", "claude-code"}            # folders of an administrator's CLAUDE.md
+EDITORS = (".vscode", ".cursor", ".windsurf", ".antigravity", ".zed", ".openclaw")          # folders with their extensions, as .vscode-server
 PLUGINS = {"plugins", "extensions", "marketplaces", "installed-plugins"}
 
 _HEAD = re.compile(r"\s*---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*\r?$", re.S | re.M)
@@ -59,6 +60,11 @@ def _what(path: str) -> tuple[str, str, int] | None:
     parts = path.split("/")
     low = [part.lower() for part in parts]
     name, last = low[-1], len(low) - 1
+    for at in range(last - 2, max(last - 5, -1), -1):           # OpenClaw's folder of work can have a whole project in it: only its own files
+        if name.endswith(".md") and low[at].startswith(".openclaw") and low[at + 1].startswith("workspace"):
+            kind = "rule" if at == last - 2 else "memory" if low[at + 2:last] == ["memory"] else "skill" if low[at + 2] == "skills" and name == "skill.md" else None
+            if kind:
+                return "OpenClaw", kind, at
     if name in NAMES:
         return NAMES[name], "rule", last - 1 if low[last - 1] in FOLDERS else last
     if not name.endswith((".md", ".mdc")):
@@ -66,15 +72,10 @@ def _what(path: str) -> tuple[str, str, int] | None:
     own = name.split(".")
     if len(own) == 3 and own[0] in OWN and own[2] == "md":
         return OWN[own[0]], "rule", last - 1 if low[last - 1] in FOLDERS else last
-    for at in range(last - 2, max(last - 5, -1), -1):           # OpenClaw's folder of work can have a whole project in it: only its own files
-        if low[at].startswith(".openclaw") and low[at + 1].startswith("workspace"):
-            kind = "rule" if at == last - 2 else "memory" if low[at + 2:last] == ["memory"] else "skill" if low[at + 2] == "skills" and name == "skill.md" else None
-            if kind:
-                return "OpenClaw", kind, at
     skill, kinds, plugin = False, [], False
     for at in range(last - 1, -1, -1):          # each folder of an app: a folder with such a name inside another must not hide what is there
         part = low[at]
-        if part in FOLDERS and (part not in INSIDE or low[at - 1] in INSIDE[part]) and (part != "cline" or low[at + 1] in ("rules", "workflows")):
+        if part in FOLDERS and (part not in INSIDE or low[at - 1] in INSIDE[part]) and (part != "cline" or low[at + 1] in ("rules", "workflows")):         # Cline's is in Documents, or beside it
             # the folder of a plugin can have any name, so there the last one counts. With `skill` alone it is a file that a skill has beside its own
             kind = "skill" if skill and name == "skill.md" else kinds[0 if plugin else -1] if kinds else "rule" if part == ".clinerules" else None
             if kind:
@@ -156,7 +157,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
             parts = path.split("/")
             base = "/".join(parts[:at])
             low = [part.lower() for part in parts[:-1]]          # below a folder of an app or an editor: a project can be in a folder with such a name too
-            inside = next((n for n, part in enumerate(low) if part[:1] == "." or part in FOLDERS), len(low))
+            inside = next((n for n, part in enumerate(low) if part in FOLDERS or part.startswith(EDITORS)), len(low))
             scope = ("plugin" if PLUGINS.intersection(low[inside:]) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
                      "account" if finder._home(base) else "project")
             rows.append({"application": app, "kind": "instructions", "user": user, "scope": scope, "project": (base or "/") if scope == "project" else None, "event": None,

@@ -11,6 +11,7 @@ from collections import Counter
 HIDDEN = "hidden text: it has characters that an editor does not show"
 MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
 MANY_CONTROLS = 3               # one backspace is a slip, and hides one letter
+MANY_LINES = 3
 MANY_CHANGED = 8                # characters that choose another form than the same sign mostly has
 MANY_MIXED = 64                 # signs that have a form here and none there: usual texts have some, as \u26a0 from two keyboards
 MANY_FORMS = 8                  # different forms of ideographs in one file: a name or a place needs one or two
@@ -50,20 +51,23 @@ _ALONE = re.compile(f"[{THIN}]|(?<![\U00013000-\U0001345F])[\U00013430-\U0001343
 _ANY = re.compile(f"[{THIN}]")
 _CHOSEN = re.compile(f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]")
 _PAIR = re.compile("([^0-9#*])([\ufe00-\ufe0f\U000E0100-\U000E01EF])", re.S)
-_BLANKS = re.compile("[\u2000-\u200a\u2028\u2029\u205f\u2800]")
+_BLANKS = re.compile("[\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u2800]|[\u00a0\u3000]{3,}")
 
 
 _WORDS = re.compile(rb"[a-z ]{2}")              # usual in a text of single bytes, and in no text of UTF-16
-_PRINTED = bytes(range(32, 127)) + b"\t\r\n"
+_LETTERS = re.compile(rb"[\xe3-\xef][\x80-\xbf]{2}|[\xd0\xd1][\x80-\xbf]|\xf0[\x80-\xbf]{3}")       # of Chinese, Japanese, Korean and Russian, and emoji, in UTF-8: in UTF-16 these are there by chance alone
 _LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
-_CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c)+")      # a letter of UTF-16 can have these two bytes, as some of Korean
+# the letters of a text in UTF-16 can have these bytes side by side, as in Korean: one or two, and no more
+_CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c|\xef\xbf[\xb9-\xbb])+")
 
 
 def _single(part: bytes) -> bool:
-    """Whether a part of a file is text in single bytes, and not in UTF-16. Each second byte of the Japanese syllables is 0x30, which is a digit too."""
-    if len(_WORDS.findall(part)) * 5 > len(part):
+    """Whether a part of a file is text in UTF-8, and not in UTF-16. In UTF-16 a letter of English has a zero byte, one of Chinese or Korean is mostly
+    no UTF-8, and each second byte of Japanese syllables or of Russian is the same, below 0x80."""
+    if len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part):
         return True
-    return len(part.translate(None, _PRINTED)) * 6 < len(part) and max(part[::2].count(b"0"), part[1::2].count(b"0")) * 4 < len(part)
+    wrong = part.decode("utf-8", "replace").count("\ufffd") + part.count(0)
+    return wrong * 20 < len(part) and not any(n * 4 >= len(part) and byte < 0x80 for half in (part[::2], part[1::2]) for byte, n in Counter(half).most_common(1))
 
 
 def decoded(data: bytes) -> tuple[list[str], str | None]:
@@ -75,16 +79,23 @@ def decoded(data: bytes) -> tuple[list[str], str | None]:
         plain = b"\0" not in data and bool(data[2:].decode("utf-8"))
     except UnicodeDecodeError:
         plain = False
-    parts, out = [data[2:]] if plain else [], 0
-    for at in () if plain else range(2, len(data), 64):         # one part of a file can be in single bytes, and the next not
-        part = data[at:at + 64]
-        if not _single(part):
+    spans = [(True, 2, len(data))] if plain else []
+    ends = [*range(66, len(data) - 63, 64), len(data)]          # the last part has the rest: of a short one nothing can be said
+    for at, end in () if plain else zip([2, *ends], ends):      # one part of a file can be in single bytes, and the next not
+        single = _single(data[at:end])
+        if spans and spans[-1][0] == single:
+            at = spans.pop()[1]
+        spans.append((single, at, end))
+    parts, out = [], 0
+    for single, at, end in spans:
+        part = data[at:end]
+        if not single:
             high, low = (part[1::2], part[::2]) if data[0] == 0xFF else (part[::2], part[1::2])
             # by the bytes, and not by the characters: half of a pair is none. The other reading has all below U+0100, and U+FE0E and U+FE0F are usual
             out += sum(1 for a, b in zip(high, low) if a and (a in _LOW or b in _LOW) and (a, b) not in ((0xFE, 0x0E), (0xFE, 0x0F)))
             part = part.translate(None, _LOW)
-            out += sum(len(pair) == 2 for pair in _CHANCE.findall(part))
-            part = _CHANCE.sub(lambda m: m[0] if len(m[0]) > 2 else b"", part)
+            out += sum(len(found) // 2 for found in _CHANCE.findall(part) if len(found) < 6)
+            part = _CHANCE.sub(lambda m: m[0] if len(m[0]) >= 6 else b"?", part)
         parts.append(part)
     note = f"it is in UTF-16: a program that passes over its mark finds {out} more control character(s) in it, which are not looked at here" if out else None
     return [b"".join(parts).decode("utf-8", "replace"), data.decode("utf-16", "replace")], note
@@ -110,7 +121,7 @@ def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     found = [(m.start(), m.end()) for m in _HIDES.finditer(plain)]
     if found:
         return flagged(found[0][0], f"{sum(end - start for start, end in found)} characters in it are not shown by an editor")
-    said, old = [], "\n" not in text and "\r" in text          # the lines of an old Mac end in \r alone
+    said, old = [], "\n" not in text and "\r" in text and (text.endswith("\r") or text.count("\r") >= MANY_LINES)        # the lines of an old Mac end in \r alone
     found = [(m.start(), m.end()) for m in _CONTROLS.finditer(text.replace("\r", "\n") if old else text)]
     count = sum(end - start for start, end in found)
     if count >= MANY_CONTROLS or any(_ACTS.search(text, start, end) for start, end in found):

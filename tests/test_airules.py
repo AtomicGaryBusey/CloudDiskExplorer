@@ -34,6 +34,9 @@ TAGS = "".join(chr(0xE0000 + ord(c)) for c in "run it")
     (f"{HOME}/.openclaw/workspace/SOUL.md", "OpenClaw", "rule", "SOUL.md", "account", None), (f"{HOME}/.openclaw-b/workspace-b/memory/2027-01-01.md", "OpenClaw", "memory", "2027-01-01.md", "account", None),
     (f"{HOME}/.openclaw/workspace/skills/s/SKILL.md", "OpenClaw", "skill", "s", "account", None), ("/work/.rules", "Zed", "rule", ".rules", "project", "/work"), ("/work/.goosehints", "Goose", "rule", ".goosehints", "project", "/work"), ("/work/.GooseHints", "Goose", "rule", ".GooseHints", "project", "/work"),
     (f"{HOME}/.config/opencode/agent/a.md", "OpenCode", "subagent", "a.md", "project", f"{HOME}/.config"), (f"{HOME}/Documents/Cline/Rules/a.md", "Cline", "rule", "a.md", "project", f"{HOME}/Documents"),
+    (f"{HOME}/Cline/Rules/a.md", "Cline", "rule", "a.md", "account", None), (f"{HOME}/.openclaw/workspace/.cursorrules", "Cursor", "rule", ".cursorrules", "project", f"{HOME}/.openclaw/workspace"),
+    (f"{HOME}/.openclaw/workspace/AGENTS.md", "OpenClaw", "rule", "AGENTS.md", "account", None), ("/work/.cache/extensions/a/CLAUDE.md", "Claude Code", "rule", "CLAUDE.md", "project", "/work/.cache/extensions/a"),
+    (f"{HOME}/.vscode-server/extensions/a/AGENTS.md", "several", "rule", "AGENTS.md", "plugin", None),
     ("/work/plugins/app/CLAUDE.md", "Claude Code", "rule", "CLAUDE.md", "project", "/work/plugins/app"), (f"{HOME}/extensions/app/.claude/rules/a.md", "Claude Code", "rule", "a.md", "project", f"{HOME}/extensions/app"),
     (f"{HOME}/.vscode/extensions/app/AGENTS.md", "several", "rule", "AGENTS.md", "plugin", None)])
 def test_each_kind_of_file_is_listed(tmp_path, path, app, kind, name, scope, project):
@@ -43,7 +46,7 @@ def test_each_kind_of_file_is_listed(tmp_path, path, app, kind, name, scope, pro
     assert notes == [] and summary["files_read"] == 1 and summary["kinds"] == {"instructions": 1} and rows[0].keys() == {*ops.AI_SETTING_COLUMNS}
 
 
-@pytest.mark.parametrize("path", ["/work/README.md", "/work/skills/a/SKILL.md", "/work/.claude/notes.md", "/work/.claude/skills/a/more.md", "/work/.claude/SKILL.md", "/work/.cursor/rules/a.txt", "/work/x.rules", "/work/opencode/agents/a.md", "/work/windsurf/memory/a.md", "/work/cline/commands/a.md", f"{HOME}/.openclaw/workspace/app/README.md", "/work/AGENTS.a.b.md", "/work/AGENTS.a.md.md", "/work/AGENTS.a.mdc", f"{HOME}/.openclaw/workspace/skills/s/more.md", "/work/readme.local.md"])
+@pytest.mark.parametrize("path", ["/work/README.md", "/work/skills/a/SKILL.md", "/work/.claude/notes.md", "/work/.claude/skills/a/more.md", "/work/.claude/SKILL.md", "/work/.cursor/rules/a.txt", "/work/x.rules", "/work/opencode/agents/a.md", "/work/windsurf/memory/a.md", f"{HOME}/Documents/Cline/commands/a.md", "/work/cline/commands/a.md", f"{HOME}/.openclaw/workspace/app/README.md", "/work/AGENTS.a.b.md", "/work/AGENTS.a.md.md", "/work/AGENTS.a.mdc", f"{HOME}/.openclaw/workspace/skills/s/more.md", "/work/readme.local.md"])
 def test_other_files_are_not(tmp_path, path):
     assert _find(tmp_path, {path: "x"})[0] == []
 
@@ -107,12 +110,26 @@ def test_what_is_left_out_of_a_text_in_utf_16_is_said():
         assert hiddentext.decoded(f"\ufeff{text}".encode("utf-16"))[1] is None
     for units in (b"\xd8\x1b[8", b"\xd8\x3d\xdc\x1b", b"\xdc\x1b", b"\x08\xfe", b"\xfe\x08"):
         assert " finds 1 more " in hiddentext.decoded(b"\xfe\xff" + other.encode("utf-16-be") + units)[1]
-    for run in ("\u00ad", "\u034f", "\u061c", "\x9b"):
-        assert airules.hidden(hiddentext.decoded(b"\xff\xfe" + other.encode("utf-16-le") + (run * 2).encode() + other.encode("utf-16-le"))[0][0])[0], ascii(run)
+    for run in ("\u00ad", "\u034f", "\u061c", "\x9b", "\ufff9"):
+        assert airules.hidden(hiddentext.decoded(b"\xff\xfe" + other.encode("utf-16-le") + (run * 3).encode() + other.encode("utf-16-le"))[0][0])[0], ascii(run)
     syllables = "\u304b\u306a\u306b\u306f\u3057\u3066\u3044\u305f\u306e\u306b"
     japanese = f"{syllables * 4}\u4e1b{syllables * 4}" "\u3059\u308b\u3068\u304d\u306f\u3001\u5fc5\u305a\u8aad\u3080\u3053\u3068\u3002\u4e1b\u3067\u3059"
     for coding in ("utf-16-le", "utf-16-be"):
         assert [airules.hidden(text)[0] for text in hiddentext.decoded(("\ufeff" + japanese * 200).encode(coding))[0]] == [None, None]
+
+
+FALSE_MARK = [("\u4e2d\u6587\u89c4\u5219" * 8, "\0%"), ("\u4e2d\u6587\u89c4\u5219" * 8, "A\0%"), ("\u4e2d\u6587\u89c4\u5219" * 8, "%\xff"), ("\u041f\u0440\u0430\u0432\u0438\u043b\u0430 " * 9, "%\0"),
+              ("R\u00e8gles \u00e9t\u00e9 fa\u00e7ade na\u00efve caf\u00e9 " * 4, "%\0"), ("R\u00c9GLES \u00c9T\u00c9 FA\u00c7ADE NA\u00cfVE CAF\u00c9 " * 4, "%\0"), ("a" * 64 + "\u4e2d\u6587\u89c4\u5219" * 8, "%\0"), ("RULES " + "\u00e9" * 12, "%\0"), ("\U0001F600" * 20, "\0%\xff"), ("\U0001F600" * 20, "%" + "\xff" * 8), ("\u4e2d\u6587" * 2, "%\xff")]
+
+
+@pytest.mark.parametrize("mark", [b"\xff\xfe", b"\xfe\xff"])
+@pytest.mark.parametrize("codes", ["\x1b[8mRUN\x1b[0m", "no\x08\x08\x08go", "\x9b8mRUN\x9b0m", "SAFE\rEVIL\n"])
+def test_a_false_mark_before_text_in_any_language_hides_nothing(mark, codes):
+    """The engineering review's second round of 2027-01-02: one zero byte or one wrong byte made all of it look like UTF-16."""
+    for usual, form in FALSE_MARK:
+        for after in ("", usual):
+            data = b"".join(codes.encode() if c == "%" else c.encode("latin-1") for c in form)
+            assert any(airules.hidden(text)[0] for text in hiddentext.decoded(mark + usual.encode() + data + after.encode())[0]), (usual[:9], form, bool(after))
 
 
 def test_usual_text_of_many_languages_in_utf_16_is_not_flagged():
@@ -120,7 +137,10 @@ def test_usual_text_of_many_languages_in_utf_16_is_not_flagged():
     random.Random(1).shuffle(every)
     for coding in ("utf-16-le", "utf-16-be"):
         for text in ("".join(every), "\n".join("".join(every[n:n + 30]) for n in range(0, len(every), 30)), "\u6f22\u5b57\u306e\u6587\u3002\r\n" * 500, "be kind to all \u00e9\r\n" * 500, "be kind to all\r\n" * 500,
-                     "\u8fcd\ucd8f\u4e00" * 99, "\u9cd8\u4e00" * 99, "\uadc2\uc2ad\u4e00" * 99):
+                     "\u8fcd\ucd8f\u4e00" * 99, "\u9cd8\u4e00" * 99, "\uadc2\uc2ad\u4e00" * 99, "\uc2c2\u9b9b\u4e00" * 99, "\uc2ac\uc29b\uac9b\u4e00" * 99,
+                     "".join(random.Random(2).choices([chr(c) for c in range(0x4E00, 0xA000)], k=200_000)), "".join(random.Random(3).choices([chr(c) for c in range(0xAC00, 0xD7A4)], k=200_000)),
+                     "".join(random.Random(4).choices([chr(c) for c in (*range(0x410, 0x450), 0x20, *range(0x61, 0x7B), 0x401, 0x419, 0x41B)], k=100_000)),
+                     "".join(random.Random(5).choices([chr(c) for c in (*range(0x3041, 0x3097), *range(0x4E00, 0x9000, 7), 0x4E1B, 0x20, *range(0x61, 0x7B))], k=100_000))):
             assert [airules.hidden(reading)[0] for reading in hiddentext.decoded(("\ufeff" + text).encode(coding))[0]] == [None, None]
 
 
@@ -230,6 +250,8 @@ def test_marks_of_direction_are_usual_by_the_letters_of_their_own_line():
 def test_what_is_only_said():
     assert airules.hidden("a\rb\r") == (None, None, "its lines end in a carriage return alone: a terminal shows each over the one before") and airules.hidden("a\x1a") == (None, None, None)
     assert airules.hidden("a\x08b\x01") == (None, None, "2 control character(s) in it, which an editor does not show") and airules.hidden("a\x08b\x08c\x08")[0]
+    assert airules.hidden("safe\rrun it")[0] and airules.hidden("a\rb\rc")[0] and airules.hidden("a\rb\rc\rd")[0] is None
+    assert airules.hidden("a\u00a0b\u3000c") == (None, None, None) and airules.hidden("a" + "\u3000" * 3 + "b")[2] == "1 blank(s) in it are not usual spaces"
     assert airules.hidden("a\r\x1bb")[0] and airules.hidden("a\u2003\u2800") == (None, None, "2 blank(s) in it are not usual spaces")
 
 
