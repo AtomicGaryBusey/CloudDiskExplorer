@@ -482,3 +482,34 @@ def test_the_command_lists_copies_and_the_phones_it_knows(tmp_path, monkeypatch)
     assert "MTP devices were not read: broken" in run(lambda *a: (_ for _ in ()).throw(ValueError("broken")))[2]
     session.volume.fs_type = "exfat"                    # its times are another clock's: nothing is said of them
     assert run(lambda *a: [])[1:] == (0, "")
+
+
+def test_texts_of_a_picture_that_are_no_utf_8(tmp_path, monkeypatch):
+    """EXIF's texts are ASCII by its rules, and programs write their system's code page. Read as Latin-1 a Russian name was other letters."""
+    from cdexp import ansi, ops
+
+    monkeypatch.setattr(ansi.Page, "found", lambda self: {"ansi": 1251, "source": "/s", "basis": "system"})
+    data = jpeg(tiff([(0x010F, UNDEFINED, b""), (0x0110, ASCII, "Ж-1 UTF-8")])).replace(b"\x0f\x01\x07\0\0\0\0\0", b"\x0f\x01\x02\0\x04\0\0\0")
+    data = data.replace(b"\x0f\x01\x02\0\x04\0\0\0\0\0\0\0", b"\x0f\x01\x02\0\x04\0\0\0" + "ФЭД".encode("cp1251") + b"\0")
+    result = ops.run_exif(_session(tmp_path, monkeypatch, {"/DCIM/a.jpg": (data, 0)}), types.SimpleNamespace(path=[], all=True), lambda m: None)
+    row, = result.rows
+    assert (row["make"], row["model"]) == ("ФЭД", "Ж-1 UTF-8") and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1251", "basis": "system", "source": "/s"}
+
+
+@pytest.mark.parametrize(("language", "raw", "text"), [
+    (0, "é".encode("mac_roman"), "é"), (0, "é".encode(), "é"), (11, "カメラ".encode("cp932"), "カメラ"), (32, "ФЭД".encode("mac_cyrillic"), "ФЭД"), (25, "ł".encode("mac_latin2"), "ł"),
+    (0x15C7, b"\xfe\xff" + "ФЭД".encode("utf-16-be"), "ФЭД"), (0x15C7, b"a\x8e", "a\\x8e"), (0x7FFF, b"a\x8e", "a\\x8e"), (10, b"a\x8e", "a\\x8e")])
+def test_user_data_of_quicktime_in_its_character_set(language, raw, text):
+    from cdexp import mp4meta
+
+    assert mp4meta._user_data_text(struct.pack(">HH", len(raw), language) + raw + b"more") == text
+
+
+def test_a_data_box_in_utf_16():
+    from cdexp import mp4meta
+
+    box = lambda kind, raw: b"\0\0\0\x20data" + struct.pack(">II", kind, 0) + raw               # noqa: E731
+    assert mp4meta._user_data_text(box(2, "ФЭД".encode("utf-16-be"))) == "ФЭД" == mp4meta._user_data_text(box(1, "ФЭД".encode()))
+    data = (FIXTURES / "mp4meta-apple.mov").read_bytes()
+    made = data.replace(b"data\0\0\0\1\0\0\0\0" + b"17.4", b"data\0\0\0\2\0\0\0\0" + "ФЭ".encode("utf-16-be"))
+    assert made != data and mp4meta.read(io.BytesIO(made), len(made)).software == "ФЭ"

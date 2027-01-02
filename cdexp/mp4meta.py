@@ -13,6 +13,7 @@ import datetime
 import re
 import struct
 
+from . import codepages
 from .exif import Photo
 
 MAX_BOXES = 4096                # boxes looked at in one file
@@ -25,6 +26,10 @@ APPLE_KEYS = {"com.apple.quicktime.location.iso6709": "location", "com.apple.qui
               "com.apple.quicktime.creationdate": "creationdate"}
 USER_DATA = {b"\xa9xyz": "location", b"\xa9mak": "make", b"\xa9mod": "model", b"\xa9swr": "software",
              b"\xa9too": "software", b"\xa9day": "creationdate"}
+# QuickTime's user data: a language below 0x400 is one of Macintosh's, whose text is in the character set of its script; with any other it is UTF-8 or UTF-16
+MAC_SCRIPTS = {"cp932": {11}, "mac_greek": {14}, "mac_iceland": {15}, "mac_turkish": {17}, "mac_croatian": {18}, "big5hkscs": {19}, "cp949": {23},
+               "mac_latin2": {24, 25, 26, 27, 28, 38, 39}, "mac_cyrillic": {32, 42, 43, 44, 45, 46}, "gb18030": {33}, "mac_romanian": {37}}
+NOT_ROMAN = {10, 12, 20, 21, 22, 31}        # Hebrew, Arabic, Urdu, Hindi, Thai, Persian: Python has no such codec but of Arabic, which is right to left
 _ISO6709 = re.compile(r"([+-]\d{1,3}(?:\.\d{1,12})?)([+-]\d{1,3}(?:\.\d{1,12})?)([+-]\d{1,6}(?:\.\d{1,6})?)?(?:CRS[^/]{0,40})?/?")
 _APPLE_DATE = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,9})?(Z|[+-]\d{2}:?\d{2})?")
 VIDEO_EXTENSIONS = ("mp4", "m4v", "mov", "qt", "3gp", "3g2")
@@ -79,19 +84,27 @@ class _Reader:
         return self.fh.read(min(end - start, MAX_BOX_READ))
 
 
-def _text(raw: bytes) -> str | None:
-    text = raw.split(b"\x00", 1)[0].decode("utf-8", "replace").strip()
+def _text(raw: bytes, language: int = 0x7FFF) -> str | None:
+    if raw[:2] in (b"\xfe\xff", b"\xff\xfe"):
+        text = raw.decode("utf-16", "replace").split("\0", 1)[0].strip()
+    else:
+        raw = raw.split(b"\x00", 1)[0]
+        try:
+            text = raw.decode("utf-8").strip()          # first: many a camera writes it with the language 0, English
+        except ValueError:
+            codec = None if language >= 0x400 or language in NOT_ROMAN else next((name for name, of in MAC_SCRIPTS.items() if language in of), "mac_roman")
+            text = (codepages.text(raw, codec) if codec else raw.decode("utf-8", "backslashreplace")).strip()
     return "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)[:MAX_TEXT] or None
 
 
 def _user_data_text(payload: bytes) -> str | None:
     """A QuickTime user data text item: a 16-bit length, a 16-bit language, the text (or an ilst-style data box)."""
     if payload[4:8] == b"data":
-        return _text(payload[16:])
+        return _text((b"\xfe\xff" if payload[8:12] == b"\0\0\0\x02" else b"") + payload[16:])        # (a type 2 is UTF-16)
     if len(payload) < 4:
         return None
-    length = struct.unpack(">H", payload[:2])[0]
-    return _text(payload[4:4 + length])
+    length, language = struct.unpack(">HH", payload[:4])
+    return _text(payload[4:4 + length], language)
 
 
 def _1904(seconds: int) -> str | None:
@@ -222,8 +235,8 @@ def _meta(reader: _Reader, start: int, end: int, found: dict) -> None:
                 for data, data_body, data_stop in reader.children(item_body, item_stop):
                     if data == b"data":
                         payload = reader.read(data_body, data_stop)
-                        if len(payload) > 8 and struct.unpack(">I", payload[:4])[0] & 0xFFFFFF in (1, 0):
-                            value = _text(payload[8:])
+                        if len(payload) > 8 and struct.unpack(">I", payload[:4])[0] & 0xFFFFFF in (0, 1, 2):
+                            value = _text((b"\xfe\xff" if payload[:4] == b"\0\0\0\x02" else b"") + payload[8:])
                             if value:
                                 found[name] = value
                         break

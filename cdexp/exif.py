@@ -31,7 +31,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from . import seeking
+from . import ansi, seeking
 from .browsers import index_ns, iso_ns
 
 MAX_EXIF_READ = 16 << 20       # bytes of one file ExifRead may read: EXIF sits near the start (a JPEG's APP1 is < 64 KiB)
@@ -219,7 +219,7 @@ def _text(tag) -> str | None:
         return None
     value = tag.values
     if isinstance(value, bytes):
-        value = value.decode("latin-1")
+        value = ansi.text(value)            # no UTF-8, as exifread found: a program on this system wrote it, if none of a camera
     if not isinstance(value, str):
         return None
     value = value.split("\0", 1)[0].strip()
