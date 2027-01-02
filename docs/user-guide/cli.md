@@ -656,6 +656,7 @@ cdexp stat web01 @0
 ```
 
 - On NTFS, FAT, and exFAT, paths ignore case. On ext and XFS they do not.
+- In an archive that has files of Windows, paths ignore case where the exact path is not there.
 - **Several entries can share a path**, for example a deleted file and the file that replaced it. cdexp uses the live one
   and names the others in a note. Use `@N` for them.
 - A hard link shows once for each name. On HFS+, a file with several names is listed once more in a hidden folder of

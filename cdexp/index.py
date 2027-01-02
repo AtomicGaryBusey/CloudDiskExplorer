@@ -328,6 +328,9 @@ def _upper_one_to_one(text: str) -> str:
     return "".join(u if len(u := c.upper()) == 1 and (c.isascii() or not u.isascii()) else c for c in text)
 
 
+OF_WINDOWS = ("system32", "ntuser.dat", "winevt", "prefetch", "appdata", "$recycle.bin", "$mft")       # names that only Windows gives
+
+
 class Index:
     def __init__(self, path: Path):
         self.path = path
@@ -496,14 +499,19 @@ class Index:
             "SELECT * FROM entries WHERE path = ? ORDER BY deleted LIMIT 1", (path,)
         ).fetchone()
 
+    def _windows_archive(self) -> bool:
+        """Whether this is an archive with files of Windows, which ignores case: a copy can have its paths in any."""
+        return self.db.execute(f"SELECT 1 FROM meta WHERE key = 'fs_type' AND value = 'archive' AND EXISTS (SELECT 1 FROM entries WHERE name COLLATE NOCASE "
+                               f"IN ({', '.join('?' * len(OF_WINDOWS))}))", OF_WINDOWS).fetchone() is not None
+
     def lookup_all(self, path: str, case_insensitive: bool = False):
         """All entries at a path (several can share one), those not deleted first. NTFS and FAT match names case-insensitively: a deleted
-        one of the exact spelling does not hide the one that is there in another."""
+        one of the exact spelling does not hide the one that is there in another. So it is in an archive of files from Windows, asked or not."""
         path = "/" + path.strip("/") if path.strip("/") else "/"
         if any("\ud800" <= c <= "\udfff" for c in path):
             return []  # not storable, so never stored: such names are kept as \uXXXX text (names.py)
         rows = self.db.execute("SELECT * FROM entries WHERE path = ? ORDER BY deleted, ref", (path,)).fetchall()
-        if case_insensitive and all(r["deleted"] for r in rows):
+        if all(r["deleted"] for r in rows) and (case_insensitive or self._windows_archive()):
             rows = self.db.execute("SELECT * FROM entries WHERE path = ? COLLATE NOCASE ORDER BY deleted, ref",
                                    (path,)).fetchall()
             if not path.isascii() and all(r["deleted"] for r in rows):

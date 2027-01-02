@@ -32,6 +32,7 @@ from cdexp.archive.stream import CHECKPOINT, Decompressed, gzip_member
 from cdexp.blob import LocalDisk, RemoteDisk
 from cdexp.disk import get_volume, volumes
 
+from test_cli import run
 from test_gui import env, server, vol_url  # noqa: F401 (fixtures)
 import fixturecopy
 
@@ -82,6 +83,33 @@ def _contents(volume, disk, row) -> bytes:
     out = io.BytesIO()
     files.extract(volume, disk, row, out)
     return out.getvalue()
+
+
+@pytest.mark.parametrize("names, found", [(["WINDOWS/PREFETCH/CMD.EXE-1.pf", "WINDOWS/inf/a.log"], True), (["USERS/Ann/ntuser.DAT", "WINDOWS/Prefetch.old/a", "windows/inf/A.LOG"], True),
+                                          (["WINDOWS/INF/A.LOG", "usr/bin/env"], False)])
+def test_paths_ignore_case_in_an_archive_of_files_from_windows(tmp_path, names, found):
+    """`prefetch` on a zip with /WINDOWS/PREFETCH said that /Windows/Prefetch was not found."""
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as archive:
+        for name in names:
+            archive.writestr(name, b"x")
+    _, _, idx = _indexed(tmp_path / "a.zip", tmp_path)
+    real = next(f"/{name}" for name in names if name.lower().endswith("a.log"))
+    assert [row["path"] for row in idx.lookup_all("/Windows/INF/a.log")] == ([real] if found else [])
+    assert [row["path"] for row in idx.lookup_all(real)] == [real]
+    plan = " ".join(row[3] for row in idx.db.execute("EXPLAIN QUERY PLAN SELECT 1 FROM entries WHERE name COLLATE NOCASE IN ('a', 'b')"))
+    assert "USING" in plan and "INDEX" in plan, plan
+    idx.db.execute("UPDATE meta SET value = 'ext' WHERE key = 'fs_type'")
+    assert idx.lookup_all("/Windows/INF/a.log") == []
+
+
+def test_an_analysis_finds_its_folder_in_such_an_archive(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "CONFIG", tmp_path / "disks.json")
+    monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as archive:
+        archive.writestr("WINDOWS/PREFETCH/CMD.EXE-12345678.pf", b"x" * 100)
+    run(capsys, "add", "z", str(tmp_path / "a.zip"))
+    said = " ".join(run(capsys, "prefetch", "z"))
+    assert "not found" not in said and "/WINDOWS/PREFETCH/CMD.EXE-12345678.pf" in said
 
 
 @pytest.mark.parametrize("name", sorted(MANIFEST))
