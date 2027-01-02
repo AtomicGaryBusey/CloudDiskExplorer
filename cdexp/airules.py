@@ -50,8 +50,10 @@ _IDEOGRAPH = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003FFFF"
 _FORM = f"(?<=[\u2010-\u2027\u2030-\u205e\u2070-\u27ff\u2900-\u2bff\u3030\u303d\u3297\u3299\U0001F000-\U0001FAFF])[\ufe0e\ufe0f]|(?<=[\u1000-\u109f\u2200-\u22ff{_IDEOGRAPH}])[\ufe00-\ufe02]"
 _ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff\ufff0-\ufff8]|(?<![\u1800-\u18af])[\u180b-\u180f]|(?<![{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?!{_SIGN}|{_FORM})[\ufe00-\ufe0f]"
                     f"|(?:(?<=[\0-\u02ff])|\\A)(?!{_SIGN})[{_THIN}]")
-_CHOSEN = re.compile(f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]")
+_CHOSEN = re.compile(f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?<=[\u1000-\u109f\u2200-\u22ff{_IDEOGRAPH}])[\ufe00-\ufe02]")
+_PAIR = re.compile("(.)([\ufe00-\ufe0f\U000E0100-\U000E01EF])", re.S)
 MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
+MANY_CHANGED = 16               # characters that have now one form and now another
 MANY_FORMS = 8                  # different forms of ideographs in one file: a name or a place needs one or two
 _HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
@@ -95,11 +97,18 @@ def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     alone = sum(1 for _ in _ALONE.finditer(plain))
     if alone >= MANY_ALONE:
         return HIDDEN, text.count("\n", 0, _ALONE.search(plain).start()) + 1, f"{alone} characters in it have no width, each alone: read the file, as bytes"
+    forms: dict[str, Counter] = {}
+    for base, form in _PAIR.findall(plain):
+        forms.setdefault(base, Counter())[form] += 1
+    changed = {base: its.total() for base, its in forms.items() if len(its) > 1}
+    if sum(changed.values()) >= MANY_CHANGED:
+        first = next(found.start() for found in _PAIR.finditer(plain) if found[1] in changed)
+        return HIDDEN, text.count("\n", 0, first) + 1, f"{sum(changed.values())} characters in it choose now one form and now another of the same signs: read the file, as bytes"
     chosen = Counter(found[0] for found in _CHOSEN.finditer(plain))
     if len(chosen) > MANY_FORMS:
-        return HIDDEN, text.count("\n", 0, _CHOSEN.search(plain).start()) + 1, f"{chosen.total()} characters in it choose {len(chosen)} different forms of ideographs: read the file, as bytes"
+        return HIDDEN, text.count("\n", 0, _CHOSEN.search(plain).start()) + 1, f"{chosen.total()} characters in it choose {len(chosen)} different forms of signs: read the file, as bytes"
     said = [f"{alone} character(s) in it without a width, each alone: a text that was copied often has some"] if alone else []
-    said += [f"{chosen.total()} character(s) in it choose the form of an ideograph"] if chosen else []
+    said += [f"{chosen.total()} character(s) in it choose the form of a sign"] if chosen else []
     return None, None, "; ".join(said) or None
 
 

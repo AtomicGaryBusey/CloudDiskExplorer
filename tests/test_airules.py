@@ -110,8 +110,8 @@ def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
 def test_many_characters_each_alone_are_flagged():
     assert airules.hidden("x\n" + "a\ufe01" * 32) == (airules.HIDDEN, 2, "32 characters in it have no width, each alone: read the file, as bytes")
     assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, None)
-    assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, "99 character(s) in it choose the form of an ideograph")
-    assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, None)
+    assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, "99 character(s) in it choose the form of a sign")
+    assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, "3 character(s) in it choose the form of a sign")
     for base in " \u2001\u2028\u2800\u3000\u0645":
         assert airules.hidden(f"{base}\ufe01" * 32)[0] == airules.HIDDEN, ascii(base)
     assert airules.hidden("\U0001F525\ufe01" * 32)[0] == airules.HIDDEN
@@ -119,8 +119,15 @@ def test_many_characters_each_alone_are_flagged():
 
 def test_many_forms_of_ideographs_are_flagged():
     forms = ["\u845b" + chr(0xE0100 + n) for n in range(9)]
-    assert airules.hidden("x\n" + "".join(forms)) == (airules.HIDDEN, 2, "9 characters in it choose 9 different forms of ideographs: read the file, as bytes")
+    assert airules.hidden("x\n" + "".join(forms)) == (airules.HIDDEN, 2, "9 characters in it choose 9 different forms of signs: read the file, as bytes")
     assert airules.hidden("".join(forms[:8]))[0] is None
+
+
+@pytest.mark.parametrize("base, one, other", [("\u2764", "\ufe0e", "\ufe0f"), ("\u2229", "\ufe00", "\ufe01"), ("\u845b", "\U000E0100", "\U000E0101"), ("\u845b", "\ufe00", "\U000E0100")])
+def test_signs_that_change_their_form_again_and_again_are_flagged(base, one, other):
+    text = f"x{base}{one}{base}{other}" * 8
+    assert airules.hidden(f"\u2600\ufe0f\n{text}") == (airules.HIDDEN, 2, "16 characters in it choose now one form and now another of the same signs: read the file, as bytes")
+    assert airules.hidden(text[:-2])[0] is None and airules.hidden(f"{base}{one}" * 99)[0] is None
 
 
 def test_each_of_these_alone_is_said():
