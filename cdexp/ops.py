@@ -2154,7 +2154,7 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
     names = opts.target or targets.DEFAULTS.get(session.volume.fs_type)
     if not names:
         raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
-    case_insensitive = session.case_insensitive
+    case_insensitive = targets.any_case(session)
     apart: list = []
     try:
         selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted,
@@ -2204,7 +2204,7 @@ def collect_unmatched(session, names: list, selected: list) -> str:
     hive is copied as well as a whole one, and looked whole (the Windows audit of 2027-01-01)."""
     from . import targets
 
-    none = targets.unmatched(names, selected, session.case_insensitive)
+    none = targets.unmatched(names, selected, targets.any_case(session))
     return f"looked for, and no file was there to take: {'; '.join(none)}" if none else ""
 
 

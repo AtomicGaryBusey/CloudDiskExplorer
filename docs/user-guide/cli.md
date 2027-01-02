@@ -4438,6 +4438,9 @@ cdexp collect web01 -v 1 -o ./case42
 | `ai-agents` | AI agents and AI apps on any system: sessions, prompts, copies of changed files, settings, rules, skills, schedules, and logs. **Not** the apps, their models, or the files with their sign-ins and keys |
 | `ai-agents-keys` | The files with the sign-ins and keys of AI agents and AI apps |
 
+Patterns ignore case, because Windows and most Mac volumes do. On the file systems of Linux and Unix, such as ext and XFS, they do not.
+In an archive they ignore case too, because an archive does not say which system its files are from.
+
 The target `windows` takes the files of each account, of the services, and of `SYSTEM`, on Windows XP and later. It also takes those
 of an older installation (`Windows.old`). `--list --verbose` shows each pattern, and what a name in braces stands for.
 

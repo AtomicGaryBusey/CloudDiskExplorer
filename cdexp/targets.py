@@ -1,7 +1,7 @@
 """Built-in artifact collections for `cdexp collect` (in the spirit of KAPE targets).
 
-Patterns are absolute paths matched against the index. Matching is case-insensitive on NTFS and
-FAT, and case-sensitive elsewhere. `*` matches within one path component, `**` matches any number
+Patterns are absolute paths matched against the index. Matching is case-insensitive but on the file systems
+of Linux and Unix (any_case). `*` matches within one path component, `**` matches any number
 of components, and `PATH:STREAM` selects an NTFS alternate data stream. A component in braces stands for
 the places of GROUPS.
 """
@@ -318,6 +318,8 @@ def split_oversized(selected: list, max_size: int | None, size_of=None) -> tuple
 # A disk image does not always say which cloud it came from, so every cloud's set is collected by default.
 _WINDOWS = ["windows", "azure-windows", "aws-windows", "gcp-windows"]
 _LINUX = ["linux", "azure-linux", "aws-linux", "gcp-linux"]
+# Not as in a lookup of one path: an archive does not say which system its files are from, and a Mac's volumes mostly ignore case
+ANY_CASE = ("archive", "iso9660", "udf", "hfs", "apfs")
 DEFAULTS = {"ntfs": _WINDOWS, "fat": _WINDOWS, "refs": _WINDOWS, "ext": _LINUX, "xfs": _LINUX, "apfs": ["macos"],
             "hfs": ["macos"]}
 
@@ -340,6 +342,11 @@ def _components(pattern: str) -> str:
         else:
             parts.append("".join("[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c) for c in component) + "/")
     return "".join(parts)
+
+
+def any_case(session) -> bool:
+    """Whether the sets take a name whose capitals are not those of the pattern."""
+    return session.case_insensitive or session.volume.fs_type in ANY_CASE
 
 
 def unmatched(names: list[str], selected: list, case_insensitive: bool) -> list[str]:

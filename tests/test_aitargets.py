@@ -15,7 +15,7 @@ HOME = "/Users/ann"
 
 
 def _session(index, fs_type="ntfs"):
-    return types.SimpleNamespace(index=index, case_insensitive=fs_type != "ext", volume=types.SimpleNamespace(fs_type=fs_type, label="0"), disk=None)
+    return types.SimpleNamespace(index=index, case_insensitive=fs_type in ("ntfs", "fat", "exfat", "refs"), volume=types.SimpleNamespace(fs_type=fs_type, label="0"), disk=None)
 
 
 def _collect(tmp_path, paths, names=("ai-agents",), fs_type="ntfs", deleted=(), take_deleted=False):
@@ -94,6 +94,19 @@ def test_a_folder_taken_where_it_first_matches_finds_the_same(pattern, parts):
     paths = [path for length in range(1, 7) for path in itertools.product(parts.split(), repeat=length)]
     wrong = [path for path in paths if bool(regex.fullmatch("/" + "/".join(path))) != any(found(names, path) for names in forms)]
     assert wrong == [] and any(regex.fullmatch("/" + "/".join(path)) for path in paths)
+
+
+@pytest.mark.parametrize("fs_type", ["archive", "iso9660", "udf", "hfs", "apfs", "ntfs", "ext", "xfs"])
+def test_capitals_do_not_matter_but_on_the_file_systems_of_linux(tmp_path, fs_type):
+    """Found on Windows ARM64 on 2027-01-01: in a zip of files from Windows, a set left out what was not written as its pattern."""
+    paths = [f"{HOME}/APPDATA/Local/Microsoft/COPILOT/User Data/Default/History", "/WINDOWS/system32/Config/SOFTWARE", "/work/claude.md"]
+    got, _ = _collect(tmp_path, paths, ["windows", "ai-agents"], fs_type)
+    assert got == ([] if fs_type in ("ext", "xfs") else sorted(paths))
+    index = _index(tmp_path, paths[1:2])
+    session, row = _session(index, fs_type), index.lookup(paths[1])
+    said = ops.collect_unmatched(session, ["windows"], [(row, "")])
+    total = len(targets.TARGETS["windows"]["patterns"])
+    assert f"windows: {total if fs_type in ('ext', 'xfs') else total - 1} of its {total} patterns" in said
 
 
 def test_the_forms_of_a_name_in_braces_are_each_tried(monkeypatch):
