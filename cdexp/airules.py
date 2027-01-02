@@ -164,7 +164,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
             parts = path.split("/")
             base = "/".join(parts[:at])
             low = [part.lower() for part in parts[:-1]]          # below a folder of an app or an editor: a project can be in a folder with such a name too
-            inside = next((n for n, part in enumerate(low) if part in FOLDERS or part.startswith(EDITORS)), len(low))
+            inside = next((n for n, part in enumerate(low) if part in FOLDERS or part.replace("_", "-").split("-")[0] in EDITORS), len(low))
             scope = ("plugin" if PLUGINS.intersection(low[inside:]) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
                      "account" if finder._home(base) else "project")
             rows.append({"application": app, "kind": "instructions", "user": user, "scope": scope, "project": (base or "/") if scope == "project" else None, "event": None,

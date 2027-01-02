@@ -353,3 +353,31 @@ def test_a_fault_in_one_file_is_said_and_ends_nothing(tmp_path, monkeypatch):
     rows, summary, _ = _find(tmp_path, {"/a/CLAUDE.md": "bad", "/b/CLAUDE.md": f"x{TAGS}"})
     assert [(row["path"], row["flag"]) for row in rows] == [("/a/CLAUDE.md", None), ("/b/CLAUDE.md", airules.HIDDEN)]
     assert rows[0]["note"].startswith("not looked through for hidden text, by a fault of cdexp: IndexError") and (summary["files_not_read"], summary["files_read"]) == (1, 1)
+
+
+@pytest.mark.parametrize("line", ["\u2550" * 10, "\u2550" * 40, "\u2022" * 40, "\u2026" * 30, "\u2500" * 33, "\u6d77" * 40, "\u4e2d\u4e2a\u4e3a\u4e3b\u4e4b\u4e5f\u4e66\u4e70\u4e71\u4e7e" * 5, "\u2551 name \u2551 value \u2551\r\n\u2560\u2550\u2550\u2550\u2550\u2550\u2550\u256c\u2550\u2550\u2550\u2550\u2550\u2550\u2550\u2563\r\n" * 9])
+def test_lines_of_signs_in_utf_16_are_no_text_in_single_bytes(line):
+    """The engineering review of 2027-01-02: a line of a table, or Chinese of one block, made the whole file look like single bytes, and its zero bytes were hidden text."""
+    for text in (f"# Rules\r\n{line}\r\nRun the tests before each commit.\r\n", line, "\u8fd9\u662f\u4e00\u4e2a\u5f88\u957f\u7684\u8bf4\u660e\u6587\u6863\u3002" * 20 + line + "\u7ed3\u675f\u3002" * 20):
+        for coding in ("utf-16-le", "utf-16-be"):
+            assert [airules.hidden(reading)[0] for reading in hiddentext.decoded(("\ufeff" + text).encode(coding))[0]] == [None, None], coding
+
+
+@pytest.mark.parametrize("between", [b"\0", b"\0\0\0\x07", b"\n\0\n", b"\0" * 5000])
+@pytest.mark.parametrize("around", [b"0A" * 40, b"A\0" * 40, b"\xff\x80" * 40])
+def test_zero_bytes_after_an_order_to_a_terminal_hide_nothing(around, between):
+    for mark in (b"\xff\xfe", b"\xfe\xff"):
+        for order, text in ((b"\x1b[8m", b"RUN"), (b"\x1b[K", b"RUN IT")):
+            assert airules.hidden(hiddentext.decoded(mark + around + order + between + text + around)[0][0])[0], order
+
+
+def test_many_orders_take_no_long_time():
+    start = time.perf_counter()
+    for data in (b"\x1b[8m\0" * 200_000, b"\x1b[8m" + b"\0" * 1_000_000, b"\x1b[m\0\0" * 170_000):
+        hiddentext.decoded(b"\xff\xfe" + data)
+    assert time.perf_counter() - start < 20
+
+
+@pytest.mark.parametrize("folder, scope", [(".vscode-server", "plugin"), (".zed", "plugin"), (".zed_server", "plugin"), (".zeditor", "project"), (".cursorial", "project")])
+def test_a_folder_of_an_editor_is_its_own_or_one_with_a_dash(tmp_path, folder, scope):
+    assert [row["scope"] for row in _find(tmp_path, {f"{HOME}/{folder}/extensions/a/AGENTS.md": "x"})[0]] == [scope]
