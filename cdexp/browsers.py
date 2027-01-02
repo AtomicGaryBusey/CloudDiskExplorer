@@ -85,6 +85,13 @@ CORE_TRANSITIONS = ["LINK", "TYPED", "AUTO_BOOKMARK", "AUTO_SUBFRAME", "MANUAL_S
 TRANSITION_QUALIFIERS = [(0x00800000, "BLOCKED"), (0x01000000, "FORWARD_BACK"), (0x02000000, "FROM_ADDRESS_BAR"),
                          (0x04000000, "HOME_PAGE"), (0x08000000, "FROM_API"), (0x10000000, "CHAIN_START"),
                          (0x20000000, "CHAIN_END"), (0x40000000, "CLIENT_REDIRECT"), (0x80000000, "SERVER_REDIRECT")]
+# Chromium's visit_source table (components/history/core/browser/history_types.h); a visit without a row there was made in this browser, by a person or a program
+SYNCED = "synced from another device"
+CHROMIUM_SOURCES = {0: SYNCED, 1: "made in this browser", 2: "added by an extension", 3: "imported from Firefox", 4: "imported from Internet Explorer", 5: "imported from Safari",
+                    6: "made by Chrome's own AI agent", 7: "imported when the system was moved"}
+# Safari's history_visits.origin. Apple documents no meaning
+SAFARI_SYNCED = "synced from another device (origin 1, as APOLLO reads it)"
+KNOWN_SOURCES = frozenset((*CHROMIUM_SOURCES.values(), SAFARI_SYNCED))
 CHROMIUM_STATES = {0: "in progress", 1: "complete", 2: "cancelled", 3: "interrupted", 4: "interrupted"}
 # Firefox's nsINavHistoryService TRANSITION_* values, and its download states (DownloadHistory.sys.mjs)
 FIREFOX_VISITS = {1: "LINK", 2: "TYPED", 3: "BOOKMARK", 4: "EMBED", 5: "REDIRECT_PERMANENT", 6: "REDIRECT_TEMPORARY",
@@ -135,6 +142,8 @@ class Event:
     state_local_ns: int | None = None   # a local time `state` gives, as if UTC: the caller adds its UTC to state
     modified_ns: int | None = None  # a WebCache History container's ModifiedTime (UTC): the visit, kept alike in the
                                     # Low and Medium History containers when IE copies one to the other
+    visit_source: str | None = None     # how the visit came into the history, where the browser says so
+    from_device: str | None = None  # the sync ID of the device that the visit was made on
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -468,7 +477,7 @@ def searches_once(events: list[Event]) -> list[Event]:
         if e.kind != "search":
             out.append(e)
             continue
-        key = (e.search_terms or "").casefold().strip()
+        key = (e.search_terms or "").casefold().strip(), e.visit_source, e.from_device      # one made on another device is another search
         first = kept.get(key)
         if first is None:
             e.times_seen, e.last_ns = 1, e.time_ns
@@ -803,7 +812,7 @@ def search_match(url: str | None) -> tuple[str | None, str | None]:
 
 
 TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
-               "user")
+               "user", "visit_source", "from_device")
 NUMBER_FIELDS = ("visit_count", "typed", "visit_id", "from_visit", "received_bytes", "total_bytes")
 
 
@@ -822,14 +831,20 @@ def _clean(event: Event) -> None:
 
 def _chromium(db, notes, kinds):
     urls = {r.get("id"): r for r in _rows(db, "urls", notes, ("id", "url", "title", "visit_count", "typed_count", "last_visit_time"))}
-    visits = _rows(db, "visits", notes, ("id", "url", "visit_time", "transition", "from_visit")) if kinds & {"visit", "search"} else []
+    visits = _rows(db, "visits", notes, ("id", "url", "visit_time", "transition", "from_visit", "originator_cache_guid")) if kinds & {"visit", "search"} else []
+    sources = {r.get("id"): _int(r.get("source")) for r in _rows(db, "visit_source", notes, ("id", "source"))} if visits else {}
+
+    def came(v) -> dict:
+        number, device = sources.get(v.get("id")), v.get("originator_cache_guid") or None
+        return {"from_device": device, "visit_source": CHROMIUM_SOURCES.get(number, f"source {number}, which cdexp does not know") if number is not None else SYNCED if device else None}
+
     if "visit" in kinds:
         for v in visits:
             u = urls.get(v.get("url"), {})
             yield Event("visit", webkit_ns(v.get("visit_time")), url=u.get("url"), title=u.get("title"),
                         visit_count=u.get("visit_count"), typed=u.get("typed_count"),
                         transition=transition_name(v.get("transition")), visit_id=v.get("id"),
-                        from_visit=v.get("from_visit") or None)
+                        from_visit=v.get("from_visit") or None, **came(v))
     if "search" in kinds:
         times = {}
         for v in visits:
@@ -919,7 +934,7 @@ def _chromium(db, notes, kinds):
                             visit_count=u.get("visit_count"), typed=u.get("typed_count"),
                             transition=transition_name(v.get("transition")) if v else None,
                             visit_id=v.get("id") if v else None, state=state,
-                            search_from="the browser's keyword_search_terms table: the terms as typed")
+                            search_from="the browser's keyword_search_terms table: the terms as typed", **(came(v) if v else {}))
     if "download" in kinds:
         chains = {}
         for link in _rows(db, "downloads_url_chains", notes, ("id", "chain_index", "url")):
@@ -979,12 +994,13 @@ def _safari(db, notes, kinds):
     if "visit" not in kinds:
         return
     items = {r.get("id"): r for r in _rows(db, "history_items", notes, ("id", "url", "visit_count"))}
-    for v in _rows(db, "history_visits", notes, ("id", "history_item", "visit_time", "title", "redirect_source", "redirect_destination")):
+    for v in _rows(db, "history_visits", notes, ("id", "history_item", "visit_time", "title", "redirect_source", "redirect_destination", "origin")):
         item = items.get(v.get("history_item"), {})
         yield Event("visit", mac_ns(v.get("visit_time")), url=item.get("url"), title=v.get("title"),
                     visit_count=item.get("visit_count"), visit_id=v.get("id"),
                     from_visit=v.get("redirect_source") or None,
-                    transition="REDIRECT_SOURCE" if v.get("redirect_destination") else None)
+                    transition="REDIRECT_SOURCE" if v.get("redirect_destination") else None,
+                    visit_source={0: None, None: None, 1: SAFARI_SYNCED}.get(origin := _int(v.get("origin")), f"origin {origin}, which cdexp does not know"))
 
 
 # -- Internet Explorer 4 to 9: index.dat (MSIE Cache File 5.2) ------------------------------------------------------

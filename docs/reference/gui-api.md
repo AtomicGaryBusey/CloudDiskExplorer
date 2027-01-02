@@ -467,6 +467,7 @@ A flag says that this server has something that the first API did not have. Read
 | `name-encoding` | the [character set of old names](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding): its routes |
 | `browser-older-copies` | `browser-history` rows' `older_copy`, with `same_as` where a newer database has the event too, and `summary.older_copies` and `summary.only_in_older_copies` |
 | `browser-driven-by` | `browser-history` reads the profiles that programs keep for an AI agent or a script: `driven_by`, and `summary.driven_by` |
+| `browser-visit-source` | `browser-history` rows' `visit_source` and `from_device`, and `summary.visit_sources` |
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
 | `mail-sender-address` | `mail` rows of mbox, `.eml` and Maildir have `sender_address` |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
@@ -2279,6 +2280,8 @@ Works on any file system.
 | `search_copies` | Internet Explorer's own copies of those visits |
 | `older_copy` | The version of the browser that the database is an older copy from. `null` for a database in use. An event that a newer database has too has `same_as`. One without `same_as` was removed since (feature `browser-older-copies`) |
 | `driven_by` | The program that keeps this profile for an AI agent or a script, such as `Playwright MCP`, by the names of its folders. `null` is no proof that no agent used the profile (feature `browser-driven-by`) |
+| `visit_source` | How a visit came into the history, where the browser says so: `synced from another device`, `made by Chrome's own AI agent`, `added by an extension`, `imported from Firefox`, and others. For Safari, the synced value has its basis in brackets. `null` is no proof that a person made the visit (feature `browser-visit-source`) |
+| `from_device` | The sync ID of the device that the visit was made on, where a Chromium browser keeps it. It is no name |
 | `url_accounts` | The accounts that the URL names, as `PARAMETER=VALUE`, with ` \| ` between them (feature `browser-url-accounts`) |
 
 The first four are `null` with `search_urls`.
@@ -2286,7 +2289,7 @@ The first four are `null` with `search_urls`.
 With `after` or `before`, the summary has `left_out_no_time` when that is not 0: the events that fit the other filters and have no time
 known in UTC. They are not among the rows, and a note says so (feature `left-out-no-time`).
 
-The summary has `older_copies` (databases), `only_in_older_copies` (events), and `driven_by` (the count of databases for each program), each only where
+The summary has `older_copies` (databases), `only_in_older_copies` (events), and `driven_by` (the count of databases for each program), and `visit_sources` (the count of visits for each `visit_source`), each only where
 there are some.
 
 `other_places` in the summary, when that is not 0: SQLite databases named `History` or `History.db` at places that are no browser's known

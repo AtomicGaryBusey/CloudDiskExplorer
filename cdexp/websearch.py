@@ -77,7 +77,7 @@ def searches(rows: list[Row]) -> tuple[list[Search], set[int]]:
         if e.time_ns is None or not terms:
             alone.append(Search(r, last_ns=e.time_ns, urls={e.url}))
             continue
-        by_key.setdefault((r.source[0], r.profile, e.user, engine_of(e.url), terms), []).append(r)
+        by_key.setdefault((r.source[0], r.profile, e.user, engine_of(e.url), terms, e.visit_source, e.from_device), []).append(r)
     of_event: dict[int, Search] = {}
     for same in by_key.values():
         same.sort(key=lambda r: r.event.time_ns)

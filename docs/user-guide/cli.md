@@ -3709,8 +3709,17 @@ because it was old. A note gives the number of these rows for each copy.
 **Browsers that an AI agent uses.** Playwright MCP, Chrome DevTools MCP, browser-use, and similar programs keep a browser profile of their own.
 `driven_by` names the program, and a note counts the profiles. cdexp knows them by the names of their folders. Two limits:
 
-- An agent can also use the profile of a person. cdexp knows of no mark that tells these visits from the visits of the person.
+- An agent can also use the profile of a person. Only the agent that is built into Chrome marks its visits (see below).
 - browser-use can begin with a copy of the profile of a person. The visits in it can then be from before the agent used it.
+
+**Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
+Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by
+the AI agent that is built into Chrome. Safari marks a synced visit. Apple does not document this mark, so cdexp takes its meaning from the APOLLO project.
+`from_device` is the ID of the other device. A note counts these visits.
+
+- **A synced visit is no proof that this computer was used.** Its time comes from the clock of the other device, so `--clock-corrected` does not change it.
+- The same search made here and on another device is two searches, each with its own row.
+- A visit without a mark can still be the work of a program. Playwright and similar tools leave no mark here.
 
 **Phones.** The browsers of Android (Chrome, Samsung Internet, Edge, Brave, Opera, Vivaldi, and other apps that keep a
 history as Chromium does) and of iOS (Safari, Chrome) are read. `user` is then `Android user 0` (the owner), another
@@ -3736,7 +3745,7 @@ often the person searched.
 #### What a row does not prove
 
 - A visit does not prove that the person looked at the page. Pages also load other pages, and history can be synced from
-  another device.
+  another device (`visit_source`).
 - `url_accounts` shows accounts named in an address. It does not prove that somebody signed in.
 - Tor Browser keeps no history by default. When a Tor Browser is found, a note says if it was started.
 

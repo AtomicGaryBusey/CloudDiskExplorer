@@ -1067,6 +1067,8 @@ def run_browser_history(session, opts, log) -> Result:
 
     url_kinds: collections.Counter = collections.Counter()
     ai_services: collections.Counter = collections.Counter()
+    sources: collections.Counter = collections.Counter()        # a number that is not known is counted under one name: a crafted file can hold any number of them
+    devices = Table(_ops.MAX_ACCOUNTS_COUNTED)
     accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
     past_accounts = [0]
 
@@ -1107,6 +1109,10 @@ def run_browser_history(session, opts, log) -> Result:
             service = browsers.ai_site(e.url)
             if service and not same_as:
                 ai_services[service] += 1
+            if e.visit_source and not same_as and e.kind == "visit":
+                sources[e.visit_source if e.visit_source in browsers.KNOWN_SOURCES else "another value, which cdexp does not know"] += 1
+                if e.from_device:
+                    devices.put(e.from_device, True)
             if search is not None:
                 search_rows["given"] += 1
             return {"browser": browser, "user": e.user or browsers.user_of(path),
@@ -1129,7 +1135,8 @@ def run_browser_history(session, opts, log) -> Result:
                     "url_accounts": " | ".join(
                         f"{name}={value}".replace("|", "%7C") for name, value in named) or None,       # one is never two
                     "url_kind": points_at, "ai_service": service,
-                    "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path)}
+                    "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path),
+                    "visit_source": e.visit_source, "from_device": e.from_device}
 
         ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
 
@@ -1342,6 +1349,11 @@ def run_browser_history(session, opts, log) -> Result:
                                       "`host` names, mail an Outlook item, program a browser's own page or help file, "
                                       "host record a name alone (Internet Explorer's: a site, or a computer whose files "
                                       "were opened)")
+        if sources:
+            result.summary["visit_sources"] = dict(sources.most_common())
+            result.notes.append("how visits came into the history, where the browser says so, by visit_source: " + ", ".join(f"{n} {what}" for what, n in sources.most_common())
+                                + (f"; {len(devices)}{' or more' if devices.full else ''} other device(s), by from_device" if len(devices) else "")
+                                + ". A visit synced from another device was not made on this computer, and its time is of that device's clock. A visit without such a mark can still be of a program")
         if ai_services:
             result.summary["ai_services"] = dict(ai_services.most_common())
             result.notes.append("rows with an address of an AI service, by ai_service: " + ", ".join(f"{n} {name}" for name, n in ai_services.most_common())
@@ -1422,7 +1434,7 @@ def run_browser_history(session, opts, log) -> Result:
             result.summary["driven_by"] = dict(driven.most_common())
             result.notes.append("profiles that a program keeps for an AI agent or a script, by the names of their folders (driven_by): "
                                 + ", ".join(f"{n} of {program}" for program, n in driven.most_common())
-                                + ". A person can use such a profile too. An agent that uses a person's own profile leaves no mark that cdexp knows of"
+                                + ". A person can use such a profile too. An agent that uses a person's own profile leaves no mark that cdexp knows of, except Chrome's own (visit_source)"
                                 + ("; browser-use can begin with a copy of a person's profile, so the same visits can be there" if any(p in driven for p in browsers.COPIES_A_PERSON) else ""))
         if tor_error:
             result.notes.append(tor_error)
@@ -1458,6 +1470,10 @@ def run_browser_history(session, opts, log) -> Result:
 
         def source():
             for r in rows():
+                if (r["visit_source"] or "").startswith(browsers.SYNCED):           # another device's clock wrote it
+                    r["time_corrected"], r["clock_note"], r["time_estimated"] = None, "not corrected: the visit was made on another device, by that one's clock", None
+                    yield r
+                    continue
                 fixed, note, offered = _ops.clock_checked(r, ("time", "end_time", "last_time"), clock, tally)
                 r["time_corrected"], r["clock_note"], r["time_estimated"] = _microseconds(fixed), note, offered
                 yield r
@@ -1468,8 +1484,8 @@ def run_browser_history(session, opts, log) -> Result:
                 f"{tally['corrected']} time(s) corrected, {tally['ambiguous']} left as written where the clock ran "
                 f"the same stretch twice, {tally['not known']} outside every such stretch said to be on a clock not "
                 f"known{_ops.outside_said(tally)}; time keeps what the browser recorded, time_corrected the corrected time "
-                f"and clock_note each correction. A time the browser took from elsewhere (a visit synced from "
-                f"another device) is corrected too: read it against the profile's sync state")
+                f"and clock_note each correction. A visit that the browser marks as synced from another device "
+                f"is not corrected: that one's clock wrote it")
 
     def as_csv(rows, _summary):
         yield _csv_line(columns)

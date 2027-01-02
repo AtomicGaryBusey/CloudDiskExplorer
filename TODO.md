@@ -1685,8 +1685,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   AI apps. Today `browser-history` reads visits, searches and downloads, and nothing else of a profile.
   1. **Research** (begun): the four kinds of machine, structure only. No address, title, cookie or form entry of a real person is written down, and nothing is decrypted.
   2. **Which browsers and profiles there are**, for which account, in which version, and which of them an agent's tool made.
-     Done 2027-01-02: older copies of Edge, and the profiles of agents' browsers that have a folder of their own. Next: the copy of a person's history that Cursor can leave in
-     the temporary folder (`cursor-browser-history-*/history.sqlite`: known by its tables), `visit_source` of Chromium (a value for its own agent), and the pages of a chat in Codex.
+     Done 2027-01-02: older copies of Edge, the profiles of agents' browsers that have a folder of their own, and `visit_source` (Chromium: synced, extension, import, its own agent; Safari: synced). Next: the copy of a person's history that Cursor can leave in
+     the temporary folder (`cursor-browser-history-*/history.sqlite`: known by its tables), and the pages of a chat in Codex.
   3. **Readers:** open and recent tabs, bookmarks, form entries, cookies and saved sign-ins (the site and the times, never the value), extensions with their permissions,
      site permissions, downloads that `History` no longer has, cache, local storage and IndexedDB (the same LevelDB reader that the AI apps need), text of pages that a browser
      keeps for its own AI features.

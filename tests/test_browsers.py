@@ -1709,3 +1709,103 @@ def test_a_search_in_the_fragment_in_an_old_character_set_still_names_the_earlie
     url = "https://www.google.com/search?q=before#ie=windows-1251&q={}".format(quote("отчёт".encode("cp1251")))
     assert "'before'" in browsers.earlier_in_query(url) and "'отчёт'" in browsers.earlier_in_query(url)
     assert browsers.search_match("https://www.google.com/search?" + "a=1&" * 200 + "q=x") == (None, None)
+
+
+def _sourced(path, marks, devices=(), *, columns=True):
+    """A Chromium history with the visits 1, 2, ... of which `marks` {visit: source} have a row in visit_source, and `devices` {visit: sync ID}."""
+    path.write_bytes(_history(path.with_suffix(".made"), [(n, f"https://site{n}.example/") for n in range(1, 10)]))
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE visit_source(id INTEGER PRIMARY KEY,source INTEGER NOT NULL)")
+    con.executemany("INSERT INTO visit_source VALUES (?,?)", marks.items())
+    if columns:
+        con.execute("ALTER TABLE visits ADD COLUMN originator_cache_guid TEXT")
+        con.executemany("UPDATE visits SET originator_cache_guid=? WHERE id=?", [(guid, n) for n, guid in dict(devices).items()])
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
+def test_how_a_visit_came_into_chromium_s_history(tmp_path, monkeypatch):
+    data = _sourced(tmp_path / "h", {1: 0, 2: 6, 3: 2, 4: 3, 5: 1, 6: 99, 7: 98}, {1: "phone==", 8: "tablet==", 9: ""})
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, {CHROME: data}), _opts(kinds=["visit"]), lambda m: None)
+    rows = {r["visit_id"]: (r["visit_source"], r["from_device"]) for r in result.rows}
+    assert rows == {1: ("synced from another device", "phone=="), 2: ("made by Chrome's own AI agent", None), 3: ("added by an extension", None), 4: ("imported from Firefox", None),
+                    5: ("made in this browser", None), 6: ("source 99, which cdexp does not know", None), 7: ("source 98, which cdexp does not know", None),
+                    8: ("synced from another device", "tablet=="), 9: (None, None)}
+    assert result.summary["visit_sources"] == {"synced from another device": 2, "another value, which cdexp does not know": 2, "made by Chrome's own AI agent": 1, "added by an extension": 1,
+                                               "imported from Firefox": 1, "made in this browser": 1}
+    note = next(n for n in result.notes if "by visit_source" in n)
+    assert "2 synced from another device" in note and "; 2 other device(s), by from_device." in note
+
+
+def test_a_synced_visit_that_an_older_copy_has_too_is_counted_once(tmp_path, monkeypatch):
+    data = _sourced(tmp_path / "h", {1: 0})
+    session = _session(tmp_path, monkeypatch, {f"{EDGE}/Default/History": data, f"{EDGE}/Snapshots/158.0/Default/History": data})
+    result = ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None)
+    assert sum(r["visit_source"] == browsers.SYNCED for r in result.rows) == 2 and result.summary["visit_sources"] == {browsers.SYNCED: 1}
+
+
+def test_a_history_without_marks_has_none(tmp_path, monkeypatch):
+    for n, data in enumerate((_history(tmp_path / "a", [A]), _sourced(tmp_path / "b", {}, columns=False))):
+        (tmp_path / str(n)).mkdir()
+        result = ops.run_browser_history(_session(tmp_path / str(n), monkeypatch, {CHROME: data}), _opts(), lambda m: None)
+        assert {(r["visit_source"], r["from_device"]) for r in result.rows} == {(None, None)} and "visit_sources" not in result.summary
+
+
+def test_a_search_on_another_device_says_so(tmp_path):
+    make_chrome(tmp_path / "History")
+    con = sqlite3.connect(tmp_path / "History")
+    con.execute("CREATE TABLE visit_source(id INTEGER PRIMARY KEY,source INTEGER NOT NULL)")
+    con.execute("INSERT INTO visit_source VALUES (2,0)")
+    con.commit()
+    con.close()
+    _, events, _ = _read(tmp_path / "History")
+    assert {(e.kind, e.visit_id): e.visit_source for e in events} == {("visit", 1): None, ("visit", 2): browsers.SYNCED, ("visit", 3): None, ("search", 2): browsers.SYNCED, ("download", None): None}
+
+
+def test_safari_s_synced_visits_are_named_with_the_basis(tmp_path):
+    make_safari(tmp_path / "History.db")
+    con = sqlite3.connect(tmp_path / "History.db")
+    con.executemany("INSERT INTO history_visits (id,history_item,visit_time,title,origin) VALUES (?,1,?,'x',?)", [(2, MAC + 1, 1), (3, MAC + 2, 7)])
+    con.commit()
+    con.close()
+    _, events, _ = _read(tmp_path / "History.db")
+    assert [e.visit_source for e in events] == [None, "synced from another device (origin 1, as APOLLO reads it)", "origin 7, which cdexp does not know"]
+
+
+@pytest.mark.parametrize("options", [{}, {"search_once": True}])
+def test_a_search_of_the_phone_does_not_take_in_the_same_search_made_here(tmp_path, monkeypatch, options):
+    url = "https://www.google.com/search?q=same"
+    path = tmp_path / "h"
+    path.write_bytes(_history(tmp_path / "made", [(1, url), (2, url), (3, url)]))
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE visit_source(id INTEGER PRIMARY KEY,source INTEGER NOT NULL)")
+    con.execute("INSERT INTO visit_source VALUES (1,0)")
+    con.commit()
+    con.close()
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, {CHROME: path.read_bytes()}), _opts(kinds=["search"], **options), lambda m: None)
+    assert [(r["time"], r["visit_source"], r["times_seen"]) for r in result.rows] == [("2024-03-01T12:01:00.000000Z", browsers.SYNCED, 1), ("2024-03-01T12:02:00.000000Z", None, 2)]
+
+
+def test_the_time_of_a_synced_visit_is_not_corrected_by_this_computer_s_clock(tmp_path, monkeypatch):
+    data = _sourced(tmp_path / "h", {1: 0})
+    session = _session(tmp_path, monkeypatch, {CHROME: data})
+    change = {"large": True, "wrong_since": "2024-03-01T06:00:00Z", "old_time": "2024-03-01T18:00:00Z", "jump_seconds": -3600.0, "logged_again": 0, "record": 7, "log": "System"}
+    monkeypatch.setattr(ops, "run_clock_changes", lambda s, o, l: types.SimpleNamespace(rows=[change]))
+    opts = _opts(kinds=["visit"])
+    opts.clock_corrected = True
+    rows = {r["visit_id"]: r for r in ops.run_browser_history(session, opts, lambda m: None).rows}
+    assert rows[1]["time_corrected"] is None and rows[1]["time_estimated"] is None and rows[1]["clock_note"].startswith("not corrected: the visit was made on another device")
+    assert rows[2]["time_corrected"].startswith("2024-03-01T11:02:00")
+
+
+def test_a_synced_search_is_one_visit_in_the_count(tmp_path, monkeypatch):
+    path = tmp_path / "h"
+    path.write_bytes(_history(tmp_path / "made", [(1, "https://www.google.com/search?q=same")]))
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE visit_source(id INTEGER PRIMARY KEY,source INTEGER NOT NULL)")
+    con.execute("INSERT INTO visit_source VALUES (1,0)")
+    con.commit()
+    con.close()
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, {CHROME: path.read_bytes()}), _opts(), lambda m: None)
+    assert [(r["kind"], r["visit_source"]) for r in result.rows] == [("visit", browsers.SYNCED), ("search", browsers.SYNCED)] and result.summary["visit_sources"] == {browsers.SYNCED: 1}
