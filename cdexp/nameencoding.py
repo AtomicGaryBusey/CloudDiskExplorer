@@ -33,7 +33,7 @@ def parse(name: str) -> str:
     ascii_ = bytes(c for c in range(0x20, 0x7F) if c != 0x25)        # (cp864 has an Arabic % there)
     if found is not None:
         try:
-            plain = ascii_.decode(found) == ascii_.decode("ascii") and "é".encode("utf-8").decode(found, "replace") != ""
+            plain = ascii_.decode(found) == ascii_.decode("ascii")
         except (ValueError, LookupError):
             plain = False
         if plain and not found.startswith(("utf_7", "utf-7", "iso2022", "hz")):
