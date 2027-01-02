@@ -10,11 +10,13 @@ from __future__ import annotations
 import contextvars
 import functools
 import re
+from typing import NamedTuple
 
 from . import codepages
 
 PLACES = ("/etc/locale.conf", "/etc/default/locale", "/etc/sysconfig/i18n", "/etc/sysconfig/language", "/etc/environment")
-SETTING = re.compile(rb"""^[ \t]{0,99}(?:export[ \t]{1,99})?(?:RC_)?(LC_ALL|LC_CTYPE|LANG)=["']?[A-Za-z_]{1,32}\.([A-Za-z0-9_-]{1,32})""", re.MULTILINE)
+SETTING = re.compile(rb"""^[ \t]{0,99}(?:export[ \t]{1,99})?(?:RC_)?(LC_ALL|LC_CTYPE|LANG)=["']?([^"'\s#;]{0,99})""", re.MULTILINE)
+CHARSET = re.compile(rb"[A-Za-z_]{1,32}\.([A-Za-z0-9_-]{1,32})")
 MAX_SETTINGS = 1 << 20
 SAID = "lines that are not UTF-8: "
 
@@ -45,22 +47,53 @@ def lines(text: str) -> list[str]:
     return [line.removesuffix("\r") for line in (found if found[-1] else found[:-1])]
 
 
-def of_volume(volume, disk, index) -> tuple[str, str] | None:
-    """(the codec of a system's locale, the file that names it); None where no file of it names one."""
+class Locale(NamedTuple):
+    codec: str                          # of the system's locale
+    source: str                         # the file that names it
+    basis: str = "system"               # or "copy": perhaps not this system's own word, for the reason in `why`. Then it is a guess
+    why: str = ""
+
+
+def _others_write(volume, row) -> bool:
+    """Whether the file's owner or mode lets an account other than root change it. False where the file system has neither, or it is not read here."""
+    from . import cli, linuxusers
+
+    kind = getattr(volume, "fs_type", None)
+    mode, uid = row["attributes"] if kind in cli.POSIX_MODE_FS else None, cli._ntfs_extra(row).get("uid")
+    if kind == "ext" and row["ref"] is not None:
+        try:
+            uid = (linuxusers.owner_of_node(volume.fs.get_inode(row["ref"])) or {}).get("uid")
+        except Exception:
+            uid = None
+    return bool(uid) or bool((mode or 0) & 0o022)
+
+
+def _named(data: bytes) -> str | None:
+    """The codec that a file's settings name. The strongest one that is not empty decides, as in the system: with LC_ALL=C no LANG counts."""
+    named = {name: value for name, value in SETTING.findall(data) if value}
+    value = next((named[setting] for setting in (b"LC_ALL", b"LC_CTYPE", b"LANG") if setting in named), b"")
+    found = CHARSET.match(value)
+    return _codec(found[1].decode("ascii")) if found else None
+
+
+def of_volume(volume, disk, index) -> Locale | None:
+    """The character set of a system's locale; None where no file of it names one. A file that only root can write comes before one that others can."""
     from . import files
 
+    guess = None
     for path in PLACES:
         for row in index.lookup_all(path):
             if row["deleted"] or row["kind"] != "file" or (row["size"] or 0) > MAX_SETTINGS:
                 continue
             try:
-                named = dict(SETTING.findall(b"".join(files.stream(volume, disk, row))))
+                codec = _named(b"".join(files.stream(volume, disk, row)))
             except Exception:
                 continue
-            for setting in (b"LC_ALL", b"LC_CTYPE", b"LANG"):
-                if setting in named and (codec := _codec(named[setting].decode("ascii"))):
-                    return codec, path
-    return None
+            if codec and not _others_write(volume, row):
+                return Locale(codec, path)
+            if codec and guess is None:
+                guess = Locale(codec, path, "copy", "accounts other than root can change that file")
+    return guess
 
 
 class Reader:
@@ -69,7 +102,7 @@ class Reader:
     def __init__(self, find=lambda: None, heard=lambda text, codec, basis: text):
         self.find, self.heard, self.lines, self._found = find, heard, 0, ...         # heard: ansi.Page's
 
-    def found(self) -> tuple[str, str] | None:
+    def found(self) -> Locale | None:
         if self._found is ...:
             try:
                 self._found = self.find()
@@ -91,15 +124,18 @@ class Reader:
             except ValueError:
                 self.lines += 1
                 read = line.decode(codec, "backslashreplace")
-                out.append(self.heard(read, codec, "system") if codec != "utf-8" else read)
+                out.append(self.heard(read, codec, found.basis) if codec != "utf-8" else read)
         return "\n".join(out)
 
     def note(self) -> str | None:
+        from .cli import _printable
+
         if not self.lines:
             return None
         found = self.found()
         return f"{SAID}{self.lines}, " + (
-            f"read as {found[0]}, the character set that {found[1]} names; what another computer sent can have another" if found and found[0] != "utf-8"
+            f"read as {found.codec}, which is a guess: {_printable(found.source)} names it, and {found.why}" if found and found.codec != "utf-8" and found.basis != "system"
+            else f"read as {found.codec}, the character set that {_printable(found.source)} names; what another computer sent can have another" if found and found.codec != "utf-8"
             else "each byte of them that is wrong is given as \\xNN; the system names no other character set")
 
     def tell(self, result, of_rows=lambda codec: {}) -> None:
@@ -107,7 +143,7 @@ class Reader:
         if self.lines:
             found = self.found()
             codec = found[0] if found and found[0] != "utf-8" else None
-            result.summary["old_lines"] = {"lines": self.lines, "encoding": codec, "source": found and found[1], **(of_rows(codec) if codec else {})}
+            result.summary["old_lines"] = {"lines": self.lines, "encoding": codec, "source": found and found[1], **({"basis": found.basis, **of_rows(codec)} if codec else {})}
             result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), self.note()]
 
 

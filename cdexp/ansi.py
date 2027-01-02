@@ -127,6 +127,7 @@ class Page:
         found = self.found()
         return (codepages.number(found["ansi"]) if found else GUESS,
                 f"the ANSI code page of the Windows of {_printable(found['source'])}; a file from another computer can have another" if found and found["basis"] == "system"
+                else f"which is a guess: it is that of the Windows of {_printable(found['source'])}, which can be another computer's" if found and "volume" in found
                 else f"which is a guess: it is that of {_printable(found['source'])}, which is not in the folder of a Windows" if found
                 else "which is a guess: the code page of a Windows was not found here")
 

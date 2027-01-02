@@ -32,7 +32,7 @@ def test_a_line_in_the_character_set_of_the_system(tmp_path, monkeypatch, place,
     log = LINE.format(1, name).encode(codec) + LINE.format(2, name).encode() + LINE.format(3, "bob").encode()
     users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, place: setting.encode()}))
     assert users == [name, name, "bob"]
-    assert result.summary["old_lines"] == {"lines": 1, "encoding": codec, "source": place, "rows": 2}      # the second row has the same word
+    assert result.summary["old_lines"] == {"lines": 1, "encoding": codec, "source": place, "basis": "system", "rows": 2}      # the second row has the same word
     assert any(note.startswith(unixtext.SAID + f"1, read as {codec}, the character set that {place} names") for note in result.notes)
 
 
@@ -47,7 +47,64 @@ def test_with_no_such_character_set_the_bytes_stay(tmp_path, monkeypatch, settin
 def test_the_system_is_on_another_volume(tmp_path, monkeypatch):
     log = LINE.format(1, "Иван").encode("koi8-r")
     users, result = _users(_session(tmp_path, monkeypatch, {LOG: log}, {"/etc/locale.conf": b"LANG=ru_RU.KOI8-R\n"}))
-    assert users == ["Иван"] and result.summary["old_lines"]["source"] == "/etc/locale.conf on volume 1"
+    assert users == ["Иван"] and (result.summary["old_lines"]["source"], result.summary["old_lines"]["basis"]) == ("/etc/locale.conf on volume 1", "copy")
+    (tmp_path / "again").mkdir()
+    found = _session(tmp_path / "again", monkeypatch, {LOG: log}, {"/etc/locale.conf": b"LANG=ru_RU.KOI8-R\n"})
+    opts = types.SimpleNamespace(path=[LOG], verbose=0, grep=None, program=None, since=None, until=None, year=2024, all=True, utc=False, limit=None, address=None, user=None)
+    assert [row["text_encoding_basis"] for row in ops.run_text_logs(found, opts, lambda *a: None).rows] == ["copy"]
+    assert any("read as koi8-r, which is a guess: /etc/locale.conf on volume 1 names it, and that volume can be another system's" in note for note in result.notes)
+
+
+KOI, GREEK = b"LANG=ru_RU.KOI8-R\n", b"LANG=el_GR.ISO-8859-7\n"
+
+
+def _locales(monkeypatch, here, *others, fs_type="ext"):
+    """cli.Session.locale of volumes whose files are given as {path: (content, mode, uid)}."""
+    from cdexp import files, linuxusers
+
+    def volume(label, held):
+        rows = {path: {"path": path, "deleted": 0, "kind": "file", "size": 9, "attributes": mode, "ref": (path, label), "ntfs": None, "data": data, "uid": uid}
+                for path, (data, mode, uid) in held.items()}
+        fs = types.SimpleNamespace(get_inode=lambda ref: {"uid": rows[ref[0]]["uid"]})
+        index = types.SimpleNamespace(lookup_all=lambda path: [rows[path]] if path in rows else [], db=types.SimpleNamespace(close=lambda: None))
+        return label, types.SimpleNamespace(fs_type=fs_type, fs=fs), None, index
+
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([row["data"]]))
+    monkeypatch.setattr(linuxusers, "owner_of_node", lambda node: node)
+    _, own, disk, index = volume("0", here)
+    session = types.SimpleNamespace(volume=own, disk=disk, index=index, other_indexes=lambda: iter([lambda n=n, held=held: volume(str(n), held) for n, held in enumerate(others, 1)]))
+    return cli.Session.locale(session)
+
+
+CONF, DEFAULT = "/etc/locale.conf", "/etc/default/locale"
+
+
+@pytest.mark.parametrize(("mode", "uid", "basis"), [(0o100644, 0, "system"), (0o100646, 0, "copy"), (0o100664, 0, "copy"), (0o100644, 1000, "copy")])
+def test_a_locale_that_others_can_change_is_a_guess(monkeypatch, mode, uid, basis):
+    found = _locales(monkeypatch, {CONF: (KOI, mode, uid)})
+    assert (found.codec, found.source, found.basis) == ("koi8-r", CONF, basis) and bool(found.why) == (basis == "copy")
+
+
+def test_a_locale_that_only_root_can_change_comes_first(monkeypatch):
+    bad, good = (KOI, 0o100666, 0), (GREEK, 0o100644, 0)
+    assert _locales(monkeypatch, {CONF: bad, DEFAULT: good})[:3] == ("iso8859-7", DEFAULT, "system")
+    assert _locales(monkeypatch, {CONF: bad, DEFAULT: (GREEK, 0o100666, 0)})[:3] == ("koi8-r", CONF, "copy")      # of two guesses the first
+    assert _locales(monkeypatch, {CONF: bad}, {CONF: good})[:3] == ("iso8859-7", f"{CONF} on volume 1", "copy")     # a real one elsewhere, but still a guess
+    assert _locales(monkeypatch, {CONF: bad}, {CONF: (GREEK, 0o100666, 0)})[:3] == ("koi8-r", CONF, "copy")
+    assert _locales(monkeypatch, {}, {CONF: bad}, {CONF: good}, {CONF: (KOI, 0o100644, 0)})[:2] == ("iso8859-7", f"{CONF} on volume 2")
+    assert _locales(monkeypatch, {CONF: good}, {CONF: (KOI, 0o100644, 0)})[:2] == ("iso8859-7", CONF)
+
+
+def test_where_a_file_system_has_no_modes_its_attributes_are_none(monkeypatch):
+    assert _locales(monkeypatch, {CONF: (KOI, 0x22, 1000)}, fs_type="fat").basis == "system"
+
+
+@pytest.mark.parametrize(("settings", "codec"), [
+    (b"LANG=ru_RU.KOI8-R\nLC_ALL=C\n", None), (b"LC_ALL=POSIX\nLANG=ru_RU.KOI8-R\n", None), (b"LANG=ru_RU.KOI8-R\nLC_CTYPE=C\n", None), (b"LANG=ru_RU.KOI8-R\nLC_ALL=\n", "koi8-r"),
+    (b'LANG=ru_RU.KOI8-R\nLC_ALL=""\n', "koi8-r"), (b"LANG=ru_RU.KOI8-R\nLC_ALL=C.UTF-8\n", "utf-8"), (b"LANG=ru_RU.KOI8-R\nLC_MESSAGES=C\n", "koi8-r"), (b"export LANG='el_GR.ISO-8859-7'\n", "iso8859-7"),
+    (b"LANG=C\nLANG=ru_RU.KOI8-R\n", "koi8-r"), (b"", None)])
+def test_the_strongest_setting_decides(settings, codec):
+    assert unixtext._named(settings) == codec
 
 
 def test_utf_8_asks_nothing_and_says_nothing(tmp_path, monkeypatch):
@@ -68,7 +125,7 @@ def test_the_names_of_accounts(tmp_path, monkeypatch):
 
 def test_half_a_letter_is_not_half_a_surrogate_pair():
     """What is given can be written as UTF-8 in every case."""
-    reader = unixtext.Reader(lambda: ("gb18030", "/x"))
+    reader = unixtext.Reader(lambda: unixtext.Locale("gb18030", "/x"))
     reader.text(b"\xff\n\x81\n\xed\xa0\x80\n").encode("utf-8")
     assert reader.lines == 3
 

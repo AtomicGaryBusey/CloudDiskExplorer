@@ -757,7 +757,7 @@ Windows on the volume. When there is more than one, a note names them, and `laun
 Old Windows programs wrote text in the ANSI code page of their system, and the text does not say which one. Examples are the names in shortcuts, in the
 Recycle Bin of Windows XP, in the folders of Outlook Express, and in pictures (EXIF).
 
-- cdexp reads such text in the code page of the Windows on the same volume. If there is none, it uses the Windows on another indexed volume of the disk.
+- cdexp reads such text in the code page of the Windows on the same volume. If there is none, it uses the Windows on another indexed volume of the disk, and a note calls that a guess.
   [`system`](#system) shows this code page.
 - If there is no Windows, but a copy of its `SYSTEM` file is in another folder, cdexp uses the code page of that file. If there is none, it reads the
   text as Windows-1252. In both cases a note says that **this is a guess**.
@@ -767,7 +767,9 @@ Recycle Bin of Windows XP, in the folders of Outlook Express, and in pictures (E
   `guessed` for a guess. CSV does not have them.
 
 Text files of Linux, such as logs and `/etc/passwd`, are read as UTF-8. cdexp reads a line that is not UTF-8 in the character set that the system's
-`LANG` names. If that is UTF-8, or no file names one, each wrong byte shows as `\xNN`, and a note gives the number of lines.
+`LANG` names. `LC_ALL` and `LC_CTYPE` come before `LANG`, as on the system itself. If that is UTF-8, or no file names one, each wrong byte shows as
+`\xNN`, and a note gives the number of lines. The note calls the character set a guess if the file that names it is on another volume, or if accounts
+other than root can change that file.
 
 ### Timestamps
 

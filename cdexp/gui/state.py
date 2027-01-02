@@ -842,10 +842,10 @@ class VolumeState:
             known = None                    # kept once it is found: another file viewed meanwhile was told that no system is known
             for pages, locale in ((lambda: ansi.of_volume(*here), lambda: unixtext.of_volume(*here)), (session.code_pages, session.locale)):
                 found = pages()
-                if found and found["basis"] == "system" and (codec := codepages.number(found["ansi"])):
+                if found and (found["basis"] == "system" or "volume" in found) and (codec := codepages.number(found["ansi"])):
                     known = codec, found["source"]
                 else:
-                    known = locale()
+                    known = (named := locale()) and named[:2]
                 if known:
                     break
             self._text_encoding = known

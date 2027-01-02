@@ -1798,26 +1798,30 @@ class Session:
                     raise
             yield opener
 
-    def locale(self) -> tuple[str, str] | None:
-        """The character set of this volume's Linux or Unix, or of the one on another indexed volume of the disk (unixtext.of_volume)."""
+    def locale(self) -> tuple[str, str, str, str] | None:
+        """The character set (unixtext.Locale) of this volume's Linux or Unix, or of the one on another indexed volume of the disk (unixtext.of_volume). That one is a guess: the
+        volume can be another system's, or one that every account can write."""
         from . import unixtext
 
         found = unixtext.of_volume(self.volume, self.disk, self.index)
-        for other in () if found else self.other_indexes():     # /var or /home can be a volume of its own
+        for other in () if found and found.basis == "system" else self.other_indexes():     # /var or /home can be a volume of its own
             try:
                 label, volume, disk, index = other()
             except Exception:
                 continue
             try:
-                found = unixtext.of_volume(volume, disk, index)
+                theirs = unixtext.of_volume(volume, disk, index)
             finally:
                 index.db.close()
-            if found:
-                return found[0], f"{found[1]} on volume {label}"
+            if theirs and (theirs.basis == "system" or not found):
+                found = unixtext.Locale(theirs.codec, f"{theirs.source} on volume {label}", "copy", "that volume can be another system's")
+                if theirs.basis == "system":
+                    break
         return found
 
     def code_pages(self) -> dict | None:
-        """The code pages of this volume's Windows, or of the one on another indexed volume of the disk (ansi.of_volume)."""
+        """The code pages of this volume's Windows, or of the one on another indexed volume of the disk (ansi.of_volume). That one is a guess, with the
+        volume's label as "volume": it can be another computer's."""
         from . import ansi
 
         found = ansi.of_volume(self.volume, self.disk, self.index)
@@ -1832,7 +1836,8 @@ class Session:
                 index.db.close()
             if theirs and (theirs["basis"] == "system" or not found):
                 found = {**theirs, "source": f"{theirs['source']} on volume {label}"}
-                if found["basis"] == "system":
+                if theirs["basis"] == "system":
+                    found |= {"basis": "copy", "volume": label}
                     break
         return found
 

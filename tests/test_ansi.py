@@ -79,7 +79,8 @@ def test_the_page_of_the_windows_on_the_volume(tmp_path, monkeypatch, page, code
 def test_the_page_of_the_windows_on_another_volume(tmp_path, monkeypatch):
     session = _session(tmp_path, monkeypatch, {BIN: _info2("D:\\Счёт".encode("cp1251"))}, {HIVE: _system("1251")})
     rows, result = _deleted(session)
-    assert rows == ["D:\\Счёт"] and result.summary["old_texts"]["source"] == f"{HIVE} on volume 1"
+    assert rows == ["D:\\Счёт"] and (result.summary["old_texts"]["source"], result.summary["old_texts"]["basis"]) == (f"{HIVE} on volume 1", "copy")
+    assert any(f"which is a guess: it is that of the Windows of {HIVE} on volume 1, which can be another computer's" in note for note in result.notes)
 
 
 COPY = "/Users/a/System32/config/SYSTEM"
@@ -94,7 +95,7 @@ def test_a_copy_of_a_hive_is_a_guess_and_comes_after_every_windows(tmp_path, mon
     (tmp_path / "b").mkdir()
     session = _session(tmp_path / "b", monkeypatch, {BIN: _info2("D:\\žluť".encode("cp1250")), COPY: _system("1251")}, {HIVE: _system("1250")})
     rows, result = _deleted(session)
-    assert rows == ["D:\\žluť"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1250", "basis": "system", "source": f"{HIVE} on volume 1", "rows": 1}
+    assert rows == ["D:\\žluť"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1250", "basis": "copy", "source": f"{HIVE} on volume 1", "rows": 1}
     (tmp_path / "c").mkdir()
     session = _session(tmp_path / "c", monkeypatch, {BIN: _info2("D:\\Счёт".encode("cp1251")), COPY: _system("1251")}, {"/b" + COPY: _system("1250")})
     assert _deleted(session)[0] == ["D:\\Счёт"]                           # of two copies, the volume's own
@@ -161,7 +162,7 @@ def test_of_several_other_volumes_the_first_windows_is_taken(monkeypatch):
     closed = []
     others = [lambda label=label: (label, label, None, types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(label)))) for label in "123"]
     session = types.SimpleNamespace(volume="0", disk=None, index=None, other_indexes=lambda: iter([lambda: 1 / 0, *others]))
-    assert cli.Session.code_pages(session) == {"ansi": 1250, "source": "/s on volume 2", "basis": "system"} and closed == ["1", "2"]
+    assert cli.Session.code_pages(session) == {"ansi": 1250, "source": "/s on volume 2", "basis": "copy", "volume": "2"} and closed == ["1", "2"]
 
 
 def _registry(data: bytes, pages=None) -> str | None:
