@@ -36,7 +36,8 @@ To see the version that you have, type `cdexp --version`. For the MCP server, te
    Look for these parts:
    - The items that earlier versions gave incorrectly. For cdexp, this part is **Corrected results**. Examine these items
      again after the update.
-   - **Known problems**, which lists what the new version can give incorrectly.
+   - **Known problems**, which lists what the new version can give incorrectly. For the MCP server, this part is
+     **Known limits**.
 2. **Select a good time.** If you can, do not update in the middle of an examination. If you must, write the two versions and
    the time in your notes. An open case record also keeps the version of cdexp with each command.
 3. **Write down the version that you have.** You need it if you must go back.
@@ -66,7 +67,8 @@ Copy-Item -Recurse "$HOME\.config\clouddiskexplorer" "$HOME\clouddiskexplorer-co
 
 ## Update cdexp
 
-Open a terminal in the `CloudDiskExplorer` folder. In these commands, replace `v0.1.2` with the tag of the new release.
+Open a terminal in the `CloudDiskExplorer` folder. If you installed with the guide to the MCP server, this folder is
+`cdexp-stable`. In these commands, replace `v0.1.2` with the tag of the new release.
 
 ### 1. Get the new version and examine its signature
 
