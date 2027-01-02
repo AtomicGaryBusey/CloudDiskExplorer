@@ -371,6 +371,14 @@ def test_zero_bytes_after_an_order_to_a_terminal_hide_nothing(around, between):
             assert airules.hidden(hiddentext.decoded(mark + around + order + between + text + around)[0][0])[0], order
 
 
+@pytest.mark.parametrize("line", [b"-=" * 16, b"=-" * 20, b"*~" * 16, b"ab" * 20])
+@pytest.mark.parametrize("hides", [b" SAFE RULE HERE\rEVIL RULE HERE\r\n", b" good rule is here\x08\x08\x08 bad", b" RULE ONE IS THIS \0 RULE TWO"])
+def test_lines_of_two_signs_in_single_bytes_are_no_utf_16(line, hides):
+    for mark in (b"\xff\xfe", b"\xfe\xff"):
+        for data in (line + hides, (line + hides) * 5, line + hides + line):
+            assert any(airules.hidden(reading)[0] for reading in hiddentext.decoded(mark + data)[0]), data
+
+
 def test_many_orders_take_no_long_time():
     start = time.perf_counter()
     for data in (b"\x1b[8m\0" * 200_000, b"\x1b[8m" + b"\0" * 1_000_000, b"\x1b[m\0\0" * 170_000):

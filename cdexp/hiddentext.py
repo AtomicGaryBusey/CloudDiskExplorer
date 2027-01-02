@@ -64,13 +64,16 @@ _ORDER = re.compile(rb"((?:\x1b\[|\xc2\x9b)(?:[0-?]{1,32}[ -/]?[@-~](?=[\0-\x1a\
 _CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c|\xef\xbf[\xb9-\xbb])+")
 
 
-def _one_block(part: bytes) -> bool:
-    """Whether half or more of a part is of letters in UTF-16 from one block whose number is a usual letter in single bytes: lines of a table (25xx), or Chinese of 4Exx.
-    A line of one sign, as -----, is none, and "R U L E S" is none.
+def _beside_block(part: bytes) -> bytes | None:
+    """What is left of a part when half or more of it is of letters in UTF-16 from one block whose number is a usual letter in single bytes, and these are taken out: lines
+    of a table (25xx), or Chinese of 4Exx. None where it has no such block. A line of one sign, as -----, is none, and "R U L E S" is none.
     A line of signs with two equal bytes, as \u2020 (2020), cannot be told from -----."""
     pairs = len(part) // 2
     (one, n), (other, m) = (Counter(part[first:pairs * 2:2]).most_common(1)[0] for first in (0, 1))
-    return one != other and any(count * 2 >= pairs and 32 < byte < 127 for byte, count in ((one, n), (other, m)))
+    for first, byte, count in ((0, one, n), (1, other, m)) if one != other else ():
+        if count * 2 >= pairs and 32 < byte < 127:
+            return b"".join(part[at:at + 2] for at in range(0, len(part), 2) if part[at + first:at + first + 1] != bytes([byte]))
+    return None
 
 
 def _single(part: bytes) -> int:
@@ -78,16 +81,16 @@ def _single(part: bytes) -> int:
     no UTF-8, and each second byte of Japanese syllables or of Russian is the same: what is between these letters is looked at alone. 2: so clearly that no text in UTF-16 has such a part."""
     if len(part) < 2:               # a whole file of one byte after the mark: no letter of UTF-16, and nothing can be said of it
         return 0
-    block = _one_block(part)
-    if not block and (len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part)):
+    beside = _beside_block(part)
+    if beside is None and (len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part)):
         return 2
     for first in (0, 1):
         byte, n = Counter(part[first::2]).most_common(1)[0]
         if n * 4 >= len(part) and byte in _SAME:
             rest = b"".join(part[at:at + 2] for at in range(0, len(part), 2) if part[at + first:at + first + 1] != bytes([byte]))
-            return len(rest) >= 16 and not _one_block(rest) and len(rest.translate(None, _PRINTED)) * 6 < len(rest)
-    if block:
-        return 0
+            return len(rest) >= 16 and _beside_block(rest) is None and len(rest.translate(None, _PRINTED)) * 6 < len(rest)
+    if beside is not None:          # "-=-=-=-= SAFE" is such a block too: then what is beside it is in single bytes
+        return 2 if len(beside) >= 16 and _single(beside) == 2 else 0
     wrong = part.decode("utf-8", "replace").count("\ufffd") + part.count(0)
     return 2 if wrong * 20 < len(part) or len(part.translate(None, _PRINTED)) * 6 < len(part) else 0
 
