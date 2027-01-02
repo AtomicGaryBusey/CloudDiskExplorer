@@ -1690,6 +1690,9 @@ cdexp find [-v LABEL] [--no-deleted | --deleted-only] [--under PATH] [--kind KIN
            DISK PATTERN
 ```
 
+> **Warning.** This version ignores the case of ASCII letters only, and finds an accented letter in one form only. The output does not
+> say so. Repeat a search for names with other letters in each form that they can have.
+
 #### Examples of find
 
 ```sh
@@ -3447,6 +3450,9 @@ Thunderbird), Maildir folders (Dovecot, Postfix, KMail), and single message file
 cdexp mail [-v LABEL] [--bodies] [--message IDENTIFIER ...] [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
 
+> **Warning.** This version gives encoded subjects and names as they are stored, and it loses letters of some old character sets. A
+> search for a subject or a name in the results can miss a message.
+
 #### Examples of mail
 
 ```sh
@@ -4683,6 +4689,9 @@ cdexp grep [-v LABEL] [--text TEXT]... [--hex HEX]... [--regex REGEX]... [-i] [-
 cdexp reads each file that it searches. For a cloud disk, this downloads the file. To search a large cloud disk,
 you can run cdexp on a virtual machine in the region of the disk. Then only the results come to you.
 
+> **Warning.** This version ignores the case of ASCII letters only, and finds an accented letter in one form only. The output does not
+> say so. It looks for text in UTF-8 and UTF-16LE only. A search for words with other letters can miss matches.
+
 #### Examples of grep
 
 ```sh
@@ -4801,6 +4810,9 @@ on ext, NTFS, FAT, and exFAT.
 ```
 cdexp free-search [-v LABEL] (--text TEXT | --hex HEX)... [-i] [--max-bytes N] [--format csv|json] [-o FILE] DISK
 ```
+
+> **Warning.** This version ignores the case of ASCII letters only, and finds an accented letter in one form only. The output does not
+> say so. It looks for text in UTF-8 and UTF-16LE only. A search for words with other letters can miss matches.
 
 #### Examples of free-search
 
