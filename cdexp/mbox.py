@@ -64,18 +64,23 @@ def _addresses(value) -> list[dict]:
 
 
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
-IN_TEXT = re.compile(r"""(?<![^\s<>,;:"'()\[\]])[^\s<>,;:"'()\[\]@]+@[^\s<>,;:"'()\[\]]+""")          # each tried once: from where a word begins
+IN_TEXT = re.compile(r"""(?<![^\s<>,;:"()\[\]])[^\s<>,;:"()\[\]@]+@[^\s<>,;:"()\[\]@]+""")          # each tried once: from where a word begins
+
+
+def _bare(address: str) -> str:
+    """An address without the single quotes that some programs put around it. No domain ends in one, and a name can begin with one."""
+    return address[1:-1] if address.startswith("'") and address.endswith("'") else address.rstrip("'")
 
 
 def _sender_address(pairs: list[dict], stored: str | None) -> str:
     """The address of a message's sender from its From header as it is stored: the first that is parsed; where none is, the last one between < and >,
     or the only one there is; else "", so that nobody looks for one in the decoded text, where a name can have one."""
     if pairs and IN_TEXT.fullmatch(pairs[0]["address"] or ""):
-        return pairs[0]["address"]
+        return _bare(pairs[0]["address"])
     text = QUOTED.sub(" ", stored or "")
     if marked := re.findall(r"<\s*([^<>\s]+@[^<>\s]+)\s*>", text):
-        return marked[-1]
-    bare = set(IN_TEXT.findall(codepages.WORD.sub(" ", text)))
+        return _bare(marked[-1])
+    bare = {_bare(a) for a in IN_TEXT.findall(codepages.WORD.sub(" ", text))}
     return bare.pop() if len(bare) == 1 else ""
 
 
@@ -397,7 +402,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         if there:
             notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
                          + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
-    if address and {a.casefold().strip(".") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".")}:
+    if address and {a.casefold().strip(".'") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".'")}:
         notes.append(f"its From header has an address in it that is not the sender's: the sender's is {address[:200]!r}")
     notes.extend(of_charset[:3])
     if outside:

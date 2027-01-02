@@ -146,6 +146,13 @@ def test_a_from_header_with_two_addresses():
     assert _mail(b"From: <boss@bank.test> <other@a.test>")["sender_address"] == "other@a.test"
 
 
+@pytest.mark.parametrize(("header", "address"), [("o'brien@a.test", "o'brien@a.test"), ("x'boss@bank.test", "x'boss@bank.test"), ("Pat <o'brien@a.test>", "o'brien@a.test"), ("o'brien@a.test, b@a.test", "o'brien@a.test"),
+                                                 ("'ann@a.test' ,,<", "ann@a.test"), ("'ann@a.test,", "'ann@a.test"), ("<x> <'ann@a.test'>", "ann@a.test"), ("x 'ann@a.test',", "ann@a.test"), ("x o'brien@a.test,", "o'brien@a.test"), ("'ann@a.test' <ann@a.test>", "ann@a.test"), ("a!#$%&*+-/=?^_`{|}~b@a.test", "a!#$%&*+-/=?^_`{|}~b@a.test")])
+def test_an_address_is_whole(header, address):
+    row = _mail(f"From: {header}".encode())
+    assert row["sender_address"] == address and (row["note"] is None or ", b@" in header)
+
+
 @pytest.mark.parametrize("name", ["other@a.testing", "another@a.test", "other@a.test boss@bank.test", "other@a.tes"])
 def test_an_address_that_is_like_the_senders_is_another(name):
     assert "is not the sender's" in _mail(f'From: "{name}" <other@a.test>'.encode())["note"]
