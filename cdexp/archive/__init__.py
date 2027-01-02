@@ -225,11 +225,12 @@ class ArchiveFS:
         unnamed = [m for m in members if "_unnamed" in m.info]
         if self.name_encoding:
             said = f"its name says no character set: read as {self.name_encoding}, which the examiner chose"
-            read = [(codepages.text(m.info["_unnamed"][0], self.name_encoding), m.backslash, said) for m in unnamed]
+            read = [(codepages.text(m.info["_unnamed"][0], self.name_encoding), m.backslash, said, self.name_encoding) for m in unnamed]
         else:
             read = codepages.names([m.info["_unnamed"] for m in unnamed], [m.backslash for m in unnamed])
         for n, m in enumerate(unnamed):                 # `zip` is a module of this package here
-            name, ends, said = read[n]
+            name, ends, said, codec = read[n]
+            m.info["_read_as"] = {"text_encoding": codec, "text_encoding_basis": "chosen" if self.name_encoding else "guessed"}
             m.stored, m.backslash = name, ends
             m.info["note"] = f"{m.info['note']}; {said}" if m.info.get("note") else said
             if "_file_size" in m.info and not name.endswith(("/", "\\") if ends else "/"):

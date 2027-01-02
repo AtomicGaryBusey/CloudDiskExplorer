@@ -156,6 +156,7 @@ def test_names_and_comments_that_say_no_character_set_are_read_together(name, pa
     first, second, end = _rows(data)
     assert first["comment"] == comment and f"its comment says no character set: read as {read}" in first["note"]
     assert first["name"] == name and end["comment"] == comment and second["name"] == "bbbbb" and second["note"] is None
+    assert [(r.get("text_encoding"), r.get("text_encoding_basis")) for r in (first, second, end)] == [(page, "guessed"), (None, None), (page, "guessed")]
     assert f"its name says no character set: read as {read}, which is a guess" in first["note"] and f"its comment says no character set: read as {read}" in end["note"]
 
 

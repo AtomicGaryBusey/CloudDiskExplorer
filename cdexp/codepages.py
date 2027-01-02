@@ -162,15 +162,15 @@ def _half_letters(data: bytes) -> set[int]:
     return found
 
 
-def names(stored: list[tuple[bytes, str]], backslash: list[bool]) -> list[tuple[str, bool, str]]:
+def names(stored: list[tuple[bytes, str]], backslash: list[bool]) -> list[tuple[str, bool, str, str]]:
     """The names of one archive that say nothing of their character set and are not UTF-8: for each (its text, whether \\ in that text ends a folder, what
-    to say of it). `stored`: the bytes, and the code page that the format has for them; `backslash`: whether the archive's maker ends folders with \\.
+    to say of it, the character set it was read in). `stored`: the bytes, and the code page that the format has for them; `backslash`: whether the archive's maker ends folders with \\.
 
     One program wrote them all, so they are read together. Two kana side by side are next to impossible in text of another character set, and then all
     is Shift JIS. Nothing as sure is known of the others, so the format's own page is given, as a guess."""
     japanese = [paired(data, "cp932") for data, _ in stored]
     if all(given is not None for given in japanese) and any(KANA.search(given) for given in japanese):
-        return [(data.decode("cp932"), ends, "its name says no character set: read as Shift JIS (cp932), because the archive's names have kana in it, which is a guess")
+        return [(data.decode("cp932"), ends, "its name says no character set: read as Shift JIS (cp932), because the archive's names have kana in it, which is a guess", "cp932")
                 for (data, _), ends in zip(stored, backslash)]
     out = []
     for (data, own), ends in zip(stored, backslash):
@@ -179,7 +179,7 @@ def names(stored: list[tuple[bytes, str]], backslash: list[bool]) -> list[tuple[
             # the real ends of folders as /, so that the other ones stay in the name
             data = bytes(0x2F if c == 0x5C and n not in half else c for n, c in enumerate(data))
             ends, said = False, said + ". A \\ in it is half of a letter of an East Asian character set, and not the end of a folder"
-        out.append((text(data, own), ends, said))
+        out.append((text(data, own), ends, said, own))
     return out
 
 

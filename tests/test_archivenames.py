@@ -157,3 +157,17 @@ def test_the_index_has_the_names(tmp_path):
     path.write_bytes(_zip(["日本語/表示.txt".encode("cp932"), "メモ帳.txt".encode("cp932")]))
     _, _, index = _indexed(path, tmp_path)
     assert {r["path"] for r in index.db.execute("SELECT path FROM entries WHERE kind = 'file'")} == {"/日本語/表示.txt", "/メモ帳.txt"}
+
+
+def test_the_rows_of_check_archive_say_in_what_a_name_was_read():
+    from cdexp.archive.check import check
+
+    def marks(fs):
+        return [(r["path"], r["status"], r.get("text_encoding"), r.get("text_encoding_basis")) for r in check(fs)]
+
+    data = _zip([t.encode("cp932") for t in ("表示.txt", "ひらがな.txt")] + [b"plain.txt"])
+    assert marks(ZipFS(io.BytesIO(data))) == [("/表示.txt", "ok", "cp932", "guessed"), ("/ひらがな.txt", "ok", "cp932", "guessed"), ("/plain.txt", "ok", None, None)]
+    chosen = ZipFS(io.BytesIO(_zip(["Отчёт.txt".encode("cp866")])))
+    assert marks(chosen)[0][2:] == ("cp437", "guessed")
+    chosen.read_names_as("cp866")
+    assert marks(chosen) == [("/Отчёт.txt", "ok", "cp866", "chosen")]

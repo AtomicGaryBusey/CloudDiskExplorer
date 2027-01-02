@@ -73,6 +73,7 @@ class Member:
     local_header_offset: int | None = None      # as the central entry gives it (from the archive's start)
     comment: str | None = None
     unnamed: dict = field(default_factory=dict)     # name, comment -> its bytes, where the record says no character set and they are not ASCII
+    read_as: str | None = None          # the character set that these were read in: a guess
     mismatch: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
@@ -92,6 +93,7 @@ class End:
     comment: str | None = None
     unnamed: dict = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    read_as: str | None = None
     disk: int | None = None             # the disk this record is on (EOCD, Zip64 EOCD, locator: the Zip64 EOCD's)
     disks: int | None = None            # locator: the total number of disks
     record_size: int | None = None      # Zip64 EOCD: its size field (the bytes after it)
@@ -143,8 +145,9 @@ def _read_old_names(records: list) -> None:
             one.notes.append(f"{what} in UTF-8 without the UTF-8 flag")
         except UnicodeDecodeError:
             old.append((one, what, raw))
-    for (one, what, _), (text, _, said) in zip(old, codepages.names([(raw, "cp437") for _, _, raw in old], [False] * len(old))):
+    for (one, what, _), (text, _, said, codec) in zip(old, codepages.names([(raw, "cp437") for _, _, raw in old], [False] * len(old))):
         setattr(one, what, text)
+        one.read_as = codec
         if (said := said.replace("its name says", f"its {what} says")) not in one.notes:
             one.notes.append(said)
 
@@ -538,6 +541,10 @@ def rows(result: Scan, base: int = 0, counted_from: str = "file", volume_start: 
         yield row
 
 
+def _read_as(codec: str | None) -> dict:
+    return {"text_encoding": codec, "text_encoding_basis": "guessed"} if codec else {}
+
+
 def _rows(result: Scan, base: int):
     def at(value):
         return None if value is None else base + value
@@ -556,7 +563,7 @@ def _rows(result: Scan, base: int):
                "central_offset": at(m.central_offset),
                "external_attributes": None if m.external_attributes is None else f"0x{m.external_attributes:08x}",
                "comment": m.comment, "mismatch": "; ".join(m.mismatch) or None, "implausible": None,
-               "note": "; ".join(m.notes) or None}
+               "note": "; ".join(m.notes) or None, **_read_as(m.read_as)}
     confirmed, centrals = zip64_ends(result.ends), central_offsets(result)
     for e in result.ends:
         notes = list(e.notes)
@@ -564,7 +571,7 @@ def _rows(result: Scan, base: int):
             notes.insert(0, f"{e.entries} entries, central directory {e.cd_size} bytes at {e.cd_offset} from the "
                             f"archive's start")
         yield {**{c: None for c in COLUMNS}, "data_offset": None, "central_offset": None, "offset": base + e.offset, "record": e.record, "comment": e.comment,
-               "implausible": end_implausible(e, base, confirmed, centrals), "note": "; ".join(notes) or None}
+               "implausible": end_implausible(e, base, confirmed, centrals), "note": "; ".join(notes) or None, **_read_as(e.read_as)}
 
 
 def read_range(fh, size: int, offset: int, length: int | None) -> tuple[bytes, list[str]]:
