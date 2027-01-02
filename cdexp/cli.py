@@ -6217,7 +6217,7 @@ def cmd_read(args):
         raise SystemExit(f"{_printable(what)} has {size} bytes; offset {offset} is past its end")
     read = 0
     if getattr(args, "fat_entries", False):
-        _read_fat_entries(args, fh, size, offset, length, what)
+        _read_fat_entries(args, fh, size, offset, length, what, nameencoding.of_raw(session.disk, args.volume and session.volume.label))
         session.close()
         return
 
@@ -6242,7 +6242,7 @@ def cmd_read(args):
     session.close()
 
 
-def _read_fat_entries(args, fh, size, offset, length, what) -> None:
+def _read_fat_entries(args, fh, size, offset, length, what, encoding) -> None:
     """read --fat-entries: the bytes decoded as FAT directory entries (cdexp/fatdirent.py), as text or JSON lines."""
     from . import fatdirent, rawread
 
@@ -6250,7 +6250,7 @@ def _read_fat_entries(args, fh, size, offset, length, what) -> None:
         raise SystemExit(f"--fat-entries decodes at most {fatdirent.MAX_BYTES} bytes at a time (65536 entries, FAT's "
                          f"limit for one directory); read the range in pieces")
     data = b"".join(rawread.chunks(fh, size, offset, length))
-    rows = fatdirent.decode(data, offset)
+    rows = fatdirent.decode(data, offset, encoding)
     if args.json:
         for row in rows:      # every non-ASCII character escaped: a carved name can hold C1 controls (U+009B, CSI)
             print(json.dumps(row))

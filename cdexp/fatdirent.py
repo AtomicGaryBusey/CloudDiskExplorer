@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import struct
 
-from .fatdeleted import ATTR_DIRECTORY, ATTR_LONG_NAME, ATTR_VOLUME_ID, DELETED, MAX_DIRECTORY, recover_name
+from .fatdeleted import ATTR_DIRECTORY, ATTR_LONG_NAME, ATTR_VOLUME_ID, DELETED, MAX_DIRECTORY, _short_text, recover_name
 
 MAX_BYTES = MAX_DIRECTORY       # 65536 slots: FAT's own limit for one directory
 SLOT = 32
@@ -62,18 +62,23 @@ def _stamp(date: int, time: int | None, tenths: int, why: list, what: str) -> st
     return f"{day}T{clock}"
 
 
-def _short_name(name11: bytes, case_bits: int) -> str:
-    """The 8.3 name as Windows shows it (NT's lower-case bits applied), 0x05 standing for a leading 0xE5."""
-    base, ext = name11[:8].rstrip(b" "), name11[8:].rstrip(b" ")
-    text = [base.decode("cp437"), ext.decode("cp437")]
-    if case_bits & 0x08:
-        text[0] = text[0].lower()
-    if case_bits & 0x10:
-        text[1] = text[1].lower()
-    return text[0] + ("." + text[1] if text[1] else "")
+def _single(name: bytes, lost: bool, encoding: str) -> bytes:
+    """The bytes of a name that are a letter of their own. The second byte of a Chinese, Japanese or Korean one can be that of a backslash or a bar. `lost`:
+    the name's first byte is not known."""
+    two = lambda pair: len(pair) == 2 and len(pair.decode(encoding, "replace")) == 1      # noqa: E731
+    at, out = 0, bytearray()
+    if lost:
+        at = 2 if any(two(bytes([lead]) + name[1:2]) for lead in range(0x81, 0xFF)) and name[1] in FORBIDDEN else 1
+    while at < len(name):
+        if two(name[at:at + 2]):
+            at += 2
+            continue
+        out.append(name[at])
+        at += 1
+    return bytes(out)
 
 
-def _implausible(slot: bytes, state: str) -> list[str]:
+def _implausible(slot: bytes, state: str, encoding: str) -> list[str]:
     why = []
     attributes = slot[11]
     if attributes & 0xC0:
@@ -82,7 +87,7 @@ def _implausible(slot: bytes, state: str) -> list[str]:
     if name in (b".          ", b"..         "):
         name = b"DOT" + name[3:]                                 # "." and "..": the one place a dot is a name
     first = 1 if state != "live" or slot[0] == 0x05 else 0      # a deleted entry's first byte is the marker
-    bad = sorted({c for c in name[first:] if c < 0x20 or c in FORBIDDEN})
+    bad = sorted({c for c in _single(name[:8], bool(first), encoding) + _single(name[8:], False, encoding) if c < 0x20 or c in FORBIDDEN})
     if bad:
         why.append("the 8.3 name holds " + ", ".join(f"{c:#04x}" for c in bad) + ", which no 8.3 name may")
     if name[first:8].startswith(b" ") and state == "live":
@@ -92,7 +97,7 @@ def _implausible(slot: bytes, state: str) -> list[str]:
     return why
 
 
-def decode(data: bytes, offset: int = 0) -> list[dict]:
+def decode(data: bytes, offset: int = 0, encoding: str = "cp437") -> list[dict]:
     """Each 32-byte slot of `data` (read from byte `offset`) as a row; FatEntryError past MAX_BYTES (a read that
     large is a cluster run, not a directory: decode it in pieces)."""
     if len(data) > MAX_BYTES:
@@ -132,7 +137,7 @@ def decode(data: bytes, offset: int = 0) -> list[dict]:
                 flush_pieces()                    # another name's pieces (a different checksum)
             pieces.append((position, slot))
             continue
-        row = _entry(slot, state, offset + position)
+        row = _entry(slot, state, offset + position, encoding)
         if slot[:2] in (b". ", b".."):
             flush_pieces()
             row["note"] = "the directory's own \".\" or \"..\" entry: its first cluster is the directory's (\".\") " \
@@ -140,7 +145,7 @@ def decode(data: bytes, offset: int = 0) -> list[dict]:
             rows.append(row)
             continue
         # An unused slot (first byte 0) has lost its first character as a deleted one has (0 overwrote it)
-        name = recover_name(slot, [s for _, s in pieces], kept=state == "live")
+        name = recover_name(slot, [s for _, s in pieces], kept=state == "live", encoding=encoding)
         if name["long_name"] is None:
             flush_pieces()                        # not this entry's (or none): shown on their own
         else:
@@ -148,8 +153,9 @@ def decode(data: bytes, offset: int = 0) -> list[dict]:
             pieces.clear()
         row.update({"long_name": name["long_name"], "long_name_status": name["long_name_status"]})
         if state != "live":
-            lead = name["first_char"]
-            row["short_name"] = ("?" if lead is None else lead) + row["short_name"][1:]
+            # (with its first byte put back: of a letter of two bytes, the second alone is another one)
+            lead = name.get("first_byte") or (name["first_char"] or "?").encode(encoding, "replace")[:1]
+            row["short_name"] = _shown(lead + slot[1:11], slot[12], row["kind"], encoding)
             row["first_char"] = name["first_char_status"]
         rows.append(row)
     flush_pieces()
@@ -165,20 +171,23 @@ def _piece_text(slot: bytes) -> str:
     return raw.decode("utf-16-le", "replace")
 
 
-def _entry(slot: bytes, state: str, at: int) -> dict:
+def _shown(name11: bytes, case_bits: int, kind: str, encoding: str) -> str:
+    # A volume label is 11 characters with no name and extension in it: shown whole, as volume_info and Windows show
+    # it ("IAMAN $_@", not "IAMAN $_.@"; the cdexp MCP server's round r1109), and no case bits apply
+    return name11.decode(encoding, "replace").rstrip(" ") if kind == "volume label" else _short_text(name11, case_bits, encoding)
+
+
+def _entry(slot: bytes, state: str, at: int, encoding: str) -> dict:
     attributes = slot[11]
     hi, = struct.unpack_from("<H", slot, 20)
     lo, size = struct.unpack_from("<HI", slot, 26)
     tenths, created_time, created_date, accessed_date = struct.unpack_from("<BHHH", slot, 13)
     written_time, written_date = struct.unpack_from("<HH", slot, 22)
     name11 = (b"\xe5" + slot[1:11]) if slot[0] == 0x05 else slot[:11]
-    why = _implausible(slot, state)
+    why = _implausible(slot, state, encoding)
     kind = "volume label" if attributes & ATTR_VOLUME_ID and not attributes & ATTR_DIRECTORY else \
         "directory" if attributes & ATTR_DIRECTORY else "file"
-    # A volume label is 11 characters with no name and extension in it: shown whole, as volume_info and Windows show
-    # it ("IAMAN $_@", not "IAMAN $_.@"; the cdexp MCP server's round r1109), and no case bits apply
-    short = name11.decode("cp437").rstrip(" ") if kind == "volume label" else _short_name(name11, slot[12])
-    row = {"offset": at, "state": state, "kind": kind, "short_name": short,
+    row = {"offset": at, "state": state, "kind": kind, "short_name": _shown(name11, slot[12], kind, encoding),
            "attributes": _attributes(attributes), "first_cluster": (hi << 16) | lo, "size": size,
            "created": _stamp(created_date, created_time, tenths, why, "created"),
            "modified": _stamp(written_date, written_time, 0, why, "modified"),

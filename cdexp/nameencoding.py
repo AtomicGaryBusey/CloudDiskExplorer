@@ -80,8 +80,18 @@ def of(disk, label: str, fs_type: str | None) -> str | None:
     copy of, or the disk's."""
     if fs_type not in KINDS:
         return None
+    return _set(disk, label)
+
+
+def _set(disk, label: str) -> str | None:
     set_ = getattr(disk, "cdexp_encodings", None) or {}
     return set_.get(label) or set_.get(label.partition("@")[0]) or set_.get("*")
+
+
+def of_raw(disk, label: str | None) -> str:
+    """The codec for FAT names in raw bytes of a volume, or of the disk (None). What the volume holds now does not matter: it can have been FAT."""
+    codec = _set(disk, label or "*")
+    return tolerant(codec) if codec else "cp437"
 
 
 def tolerant(codec: str) -> str:

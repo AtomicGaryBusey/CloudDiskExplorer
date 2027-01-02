@@ -642,9 +642,9 @@ class App:
                  "base64": base64.b64encode(data).decode("ascii"), "hex": list(rawread.hex_lines(data, offset))}
         decode = query.get("decode") or ""
         if decode == "fat":        # FAT directory entries (read --fat-entries)
-            from .. import fatdirent
+            from .. import fatdirent, nameencoding
 
-            found["fat_entries"] = fatdirent.decode(data, offset)
+            found["fat_entries"] = fatdirent.decode(data, offset, nameencoding.of_raw(self.library.disk(name).disk, label))
         elif decode:
             raise ApiError(400, "decode is fat (FAT directory entries) or left out", "bad_request")
         return found

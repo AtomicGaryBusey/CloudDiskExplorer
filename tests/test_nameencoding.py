@@ -5,7 +5,7 @@ import json
 import pytest
 
 import fixturecopy
-from cdexp import cli, disk as disks, index, nameencoding
+from cdexp import cli, disk as disks, fatdirent, index, nameencoding
 from cdexp.fatdeleted import recover_name, short_checksum
 from test_archivenames import _zip
 from test_cli import run as _run
@@ -254,6 +254,9 @@ def test_the_api(server, tmp_path):                                             
     assert server.json("POST", "/api/disks/f/encoding", {"encoding": "ibm866", "volume": label, "save": False}) == {"disk": "f", "volume": label, "encoding": "cp866", "saved": False}
     assert not saved.exists() and not indexed() and "ОТЧЁТ.DOC" in names() and indexed()
     assert server.json("GET", vol_url("f", label, "encoding"))["encoding"] == "cp866"
+    at, start = path.read_bytes().index(RUSSIAN.encode("cp866")), disks.get_volume(disks.LocalDisk(str(path)), label).offset
+    raw = lambda volume="": server.json("GET", f"/api/disks/f/bytes?offset={at - start if volume else at}&length=32&decode=fat{volume}")["fat_entries"][0]["short_name"]   # noqa: E731
+    assert (raw(f"&volume={label}"), raw()) == ("ОТЧЁТ.DOC", "ÄÆù≡Æ.DOC")
     assert server.json("POST", "/api/disks/f/encoding", {"encoding": "cp1251"})["saved"] and json.loads(saved.read_text()) == {"f": {"*": "cp1251"}}
     assert indexed()                                                                 # the volume's own, of this session, comes first
     server.json("POST", "/api/disks/f/encoding", {"encoding": None, "volume": label, "save": False})
@@ -265,3 +268,39 @@ def test_the_api(server, tmp_path):                                             
     server.json("POST", "/api/disks", {"name": "held", "url": str(path), "transient": True}, expect=201)
     assert server.json("POST", "/api/disks/held/encoding", {"encoding": "cp866"})["saved"] is False and saved.read_text() == before
     assert server.json("GET", vol_url("held", label, "encoding"))["encoding"] == "cp866"
+
+
+def test_raw_entries_of_fat(home, capsys):
+    """read --fat-entries and the API read names in what the examiner set for the volume, or for the disk; they were cp437 always."""
+    path = _fat(home, "表題".encode("cp932").ljust(8) + b"TXT")
+    data = path.read_bytes()
+    at, start = data.index("表題".encode("cp932")), disks.get_volume(disks.LocalDisk(str(path)), "0").offset
+    row = lambda *args: json.loads(run(capsys, "read", str(path), *args, str(at - start if args else at), "32", "--fat-entries", "--json").splitlines()[0])    # noqa: E731
+    read = lambda *args: row(*args)["short_name"]                                     # noqa: E731
+    before = read("-v", "0")
+    assert before == "表題".encode("cp932").decode("cp437") + ".TXT" == read()
+    run(capsys, "encoding", str(path), "cp932")
+    assert read("-v", "0") == read() == "表題.TXT" and row()["plausible"]              # the second byte of 表 is a backslash's
+    run(capsys, "encoding", str(path), "--clear")
+    run(capsys, "encoding", str(path), "-v", "0", "cp932")
+    assert (read("-v", "0"), read()) == ("表題.TXT", before)
+
+
+def test_a_deleted_raw_entry_and_a_label():
+    short = "表題".encode("cp932").ljust(8) + b"TXT"
+    codec = nameencoding.tolerant("cp932")
+    piece = bytearray(_long_piece("表題.txt", short))
+    piece[0] = 0xE5
+    got = fatdirent.decode(bytes(piece) + b"\xe5" + short[1:] + b"\x20" + bytes(20), 0, codec)[-1]
+    assert (got["long_name"], got["short_name"], got["state"]) == ("表題.txt", "表題.TXT", "deleted") and got["plausible"]
+    for name, bad in ((b"A\\B     TXT", True), (b"\x95\\\\     TXT", True), (b"\x95\\A     T|T", True), (b"\x95\\A     \x83|T", False)):
+        assert fatdirent.decode(name + b"\x20" + bytes(20), 0, codec)[0]["plausible"] is not bad
+    assert not fatdirent.decode(b"\xe5\\B     TXT\x20" + bytes(20))[0]["plausible"]
+    twice = b"\x87\x90".ljust(8) + b"TXT"                     # a letter that cp932 has in two places
+    piece = bytearray(_long_piece("≒.txt", twice))
+    piece[0] = 0xE5
+    assert fatdirent.decode(bytes(piece) + b"\xe5" + twice[1:] + b"\x20" + bytes(20), 0, codec)[-1]["short_name"] == "≒.TXT"
+    lost = fatdirent.decode(b"\xe5" + b"BCD    TXT" + b"\x20" + bytes(20), 0, codec)[0]
+    assert lost["short_name"] == "?BCD.TXT"
+    label = fatdirent.decode("東京データ".encode("cp932").ljust(11) + b"\x08" + bytes(20), 0, codec)[0]
+    assert (label["kind"], label["short_name"]) == ("volume label", "東京データ")
