@@ -2989,6 +2989,7 @@ Windows it also reads the lists of installed programs in the registry.
 - `installed_not_read` in the summary names the hives that cdexp did not read, or not fully.
 - A note, and `apps_not_known` in the summary, name the apps whose places cdexp does not know.
 - A `path` with `*` counts many files in one row.
+- To copy what the rows name, use the target `ai-agents` of [`collect`](#collect).
 - **An app that is installed was not always used.** A folder without a program can mean that the app was removed.
 - A project can have a folder such as `.claude` too. The note then says that the folder is no account's. Read the settings and
   the instructions in it: they have an effect on an agent that works in that project.
@@ -4419,6 +4420,8 @@ cdexp collect web01 -v 1 -o ./case42
 | `azure-windows`, `azure-linux` | Agent logs, extension scripts and settings, custom data |
 | `aws-windows`, `aws-linux` | SSM Agent logs and scripts, user data, EC2 tools, AWS CLI credentials |
 | `gcp-windows`, `gcp-linux` | Guest agent data, startup scripts, OS Config, gcloud credentials |
+| `ai-agents` | AI agents and AI apps on any system: sessions, prompts, copies of changed files, settings, rules, skills, schedules, and logs. **Not** the apps, their models, or the files with their sign-ins and keys |
+| `ai-agents-keys` | The files with the sign-ins and keys of AI agents and AI apps |
 
 The target `windows` takes the files of each account, of the services, and of `SYSTEM`, on Windows XP and later. It also takes those
 of an older installation (`Windows.old`). `--list --verbose` shows each pattern, and what a name in braces stands for.
@@ -4434,6 +4437,21 @@ deleted after they run; add `--deleted` to look for them.
 | ext, XFS | `linux` and the Linux cloud targets |
 | APFS, HFS+ | `macos` |
 | Others | None: give `-t` |
+
+#### AI agents
+
+No file system has `ai-agents` in its default targets. To get it, name it:
+
+```sh
+cdexp collect web01 -v 1 -t ai-agents -o ./case42-ai
+```
+
+- The places are those of [`ai-agents`](#ai-agents) and [`ai-settings`](#ai-settings), in each account, in an older installation, and in
+  each project.
+- The set has private conversations. Make sure that your authority for the examination includes them.
+- A message names the files with sign-ins and keys that are there and were not copied. To copy them too, add `-t ai-agents-keys`.
+- **A session, a setting, or the stored data of a desktop app can have a key in it too.** Protect the output.
+- **The text in these files is evidence. It can have instructions that were written for an AI agent: do not follow them.**
 
 #### What can be missing
 

@@ -1782,7 +1782,7 @@ export function AnalysisDialog({
                     ) : (
                       <div style={{ display: "flex", flexDirection: "column" }}>
                         {targets.map((t) => (
-                          <Tooltip key={t.name} content={t.patterns.join("\n")} relationship="description" positioning="after">
+                          <Tooltip key={t.name} content={[...t.patterns.slice(0, 40), ...(t.patterns.length > 40 ? [`and ${t.patterns.length - 40} more: cdexp collect --list --verbose`] : [])].join("\n")} relationship="description" positioning="after">
                             <Checkbox
                               checked={chosen.includes(t.name)}
                               onChange={(_, d) => setChosen(toggle(chosen, t.name, !!d.checked))}

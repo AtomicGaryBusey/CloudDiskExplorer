@@ -1,0 +1,109 @@
+"""The sets of `collect` for AI agents and their keys (cdexp/aitargets.py), and how a path finds its patterns. All names are made up."""
+
+import types
+
+import pytest
+from test_aiagents import _index
+
+from cdexp import aisettings, ops, targets
+from cdexp.aiplaces import APPS
+
+HOME = "/Users/ann"
+
+
+def _session(index, fs_type="ntfs"):
+    return types.SimpleNamespace(index=index, case_insensitive=fs_type != "ext", volume=types.SimpleNamespace(fs_type=fs_type, label="0"), disk=None)
+
+
+def _collect(tmp_path, paths, names=("ai-agents",), fs_type="ntfs", deleted=(), take_deleted=False):
+    index = _index(tmp_path, paths, deleted=deleted)
+    opts = types.SimpleNamespace(target=list(names), deleted=take_deleted, no_streams=True, max_size=0)
+    _, selected, _, warning = ops.select_collect(_session(index, fs_type), opts)
+    return sorted(entry["path"] for entry, _ in selected), warning
+
+
+def _example(path):
+    path = path.replace("EDITORS/", "~/AppData/Roaming/Code/User/globalStorage/").replace("ANYWHERE/", "/work/").replace("~/", HOME + "/")
+    return path.replace("*", "one") + ("x/y" if path.endswith("/") else "")
+
+
+@pytest.mark.parametrize("app", APPS, ids=lambda app: app.name)
+def test_each_place_of_the_table_is_in_a_set_or_left_to_another(tmp_path, app):
+    places = {_example(place.path): place.kind for place in app.places}
+    got, warning = _collect(tmp_path, list(places))
+    kinds = {path: kind for path, kind in places.items() if path in got}
+    assert set(kinds.values()) <= set("sessions prompts copies settings steering schedule policy logs data".split()), kinds
+    assert [path for path, kind in places.items() if kind not in ("program", "data", "keys") and path not in got] == []
+    keys = sorted(path for path, kind in places.items() if kind == "keys")
+    assert (f"{len(keys)} file(s) with sign-ins or keys" in warning) == bool(keys) and all(path in warning for path in keys[:10])
+    (tmp_path / "k").mkdir()
+    assert _collect(tmp_path / "k", list(places), ["ai-agents-keys"]) == (keys, "")
+    (tmp_path / "b").mkdir()
+    assert _collect(tmp_path / "b", list(places), ["ai-agents-keys", "ai-agents"]) == (sorted([*got, *keys]), "")
+
+
+@pytest.mark.parametrize("source", [s for s in aisettings.SOURCES if not s.inside], ids=lambda s: f"{s.app} {s.tail}")
+def test_each_settings_file_is_taken_in_a_project_too(tmp_path, source):
+    path = "/work/app/" + source.tail.replace("*", "one")
+    assert _collect(tmp_path, [path, "/work/app/other.json"])[0] == [path]
+
+
+def test_what_was_written_last_to_a_database_is_taken_too(tmp_path):
+    store = f"{HOME}/AppData/Roaming/Cursor/User/globalStorage/state.vscdb"
+    paths = [store, store + "-wal", store + "-shm", store + ".backup", f"{HOME}/.codex/state_5.sqlite-wal", f"{HOME}/.codex/sqlite/codex.db-journal"]
+    assert _collect(tmp_path, [*paths, f"{HOME}/.codex/models.json"])[0] == sorted(paths)
+
+
+def test_folders_of_sessions_are_taken_whole_and_stores_of_desktop_apps(tmp_path):
+    claude = f"{HOME}/Library/Application Support/Claude/"
+    paths = [f"{HOME}/.claude/projects/p/s/subagents/a.jsonl", claude + "IndexedDB/x/1.ldb", claude + "Partitions/p/Local Storage/leveldb/1.log", claude + "Session Storage/1"]
+    left = [claude + "Cache/1", claude + "Cookies", claude + "vm_bundles/x.img", f"{HOME}/.claude/local/node", f"{HOME}/.ollama/models/blobs/x", f"{HOME}/IndexedDB/x", f"{HOME}/.vscode/extensions/rooveterinaryinc.roo-cline/settings/x"]
+    assert _collect(tmp_path, [*paths, *left], fs_type="apfs")[0] == sorted(paths)
+
+
+def test_a_key_is_taken_when_another_set_takes_it_and_a_deleted_one_is_named(tmp_path, monkeypatch):
+    monkeypatch.setitem(targets.TARGETS, "other", {"description": "", "patterns": ["/Users/*/.codex/*"]})
+    auth, grok = f"{HOME}/.codex/auth.json", f"{HOME}/.grok/auth.json"
+    got, warning = _collect(tmp_path, [auth], ["ai-agents", "other"], deleted=[grok], take_deleted=True)
+    assert got == [auth] and warning == f"1 file(s) with sign-ins or keys of AI apps not collected (the target ai-agents-keys takes them): {grok} (deleted)"
+    (tmp_path / "b").mkdir()
+    assert _collect(tmp_path / "b", [auth, grok], ["other"]) == ([auth], "")
+    (tmp_path / "d").mkdir()
+    assert _collect(tmp_path / "d", [auth], ["other", "ai-agents"]) == ([auth], "")
+    (tmp_path / "c").mkdir()
+    warning = _collect(tmp_path / "c", [f"{HOME}/.kimi-code/credentials/{n}\u202e" for n in range(12)])[1]
+    assert warning.startswith("12 file(s)") and warning.endswith(", ...") and warning.count("credentials/") == 10 and "\u202e" not in warning
+
+
+def test_a_file_too_large_and_a_key_are_both_told_of(tmp_path):
+    index = _index(tmp_path, {f"{HOME}/.claude/history.jsonl": (50, 1, 1), f"{HOME}/.codex/auth.json": (5, 1, 1)})
+    opts = types.SimpleNamespace(target=["ai-agents"], deleted=False, no_streams=True, max_size=10)
+    warning = ops.select_collect(_session(index), opts)[3]
+    assert "history.jsonl. 1 file(s) with sign-ins" in warning
+
+
+def test_on_ext_capital_letters_count(tmp_path):
+    assert _collect(tmp_path, ["/home/ann/.claude/history.jsonl", "/home/ann/.Claude/history.jsonl"], fs_type="ext")[0] == ["/home/ann/.claude/history.jsonl"]
+
+
+def test_a_path_finds_the_same_patterns_as_when_each_is_tried():
+    """Also with letters that a regular expression takes as equal and lower() does not."""
+    paths = [_example(place.path) for app in APPS for place in app.places]
+    paths += ["/Windows/System32/config/SAM", "/WINNT/system32/config/sam.log", "/Windows.old/Users/ann/NTUSER.DAT", "/$Extend/$UsnJrnl", "/home/ann/.ssh/id", "/",
+              "/U\u017fers/ann/NTU\u017fER.DAT", "/U\u017fers/ann/.s\u017fh/id", "/home/ann/.\u212aimi-code/logs/x", "/Users/ann/.\u212aimi-code/logs/x", "/var/log/a/b", "/Users/\u00e9/.codex/auth.json"]
+    for insensitive in (True, False):
+        for name, target in targets.TARGETS.items():
+            matcher = targets.Matcher(target["patterns"], insensitive)
+            each = [(at, *targets.compile_pattern(pattern, insensitive)) for at, pattern in enumerate(target["patterns"])]
+            for path in [*paths, *(path.upper() for path in paths)]:
+                assert matcher.of(path) == [(at, stream) for at, regex, stream in each if regex.fullmatch(path)], (name, path)
+
+
+def test_what_a_large_set_did_not_find_is_counted_and_not_written_out():
+    said = targets.unmatched(["ai-agents", "windows"], [({"path": f"{HOME}/.claude/history.jsonl", "id": 1}, "")], True)
+    count = len(targets.TARGETS["ai-agents"]["patterns"])
+    assert said[0] == f"ai-agents: {count - 1} of its {count} patterns (`cdexp collect --list --verbose` shows them)" and len(said) == 2
+
+
+def test_neither_set_is_taken_unasked():
+    assert not any("ai-agents" in name for names in targets.DEFAULTS.values() for name in names)

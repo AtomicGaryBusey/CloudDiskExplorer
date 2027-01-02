@@ -2155,9 +2155,10 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
     if not names:
         raise SystemExit(f"no default targets for {session.volume.fs_type}; pass -t (see --list)")
     case_insensitive = session.case_insensitive
+    apart: list = []
     try:
         selected = list(targets.select(session.index, names, case_insensitive, include_deleted=opts.deleted,
-                                       listed_streams=session.volume.fs_type in ("apfs", "hfs")))
+                                       listed_streams=session.volume.fs_type in ("apfs", "hfs"), apart=apart))
         if not opts.no_streams:  # e.g. Zone.Identifier on downloads, or data hidden in a stream
             expanded, seen = [], set()
             for entry, stream in selected:
@@ -2190,6 +2191,10 @@ def select_collect(session, opts) -> tuple[list[str], list, int, str]:
         shown = ", ".join(cli._printable(e["path"] + (f":{st}" if st else "")) for e, st in skipped[:10])
         warning = (f"{len(skipped)} file(s) larger than {cli._size(limit)} not collected (--max-size raises the "
                    f"limit): {shown}{', ...' if len(skipped) > 10 else ''}")
+    if apart:
+        shown = ", ".join(cli._printable(e["path"]) + (" (deleted)" if e["deleted"] else "") for e in apart[:10])
+        warning += (". " if warning else "") + (f"{len(apart)} file(s) with sign-ins or keys of AI apps not collected (the target ai-agents-keys takes "
+                                                f"them): {shown}{', ...' if len(apart) > 10 else ''}")
     total = sum(targets.item_size(e, st, size_of) for e, st in selected)
     return names, selected, total, warning
 

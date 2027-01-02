@@ -88,7 +88,7 @@ def test_collect_on_apfs_uses_listed_streams(monkeypatch):
 
     seen = {}
 
-    def select(index, names, case_insensitive, include_deleted=False, listed_streams=False):
+    def select(index, names, case_insensitive, include_deleted=False, listed_streams=False, apart=None):
         seen.update(names=names, listed_streams=listed_streams)
         return iter(())
 

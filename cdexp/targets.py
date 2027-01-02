@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 import re
 
+from . import aitargets
+
 # The places that one name stands for in a pattern. Windows keeps an account's files in several: a user's, a service's and SYSTEM's
 # profile, each of them also in the older installation that an upgrade leaves, and elsewhere on Windows XP. "" is no folder at all
 GROUPS = {
@@ -277,6 +279,14 @@ TARGETS: dict[str, dict] = {
     },
 }
 
+_AI, _AI_KEYS = aitargets.patterns()
+TARGETS["ai-agents"] = {
+    "description": "AI agents and AI apps on any system: sessions, prompts, copies of changed files, settings, rules and skills, schedules, logs. "
+                   "Not their sign-ins and keys",
+    "patterns": _AI, "apart": "ai-agents-keys"}
+TARGETS["ai-agents-keys"] = {"description": "The files with the sign-ins and keys of AI agents and AI apps", "patterns": _AI_KEYS}
+MANY = 100                      # patterns: a message counts more than these, and does not write them out
+
 # Collect copies files larger than this only when asked (--max-size): /tmp/** and $Recycle.Bin/** are writable by
 # any user of the system, and a sparse file there can declare terabytes that would be written out as zeros.
 MAX_FILE_SIZE = 16 << 30
@@ -331,12 +341,37 @@ def unmatched(names: list[str], selected: list, case_insensitive: bool) -> list[
     said = []
     for name in names:
         patterns = TARGETS[name]["patterns"]
-        none = [p for p, (regex, stream) in ((p, compile_pattern(p, case_insensitive)) for p in patterns)
-                if not any((not stream or stream == st) and regex.fullmatch(e["path"]) for e, st in selected)]
+        matcher, met = Matcher(patterns, case_insensitive), set()
+        for entry, taken in selected:
+            met.update(at for at, stream in matcher.of(entry["path"]) if not stream or stream == taken)
+        none = [pattern for at, pattern in enumerate(patterns) if at not in met]
         if none:
             said.append(f"{name}: {len(none)} of its {len(patterns)} patterns" + (
-                "" if len(none) == len(patterns) else f" ({', '.join(none)})"))
+                "" if len(none) == len(patterns) else " (`cdexp collect --list --verbose` shows them)" if len(patterns) > MANY else f" ({', '.join(none)})"))
     return said
+
+
+class Matcher:
+    """The patterns (in ASCII) that a path is of. Each pattern waits under the longest name in it that is written out, so that a path is compared with the
+    few that it can be of: one set has hundreds of patterns, and a volume millions of paths."""
+
+    def __init__(self, patterns: list[str], case_insensitive: bool):
+        self.all = []
+        self.by_name: dict[str, list] = {}
+        for at, pattern in enumerate(patterns):
+            one = (at, *compile_pattern(pattern, case_insensitive))
+            self.all.append(one)
+            head, _, last = pattern.rpartition("/")
+            names = [name for name in (*head.split("/"), last.partition(":")[0]) if name and not re.search(r"[*?{]", name)]
+            self.by_name.setdefault(max(names, key=len).lower() if names else "", []).append(one)
+
+    def of(self, path: str):
+        """(the number of the pattern, its stream) for each, in their order."""
+        if path.isascii():
+            one = sorted((one for name in {*path.lower().split("/")} for one in self.by_name.get(name, ())), key=lambda one: one[0])
+        else:                           # re takes some letters as equal that lower() does not: K and the Kelvin sign
+            one = self.all
+        return [(at, stream) for at, regex, stream in one if regex.fullmatch(path)]
 
 
 def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, str]:
@@ -355,27 +390,38 @@ def compile_pattern(pattern: str, case_insensitive: bool) -> tuple[re.Pattern, s
 
 
 def select(index, names: list[str], case_insensitive: bool, include_deleted: bool = False,
-           listed_streams: bool = False):
+           listed_streams: bool = False, apart: list | None = None):
     """Yield (entry, stream) for every file matching the named targets, each at most once.
+
+    What a target leaves to another that was not named (`apart`: the keys of AI apps) is not taken, unless a third one takes it, and its
+    entries are put in the list `apart`.
 
     listed_streams: a pattern's stream is taken only from entries whose index lists it (HFS+ and APFS, where the
     index lists every extended attribute; NTFS leaves system files' streams such as $UsnJrnl:$J out)."""
-    compiled = []
+    wanted, left, others = [], [], set()
     for name in names:
         if name not in TARGETS:
             raise KeyError(f"unknown target {name!r}; available: {', '.join(TARGETS)}")
-        compiled.extend(compile_pattern(p, case_insensitive) for p in TARGETS[name]["patterns"])
+        if other := TARGETS[name].get("apart"):           # when it is named too, it takes them itself
+            left += TARGETS[other]["patterns"]
+            others.update(range(len(wanted), len(wanted) + len(TARGETS[name]["patterns"])))
+        wanted += TARGETS[name]["patterns"]
+    matcher, left = Matcher(wanted, case_insensitive), Matcher(left, case_insensitive)
     from .files import exported_as_file
 
     seen = set()
     for entry in index.timeline(include_deleted=include_deleted):
         if not exported_as_file(entry):
             continue
-        for regex, stream in compiled:
-            if regex.fullmatch(entry["path"]):
-                if stream and listed_streams and stream not in json.loads(entry["streams"] or "{}"):
-                    continue
-                key = (entry["id"], stream)
-                if key not in seen:
-                    seen.add(key)
-                    yield entry, stream
+        found = matcher.of(entry["path"])
+        if left.all and left.of(entry["path"]):
+            found = [one for one in found if one[0] not in others]
+            if not found and apart is not None:
+                apart.append(entry)
+        for _, stream in found:
+            if stream and listed_streams and stream not in json.loads(entry["streams"] or "{}"):
+                continue
+            key = (entry["id"], stream)
+            if key not in seen:
+                seen.add(key)
+                yield entry, stream
