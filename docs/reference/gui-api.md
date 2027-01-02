@@ -472,6 +472,7 @@ A flag says that this server has something that the first API did not have. Read
 | `browser-visit-source` | `browser-history` rows' `visit_source` and `from_device`, and `summary.visit_sources` |
 | `browser-copied-by` | `browser-history` reads the copy of a person's history that Cursor can leave: `copied_by`, with `same_as` where a history read here has the event too, and `summary.program_copies` and `summary.only_in_program_copies` |
 | `browser-page-use` | `browser-history`'s kind `use`, its columns `seconds_open`, `seconds_viewed`, `key_presses`, `seconds_typing`, and `seconds_scrolling`, and `summary.uses` and `summary.uses_without_visit` |
+| `browser-safari-tabs` | Kind `tab` of `browser-history` has the tabs of Safari. `from_device` is then the ID of a device of the same iCloud account, and `state` has its name |
 | `browser-tabs` | `browser-history`'s kind `tab`, its columns `in_history` and `conversation`, and `summary.tab_pages` and `summary.tab_pages_not_in_history` |
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
 | `mail-sender-address` | `mail` rows have `sender_address`: the address of the sender. It is empty when the `From` header of an mbox, `.eml` or Maildir message has no address that cdexp can read, and `null` when the store gives none. In an Outlook store, it can be an Exchange address, which has no `@`. `sender` is the name that the sender wrote, and can be the address of a different person |

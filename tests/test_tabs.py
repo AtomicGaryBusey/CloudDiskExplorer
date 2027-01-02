@@ -1,12 +1,14 @@
 """The tabs of a browser's session files (cdexp/tabs.py), on made-up sessions."""
 
+import datetime
 import json
+import plistlib
 import sqlite3
 
 import pytest
 
 from cdexp import browsers, ops, tabs
-from test_browsers import UNIX, _opts, _session, make_chrome, make_firefox
+from test_browsers import UNIX, _opts, _session, make_chrome, make_firefox, make_safari
 
 PROFILE = "/home/ann/.mozilla/firefox/x.default"
 MAIN, BACKUPS = f"{PROFILE}/sessionstore.jsonlz4", f"{PROFILE}/sessionstore-backups"
@@ -387,3 +389,109 @@ def test_a_session_file_that_is_too_large_is_not_read(tmp_path, monkeypatch):
     monkeypatch.setattr(files, "stream", lambda *a: pytest.fail("it was read"))
     result = ops.run_browser_history(session, test_browsers._opts(kinds=["tab"]), lambda m: None)
     assert list(result.rows) == [] and any("larger than 40" in note for note in result.notes)
+
+
+# -- Safari ----------------------------------------------------------------------------------------------------------
+
+LIBRARY = "/Users/ann/Library/Safari"
+CONTAINER = "/Users/ann/Library/Containers/com.apple.Safari/Data/Library/Safari"
+MAC = UNIX - 978307200
+
+
+def day(after=0):
+    return datetime.datetime(1970, 1, 1) + datetime.timedelta(seconds=UNIX + after)
+
+
+def database(path, *tables) -> bytes:
+    """A database of (name, columns, rows) tables."""
+    db = sqlite3.connect(path)
+    for name, columns, rows in tables:
+        db.execute(f"CREATE TABLE {name} ({columns})")
+        db.executemany(f"INSERT INTO {name} VALUES ({','.join('?' * len(columns.split(',')))})", rows)
+    db.commit()
+    db.close()
+    return path.read_bytes()
+
+
+def of_safari(data, path):
+    notes = []
+    kind, events = browsers.read(data, None, notes, path=path)
+    assert kind == "safari-tabs"
+    return [(e.url, e.title, e.time_ns and e.time_ns // 10**9 - UNIX, e.last_ns and e.last_ns // 10**9 - UNIX, e.end_ns and e.end_ns // 10**9 - UNIX, e.state) for e in events], notes
+
+
+def bookmarks(path, rows) -> bytes:
+    return database(path, ("bookmarks", "id INTEGER PRIMARY KEY, parent INTEGER, title TEXT, url TEXT, date_closed REAL, deleted INTEGER, extra_attributes BLOB, local_attributes BLOB", rows))
+
+
+def test_the_tabs_of_safari(tmp_path):
+    own = plistlib.dumps({"LastVisitTime": day(5), "DateClosed": day(9)}, fmt=plistlib.FMT_BINARY)
+    rows, notes = of_safari(bookmarks(tmp_path / "a", [
+        (1, 0, "Recipes  and\nmore", "", 0, 0, None, None), (2, 0, "private", None, None, 0, None, None), (3, 2, "Group", None, None, 0, None, None),
+        (4, 1, "open", "https://open.test/", 0, 0, None, own), (5, 1, "closed", "https://closed.test/", MAC + 7.0, 0, None, own), (6, 3, "secret", "https://private.test/", None, 0, None, None),
+        (7, 99, "x", "https://gone.test/", None, 1, plistlib.dumps({"DateLastViewed": day(6)}), b""), (8, 8, "loop", "https://loop.test/", None, 0, None, b"bplist00damaged")]), f"{CONTAINER}/SafariTabs.db")
+    assert rows == [("https://open.test/", "open", 5, None, 9, "tab, in 'Recipes and more'"), ("https://gone.test/", "x", 6, None, None, "tab; marked as deleted"),
+                    ("https://closed.test/", "closed", 7, 5, None, "closed tab, in 'Recipes and more'"), ("https://private.test/", "secret", None, None, None, "tab of a private window, in 'Group'"),
+                    ("https://loop.test/", "loop", None, None, None, "tab")]
+    assert notes == ["the attributes of 1 of its tabs could not be read (damaged, or too large): their times are not given"]
+
+
+def test_groups_in_a_ring_and_long_names(tmp_path):
+    rows, _ = of_safari(bookmarks(tmp_path / "a", [(1, 2, "a" * 1000, None, 0, 0, None, None), (2, 1, "b", None, 0, 0, None, None), (3, 1, "t", "https://a.test/", 0, 0, None, None)]), f"{CONTAINER}/SafariTabs.db")
+    assert rows[0][5] == f"tab, in '{'a' * tabs.MAX_NAME}'"
+
+
+def test_the_tabs_of_other_devices(tmp_path):
+    data = database(tmp_path / "a", ("cloud_tab_devices", "device_uuid TEXT, device_name TEXT", [("U1", "Ann's phone")]),
+                    ("cloud_tabs", "tab_uuid TEXT, device_uuid TEXT, title TEXT, url TEXT, last_viewed_time REAL", [("t", "U1", "a", "https://a.test/", MAC + 3.0), ("u", "U2", "b", "https://b.test/", None)]))
+    rows, notes = of_safari(data, f"{CONTAINER}/CloudTabs.db")
+    assert rows == [("https://a.test/", "a", 3, None, None, 'tab that iCloud lists for the device "Ann\'s phone"'), ("https://b.test/", "b", None, None, None, "tab that iCloud lists for a device with no name here")]
+    assert notes == [] and [e.from_device for e in browsers.read(data, None, [], path=f"{CONTAINER}/CloudTabs.db")[1]] == ["U1", "U2"]
+
+
+def test_closed_tabs_and_the_last_session():
+    tab_ = {"TabURL": "https://a.test/", "TabTitle": "a", "LastVisitTime": day(1), "DateClosed": day(2)}
+    state = {"ClosedTabOrWindowPersistentStates": [{"PersistentStateType": 0, "PersistentState": tab_},
+             {"PersistentStateType": 1, "PersistentState": {"IsPrivateWindow": True, "DateClosed": day(4), "TabStates": [{"TabURL": "https://b.test/", "TabTitle": 5}, "odd"]}}, "odd", {"PersistentState": {}}]}
+    rows, notes = of_safari(plistlib.dumps(state, fmt=plistlib.FMT_BINARY), f"{LIBRARY}/RecentlyClosedTabs.plist")
+    assert rows == [("https://a.test/", "a", 2, 1, None, "closed tab"), ("https://b.test/", None, 4, None, None, "tab of a closed private window")]
+    assert notes == ["2 of its entries could not be read as a tab or a window"]
+    rows, notes = of_safari(plistlib.dumps({"SessionWindows": [{"TabStates": [tab_]}]}), f"{LIBRARY}/LastSession.plist")
+    assert rows == [("https://a.test/", "a", 1, None, 2, "tab of the last session")] and notes == []
+
+
+def test_the_tabs_of_ios(tmp_path):
+    data = database(tmp_path / "a", ("tabs", "title TEXT, url TEXT, last_viewed_time REAL, private_browsing INTEGER", [("a", "https://a.test/", MAC + 1.0, 0), ("b", "https://b.test/", MAC + 2.0, 1)]))
+    rows, _ = of_safari(data, "/private/var/mobile/Containers/Data/Application/X/Library/Safari/BrowserState.db")
+    assert [(r[2], r[5]) for r in rows] == [(1, "tab"), (2, "tab of a private window")]
+
+
+@pytest.mark.parametrize("name, data, said", [("RecentlyClosedTabs.plist", b"bplist00xx", "cannot be read"), ("LastSession.plist", plistlib.dumps([1]), "cannot be read as one of Safari's tabs"),
+                                              ("SafariTabs.db", b"", "empty file"), ("CloudTabs.db", b"x" * 200, "not a SQLite database")])
+def test_damaged_files_of_safari_say_so(name, data, said):
+    rows, notes = of_safari(data, f"{CONTAINER}/{name}")
+    assert rows == [] and len(notes) == 1 and said in notes[0]
+
+
+def test_attributes_have_a_limit_for_all_tabs_together(tmp_path, monkeypatch):
+    own = plistlib.dumps({"LastVisitTime": day(5)}, fmt=plistlib.FMT_BINARY)
+    data = bookmarks(tmp_path / "a", [(n, 0, "t", f"https://{n}.test/", 0, 0, None, own) for n in range(1, 4)])
+    monkeypatch.setattr(tabs, "MAX_SESSION", 2 * len(own))
+    rows, notes = of_safari(data, f"{CONTAINER}/SafariTabs.db")
+    assert [r[2] for r in rows] == [5, 5, None] and notes[0].startswith("the attributes of 1 of its tabs")
+
+
+def test_safari_in_the_analysis(tmp_path, monkeypatch):
+    make_safari(tmp_path / "h")
+    shut = {"ClosedTabOrWindowPersistentStates": [{"PersistentState": {"TabURL": "https://closed.test/", "DateClosed": day(7)}}]}
+    cloud = database(tmp_path / "c", ("cloud_tab_devices", "device_uuid TEXT, device_name TEXT", [("U1", "one"), ("U2", "two")]),
+                     ("cloud_tabs", "device_uuid TEXT, title TEXT, url TEXT, last_viewed_time REAL", [("U1", "a", "https://same.test/", None), ("U2", "a", "https://same.test/", None)]))
+    files = {f"{LIBRARY}/History.db": (tmp_path / "h").read_bytes(), f"{LIBRARY}/RecentlyClosedTabs.plist": plistlib.dumps(shut), f"{CONTAINER}/CloudTabs.db": cloud,
+             f"{CONTAINER}/SafariTabs.db": bookmarks(tmp_path / "b", [(1, 0, "c", "https://closed.test/", MAC + 7.0, 0, None, None), (2, 0, "s", "https://same.test/", 0, 0, None, None)]),
+             "/Users/ann/Documents/SafariTabs.db": b"x"}
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, files), _opts(kinds=["tab"]), lambda m: None)
+    rows = list(result.rows)
+    assert {(r["browser"], r["user"], r["profile"], r["in_history"]) for r in rows} == {("Safari", "ann", "Safari", None)} and len(rows) == 5
+    assert [bool(r["same_as"]) for r in rows if r["url"] == "https://closed.test/"] == [False, True]           # one tab, in two files
+    assert not any(r["same_as"] for r in rows if r["url"] == "https://same.test/")           # three devices' tabs of one page
+    assert result.summary["tab_pages"] == 4 and result.summary["tab_pages_not_in_history"] == 0

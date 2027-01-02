@@ -989,7 +989,8 @@ def run_browser_history(session, opts, log) -> Result:
     else:
         for row in index.db.execute("SELECT * FROM entries WHERE kind = 'file' AND name COLLATE NOCASE IN "
                                     "('History', 'places.sqlite', 'History.db', 'WebCacheV01.dat', 'index.dat', 'history.sqlite', "
-                                    "'sessionstore.jsonlz4', 'recovery.jsonlz4', 'recovery.baklz4', 'previous.jsonlz4', 'browser-sidebar-page-states.json') OR kind = 'file' AND name LIKE 'upgrade.jsonlz4-%' OR kind = 'file' AND name COLLATE NOCASE IN "
+                                    "'sessionstore.jsonlz4', 'recovery.jsonlz4', 'recovery.baklz4', 'previous.jsonlz4', 'browser-sidebar-page-states.json', "
+                                    "'SafariTabs.db', 'CloudTabs.db', 'BrowserState.db', 'RecentlyClosedTabs.plist', 'LastSession.plist') OR kind = 'file' AND name LIKE 'upgrade.jsonlz4-%' OR kind = 'file' AND name COLLATE NOCASE IN "
                                     "('Current Session', 'Last Session', 'Current Tabs', 'Last Tabs') OR kind = 'file' AND (name LIKE 'Session_%' OR name LIKE 'Tabs_%' OR name LIKE 'Apps_%')"):
             if browsers.browser_of(row["path"]) is None and not (row["name"].lower() == "history" and _in_a_profile(index, row) or
                                                                  tabs.CHROMIUM.search(row["path"]) and _in_a_profile(index, {"parent_path": tabs.profile_of(row["path"])})):
@@ -1182,7 +1183,7 @@ def run_browser_history(session, opts, log) -> Result:
         for path, row in sorted(found.items(), key=order):
             told = []
             try:
-                limit = tabs.MAX_SESSION if tabs.is_session(path) else browsers.MAX_DATABASE
+                limit = tabs.MAX_SESSION if tabs.is_session(path) and not path.lower().endswith(".db") else browsers.MAX_DATABASE
                 if (row["size"] or 0) > limit:
                     raise ValueError(f"{row['size']} bytes, larger than {limit}")
                 data = b"".join(files.stream(session.volume, session.disk, row))
@@ -1200,6 +1201,7 @@ def run_browser_history(session, opts, log) -> Result:
                     for e in events:
                         if e.kind == "visit":
                             visited.put(hash((tabs.profile_of(path).lower(), e.url)), True)
+                if of_tabs:
                     events = [e for e in events if e.kind in kinds]
             except Exception as exc:      # browsers.read notes what it can't read; this is a last resort
                 problems.append(f"{cli._printable(path)}: not read: {cli._printable(failed_because(exc))}")
@@ -1233,7 +1235,7 @@ def run_browser_history(session, opts, log) -> Result:
             of_profile = (copy[0] if copy else path).lower()
             program, account = browsers.copied_by(path), browsers.user_of(path)
             browser = f"{'Firefox' if kind == 'firefox' else 'Chromium-based' if kind == 'chromium' else 'unknown'} ({browser})" if program else browser
-            session_file = kind in ("firefox-session", "chromium-session", "codex-pages")            # several hold the same tabs
+            session_file = kind in ("firefox-session", "chromium-session", "codex-pages", "safari-tabs")            # several hold the same tabs
             if session_file:
                 of_profile = tabs.profile_of(path).lower()
             places = [(False, of_profile)] if (of_profile in copied or session_file) and not program else []
@@ -1243,7 +1245,7 @@ def run_browser_history(session, opts, log) -> Result:
                     if e.time_ns is None and not session_file:
                         continue
                     for place in places:
-                        key = hash((place, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
+                        key = hash((place, e.kind, e.url, e.time_ns, e.download_path, e.search_terms, e.from_device if e.kind == "tab" else None))
                         if (program or (copy or session_file) and not place[0]) and id(e) not in in_newer and (where := in_profile.get(key, path)) != path:
                             in_newer[id(e)] = where, None
                             older[e.kind] += not program and not session_file
@@ -1409,7 +1411,8 @@ def run_browser_history(session, opts, log) -> Result:
             result.summary["tab_pages"], result.summary["tab_pages_not_in_history"] = open_pages
             result.notes.append(f"{open_pages[0]} page(s) of tabs that were open, or closed a short time before (kind tab; state says which). In a Chromium browser the time is that of the page, "
                                 "and last_time when the tab was closed or last in front. In Firefox a tab has a time for the page that it showed only: when it was last in front, or closed. "
-                                "Private windows are not there. More than one of its files can have the same tab: the others have same_as"
+                                "Safari gives one page for each tab, and can name a private window or a device of the same iCloud account in state; its tabs are not compared with its history. "
+                                "The files of Firefox and Chromium have no private windows. More than one of its files can have the same tab: the others have same_as"
                                 + (f". {open_pages[1]} of these pages have no visit in the history of their profile (in_history false): those visits were removed, became old, or were not recorded" if open_pages[1] else ""))
         if used[0]:
             result.summary["uses"], result.summary["uses_without_visit"] = used

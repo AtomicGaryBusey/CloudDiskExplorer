@@ -197,6 +197,8 @@ def browser_of(path: str, profile: bool = False) -> str | None:
     name = lower.rsplit("/", 1)[-1]
     if tabs.CODEX.search(path):
         return "Codex"
+    if tabs.SAFARI.search(path):
+        return "Safari"
     if name == "history":
         known = next((browser for fragment, browser in CHROMIUM_VENDORS if fragment in lower), None)
         if known is None and (app := ANDROID.search(lower)):        # an app that is not listed here is read too, by its package's name
@@ -456,7 +458,7 @@ def family(db, notes: list[str]) -> str | None:
 
 def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS, path: str = "") -> tuple[str | None, list[Event]]:
     """The events of one history database (and its log), sorted by time, and which kind of history it is. `path` is
-    needed for a session file of Chromium, whose name says what its records are, and for the pages of Codex. What
+    needed for a session file of Chromium, whose name says what its records are, and for the files of Codex and Safari. What
     cannot be read goes in `notes`; nothing raises."""
     wanted = set(kinds)
     derive = "search" in wanted                   # searches decoded from visits' URLs need the visits read
@@ -478,6 +480,12 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS, path: st
         except Exception as exc:
             notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
             return "codex-pages", []
+    if tabs.SAFARI.search(path):
+        try:
+            return "safari-tabs", _finish(tabs.safari(data, wal, path, notes), wanted, False)
+        except Exception as exc:
+            notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+            return "safari-tabs", []
     if data.startswith(tabs.SNSS):
         try:
             return "chromium-session", _finish(tabs.chromium(data, notes, "tabs" in path.rsplit("/", 1)[-1].lower()), wanted, False)

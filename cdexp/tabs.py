@@ -11,6 +11,10 @@ does it, with one difference: a page that the log took out of a tab again is giv
 
 Codex, the app for an AI agent, has a browser beside its chats, and keeps in browser-sidebar-page-states.json which pages were open in which conversation. What it holds was read
 from the app's own check of it (version 26.1218), not seen in use: what is around the pages, and whether a time is a number or a text, is not known, so each form is taken.
+
+Safari (fields as macOS 27.3.1 has them, their meaning as mac_apt and iLEAPP take it; Apple documents none): SafariTabs.db has its tabs, CloudTabs.db those that iCloud lists for the
+devices of the account, RecentlyClosedTabs.plist those closed a short time before. LastSession.plist is of older ones, BrowserState.db of iOS. The pages before and after the one that
+a tab showed are in data of their own (SessionState), which is not read.
 """
 
 from __future__ import annotations
@@ -30,6 +34,11 @@ MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 FIREFOX = re.compile(r"/(?:sessionstore\.jsonlz4|sessionstore-backups/(?:recovery\.(?:jsonlz4|baklz4)|previous\.jsonlz4|upgrade\.jsonlz4-[^/]*))$", re.IGNORECASE)
 CHROMIUM = re.compile(r"/(?:sessions(?:_encrypted)?/(session|tabs|apps)_([0-9]{1,20})|(current|last) (session|tabs))$", re.IGNORECASE)
 CODEX = re.compile(r"/browser-sidebar-page-states\.json$", re.IGNORECASE)
+# of Safari, in the folder of the app's container too
+SAFARI = re.compile(r"/library/safari/(safaritabs\.db|cloudtabs\.db|browserstate\.db|recentlyclosedtabs\.plist|lastsession\.plist)$", re.IGNORECASE)
+CONTAINER = re.compile(r"/library/containers/com\.apple\.safari/data(?=/library/safari$)", re.IGNORECASE)
+MAX_ATTRIBUTES = 1 << 20        # bytes of one tab's attributes
+MAX_NAME = 200                  # signs given of a tab group's or a device's name, which stands in each of its rows
 SNSS = b"SNSS"
 PAGE, WINDOW_OF, PRUNED_BACK, SELECTED, PRUNED_FRONT, CLOSED, WINDOW_CLOSED, LAST_ACTIVE, PRUNED = 6, 0, 5, 7, 11, 16, 17, 21, 24        # Session_'s commands
 CLOSED_PAGE, RESTORED, OLD_CLOSED_WINDOW, CLOSED_TAB, CLOSED_WINDOW = 1, 2, 3, 4, 9           # those of Tabs_
@@ -48,12 +57,12 @@ def rank(path: str) -> int:
 
 def profile_of(path: str) -> str:
     """The folder of the profile that a session file is of."""
-    folder = path.rsplit("/", 1)[0]
+    folder = CONTAINER.sub("", path.rsplit("/", 1)[0])
     return folder.rsplit("/", 1)[0] if folder.lower().endswith(("/sessionstore-backups", "/sessions", "/sessions_encrypted")) else folder
 
 
 def is_session(path: str) -> bool:
-    return bool(FIREFOX.search(path) or CHROMIUM.search(path) or CODEX.search(path))
+    return bool(FIREFOX.search(path) or CHROMIUM.search(path) or CODEX.search(path) or SAFARI.search(path))
 
 
 class _Full(Exception):
@@ -383,4 +392,121 @@ def firefox(data: bytes, notes: list[str]) -> list:
     held = [name for name, there in (("cookies", bool(state.get("cookies"))), ("text typed in forms or in the address bar", left["forms"])) if there]
     if held:
         notes.append(f"no value is shown of what else it holds: {' and '.join(held)}")
+    return events.items
+
+
+def _apple(value) -> int | None:
+    """A time of Safari's: a date of a property list, or seconds since 2001 (0: none)."""
+    from .browsers import mac_ns
+
+    if isinstance(value, datetime.datetime):
+        return (value.replace(tzinfo=None) - datetime.datetime(1970, 1, 1)) // datetime.timedelta(microseconds=1) * 1000
+    return mac_ns(value) if value else None
+
+
+def _named(value) -> str:
+    return " ".join(str(value or "").split())[:MAX_NAME]
+
+
+def safari(data: bytes, wal: bytes | None, path: str, notes: list[str]) -> list:
+    """An event of kind tab for each tab of one of Safari's files."""
+    from . import browsers, plists
+
+    events = Capped(MAX_PAGES)
+    left = {"bytes": MAX_SESSION, "attributes": 0, "odd": 0}
+
+    def add(what: str, url, title, closed=None, seen=None, **more) -> None:
+        if isinstance(url, str) and url:
+            events.add(browsers.Event("tab", closed or seen, url=url, title=title if isinstance(title, str) else None, state=what, last_ns=seen if closed else None, **more))
+
+    def attributes(blob) -> dict:
+        if not isinstance(blob, bytes) or not blob:
+            return {}
+        if len(blob) > min(MAX_ATTRIBUTES, left["bytes"]):
+            left["attributes"] += 1
+            return {}
+        left["bytes"] -= len(blob)
+        try:
+            found = plists.loads(blob)
+        except Exception:           # noqa: BLE001 - a damaged one
+            found = None
+        if not isinstance(found, dict):
+            left["attributes"] += 1
+            return {}
+        return found
+
+    name = path.rsplit("/", 1)[-1].lower()
+    if name.endswith(".plist"):
+        try:
+            state = plists.loads(data)
+        except Exception as exc:            # noqa: BLE001
+            notes.append(f"its property list cannot be read ({type(exc).__name__}: {exc})"[:300])
+            return []
+        closed_ones = name.startswith("recently")
+        held = state.get("ClosedTabOrWindowPersistentStates" if closed_ones else "SessionWindows") if isinstance(state, dict) else None
+        if not isinstance(held, list):
+            notes.append("its property list cannot be read as one of Safari's tabs")
+            return []
+        for one in held:
+            one = one.get("PersistentState") if closed_ones and isinstance(one, dict) else one
+            if not isinstance(one, dict):
+                left["odd"] += 1
+                continue
+            private = one.get("IsPrivateWindow") is True
+            window = isinstance(one.get("TabStates"), list)
+            if not window and not one.get("TabURL"):
+                left["odd"] += 1
+            for tab in _list(one["TabStates"]) if window else [one]:
+                when = _apple(tab.get("DateClosed"))
+                if closed_ones:
+                    add(f"tab of a closed {'private ' if private else ''}window" if window else "closed tab" + (" of a private window" if private else ""), tab.get("TabURL"), tab.get("TabTitle"), when or _apple(one.get("DateClosed")), _apple(tab.get("LastVisitTime")))
+                else:
+                    add("tab of the last session" + (", of a private window" if private else ""), tab.get("TabURL"), tab.get("TabTitle"), None, _apple(tab.get("LastVisitTime")), end_ns=when)
+    else:
+        db = browsers.open_database(data, wal, notes)
+        if db is None:
+            return []
+        before = len(notes)
+        if name == "safaritabs.db":
+            rows = browsers._rows(db, "bookmarks", notes, ("id", "parent", "title", "url", "date_closed", "deleted", "extra_attributes", "local_attributes"))
+            above = {r.get("id"): (r.get("parent"), _named(r.get("title"))) for r in rows if not r.get("url")}           # groups, windows and profiles
+
+            def group(at) -> tuple[str, bool]:
+                """(the name of the group, whether it or one above it is that of private tabs)."""
+                first, private = above.get(at, (None, ""))[1], False
+                for _ in range(MAX_DEPTH):
+                    if at not in above:
+                        break
+                    at, title = above[at]
+                    private = private or title.lower() in ("private", "privatepinned")
+                return first, private
+
+            groups: dict = {}
+            for r in rows:
+                if not r.get("url"):
+                    continue
+                own, more = attributes(r.get("local_attributes")), attributes(r.get("extra_attributes"))
+                closed, parent = _apple(r.get("date_closed")), r.get("parent")
+                if parent not in groups:
+                    groups[parent] = group(parent)
+                title, private = groups[parent]
+                add(("closed tab" if closed else "tab") + (" of a private window" if private else "") + (f", in {title!r}" if title else "") + ("; marked as deleted" if r.get("deleted") else ""),
+                    r.get("url"), r.get("title"), closed, _apple(own.get("LastVisitTime")) or _apple(more.get("DateLastViewed")), end_ns=None if closed else _apple(own.get("DateClosed")))
+        elif name == "cloudtabs.db":
+            devices = {r.get("device_uuid"): _named(r.get("device_name")) for r in browsers._rows(db, "cloud_tab_devices", notes, ("device_uuid", "device_name"))}
+            for r in browsers._rows(db, "cloud_tabs", notes, ("device_uuid", "title", "url", "last_viewed_time")):
+                device = r.get("device_uuid")
+                add(f"tab that iCloud lists for the device {devices[device]!r}" if devices.get(device) else "tab that iCloud lists for a device with no name here",
+                    r.get("url"), r.get("title"), None, _apple(r.get("last_viewed_time")), from_device=_named(device) or None)
+        else:
+            for r in browsers._rows(db, "tabs", notes, ("title", "url", "last_viewed_time", "private_browsing")):
+                add("tab of a private window" if r.get("private_browsing") else "tab", r.get("url"), r.get("title"), None, _apple(r.get("last_viewed_time")))
+        if not events.items and len(notes) == before:
+            notes.append("no tab is in it")
+    if events.dropped:
+        notes.append(f"only the first {MAX_PAGES} pages read: {events.dropped} more are not given")
+    if left["attributes"]:
+        notes.append(f"the attributes of {left['attributes']} of its tabs could not be read (damaged, or too large): their times are not given")
+    if left["odd"]:
+        notes.append(f"{left['odd']} of its entries could not be read as a tab or a window")
     return events.items

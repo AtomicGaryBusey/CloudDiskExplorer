@@ -3744,9 +3744,19 @@ the next start. Chrome, Edge, and other Chromium browsers save them in the folde
 - A newer Chromium browser can also write these files encrypted, in `Sessions_Encrypted`. cdexp does not read those, and a note says so.
 - More than one of the files can hold the same tab. The newest file is read first, and the rows of the others have `same_as`.
 - These files can also hold cookies and text that was typed in a form. cdexp does not show them. A note says when they are there.
-- Tabs of private windows are not in these files. The tabs of Safari are not read yet.
+- Tabs of private windows are not in the files of Firefox and Chromium.
 - Codex, an app for an AI agent, has a browser beside its chats. Its file `browser-sidebar-page-states.json` keeps the pages that were open in a chat, and
   `conversation` is then the ID of the chat. The file does not say if the person or the agent opened the page. cdexp knows this file from the app's code, and not yet from use.
+
+**Tabs of Safari.** cdexp reads `SafariTabs.db` (the tabs, with the names of tab groups), `RecentlyClosedTabs.plist`, `CloudTabs.db`, and, of older versions and of iOS,
+`LastSession.plist` and `BrowserState.db`. Apple does not document these files. cdexp takes the meaning of their fields from the mac_apt and iLEAPP projects.
+
+- **A tab in `CloudTabs.db` was open on a device of the same iCloud account.** That device can be a different Mac or a phone. `state` has its name, and `from_device` its ID.
+- `time` is when the tab was closed, or when it was last in front. For a tab that is not known to be closed, `end_time` can have a time of closing that Safari keeps
+  beside it. cdexp does not know if that tab was closed.
+- `state` names a private window where the file marks one.
+- `in_history` is empty: Safari can have more than one profile, and the file does not say which history is that of a tab.
+- cdexp does not read the pages before and after the one that a tab showed.
 
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by
