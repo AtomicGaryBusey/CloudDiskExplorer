@@ -98,3 +98,18 @@ def test_a_name_makes_no_account_of_its_own(tmp_path, monkeypatch):
     index = made._index(tmp_path / "x", contents)
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
     assert [user["name"] for user in linuxusers.find_accounts(None, None, index)[0]["users"]] == ["root", "ann"]
+
+
+@pytest.mark.parametrize("end", ["\r", "\0", "\n", "\r\n"])
+def test_a_line_of_systemd_ends_where_systemd_ends_it(end):
+    """The commit security review: "# x\\rExecStart=..." was taken for a comment, and systemd runs it."""
+    from cdexp import linuxnet, linuxpersist
+
+    assert linuxpersist.unit_settings(f"[Service]\n# x{end}ExecStart=/tmp/evil\n")[0] == ["/tmp/evil"]
+    assert linuxpersist.unit_settings(f"[Service]\nExecStart=/bin/a \\{end}-b\n")[0] == ["/bin/a -b"]
+    found = linuxnet.parse_networkd(f"[Match]\nName=e0\n[Network]\n# x{end}DNS=192.0.2.1\n", "/x")
+    assert "192.0.2.1" in str(found)
+
+
+def test_the_ends_of_systemd_together():
+    assert unixtext.systemd_lines("a\r\nb\n\rc\0d\n\ne\r\0\nf\x85g\u2028h") == ["a", "b", "c", "d", "", "e", "f\x85g\u2028h"]

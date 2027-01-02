@@ -367,7 +367,7 @@ def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
     goes on in the next (systemd.syntax); ExecStart's lines are given as they are, the other Exec settings with
     their name (ExecStop=...)."""
     runs, runs_as, wanted, held, more = [], None, [], "", 0
-    lines = unixtext.lines(text)
+    lines = unixtext.systemd_lines(text)
     for number, raw in enumerate(lines + [""]):         # (one more turn, so a line continued to the file's end is
         last = number == len(lines)                     # still read: it was dropped, the second review of 2026-11-12)
         if not last and raw.lstrip().startswith(("#", ";")):

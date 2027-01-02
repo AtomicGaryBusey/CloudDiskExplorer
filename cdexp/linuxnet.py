@@ -350,7 +350,7 @@ def parse_networkd(text: str, source: str) -> dict | None:
     interface it matches, whether it takes DHCP, its addresses, gateway and DNS. None when it has no [Match] or
     [Network] section (not a .network file's shape)."""
     section, values = None, {}
-    for raw in text.split("\n"):
+    for raw in unixtext.systemd_lines(text):
         line = raw.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip().lower()
