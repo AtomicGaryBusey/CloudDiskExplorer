@@ -1,6 +1,7 @@
 """The character set that the examiner sets for old names (`cdexp encoding`): FAT's short names and labels, archives, discs without Joliet."""
 import io
 import json
+import types
 
 import pytest
 
@@ -250,6 +251,7 @@ def test_the_api(server, tmp_path):                                             
     assert "ÄÆù≡Æ.DOC" in names() and indexed()
     told = server.json("GET", vol_url("f", label, "encoding"))
     assert told["encoding"] is None and told["has_old_names"] and {"name": "cp866", "label": "DOS, Russian"} in told["encodings"]
+    assert told["text_encoding"] is None and told["text_encoding_source"] is None                     # no Windows or Linux is on it
     saved = cli.CONFIG / nameencoding.FILE
     assert server.json("POST", "/api/disks/f/encoding", {"encoding": "ibm866", "volume": label, "save": False}) == {"disk": "f", "volume": label, "encoding": "cp866", "saved": False}
     assert not saved.exists() and not indexed() and "ОТЧЁТ.DOC" in names() and indexed()
@@ -304,3 +306,25 @@ def test_a_deleted_raw_entry_and_a_label():
     assert lost["short_name"] == "?BCD.TXT"
     label = fatdirent.decode("東京データ".encode("cp932").ljust(11) + b"\x08" + bytes(20), 0, codec)[0]
     assert (label["kind"], label["short_name"]) == ("volume label", "東京データ")
+
+
+@pytest.mark.parametrize(("pages", "locale", "found"), [
+    ({"ansi": 1251, "source": "/SYSTEM", "basis": "system"}, ("koi8-r", "/etc/locale.conf"), ("cp1251", "/SYSTEM")),
+    ({"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}, ("koi8-r", "/etc/locale.conf"), ("koi8-r", "/etc/locale.conf")),
+    ({"ansi": 1251, "source": "/copy/SYSTEM", "basis": "copy"}, None, None), ({"ansi": 99999, "source": "/SYSTEM", "basis": "system"}, None, None), (None, None, None)])
+def test_the_character_set_of_text_for_the_viewer(monkeypatch, pages, locale, found):
+    from cdexp.gui import analysis, state
+
+    session = types.SimpleNamespace(code_pages=lambda: pages, locale=lambda: locale, _index=types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(1))))
+    closed = []
+    monkeypatch.setattr(analysis, "GuiSession", lambda volume: session)
+    assert state.VolumeState.text_encoding(None) == found and closed == [1]
+
+
+def test_no_character_set_of_text_without_an_index(monkeypatch):
+    from cdexp.gui import analysis, state
+
+    def not_indexed():
+        raise state.ApiError(409, "volume 0 is not indexed yet", "not_indexed")
+    monkeypatch.setattr(analysis, "GuiSession", lambda volume: types.SimpleNamespace(code_pages=not_indexed, _index=None))
+    assert state.VolumeState.text_encoding(None) is None

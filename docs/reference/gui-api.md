@@ -460,6 +460,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `text-encoding` | `text_encoding` of `GET .../encoding`: the character set of the disk's own system, which the viewer uses |
 | `search-encodings` | `encoding` of `grep` and `free-search`: words are found in old character sets too, by default in those of the disk's own system |
 | `old-texts` | `old_texts` in the summary of an analysis: text with no character set is read in the code page of the disk's Windows |
 | `system-code-pages` | `system`'s `code_pages` of a Windows |
@@ -1330,6 +1331,8 @@ The [character set of old names](../user-guide/cli.md#encoding) (feature `name-e
 
 - `GET`: `{"volume": "0", "encoding": "cp866", "has_old_names": true, "encodings": [{"name", "label"}]}`. `encoding` is `null` if none is set.
   `has_old_names` is `false` for a file system whose names are in Unicode: a character set changes nothing there. `encodings` has the usual ones.
+  With feature `text-encoding`, `text_encoding` is the character set of the text in files that is not in Unicode: the ANSI code page of the Windows on the disk, or
+  the character set of its Linux. `text_encoding_source` is the file that says so. Both are `null` if no system is known, or if the volume is not indexed.
 - `POST`: `{"encoding": "shift_jis", "volume": "0"}`. Without `volume`, for the whole disk. `"encoding": null` clears it. With `"save": false`, it
   lasts only while the server runs. Response: `{"disk", "volume", "encoding", "saved"}`, with the name that cdexp uses for it. `400 bad_encoding`.
 

@@ -7,6 +7,7 @@ import { api, hasResults, saveResult, type Job, type ResultFormat, type ResultPa
 import { ANALYSIS_TITLES } from "./AnalysisDialogs";
 import { CarvedViewer } from "./FileViewer";
 import { formatCount, printable } from "./format";
+import { PathText } from "./PathText";
 
 export interface ResultsTabState {
   id: string;
@@ -229,7 +230,7 @@ export function ResultsView({
                                         aria-label={`View ${text}`}>
                                   {text}
                                 </Button>
-                              ) : text}
+                              ) : <PathText path={text} />}
                             </td>
                           );
                         })}

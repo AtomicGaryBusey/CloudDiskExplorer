@@ -14,6 +14,7 @@ import {
 import { entryKey, type Entry } from "./api";
 import { isMenuShortcut, menuPoint, pointUnder, type MenuPoint } from "./ContextMenu";
 import { ambiguousName, displayName, formatBytes, formatTime, kindLabel, listedTime, printable, streamNoun } from "./format";
+import { PathText } from "./PathText";
 
 export type SortColumn = "name" | "size" | "mtime" | "btime" | "kind" | "deleted" | "path";
 export interface SortState {
@@ -158,7 +159,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
                 e.known_bad ? `matched a known-bad hash set: ${printable(e.known_bad)}` : "",
               ].filter(Boolean).join("\n")}
             >
-              {displayName(e.name)}
+              <bdi dir="ltr">{displayName(e.name)}</bdi>
               {e.stream && <span className="stream-suffix">:{printable(e.stream)}</span>}
             </span>
             {e.known_bad && (
@@ -177,7 +178,7 @@ export function FileGrid({ rows, sort, onSort, selected, onSelect, onOpen, onUp,
       },
     ];
     if (showPath)
-      cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={printable(e.path)}>{printable(e.path)}</span> });
+      cols.push({ id: "path", label: "Path", width: 380, render: (e) => <span title={printable(e.path)}><PathText path={printable(e.path)} /></span> });
     cols.push(
       {
         id: "size",

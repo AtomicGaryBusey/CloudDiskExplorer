@@ -831,6 +831,24 @@ class VolumeState:
             if session._index is not None:
                 session._index.db.close()
 
+    def text_encoding(self) -> tuple[str, str] | None:
+        """(the character set of text that is not in Unicode on this disk, the file that says so): its Windows' code page, else its Linux' locale. None where
+        no system is known, or the volume is not indexed. A copy of a registry does not count: whose it is is not known."""
+        from .. import codepages
+        from .analysis import GuiSession
+
+        session = GuiSession(self)
+        try:
+            pages = session.code_pages()
+            if pages and pages["basis"] == "system" and (codec := codepages.number(pages["ansi"])):
+                return codec, pages["source"]
+            return session.locale()
+        except ApiError:
+            return None
+        finally:
+            if session._index is not None:
+                session._index.db.close()
+
     def clock(self):
         """(ops.clock_known, its notes): what the event logs say of this Windows' clock, for the routes that judge
         registry times by it. The first call reads both logs, as clock-changes does; kept until the index is rebuilt.

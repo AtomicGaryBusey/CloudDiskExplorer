@@ -11,10 +11,10 @@ import pytest
 MODULE = Path(__file__).resolve().parent.parent / "frontend" / "src" / "text.ts"
 RUN = """
 import { readFileSync } from "node:fs";
-const { decodeText, ENCODINGS } = await import(process.argv[1]);
+const { decodeText, ENCODINGS, DOS } = await import(process.argv[1]);
 const asked = JSON.parse(readFileSync(0, "utf-8"));
-console.log(JSON.stringify(asked.map(([data, cut, chosen]) => decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen))
-  .concat(ENCODINGS.map(([id]) => new TextDecoder(id).encoding))));
+console.log(JSON.stringify(asked.map(([data, cut, chosen, system]) => decodeText(new Uint8Array(Buffer.from(data, "base64")), cut, chosen, system))
+  .concat(ENCODINGS.map(([id]) => DOS[id] ? id : new TextDecoder(id).encoding))));
 """
 
 
@@ -25,7 +25,7 @@ def _node(asked: list) -> list:
     version = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=60).stdout
     if tuple(int(part) for part in version.strip().lstrip("v").split(".")[:2]) < (22, 18):
         pytest.skip(f"Node {version.strip()} does not run TypeScript")
-    data = json.dumps([[base64.b64encode(raw).decode(), cut, chosen] for raw, cut, chosen in asked])
+    data = json.dumps([[base64.b64encode(raw).decode(), cut, chosen, *system] for raw, cut, chosen, *system in asked])
     done = subprocess.run([node, "--input-type=module", "-e", RUN, MODULE.as_uri()], input=data, capture_output=True, text=True,
                           encoding="utf-8", timeout=60)
     assert done.returncode == 0, done.stderr
@@ -39,7 +39,7 @@ def test_text_is_read_in_the_encoding_that_its_bytes_tell_or_that_was_chosen():
         (latin.encode("utf-8-sig"), False, "", latin, "UTF-8 (with a byte order mark)"),
         (b"\xff\xfe" + korean.encode("utf-16-le"), False, "", korean, "UTF-16 LE (with a byte order mark)"),
         (b"\xfe\xff" + korean.encode("utf-16-be"), False, "", korean, "UTF-16 BE (with a byte order mark)"),
-        (latin.encode("cp1252"), False, "", latin, "Windows-1252 (not valid UTF-8)"),
+        (latin.encode("cp1252"), False, "", latin, "Windows-1252, a guess (not valid UTF-8)"),
         (latin.encode("utf-16-le"), False, "", latin, "UTF-16 LE (no byte order mark: told from its zero bytes)"),
         (latin.encode("utf-16-be"), False, "", latin, "UTF-16 BE (no byte order mark: told from its zero bytes)"),
         (korean.encode("utf-16-le"), False, "utf-16le", korean, "UTF-16 LE, as chosen"),
@@ -50,7 +50,7 @@ def test_text_is_read_in_the_encoding_that_its_bytes_tell_or_that_was_chosen():
         (b"a\0\0b", False, "", "a\0\0b", "UTF-8"),
         # cut at the viewer's limit, in the middle of a character: what is there is still UTF-8
         ("éé".encode()[:-1], True, "", "é", "UTF-8"),
-        ("éé".encode()[:-1], False, "", "Ã©Ã", "Windows-1252 (not valid UTF-8)"),
+        ("éé".encode()[:-1], False, "", "Ã©Ã", "Windows-1252, a guess (not valid UTF-8)"),
         (latin.encode("utf-16-le")[:-1], True, "", latin[:-1], "UTF-16 LE (no byte order mark: told from its zero bytes)"),
     ]
     answers = _node([case[:3] for case in cases] + [(b"ab\xff", False, "utf-8")])
@@ -59,4 +59,52 @@ def test_text_is_read_in_the_encoding_that_its_bytes_tell_or_that_was_chosen():
     wrong = answers[len(cases)]
     assert wrong["text"] == "ab\ufffd" and "some of its bytes are not valid" in wrong["encoding"]
     names = answers[len(cases) + 1:]
-    assert len(names) == len(set(names)) == 17                  # each is one that the browser knows, and another
+    assert len(names) == len(set(names)) == 32                  # each is one that the browser knows, and another
+
+
+def test_every_encoding_reads_as_python_does():
+    """All 32, and the code pages of DOS at every byte: their tables are written out in text.ts."""
+    words = {"windows-1257": "Ąžuolas", "windows-1258": "đơn", "windows-874": "สวัสดี", "koi8-u": "Їжак", "iso-8859-2": "Łódź", "iso-8859-15": "10 € œuf",
+             "macintosh": "Œuvre", "x-mac-cyrillic": "Привет", "iso-2022-jp": "日本語"}
+    codec = {"windows-874": "cp874", "macintosh": "mac_roman", "x-mac-cyrillic": "mac_cyrillic"}
+    pages = ("cp437", "cp850", "cp852", "cp737", "cp857", "cp862")
+    every = bytes(range(256))
+    answers = _node([(word.encode(codec.get(name, name)), False, name) for name, word in words.items()] + [(every, False, page) for page in pages])
+    assert [answer["text"] for answer in answers[:len(words)]] == list(words.values())
+    assert [answer["text"] for answer in answers[len(words):][:len(pages)]] == [every.decode(page, "replace") for page in pages]
+    assert all(answer["encoding"].endswith(", as chosen") for answer in answers[:len(words)])
+    assert ["not valid" in answer["encoding"] for answer in answers[len(words):][:len(pages)]] == [False] * 4 + [True, False]       # 857 has three bytes with no letter
+
+
+def test_utf_16_with_no_mark_in_other_scripts():
+    texts = ["Привет, мир!\r\nОтчёт — 3 мая", "Καλημέρα κόσμε", "שלום עולם", "مرحبا بالعالم", "สวัสดีชาวโลก", "नमस्ते दुनिया"]
+    answers = _node([(text.encode(codec), False, "") for text in texts for codec in ("utf-16-le", "utf-16-be")])
+    for at, text in enumerate(texts):
+        for answer, name in zip(answers[at * 2:at * 2 + 2], ("UTF-16 LE", "UTF-16 BE")):
+            assert answer == {"text": text, "encoding": f"{name} (no byte order mark: a guess from its letters)"}
+    # not text: numbers of two bytes, a control character in it, letters without an owner; and a text of UTF-8 stays one
+    other = [b"".join(bytes((n, 4)) for n in range(0x10, 0x18)) + bytes((1, 0)), b"\x78\x03" * 8, "Привет".encode("utf-16-le")[:6],
+             "Ж—————”“…".encode("utf-16-le")]                       # one letter among signs
+    assert all("UTF-16" not in answer["encoding"] for answer in _node([(raw, False, "") for raw in other])[:len(other)])
+    japanese = _node([("日本語のテキスト".encode("utf-16-le"), False, "")])[0]
+    assert "UTF-16" not in japanese["encoding"]
+
+
+def test_the_code_page_of_the_disks_own_system():
+    russian, japanese = "Привет", "議事録"
+    asked = [(russian.encode("cp1251"), False, "", "cp1251"), (japanese.encode("cp932")[:-1], True, "", "cp932"), (russian.encode("koi8-r"), False, "", "koi8-r"),
+             ("機密".encode("big5hkscs"), False, "", "big5hkscs"), (b"\xff\xff", False, "", "cp932"), (b"\xe9", False, "", "no such"), (russian.encode(), False, "", "cp1251"), (russian.encode("cp1251"), False, "koi8-r", "cp1251")]
+    answers = _node(asked)[:len(asked)]
+    said = "which the system on this disk uses (not valid UTF-8)"
+    assert answers[0] == {"text": russian, "encoding": f"Windows-1251 (Cyrillic), {said}"}
+    assert answers[1] == {"text": "議事", "encoding": f"Shift_JIS (Japanese), {said}"} and answers[2]["text"] == russian and answers[3]["text"] == "機密"
+    assert answers[4]["encoding"] == answers[5]["encoding"] == "Windows-1252, a guess (not valid UTF-8)"
+    assert answers[6] == {"text": russian, "encoding": "UTF-8"} and answers[7]["encoding"] == "KOI8-R (Russian), as chosen"
+
+
+def test_names_from_right_to_left_keep_their_place_and_their_extension():
+    """In the list, the tree, the results and the properties: each name of a path by itself, its extension on the right as Windows shows it."""
+    source = {name: (MODULE.parent / f"{name}.tsx").read_text(encoding="utf-8") for name in ("PathText", "FileGrid", "ExplorerTree", "ResultsView", "PropertiesPane", "FileViewer")}
+    assert '<bdi key={i} dir="ltr">' in source["PathText"]
+    assert all('<bdi dir="ltr">{displayName(e' in source[name] for name in ("FileGrid", "ExplorerTree"))
+    assert all("<PathText path=" in source[name] for name in ("FileGrid", "ResultsView", "PropertiesPane")) and 'unicodeBidi: "plaintext"' in source["FileViewer"]

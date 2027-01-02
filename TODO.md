@@ -1704,7 +1704,8 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   2. **One place that knows the code pages of a system** (Windows: `Nls\CodePage` in SYSTEM; Linux: the locale; old Macs: the script), and one list of encodings with their other names.
   3. **Each decoded text says its encoding and how it is known:** by the format, by the system, chosen by the examiner, or guessed. A guess is never given as a fact.
   4. **Search** finds a word in old encodings, in composed and decomposed form, and in capitals of every script, or says what it did not look for.
-  5. **Viewer and output:** choice of the encoding, text from right to left, no cut inside a character, names of exported files.
+  5. **Viewer and output:** choice of the encoding, text from right to left, no cut inside a character, names of exported files. Done in the viewer: 32 encodings with those of DOS, UTF-16 without a mark in more scripts, the character set of the disk's own system,
+     right-to-left lines and paths (`tests/test_viewer_text.py`). Open: a YARA rules file that is not UTF-8, and a list's filter that finds `é` in one form only.
   6. **Tests** with text in many encodings, and with files made on a Windows that is set to other code pages.
 - [ ] **Microsoft Copilot and GitHub Copilot: what an image shows of them** (owner's idea, 2027-01-01, through the Windows ARM64 session; no priority set yet).
   On Windows, macOS and Linux: what is installed (apps, packages, services, tasks, editor extensions, command-line tools), which policies are set (a policy

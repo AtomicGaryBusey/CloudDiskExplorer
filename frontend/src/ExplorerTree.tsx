@@ -643,7 +643,7 @@ export function ExplorerTree(props: Props) {
               </ItemMenu>
             }
           >
-            {displayName(entry.name)}
+            <bdi dir="ltr">{displayName(entry.name)}</bdi>
           </TreeItemLayout>
           {open && <Tree>{renderFolders(disk, volume, entry.path)}</Tree>}
         </TreeItem>

@@ -4,6 +4,7 @@ import type React from "react";
 import { useEffect, useState } from "react";
 import { api, startDownload, type DownloadVariant, type DiskInfo, type Entry, type GuidInfo, type NtfsDetails, type VolumeInfo } from "./api";
 import { displayName, exactSize, formatBytes, formatCount, formatTimeFull, fsLabel, kindLabel, printable, streamNoun } from "./format";
+import { PathText } from "./PathText";
 
 /** Whether a file's valid data ends before its size, both known: compared as exact integers (D-803), never as text. */
 function validShort(valid: number | string | null | undefined, size: number | string | null | undefined): boolean {
@@ -355,7 +356,7 @@ function EntryProperties({ disk, volume, entry: listed, volumeInfo, notify, onZo
     <>
       <div className="prop-section">General</div>
       <Prop name="Name" value={displayName(entry.name) || "/"} copy={entry.name} />
-      <Prop name="Path" value={printable(entry.path)} mono copy={entry.path} />
+      <Prop name="Path" value={<PathText path={printable(entry.path)} />} mono copy={entry.path} />
       <Prop name="Kind" value={kindLabel(entry)} />
       {entry.kind !== "dir" && (
         <Prop

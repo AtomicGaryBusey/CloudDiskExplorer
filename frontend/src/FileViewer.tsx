@@ -18,7 +18,7 @@ import {
   TabList,
 } from "@fluentui/react-components";
 import { Warning16Regular } from "@fluentui/react-icons";
-import { ApiError, startDownload, viewCarved, viewFile, type Entry, type Viewed } from "./api";
+import { api, ApiError, startDownload, viewCarved, viewFile, type Entry, type Viewed } from "./api";
 import { decodeText, ENCODINGS } from "./text";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
@@ -66,7 +66,8 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
       (started) => started && notify(`Downloading ${entry.name}`, "info"),
       (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
     );
-  return <Viewer name={entry.name} stream={!!entry.stream} read={read} onDownload={download} {...rest} />;
+  const system = useCallback(() => api.encoding(disk, volume).then((e) => e.text_encoding ?? ""), [disk, volume]);
+  return <Viewer name={entry.name} stream={!!entry.stream} read={read} system={system} onDownload={download} {...rest} />;
 }
 
 /** A carved picture (a row of a carve's results). It is a file on this computer already: no Download. */
@@ -75,11 +76,13 @@ export function CarvedViewer({ jobId, row, name, onClose }: { jobId: string; row
   return <Viewer name={name} read={read} onClose={onClose} />;
 }
 
-function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
+function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside }: {
   name: string;
   stream?: boolean;
   /** The first bytes; null when the examiner chose not to open a known-bad file. */
   read: () => Promise<Viewed | null>;
+  /** The code page of the disk's own system, for text that is not in Unicode. */
+  system?: () => Promise<string>;
   onDownload?: () => void;
   onClose: () => void;
   /** Open the file as a disk (Open inside), offered when its first bytes say cdexp can, whatever its name. */
@@ -91,6 +94,14 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
   const [tooLarge, setTooLarge] = useState(false);
   const [mode, setMode] = useState<Mode>(TEXT.has(ext) ? "text" : IMAGES[ext] ? "image" : "hex");
   const [encoding, setEncoding] = useState("");          // the reader's choice; "": told from the bytes
+  const [page, setPage] = useState("");
+  useEffect(() => {
+    let current = true;
+    system?.().then((found) => current && setPage(found), () => undefined);          // not known: the viewer says that it guesses
+    return () => {
+      current = false;
+    };
+  }, [system]);
   useEffect(() => {
     let current = true;
     read().then(
@@ -110,7 +121,7 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
     };
   }, [read, onClose]);
   const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
-  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding) : null), [bytes, mode, viewed, encoding]);
+  const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding, page) : null), [bytes, mode, viewed, encoding, page]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
     if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;
@@ -200,7 +211,7 @@ function Viewer({ name, stream, read, onDownload, onClose, onOpenInside }: {
                   </span>
                 )}
                 {mode === "text" && decoded && (
-                  <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", margin: 0,
+                  <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", unicodeBidi: "plaintext", margin: 0,
                     fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
                 )}
                 {mode === "image" && (imageUrl
