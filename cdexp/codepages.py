@@ -190,7 +190,7 @@ def body(data: bytes, label: str | None = None, html: bool = False) -> tuple[str
     name = codec(label)
     if html and (name is None or label.lower() in ASCII) and (found := META.search(data, 0, 4096)):
         own = codec(found[1].decode("ascii"))
-        if own is not None and not own.startswith("utf-16"):           # what was read as ASCII to there is not in UTF-16
+        if own is not None and not re.match("utf-?(?:16|32)", own):           # what was read as ASCII to there is in neither
             label, name = found[1].decode("ascii"), own
     if name not in (None, "utf-8") and label.lower() not in ASCII:
         return text(data, name), None

@@ -199,7 +199,7 @@ def _name(part) -> str | None:
         plain = email.message.Message()             # with its bytes outside ASCII as the letters they are
         for header in ("Content-Disposition", "Content-Type"):
             if value := _raw(part, header):
-                plain[header] = codepages.unescaped(value)
+                plain[header] = codepages.unescaped(re.sub(r"\r?\n(?=[ \t])", "", value))         # a long header goes on in the next line
         value = plain.get_param("filename", None, "content-disposition")
         if value is None:
             value = plain.get_param("name", None, "content-type")

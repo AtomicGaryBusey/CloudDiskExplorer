@@ -111,6 +111,19 @@ def _mail(headers: bytes, body: bytes = b"Hello\r\n") -> dict:
     return mbox.message(b"From - x\r\n" + headers + b"\r\n\r\n" + body, "Inbox", 1, 0, bodies=True)
 
 
+@pytest.mark.parametrize("name", [b"utf-32", b"utf-32be", b"UTF-32LE", b"utf-16"])
+def test_a_page_in_ascii_that_names_a_set_of_wide_letters_is_read(name):
+    """From the engineering review of 2027-01-02."""
+    page = b"<meta charset=" + name + b"><p>Hello world</p>"
+    assert codepages.body(page, None, True) == (page.decode(), None)
+
+
+def test_the_name_of_an_attachment_over_two_lines():
+    """From the engineering review of 2027-01-02: the line end was in the name."""
+    row = _mail(b'Content-Type: text/plain\r\nContent-Disposition: attachment; filename="a\r\n b.txt"')
+    assert [a["name"] for a in row["attachments"]] == ["a b.txt"]
+
+
 def test_the_headers_of_a_message_are_decoded():
     row = _mail(f"Subject: {_word(JAPANESE, 'utf-8')}\r\n {_word(JAPANESE, 'utf-8')}\r\nFrom: {_word('Мир, А. <x@y>', 'koi8-r')} <ann@a.test>\r\n"
                 f"To: {_word(KOREAN, 'euc-kr')} <kim@a.test>, \"B, C\" <b@a.test>\r\nCc: {_word('Z', 'utf-8')} <z@a.test>".encode())
