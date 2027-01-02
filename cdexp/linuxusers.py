@@ -43,7 +43,7 @@ EPOCH_DATE = date(1970, 1, 1)
 # -- the files ------------------------------------------------------------------------------------------------------
 
 def _lines(text: str):
-    for number, line in enumerate(text.splitlines(), 1):
+    for number, line in enumerate(unixtext.lines(text), 1):
         if line.strip() and not line.lstrip().startswith("#"):
             yield number, line
 
@@ -152,7 +152,7 @@ _ALIAS = re.compile(r"(User|Runas|Host|Cmnd|Cmd)_Alias\s+(.*)$")
 def _sudo_lines(text: str):
     """Logical lines (backslash continuations joined) with comments removed, keeping #include and #uid."""
     joined, start = "", None
-    for number, raw in enumerate(text.splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(text), 1):
         if start is None:
             start = number
         if raw.endswith("\\"):

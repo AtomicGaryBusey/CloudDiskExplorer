@@ -26,7 +26,8 @@ def _users(session):
 
 @pytest.mark.parametrize(("place", "setting", "codec", "name"), [
     ("/etc/default/locale", 'LANG="ru_RU.KOI8-R"\n', "koi8-r", "Иван"), ("/etc/locale.conf", "LANG=ja_JP.eucJP\n", "euc_jp", "山田"),
-    ("/etc/sysconfig/i18n", "LANG=en_US.UTF-8\nLC_ALL=de_DE.ISO-8859-1\n", "cp1252", "Jürgen")])
+    ("/etc/sysconfig/i18n", "LANG=en_US.UTF-8\nLC_ALL=de_DE.ISO-8859-1\n", "cp1252", "Jürgen"),
+    ("/etc/default/locale", "LANG=fr_FR.iso885915@euro\n", "iso8859-15", "Renée")])
 def test_a_line_in_the_character_set_of_the_system(tmp_path, monkeypatch, place, setting, codec, name):
     log = LINE.format(1, name).encode(codec) + LINE.format(2, name).encode() + LINE.format(3, "bob").encode()
     users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, place: setting.encode()}))
@@ -35,7 +36,7 @@ def test_a_line_in_the_character_set_of_the_system(tmp_path, monkeypatch, place,
     assert any(note.startswith(unixtext.SAID + f"1, read as {codec}, the character set that {place} names") for note in result.notes)
 
 
-@pytest.mark.parametrize("setting", [None, b"LANG=en_US.UTF-8\n", b"LANG=C\n", b"LANG=x.utf-16\n", b"LANG=x.nonsense\n"])
+@pytest.mark.parametrize("setting", [None, b"LANG=en_US.UTF-8\n", b"LANG=C\n", b"LANG=x.utf-16\n", b"LANG=x.nonsense\n", b"LANG=ja_JP.ISO-2022-JP\n", b"LANG=x.hz\n"])
 def test_with_no_such_character_set_the_bytes_stay(tmp_path, monkeypatch, setting):
     log = LINE.format(1, "J\udcfcrgen").encode("utf-8", "surrogateescape") + LINE.format(2, "Jürgen").encode()
     users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, **({"/etc/locale.conf": setting} if setting else {})}))
@@ -81,3 +82,19 @@ def test_the_note_stands_once():
             assert unixtext.text(b"\xff") == "\\xff"
             run.tell(result)
     assert len(result.notes) == 1 and result.summary == {"old_lines": {"lines": 2, "encoding": None, "source": None}}
+
+
+@pytest.mark.parametrize("end", ["\x85", "\u2028", "\u2029", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\r"])
+def test_what_someone_sent_makes_no_line_of_its_own(tmp_path, monkeypatch, end):
+    """The commit security review: str.splitlines() ends a line at these, and no program of a Unix does."""
+    forged = LINE.format(2, "root").rstrip()
+    users, _ = _users(_session(tmp_path, monkeypatch, {LOG: (LINE.format(1, "x" + end) + LINE.format(3, "bob")).replace(" from", " " + end + forged + " from", 1).encode()}))
+    assert len(users) == 2 and users[-1] == "bob"
+    assert unixtext.lines(f"a{end}b\r\nc\n\nd") == [f"a{end}b", "c", "", "d"] and unixtext.lines("a \r\n") == ["a "] and unixtext.lines("") == []
+
+
+def test_a_name_makes_no_account_of_its_own(tmp_path, monkeypatch):
+    contents = {"/etc/passwd": "root:x:0:0:root:/root:/bin/sh\nann:x:1000:1000:Ann\u2028eve:x:0:0::/:/bin/sh\n".encode()}
+    index = made._index(tmp_path / "x", contents)
+    monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([contents[row["path"]]]))
+    assert [user["name"] for user in linuxusers.find_accounts(None, None, index)[0]["users"]] == ["root", "ann"]

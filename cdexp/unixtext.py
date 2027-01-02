@@ -19,14 +19,21 @@ MAX_SETTINGS = 1 << 20
 SAID = "lines that are not UTF-8: "
 
 
+LOCALES = re.compile(r"iso8859[-_][0-9]{1,2}|koi8[-_][rtu]|cp125[0-8]|cp874|kz1048|ptcp154|euc_jp|cp949|gb18030|big5hkscs|utf-8")
+
+
 def _codec(label: str) -> str | None:
-    """A codec whose ASCII is ASCII: in no other could a line be told from the next one."""
-    found = codepages.codec(label)
-    sample = bytes(range(32, 127))
-    try:
-        return found if found and sample.decode(found) == sample.decode("ascii") else None
-    except ValueError:
-        return None
+    """The codec of a locale's character set. Of one that no locale has, such as ISO-2022-JP or HZ, a few bytes that someone sent to a server would turn
+    the ASCII text behind them in the line into other letters."""
+    found = codepages.codec(re.sub(r"(?i)^iso-?8859-?(?=[0-9])", "iso-8859-", label))
+    return found if found and LOCALES.fullmatch(found) else None
+
+
+def lines(text: str) -> list[str]:
+    """The lines of a text file as the programs of a Unix read them. str.splitlines() ends one also at a form feed, U+0085, U+2028 and others, so that what
+    someone sent to a server, or a name of an account, made lines of its own."""
+    found = text.split("\n")
+    return [line.removesuffix("\r") for line in (found if found[-1] else found[:-1])]
 
 
 def of_volume(volume, disk, index) -> tuple[str, str] | None:

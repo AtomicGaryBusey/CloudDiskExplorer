@@ -148,7 +148,7 @@ def sites(reader: Reader) -> list[dict]:
     for server, places, pattern in (("Apache", APACHE_CONFIG, APACHE_LINE), ("nginx", NGINX_CONFIG, NGINX_LINE)):
         for place in places:
             for named, row in reader.config_files(place):
-                for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+                for number, raw in enumerate(unixtext.lines(reader.text(row) or ""), 1):
                     if raw.lstrip().startswith("#"):
                         continue
                     match = pattern.match(raw)
@@ -369,7 +369,7 @@ def _requests(reader: Reader, rows: list[dict]) -> None:
             reader.notes.append(f"{log['path']}: not read: {str(exc)[:200]}")
             continue
         budget -= len(data)
-        for line in unixtext.text(data).splitlines():
+        for line in unixtext.lines(unixtext.text(data)):
             found = textlogs.ACCESS.match(line)
             if not found:
                 continue

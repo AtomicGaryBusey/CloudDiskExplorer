@@ -279,7 +279,7 @@ def parse_interfaces(text: str, source: str) -> list[dict]:
 def parse_ifcfg(text: str, source: str) -> dict | None:
     """Red Hat's ifcfg-NAME: KEY=VALUE lines, as one interface."""
     values = {}
-    for raw in text.splitlines():
+    for raw in unixtext.lines(text):
         line = raw.strip()
         if line.startswith("#"):
             continue
@@ -313,7 +313,7 @@ def parse_keyfile(text: str, source: str) -> dict | None:
     """A NetworkManager keyfile (INI): its connection's interface, method and addresses. A Wi-Fi key (psk) and other
     secrets are never kept."""
     section, values = None, {}
-    for raw in text.splitlines():
+    for raw in unixtext.lines(text):
         line = raw.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].lower()
@@ -404,7 +404,7 @@ def parse_leases(text: str, source: str) -> list[dict]:
                  "server": None, "domain": None, "host_name": None, "lease_seconds": None, "renew": None,
                  "rebind": None, "expire": None, "start": None}
         # a comment runs from # to the line's end (dhclient writes one after each `epoch N;` time)
-        body = "\n".join(line.split("#", 1)[0] for line in block.group(1).splitlines())
+        body = "\n".join(line.split("#", 1)[0] for line in unixtext.lines(block.group(1)))
         for statement in body.split(";"):
             words = statement.strip().split(None, 1)
             if len(words) != 2:
@@ -442,7 +442,7 @@ def parse_internal_lease(text: str, source: str) -> list[dict]:
     """NetworkManager's own DHCP client's lease file (internal-UUID-IFACE.lease): KEY=VALUE lines, one lease, with
     no time in it (the file's own modified time is when it was written)."""
     values = {}
-    for raw in text.splitlines()[:200]:
+    for raw in unixtext.lines(text)[:200]:
         key, eq, value = raw.strip().partition("=")
         if eq and key.isascii() and key.replace("_", "").isalnum():
             values[key.upper()] = value.strip()[:300]
@@ -470,7 +470,7 @@ def find_network(volume, disk, index) -> list[dict]:
     for path in ("/etc/hostname", "/etc/HOSTNAME"):
         text = _text(volume, disk, _live(index, path), notes)
         if text and text.strip():
-            host_name, host_from = text.strip().splitlines()[0][:255], path
+            host_name, host_from = unixtext.lines(text.strip())[0][:255], path
             break
     if host_name is None:
         text = _text(volume, disk, _live(index, "/etc/sysconfig/network"), notes)
@@ -542,7 +542,7 @@ def find_network(volume, disk, index) -> list[dict]:
 
     names = []          # interface names udev tied to a MAC address
     text = _text(volume, disk, _live(index, "/etc/udev/rules.d/70-persistent-net.rules"), notes)
-    for line in (text or "").splitlines():      # a line at a time, each pattern on its own: nothing to backtrack over
+    for line in unixtext.lines(text or ""):      # a line at a time, each pattern on its own: nothing to backtrack over
         if len(line) > MAX_LINE or len(names) >= MAX_INTERFACES:
             continue
         mac, name = UDEV_MAC.search(line), UDEV_NAME.search(line)
@@ -551,7 +551,7 @@ def find_network(volume, disk, index) -> list[dict]:
 
     resolvers, search = [], None
     text = _text(volume, disk, _live(index, "/etc/resolv.conf"), notes)
-    for raw in (text or "").splitlines():
+    for raw in unixtext.lines(text or ""):
         words = raw.split("#", 1)[0].split()
         if len(words) >= 2 and words[0] == "nameserver" and len(resolvers) < 16:
             resolvers.append(words[1][:64])
@@ -559,7 +559,7 @@ def find_network(volume, disk, index) -> list[dict]:
             search = " ".join(words[1:])[:300]
     hosts = []
     text = _text(volume, disk, _live(index, "/etc/hosts"), notes)
-    for number, raw in enumerate((text or "").splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(text or ""), 1):
         words = raw.split("#", 1)[0].split()
         if len(words) >= 2 and len(hosts) < MAX_HOSTS:
             hosts.append({"address": words[0][:64], "names": [w[:255] for w in words[1:9]], "line": number})

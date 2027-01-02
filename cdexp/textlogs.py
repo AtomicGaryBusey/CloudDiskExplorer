@@ -29,7 +29,7 @@ import itertools
 import re
 from dataclasses import dataclass, field
 
-from . import seeking
+from . import seeking, unixtext
 
 MAX_FILE = 512 << 20           # bytes of a log (decompressed) read
 MAX_LINE = 64 << 10            # characters of a line kept
@@ -114,7 +114,7 @@ def mirc_ini(text: str) -> dict:
     wanted = {("mirc", "user"): "full_name", ("mirc", "email"): "email", ("mirc", "nick"): "nick",
               ("mirc", "anick"): "alternate_nick", ("mirc", "host"): "server_line", ("ident", "userid"): "ident_userid",
               ("dirs", "logdir"): "log_folder"}
-    for line in text.splitlines()[:100_000]:
+    for line in unixtext.lines(text)[:100_000]:
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].strip().lower()[:64]
@@ -238,7 +238,7 @@ def parse(text: str, cut: list | None = None) -> list[Line]:
     out = []
     before: dict = {}       # host -> the fields of its last line that was not a repeat count
     session = None          # mIRC: [date (y, m, d), the last line's time of day, the session's ident]
-    raws = text.splitlines()
+    raws = unixtext.lines(text)
     if cut is not None:
         if len(raws) > MAX_LINES:
             cut.append(f"{len(raws)} lines, of which the first {MAX_LINES} are read")

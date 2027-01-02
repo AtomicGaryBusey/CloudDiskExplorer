@@ -320,7 +320,7 @@ def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = 
     """A crontab's jobs. With `user` None the lines carry a USER field (/etc/crontab, /etc/cron.d). Only a line
     whose five time fields are cron's (or an @word) is a job: any other line is left out."""
     text = reader.text(row)
-    for number, raw in enumerate((text or "").splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(text or ""), 1):
         line = raw.strip()[:MAX_LINE]
         if not line or line.startswith("#"):
             continue
@@ -355,7 +355,7 @@ def _cron(reader: Reader, row, user: str | None, scope: str, note: str | None = 
 
 
 def _anacron(reader: Reader, row) -> None:
-    for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(reader.text(row) or ""), 1):
         words = raw.split("#", 1)[0].split(None, 3)
         if len(words) == 4 and (words[0].isdigit() or words[0].startswith("@")) and words[1].isdigit():
             reader.add(row, "anacron job", user="root", label=words[2][:200], program=words[3][:1000],
@@ -367,7 +367,7 @@ def unit_settings(text: str) -> tuple[list[str], str | None, list[str]]:
     goes on in the next (systemd.syntax); ExecStart's lines are given as they are, the other Exec settings with
     their name (ExecStop=...)."""
     runs, runs_as, wanted, held, more = [], None, [], "", 0
-    lines = text.splitlines()
+    lines = unixtext.lines(text)
     for number, raw in enumerate(lines + [""]):         # (one more turn, so a line continued to the file's end is
         last = number == len(lines)                     # still read: it was dropped, the second review of 2026-11-12)
         if not last and raw.lstrip().startswith(("#", ";")):
@@ -521,7 +521,7 @@ def _init(reader: Reader) -> None:
         # line from every line (the commit security review of d0478a2)
         runs, on = [], None
         script = manual = False
-        for raw in (reader.text(row) or "").splitlines():
+        for raw in unixtext.lines(reader.text(row) or ""):
             line = raw.strip()[:MAX_LINE]
             words = line.split(None, 2)
             if words[:1] == ["exec"] and len(words) > 1 and len(runs) < 8:
@@ -615,7 +615,7 @@ def _web_scripts(reader: Reader) -> None:
         rows = reader.children(folder["path"]) if folder is not None else [reader.live(config)]
         for each in rows:
             each, _ = _followed(reader, each) if each is not None else (None, None)
-            for raw in (reader.text(each) or "").splitlines():
+            for raw in unixtext.lines(reader.text(each) or ""):
                 found = WEB_ROOT_LINE.match(raw)
                 if found:
                     take(found.group(1).rstrip("/") or "/")
@@ -731,7 +731,7 @@ def _web_scripts(reader: Reader) -> None:
 def _rc_local(reader: Reader) -> None:
     for path in ("/etc/rc.local", "/etc/rc.d/rc.local"):
         row = reader.live(path)
-        for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+        for number, raw in enumerate(unixtext.lines(reader.text(row) or ""), 1):
             line = raw.strip()
             if not line or line.startswith("#") or re.fullmatch(r"exit[ \t]+0", line):
                 continue
@@ -740,7 +740,7 @@ def _rc_local(reader: Reader) -> None:
 
 def _preload(reader: Reader) -> None:
     row = reader.live("/etc/ld.so.preload")
-    for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(reader.text(row) or ""), 1):
         for library in raw.split("#", 1)[0].replace(":", " ").split():
             reader.add(row, "ld.so preload", program=library[:1000], line=number,
                        note="loaded into every program the system starts: seldom used, and a known place for a "
@@ -755,7 +755,7 @@ def _shell_file(reader: Reader, row, scope: str, user: str | None) -> None:
     reader.add(row, "shell start file", scope=scope, user=user, label=row["name"],
                 note="runs when a shell starts (or, for .bash_logout, ends): its times are where to look first"
                 + (f"; {link_note}" if link_note else ""))
-    for number, raw in enumerate((reader.text(target) or "").splitlines(), 1):
+    for number, raw in enumerate(unixtext.lines(reader.text(target) or ""), 1):
         line = raw.strip()[:MAX_LINE]
         if not line or line.startswith("#"):
             continue
@@ -803,7 +803,7 @@ def _pam(reader: Reader) -> None:
             reader.add(row, "PAM line", label=row["name"], note=link_note)
             continue
         seen_auth = False
-        for number, raw in enumerate((reader.text(target) or "").splitlines(), 1):
+        for number, raw in enumerate(unixtext.lines(reader.text(target) or ""), 1):
             line = raw.split("#", 1)[0].strip()[:MAX_LINE]
             words = line.split()
             if len(words) < 3 or words[0].lstrip("-").lower() not in ("auth", "account", "password", "session"):
@@ -919,7 +919,7 @@ def _outside_quotes(options: str) -> str:
 def _keys(reader: Reader, home: str, user: str) -> None:
     for name in ("authorized_keys", "authorized_keys2"):
         row = reader.live(f"{home}/.ssh/{name}")
-        for number, raw in enumerate((reader.text(row) or "").splitlines(), 1):
+        for number, raw in enumerate(unixtext.lines(reader.text(row) or ""), 1):
             line = raw.strip()
             if not line or line.startswith("#"):
                 continue
@@ -952,7 +952,7 @@ def _homes(reader: Reader) -> list[tuple[str, str]]:
     for row in reader.children("/home"):
         if row["kind"] == "dir":
             homes.setdefault(row["path"], row["name"])
-    for raw in (reader.text(reader.live("/etc/passwd")) or "").splitlines()[:100_000]:
+    for raw in unixtext.lines(reader.text(reader.live("/etc/passwd")) or "")[:100_000]:
         fields = raw.split(":")
         if len(fields) >= 6 and fields[5].startswith("/") and fields[5] != "/nonexistent" and len(homes) < 5000:
             homes.setdefault(fields[5].rstrip("/"), fields[0][:64])     # a home of / is "" here: /.ssh

@@ -94,7 +94,7 @@ def _bytes(volume, disk, row, cap: int, notes: list, read: list | None = None) -
 def key_values(text: str | None) -> dict:
     """KEY=value lines (os-release, lsb-release), quotes taken off."""
     found = {}
-    for line in (text or "").splitlines()[:1000]:
+    for line in unixtext.lines(text or "")[:1000]:
         key, sep, value = line.partition("=")
         key = key.strip()
         if sep and re.fullmatch(r"[A-Z_][A-Z0-9_]{0,63}", key):
@@ -108,7 +108,7 @@ def key_values(text: str | None) -> dict:
 def boots(text: str, source: str, room: int = MAX_BOOTS) -> tuple[list[dict], int]:
     """The boots of one log, at most room of them kept, and how many it has in all."""
     found, count = [], 0
-    for line in text.splitlines():
+    for line in unixtext.lines(text):
         if len(line) > MAX_LINE or "Linux version" not in line:
             continue
         match = BOOT.match(line)
@@ -224,7 +224,7 @@ def find_system(volume, disk, index) -> list[dict]:
     lsb_row, debian_row, redhat_row = (_followed(index, r) for r in (lsb_row, debian_row, redhat_row))
     release = key_values(_text(volume, disk, release_row, MAX_ETC_FILE, notes))
     lsb = key_values(_text(volume, disk, lsb_row, MAX_ETC_FILE, notes))
-    first = (lambda row: ((_text(volume, disk, row, MAX_ETC_FILE, notes) or "").strip().splitlines() or [None])[0])
+    first = (lambda row: (unixtext.lines((_text(volume, disk, row, MAX_ETC_FILE, notes) or "").strip()) or [None])[0])
     finding = {
         "system": "linux", "artifact": release_row["path"] if release_row is not None else None, "location": None,
         "name": release.get("PRETTY_NAME") or lsb.get("DISTRIB_DESCRIPTION") or None,
