@@ -10,6 +10,7 @@ from collections import Counter
 
 from . import bounded
 from .aiagents import account_of
+from .hiddentext import HIDDEN, hidden
 from .unread import words
 
 MAX_TEXT_FILE = 1 << 20         # bytes of one file that are looked through
@@ -18,8 +19,6 @@ MAX_TEXTS = 2_000               # files of one app, kind and account
 MAX_ALL_TEXTS = 20_000          # and of all of them
 MAX_ALL_BYTES = 512 << 20
 MAX_GROUPS = 2_000              # apps, kinds and accounts
-
-HIDDEN = "hidden text: it has characters that an editor does not show"
 
 # a folder of an app, in an account's folder or in a project
 FOLDERS = {
@@ -32,39 +31,22 @@ KINDS = {"rules": "rule", "steering": "rule", "instructions": "rule", "commands"
          "agents": "subagent", "agent": "subagent", "memory": "memory", "memories": "memory", "skills": "skill", "skill": "skill"}
 WRITTEN = {                     # as the apps write them: `collect` goes by it on ext
     "CLAUDE.md": "Claude Code", "CLAUDE.local.md": "Claude Code", "AGENTS.md": "several", "AGENTS.override.md": "Codex", "GEMINI.md": "Gemini CLI", "QWEN.md": "Qwen Code",
-    ".cursorrules": "Cursor", ".windsurfrules": "Windsurf", ".clinerules": "Cline", ".roorules": "Roo Code", "copilot-instructions.md": "GitHub Copilot"}
+    ".cursorrules": "Cursor", ".windsurfrules": "Windsurf", ".clinerules": "Cline", ".roorules": "Roo Code", ".rules": "Zed", ".goosehints": "Goose", "copilot-instructions.md": "GitHub Copilot"}
 NAMES = {name.lower(): app for name, app in WRITTEN.items()}
+OWN = {"claude": "Claude Code", "agents": "several", "gemini": "Gemini CLI", "qwen": "Qwen Code"}      # and with a word more in the name, as AGENTS.local.md
+# a folder whose name is a usual word is the app's only where the app has it
+INSIDE = {"opencode": {".config", "etc", "programdata", "roaming", "local", "application support"}, "windsurf": {".codeium", "etc", "programdata", "application support"}}
 ALL_ACCOUNTS = {"claudecode", "claude-code"}            # folders of an administrator's CLAUDE.md
 PLUGINS = {"plugins", "extensions", "marketplaces", "installed-plugins"}
 
-# a flag of England, Scotland or Wales is written with the same characters as hidden text
-_FLAG = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F")
-# what has no width, or only changes the character before it: with the two sets in _HIDES, all that Unicode calls Default_Ignorable_Code_Point. Languages and emoji have them one by one; the pair is of emoji that are joined
-_THIN = ("\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u2065\u206a-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
-         "\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0100-\U000E01EF")
-_JOINED = re.compile(f"(?<![{_THIN}])\ufe0f\u200d(?![{_THIN}])")
-_HIDES = re.compile(f"[\U000E0000-\U000E00FF\U000E01F0-\U000E0FFF]+|[\u202a-\u202e\u2066-\u2069]+|[{_THIN}]{{2,}}")
-# one alone: of no use anywhere, or after a character that no language or sign has it with. A sign of a key (1, # and others) and \u00a9 and \u00ae can have one
-_SIGN = "(?<=[0-9#*])\ufe0f\u20e3|(?<=[\u00a9\u00ae])[\ufe0e\ufe0f]"
-_IDEOGRAPH = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003FFFF"
-# as text or as a picture after a sign, and the other forms of letters of Myanmar, of mathematics and of ideographs: no blank is among what is before
-_FORM = f"(?<=[\u203c\u2049\u2122-\u27ff\u2900-\u2bff\u3030\u303d\u3297\u3299\U0001F000-\U0001FAFF])[\ufe0e\ufe0f]|(?<=[\u1000-\u109f\u2200-\u22ff{_IDEOGRAPH}])[\ufe00-\ufe02]"
-_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff\ufff0-\ufff8]|(?<![\u1800-\u18af])[\u180b-\u180f]|(?<![{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?!{_SIGN}|{_FORM})[\ufe00-\ufe0f]"
-                    f"|(?:(?<=[\0-\u02ff])|\\A)(?!{_SIGN})[{_THIN}]")
-_CHOSEN = re.compile(f"(?<=[{_IDEOGRAPH}])[\U000E0100-\U000E01EF]")
-_ANY = re.compile(f"[{_THIN}]")
-_PAIR = re.compile("(.)([\ufe00-\ufe0f\U000E0100-\U000E01EF])", re.S)
-MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
-MANY_CHANGED = 16               # characters that have now one form and now another
-MANY_FORMS = 8                  # different forms of ideographs in one file: a name or a place needs one or two
-_HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
+_HEAD = re.compile(r"\s*---[ \t]*\r?\n(.*?)^(?:---|\.\.\.)[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
-_RUN = re.compile(r"(?:^|(?<=[\s\ufeff]))!`[^`\n]+`")
+_RUN = re.compile(r"!`[^`\n]+`")                 # whatever is before it: which characters can be there is the app's to say
 
 
 def patterns() -> list[str]:
     """The patterns of `collect` for these files. Of a skill all is taken: its programs are beside its text."""
-    found = [f"/**/{name}" for name in WRITTEN] + ["/**/.clinerules/**/*.md", "/**/Cline/Rules/**/*.md"]
+    found = [f"/**/{name}" for name in WRITTEN] + ["/**/CLAUDE.*.md", "/**/AGENTS.*.md", "/**/GEMINI.*.md", "/**/QWEN.*.md", "/**/.clinerules/**/*.md", "/**/Cline/Rules/**/*.md"]
     for folder in FOLDERS:
         for name, kind in KINDS.items():
             found += [f"/**/{folder}/**/{name}/**"] if kind == "skill" else [f"/**/{folder}/**/{name}/**/*.md", f"/**/{folder}/**/{name}/**/*.mdc"]
@@ -81,10 +63,18 @@ def _what(path: str) -> tuple[str, str, int] | None:
         return NAMES[name], "rule", last - 1 if low[last - 1] in FOLDERS else last
     if not name.endswith((".md", ".mdc")):
         return None
+    own = name.split(".")
+    if len(own) == 3 and own[0] in OWN and own[2] == "md":
+        return OWN[own[0]], "rule", last - 1 if low[last - 1] in FOLDERS else last
+    for at in range(last - 2, max(last - 5, -1), -1):           # OpenClaw's folder of work can have a whole project in it: only its own files
+        if low[at].startswith(".openclaw") and low[at + 1].startswith("workspace"):
+            kind = "rule" if at == last - 2 else "memory" if low[at + 2:last] == ["memory"] else "skill" if low[at + 2] == "skills" and name == "skill.md" else None
+            if kind:
+                return "OpenClaw", kind, at
     skill, kinds, plugin = False, [], False
     for at in range(last - 1, -1, -1):          # each folder of an app: a folder with such a name inside another must not hide what is there
         part = low[at]
-        if part in FOLDERS:
+        if part in FOLDERS and (part not in INSIDE or low[at - 1] in INSIDE[part]) and (part != "cline" or low[at + 1] in ("rules", "workflows")):
             # the folder of a plugin can have any name, so there the last one counts. With `skill` alone it is a file that a skill has beside its own
             kind = "skill" if skill and name == "skill.md" else kinds[0 if plugin else -1] if kinds else "rule" if part == ".clinerules" else None
             if kind:
@@ -94,40 +84,6 @@ def _what(path: str) -> tuple[str, str, int] | None:
             skill |= kind == "skill"
             kinds += [kind] if kind != "skill" else []
     return None
-
-
-def hidden(text: str) -> tuple[str | None, int | None, str | None]:
-    """(the flag, the line of the first hidden text, a note)."""
-    text = text.removeprefix("\ufeff")
-    plain = _JOINED.sub("..", _FLAG.sub(lambda m: "." * len(m[0]), text))
-    count, first = 0, None
-    for found in _HIDES.finditer(plain):
-        count += len(found[0])
-        first = found.start() if first is None else first
-    if count:
-        return HIDDEN, text.count("\n", 0, first) + 1, f"{count} characters in it are not shown by an editor: read the file, as bytes"
-    alone = sum(1 for _ in _ALONE.finditer(plain))
-    if alone >= MANY_ALONE:
-        return HIDDEN, text.count("\n", 0, _ALONE.search(plain).start()) + 1, f"{alone} characters in it have no width, each alone: read the file, as bytes"
-    forms: dict[str, Counter] = {}
-    for base, form in _PAIR.findall(plain):
-        forms.setdefault(base, Counter())[form] += 1
-    chars = Counter(plain) if forms else {}
-    changed = {}
-    for base, its in forms.items():             # the sign without any is a form too
-        number = its.total()
-        if number := number if len(its) > 1 else min(number, chars[base] - number):
-            changed[base] = number
-    if sum(changed.values()) >= MANY_CHANGED:
-        first = next(found.start() for found in _PAIR.finditer(plain) if found[1] in changed)
-        return HIDDEN, text.count("\n", 0, first) + 1, f"{sum(changed.values())} characters in it choose now one form and now another of the same signs: read the file, as bytes"
-    chosen = Counter(found[0] for found in _CHOSEN.finditer(plain))
-    if len(chosen) > MANY_FORMS:
-        return HIDDEN, text.count("\n", 0, _CHOSEN.search(plain).start()) + 1, f"{chosen.total()} characters in it choose {len(chosen)} different forms of ideographs: read the file, as bytes"
-    said = [f"{alone} character(s) in it without a width, each alone: a text that was copied often has some"] if alone else []
-    if usual := sum(1 for _ in _ANY.finditer(text)) - alone:
-        said.append(f"{usual} character(s) in it have no width or choose the form of a sign, as languages and emoji have them")
-    return None, None, "; ".join(said) or None
 
 
 def _said(path: str, text: str) -> list[str]:
@@ -150,7 +106,7 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
     """(a row for each file, counts). `read(entry)` gives a file in pieces, `finder` is aiagents.Finder."""
     places, past = bounded.Table(MAX_GROUPS), 0
     for entry_id, path in index.db.execute(
-            "SELECT id, path FROM entries WHERE kind IN ('file', 'symlink') AND (name LIKE '%.md' OR name LIKE '%.mdc' OR name LIKE '.%rules') ORDER BY deleted, length(path), path"):
+            "SELECT id, path FROM entries WHERE kind IN ('file', 'symlink') AND (name LIKE '%.md' OR name LIKE '%.mdc' OR name LIKE '.%rules' OR name = '.goosehints') ORDER BY deleted, length(path), path"):
         if what := _what(path):
             app, kind, at = what
             key = app, kind, account_of(path)
@@ -204,7 +160,9 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                 count["hidden"] += flag is not None
             parts = path.split("/")
             base = "/".join(parts[:at])
-            scope = ("plugin" if PLUGINS.intersection(map(str.lower, parts[:-1])) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
+            low = [part.lower() for part in parts[:-1]]          # below a folder of an app or an editor: a project can be in a folder with such a name too
+            inside = next((n for n, part in enumerate(low) if part[:1] == "." or part in FOLDERS), len(low))
+            scope = ("plugin" if PLUGINS.intersection(low[inside:]) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
                      "account" if finder._home(base) else "project")
             rows.append({"application": app, "kind": "instructions", "user": user, "scope": scope, "project": (base or "/") if scope == "project" else None, "event": None,
                          "name": parts[-2] if kind == "skill" else parts[-1], "command": None, "address": None, "variables": None, "value": kind, "flag": flag, "path": path,

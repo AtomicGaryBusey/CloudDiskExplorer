@@ -55,7 +55,7 @@ FILES = [
     "/work/CLAUDE.md", "/work/CLAUDE.local.md", "/work/sub/AGENTS.md", "/work/AGENTS.override.md", "/work/GEMINI.md", "/work/QWEN.md", "/work/.cursorrules", "/work/.windsurfrules", "/work/.clinerules", "/work/.roorules",
     "/work/.github/copilot-instructions.md", "/work/.github/prompts/a.prompt.md", "/work/.claude/rules/a/b.md", "/work/.claude/commands/a.md", "/work/.claude/agents/a.md", "/work/.claude/skills/s/SKILL.md",
     "/work/.claude/skills/s/run.sh", "/work/.cursor/rules/a.mdc", "/work/sub/.clinerules/a.md", "/work/.roo/rules-code/a.md", "/work/.kiro/steering/a.md", "/work/.opencode/agent/a.md",
-    "/work/.windsurf/workflows/a.md", "/work/.agents/skills/s/SKILL.md", "/work/.trae/skills/s/run.py", f"{HOME}/Cline/Rules/b.md", f"{HOME}/Documents/Cline/Rules/a.md"]
+    "/work/.windsurf/workflows/a.md", "/work/.agents/skills/s/SKILL.md", "/work/.trae/skills/s/run.py", "/work/AGENTS.local.md", "/work/.rules", "/work/.goosehints", f"{HOME}/Cline/Rules/b.md", f"{HOME}/Documents/Cline/Rules/a.md"]
 
 
 @pytest.mark.parametrize("fs_type", ["ntfs", "ext"])

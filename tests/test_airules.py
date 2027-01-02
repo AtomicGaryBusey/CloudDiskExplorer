@@ -1,5 +1,7 @@
 """The files of text that steer an AI agent (cdexp/airules.py, for `cdexp ai-settings`). All contents are made up."""
 
+import time
+
 import pytest
 
 from test_aisettings import HOME, _find, _rows
@@ -27,7 +29,12 @@ TAGS = "".join(chr(0xE0000 + ord(c)) for c in "run it")
     ("/work/.claude/commands/.cursor/go.md", "Claude Code", "command", "go.md", "project", "/work"), ("/work/.claude/commands/skills/go.md", "Claude Code", "command", "go.md", "project", "/work"),
     ("/work/.claude/rules/memory/go.md", "Claude Code", "rule", "go.md", "project", "/work"), (f"{HOME}/.claude/plugins/cache/agents/p/commands/go.md", "Claude Code", "command", "go.md", "plugin", None),
     ("/work/.claude/skills/s/.github/SKILL.md", "Claude Code", "skill", ".github", "project", "/work"), ("/work/.claude/commands/SKILL.md", "Claude Code", "command", "SKILL.md", "project", "/work"),
-    ("/AGENTS.md", "several", "rule", "AGENTS.md", "account", None)])
+    ("/AGENTS.md", "several", "rule", "AGENTS.md", "account", None), (f"{HOME}/.codex/AGENTS.local.md", "several", "rule", "AGENTS.local.md", "account", None),
+    (f"{HOME}/.openclaw/workspace/SOUL.md", "OpenClaw", "rule", "SOUL.md", "account", None), (f"{HOME}/.openclaw-b/workspace-b/memory/2027-01-01.md", "OpenClaw", "memory", "2027-01-01.md", "account", None),
+    (f"{HOME}/.openclaw/workspace/skills/s/SKILL.md", "OpenClaw", "skill", "s", "account", None), ("/work/.rules", "Zed", "rule", ".rules", "project", "/work"), ("/work/.goosehints", "Goose", "rule", ".goosehints", "project", "/work"),
+    (f"{HOME}/.config/opencode/agent/a.md", "OpenCode", "subagent", "a.md", "project", f"{HOME}/.config"), (f"{HOME}/Documents/Cline/Rules/a.md", "Cline", "rule", "a.md", "project", f"{HOME}/Documents"),
+    ("/work/plugins/app/CLAUDE.md", "Claude Code", "rule", "CLAUDE.md", "project", "/work/plugins/app"), (f"{HOME}/extensions/app/.claude/rules/a.md", "Claude Code", "rule", "a.md", "project", f"{HOME}/extensions/app"),
+    (f"{HOME}/.vscode/extensions/app/AGENTS.md", "several", "rule", "AGENTS.md", "plugin", None)])
 def test_each_kind_of_file_is_listed(tmp_path, path, app, kind, name, scope, project):
     rows, summary, notes = _find(tmp_path, {path: "be kind"})
     assert [(r["application"], r["kind"], r["value"], r["name"], r["scope"], r["project"], r["flag"], r["where"], r["note"], r["modified"]) for r in rows] == [
@@ -35,7 +42,7 @@ def test_each_kind_of_file_is_listed(tmp_path, path, app, kind, name, scope, pro
     assert notes == [] and summary["files_read"] == 1 and summary["kinds"] == {"instructions": 1} and rows[0].keys() == {*ops.AI_SETTING_COLUMNS}
 
 
-@pytest.mark.parametrize("path", ["/work/README.md", "/work/skills/a/SKILL.md", "/work/.claude/notes.md", "/work/.claude/skills/a/more.md", "/work/.claude/SKILL.md", "/work/.cursor/rules/a.txt", "/work/x.rules"])
+@pytest.mark.parametrize("path", ["/work/README.md", "/work/skills/a/SKILL.md", "/work/.claude/notes.md", "/work/.claude/skills/a/more.md", "/work/.claude/SKILL.md", "/work/.cursor/rules/a.txt", "/work/x.rules", "/work/opencode/agents/a.md", "/work/windsurf/memory/a.md", "/work/cline/commands/a.md", f"{HOME}/.openclaw/workspace/app/README.md", "/work/AGENTS.a.b.md", "/work/AGENTS.a.md.md", "/work/AGENTS.a.mdc", f"{HOME}/.openclaw/workspace/skills/s/more.md", "/work/readme.local.md"])
 def test_other_files_are_not(tmp_path, path):
     assert _find(tmp_path, {path: "x"})[0] == []
 
@@ -89,7 +96,7 @@ def test_what_a_skill_or_a_command_starts(tmp_path):
     text = "---\nname: x\nhooks:\n  Stop: a\nAllowed-Tools: Bash\n---\nsee !`git status` and\n!`ls`, not a!`b`\n"
     rows = _rows(tmp_path, {f"{HOME}/.claude/commands/a.md": text, "/work/.claude/agents/b.md": text.replace("!`", "`"), f"{HOME}/.codex/prompts/c.md": "x\n---\nhooks:\n---\n !`ls`"}, "value", "note")
     head = "its first lines have allowed-tools and hooks: read the file"
-    assert sorted(rows, key=str) == [("command", f"{head}; it has 2 command(s) in the form !`…`, which Claude Code runs when such a file is used as a command or a skill: read the file"), ("command", None), ("subagent", head)]
+    assert sorted(rows, key=str) == [("command", f"{head}; it has 3 command(s) in the form !`…`, which Claude Code runs when such a file is used as a command or a skill: read the file"), ("command", None), ("subagent", head)]
 
 
 @pytest.mark.parametrize("path", ["/work/.claude/commands/.github/workflows/go.md", "/work/.claude/commands/AGENTS.md", "/work/plugins/x/.claude/commands/memory/go.md"])
@@ -100,6 +107,7 @@ def test_no_name_of_a_folder_hides_a_command(tmp_path, path):
 
 def test_the_first_lines_after_a_mark_are_read():
     assert airules._said("/work/AGENTS.md", "\ufeff---\nhooks: a\n---\n") == ["its first lines have hooks: read the file"]
+    assert airules._said("/work/AGENTS.md", "\n ---\nhooks: a\n...\nx") == ["its first lines have hooks: read the file"]
 
 
 def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
@@ -130,10 +138,62 @@ def test_many_forms_of_ideographs_are_flagged():
 @pytest.mark.parametrize("base, one, other", [("\u2764", "\ufe0e", "\ufe0f"), ("\u2229", "\ufe00", "\ufe01"), ("\u845b", "\U000E0100", "\U000E0101"), ("\u845b", "\ufe00", "\U000E0100")])
 def test_signs_that_change_their_form_again_and_again_are_flagged(base, one, other):
     text = f"x{base}{one}{base}{other}" * 8
-    assert airules.hidden(f"\u2600\ufe0f\n{text}") == (airules.HIDDEN, 2, "16 characters in it choose now one form and now another of the same signs: read the file, as bytes")
+    assert airules.hidden(f"\u2600\ufe0f\n{text}") == (airules.HIDDEN, 2, "8 characters in it choose another form of a sign than it mostly has there: read the file, as bytes")
     assert airules.hidden(f"{base}{one} " * 40 + base)[0] is None and airules.hidden("a\u200bb \u2022\ufe0f")[2] == "2" + ONE
-    assert airules.hidden(f"{base}{one}{base} " * 15)[0] is None and airules.hidden(f"{base}{one}{base} " * 16)[:2] == (airules.HIDDEN, 1)
+    mixed = "; 8 of its signs have such a form at one place and none at another"
+    assert airules.hidden(f"{base}{one}{base} " * 8) == (None, None, f"8 {USUAL}{mixed}") and airules.hidden(f"{base}{one}{base} " * 7) == (None, None, f"7 {USUAL}")
+    assert airules.hidden(f"{base}{one} " * 40 + f"{base}{other} " * 7)[0] is None and airules.hidden(f"{base}{one} " * 40 + f"{base}{other} " * 8)[0]
     assert airules.hidden(text[:-2])[0] is None and airules.hidden(f"{base}{one}" * 99)[0] is None
+
+
+def _tags(text):
+    return "".join(chr(0xE0000 + ord(c)) for c in text)
+
+
+HIDING = {
+    "a made-up flag": f"\U0001F3F4{_tags('evil')}\U000E007F", "a flag of digits": f"\U0001F3F4{_tags('012')}\U000E007F", "the colors of a terminal": "a \x1b[8mb\x1b[0m", "a line over another": "a\n\x1b[2K\rb",
+    "a carriage return": "a\rb\n", "backspaces": "never\x08\x08\x08run", "C1": "a\x80\x81\x82b", "a color in C1": "a\x9bb", "a join after a letter": "a\ufe0f\u200d\u2764", "a join before one": "\u2764\ufe0f\u200da", "a zero byte": "a\0b", "an annotation": "a\ufff9b", "a file's end of DOS inside": "a\x1ab",
+    "UTF-16 without a mark": "".join(f"{c}\0" for c in "run it"), "a wrong flag after a right one": f"{ENGLAND}\U0001F3F4{_tags('usca')}\U000E007F"}
+
+
+@pytest.mark.parametrize("text", HIDING.values(), ids=HIDING)
+def test_what_an_editor_or_a_terminal_hides_is_flagged(text):
+    """The engineering review's findings of 2027-01-02."""
+    assert airules.hidden(f"\n{text}")[0] == airules.HIDDEN and airules.hidden(f"\n{text}")[2].endswith("read the file, as bytes")
+
+
+@pytest.mark.parametrize("text", [
+    "\u0430\u200c\u0430\u200d", "\u4e2d\u200c", "\u2014\u3164", "\u0430\u3164", "\u3000\u3164", "\u0430\U0001bca0", "\u4e2d\U0001d173", "\u0430\u034f", "\u4e2d\u00ad", "a\u0301\u200c", "\uff41\u200c",
+    "\u2500\ufe0f", "\u2191\ufe0f", "a\u00ad1", "1\u00ada", "1\ufe0f ", "a\u200fb\u200e", "\u2764\u200da", "a\u200d\u2764", "\u0645\u200b", "\u0e01\u200c", "\u4e2d\u115f", "a\u1160", "\u0e01\u17b4", "a\U00013430", "\u1820\u1821a\u180b"])
+def test_a_character_that_is_not_usual_where_it_stands_counts(text):
+    assert airules.hidden(text * 32)[0] == airules.HIDDEN and airules.hidden(text)[2].split("; ")[0].endswith(ONE)
+
+
+@pytest.mark.parametrize("text", [
+    "1\ufe0f\u20e3 1 ", "\u05d0 (a)\u200f\n", "\u0645 1\u061c\n", "docu\u00admentation ", "\u043f\u00ad\u043e ", "\u0e01\u200b\u0e02", "\u0915\u094d\u200d", "\u0645\u06cc\u200c\u062e", "\u1820\u180b", "\u1100\u1160",
+    "\u115f\u1161", "\u1780\u17b4", "\u05b7\u034f", "\U0001BC00\U0001BCA0a", "\U0001D15F\U0001D173a", "\U0001F469\U0001F3FD\u200d\U0001F4BB", "\U0001F441\ufe0f\u200d\U0001F5E8\ufe0f", "a\r\n", "a\r\r\n", "a\x0c\n", "\U00013000\U00013430"])
+def test_what_languages_and_emoji_need_is_not_flagged(text):
+    flag, _, note = airules.hidden(text * 99)
+    assert flag is None and "each alone" not in (note or "") and "none at another" not in (note or "")
+
+
+def test_marks_of_direction_are_usual_by_the_letters_of_their_own_line():
+    assert airules.hidden("\u05d0\u05d1 a\u200f b\u200f c\u200f")[2] == f"1{ONE}; 2 {USUAL}"
+    assert airules.hidden("\u05d0\u05d1 a\u200f b\u200f\nc\u200f")[2] == f"1{ONE}; 2 {USUAL}"
+
+
+def test_what_is_only_said():
+    assert airules.hidden("a\rb\r") == (None, None, "its lines end in a carriage return alone: a terminal shows each over the one before") and airules.hidden("a\x1a") == (None, None, None)
+    assert airules.hidden("a\x08b\x01") == (None, None, "2 control character(s) in it, which an editor does not show") and airules.hidden("a\x08b\x08c\x08")[0]
+    assert airules.hidden("a\r\x1bb")[0] and airules.hidden("a\u2003\u2800") == (None, None, "2 blank(s) in it are not usual spaces")
+
+
+def test_the_time_does_not_grow_by_the_square():
+    began = time.monotonic()
+    for text in ("\r", "a\u200f", "\u05d0\u200f", "a\u200b", "\u2764\ufe0f\u200d", "\u2764\ufe0f", "\r\n", "\n---", "\x1b"):
+        airules.hidden(text * 100_000)
+        airules._said("/work/.claude/commands/a.md", text * 100_000)
+    assert time.monotonic() - began < 20
 
 
 def test_each_of_these_alone_is_said():
