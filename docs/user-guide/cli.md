@@ -3655,7 +3655,7 @@ It also reads Chromium browsers that it does not know by name, and the web pages
 It finds them by the folders of a Chromium profile, or by the files beside the history, and `browser` is then `Chromium-based (FOLDER)`.
 
 ```
-cdexp browser-history [-v LABEL] [--kind visit|search|download|host ...] [--after TIME] [--before TIME]
+cdexp browser-history [-v LABEL] [--kind visit|search|download|host|use ...] [--after TIME] [--before TIME]
                       [--search-urls | --search-once] [--visits-once] [--no-ad-hosts] [--clock-corrected]
                       [--format csv|json] [-o FILE] DISK [PATH ...]
 ```
@@ -3672,7 +3672,7 @@ cdexp browser-history web01 --no-ad-hosts -o history.csv
 | Option | Meaning |
 |---|---|
 | `PATH` | History databases or folders. Default: every one of the volume |
-| `--kind` | `visit`, `search`, `download`, or `host`. Can be repeated |
+| `--kind` | `visit`, `search`, `download`, `host`, or `use`. Can be repeated |
 | `--after TIME`, `--before TIME` | Rows in this time window. A note counts those with no known time, which are left out |
 | `--search-urls` | One row for each address of a search, in place of one for each search |
 | `--search-once` | One row for each set of search words in a database, however far apart |
@@ -3716,6 +3716,13 @@ because it was old. A note gives the number of these rows for each copy.
 (`cursor-browser-history-*/history.sqlite`). It deletes the copy later, but a copy can be left. cdexp reads it, and `copied_by` is then `Cursor`.
 **These are visits of the person, not of an AI agent.** `same_as` names a history of this account that has the same event.
 A row without `same_as` was removed from the history since, or is from a browser whose history is not on the volume.
+
+**How long a page was looked at.** `seconds_open` is the time that a page was open in a Chromium browser, in front or not. `seconds_viewed` is the
+time in front. Firefox keeps this apart from the visits: each row of kind `use` is a stretch of time with one page in front, from `time` to
+`end_time`, with the keys that were pressed (`key_presses`) and the seconds of typing and scrolling. cdexp does not see which keys.
+
+- Keys and scrolling point to a person. They are no proof, because a program that drives the browser can send keys too.
+- A page can have a row of kind `use` and no visit. `state` then says so: the visit was deleted, or it became old. A note counts these rows.
 
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by

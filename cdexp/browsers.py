@@ -73,7 +73,7 @@ MAX_DATABASE = 1 << 30          # bytes: a larger database (or log) is not read 
 MAX_TABLE_ROWS = 2_000_000      # rows read from one table, at most
 WEBKIT_EPOCH = 11_644_473_600   # seconds from 1601-01-01 to 1970-01-01
 MAC_EPOCH = 978_307_200         # seconds from 1970-01-01 to 2001-01-01
-KINDS = ("visit", "search", "download", "host")     # host: IE's ":Host:" records, one per site a day, not visits
+KINDS = ("visit", "search", "download", "host", "use")     # host: IE's ":Host:" records, one per site a day, not visits; use: Firefox's times on a page
 ESE_STATES = {1: "just created", 2: "dirty shutdown", 3: "clean shutdown", 4: "being converted", 5: "force detach"}
 FMTID_INTERNET_SITE = bytes.fromhex("a114020000000000c000000000000046")     # {000214A1-0000-0000-C000-000000000046}
 PID_INTSITE_TITLE = 16
@@ -147,6 +147,11 @@ class Event:
                                     # Low and Medium History containers when IE copies one to the other
     visit_source: str | None = None     # how the visit came into the history, where the browser says so
     from_device: str | None = None  # the sync ID of the device that the visit was made on
+    seconds_open: float | None = None       # until the tab went to another page or was closed (Chromium)
+    seconds_viewed: float | None = None     # in front, in the window in use
+    key_presses: int | None = None          # on the page
+    seconds_typing: float | None = None
+    seconds_scrolling: float | None = None
     local_ns: int | None = None     # with no time_ns: the time on the machine's clock (as if UTC), for the caller to
                                     # put on UTC with the zone of record (a weekly MSHist file's visit)
 
@@ -298,6 +303,12 @@ def user_of(path: str) -> str | None:
 
 def _int(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def seconds(value, per: int) -> float | None:
+    """A length of time in `per`ths of a second. A negative one is how Chromium says that it was not recorded."""
+    value = _int(value)
+    return None if value is None or value < 0 else round(value / per, 3)
 
 
 def webkit_ns(value) -> int | None:
@@ -520,7 +531,7 @@ def _finish(events: list[Event], wanted: set, derive: bool = True, fragment_only
                 found.append(Event("search", e.time_ns, url=e.url, title=e.title, search_terms=terms,
                                    transition=e.transition, state=e.state, user=e.user, local_ns=e.local_ns,
                                    modified_ns=e.modified_ns, state_local_ns=e.state_local_ns,
-                               visit_source=e.visit_source, from_device=e.from_device,
+                                   visit_source=e.visit_source, from_device=e.from_device,
                                    search_from=f"decoded from the visit's URL: {where}"))
         events += found
     events = [e for e in events if e.kind in wanted]
@@ -824,7 +835,7 @@ def search_match(url: str | None) -> tuple[str | None, str | None]:
 
 TEXT_FIELDS = ("url", "title", "search_terms", "transition", "download_path", "state", "referrer", "mime_type",
                "user", "visit_source", "from_device")
-NUMBER_FIELDS = ("visit_count", "typed", "visit_id", "from_visit", "received_bytes", "total_bytes")
+NUMBER_FIELDS = ("visit_count", "typed", "visit_id", "from_visit", "received_bytes", "total_bytes", "key_presses")
 
 
 def _clean(event: Event) -> None:
@@ -842,7 +853,7 @@ def _clean(event: Event) -> None:
 
 def _chromium(db, notes, kinds):
     urls = {r.get("id"): r for r in _rows(db, "urls", notes, ("id", "url", "title", "visit_count", "typed_count", "last_visit_time"))}
-    visits = _rows(db, "visits", notes, ("id", "url", "visit_time", "transition", "from_visit", "originator_cache_guid")) if kinds & {"visit", "search"} else []
+    visits = _rows(db, "visits", notes, ("id", "url", "visit_time", "transition", "from_visit", "originator_cache_guid", "visit_duration")) if kinds & {"visit", "search"} else []
     sources = {r.get("id"): _int(r.get("source")) for r in _rows(db, "visit_source", notes, ("id", "source"))} if visits else {}
 
     def came(v) -> dict:
@@ -850,12 +861,14 @@ def _chromium(db, notes, kinds):
         return {"from_device": device, "visit_source": CHROMIUM_SOURCES.get(number, f"source {number}, which cdexp does not know") if number is not None else SYNCED if device else None}
 
     if "visit" in kinds:
+        viewed = {r.get("visit_id"): r.get("total_foreground_duration") for r in _rows(db, "context_annotations", notes, ("visit_id", "total_foreground_duration"))}
         for v in visits:
             u = urls.get(v.get("url"), {})
             yield Event("visit", webkit_ns(v.get("visit_time")), url=u.get("url"), title=u.get("title"),
                         visit_count=u.get("visit_count"), typed=u.get("typed_count"),
                         transition=transition_name(v.get("transition")), visit_id=v.get("id"),
-                        from_visit=v.get("from_visit") or None, **came(v))
+                        from_visit=v.get("from_visit") or None, seconds_open=seconds(v.get("visit_duration"), 10**6) or None,      # 0: not known
+                        seconds_viewed=seconds(viewed.get(v.get("id")), 10**6), **came(v))
     if "search" in kinds:
         times = {}
         for v in visits:
@@ -965,16 +978,33 @@ def _chromium(db, notes, kinds):
                         referrer=d.get("referrer") or None, mime_type=d.get("mime_type") or None)
 
 
+NO_VISIT = "no visit of this page is in the history"
+
+
 def _firefox(db, notes, kinds):
     places = {r.get("id"): r for r in _rows(db, "moz_places", notes, ("id", "url", "title", "visit_count", "typed"))}
+    before = len(notes)
+    visits = _rows(db, "moz_historyvisits", notes, ("id", "place_id", "visit_type", "visit_date", "from_visit")) if kinds & {"visit", "use"} else []
+    whole = len(notes) == before        # with a part of the visits not read, a page can have one of those
     if "visit" in kinds:
-        for v in _rows(db, "moz_historyvisits", notes, ("id", "place_id", "visit_type", "visit_date", "from_visit")):
+        for v in visits:
             p = places.get(v.get("place_id"), {})
             visit_type = _int(v.get("visit_type"))
             yield Event("visit", prtime_ns(v.get("visit_date")), url=p.get("url"), title=p.get("title"),
                         visit_count=p.get("visit_count"), typed=p.get("typed"),
                         transition=FIREFOX_VISITS.get(visit_type, None if visit_type is None else f"TYPE_{visit_type}"),
                         visit_id=v.get("id"), from_visit=v.get("from_visit") or None)
+    if "use" in kinds:
+        # how long a page was looked at, and the keys pressed on it, each time that it came to the front (browser/components/places/Interactions.sys.mjs:
+        # milliseconds, and times since 1970 in them). No record is made in a private window, or while history is off
+        visited = {v.get("place_id") for v in visits}
+        for u in _rows(db, "moz_places_metadata", notes, ("place_id", "created_at", "updated_at", "total_view_time", "typing_time", "key_presses", "scrolling_time")):
+            p = places.get(u.get("place_id"), {})
+            began, last = _int(u.get("created_at")), _int(u.get("updated_at"))
+            yield Event("use", began * 10**6 if began else None, url=p.get("url"), title=p.get("title"), visit_count=p.get("visit_count"), typed=p.get("typed"),
+                        end_ns=last * 10**6 if last else None, seconds_viewed=seconds(u.get("total_view_time"), 1000), key_presses=u.get("key_presses"),
+                        seconds_typing=seconds(u.get("typing_time"), 1000), seconds_scrolling=seconds(u.get("scrolling_time"), 1000),
+                        state=NO_VISIT if whole and u.get("place_id") not in visited else None)
     if "download" in kinds:
         names = {r.get("id"): r.get("name") for r in _rows(db, "moz_anno_attributes", notes, ("id", "name"))}
         found = {}

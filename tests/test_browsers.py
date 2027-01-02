@@ -1886,3 +1886,58 @@ def test_a_folder_that_is_named_gives_no_other_program_s_history_sqlite(tmp_path
     session = _session(tmp_path, monkeypatch, {TEMP: _history(tmp_path / "a", [A]), "/Users/ann/app/history.sqlite": _history(tmp_path / "b", [B])})
     rows = list(ops.run_browser_history(session, _opts(path=["/Users/ann"]), lambda m: None).rows)
     assert {r["url"] for r in rows} == {A[1]}
+
+
+METADATA = ("CREATE TABLE moz_places_metadata (id INTEGER PRIMARY KEY, place_id INTEGER NOT NULL, referrer_place_id INTEGER, created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, "
+            "total_view_time INTEGER NOT NULL DEFAULT 0, typing_time INTEGER NOT NULL DEFAULT 0, key_presses INTEGER NOT NULL DEFAULT 0, scrolling_time INTEGER NOT NULL DEFAULT 0, "
+            "scrolling_distance INTEGER NOT NULL DEFAULT 0, document_type INTEGER NOT NULL DEFAULT 0, search_query_id INTEGER)")
+
+
+def _used(path):
+    """make_firefox's history (place 1 has a visit, place 2 none) with a page used at each."""
+    make_firefox(path)
+    con = sqlite3.connect(path)
+    con.execute(METADATA)
+    con.executemany("INSERT INTO moz_places_metadata (place_id,created_at,updated_at,total_view_time,typing_time,key_presses,scrolling_time) VALUES (?,?,?,?,?,?,?)",
+                    [(1, UNIX * 1000 + 5, UNIX * 1000 + 65_005, 42_500, 3_250, 17, 900), (2, UNIX * 1000 + 90_000, 0, 1000, 0, 0, 0)])
+    con.commit()
+    con.close()
+    return path.read_bytes()
+
+
+def test_how_long_a_page_of_firefox_was_looked_at_and_the_keys_pressed(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/home/bob/.mozilla/firefox/x.default/places.sqlite": _used(tmp_path / "f")})
+    result = ops.run_browser_history(session, _opts(kinds=["use"]), lambda m: None)
+    assert [(r["kind"], r["url"], r["time"], r["end_time"], r["seconds_viewed"], r["seconds_typing"], r["key_presses"], r["seconds_scrolling"], r["state"]) for r in result.rows] == [
+        ("use", "https://mozilla.org/", "2024-03-01T12:00:00.005000Z", "2024-03-01T12:01:05.005000Z", 42.5, 3.25, 17, 0.9, None),
+        ("use", "https://mozilla.org/file.pdf", "2024-03-01T12:01:30.000000Z", None, 1.0, 0.0, 0, 0.0, "no visit of this page is in the history")]
+    assert (result.summary["uses"], result.summary["uses_without_visit"]) == (2, 1)
+    assert any("1 of them are of a page with no visit in the history" in n for n in result.notes)
+    assert "use" not in {r["kind"] for r in ops.run_browser_history(session, _opts(kinds=["visit"]), lambda m: None).rows}
+
+
+def test_visits_that_could_not_all_be_read_make_no_page_one_without_a_visit(tmp_path, monkeypatch):
+    data = _used(tmp_path / "f")
+    real = browsers._rows
+
+    def damaged(db, name, notes, only, most=None):
+        rows = real(db, name, notes, only, most)
+        if name == "moz_historyvisits":
+            notes.append(f"table {name}: damaged after 0 row(s)")
+            return []
+        return rows
+    monkeypatch.setattr(browsers, "_rows", damaged)
+    _, events = browsers.read(data, None, [], {"use"})
+    assert [e.state for e in events] == [None, None]
+
+
+def test_how_long_a_page_of_chromium_was_open_and_in_front(tmp_path):
+    make_chrome(tmp_path / "History")
+    con = sqlite3.connect(tmp_path / "History")
+    con.execute("CREATE TABLE context_annotations(visit_id INTEGER PRIMARY KEY,context_annotation_flags INTEGER NOT NULL,total_foreground_duration INTEGER)")
+    con.executemany("INSERT INTO context_annotations VALUES (?,0,?)", [(1, 2_500_000), (2, -1_000_000)])
+    con.execute("UPDATE visits SET visit_duration=9000000 WHERE id=1")
+    con.commit()
+    con.close()
+    _, events, _ = _read(tmp_path / "History", kinds={"visit"})
+    assert [(e.visit_id, e.seconds_open, e.seconds_viewed) for e in events] == [(1, 9.0, 2.5), (2, None, None), (3, None, None)]

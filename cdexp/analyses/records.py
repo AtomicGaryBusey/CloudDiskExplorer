@@ -1069,6 +1069,7 @@ def run_browser_history(session, opts, log) -> Result:
     ai_services: collections.Counter = collections.Counter()
     sources: collections.Counter = collections.Counter()        # a number that is not known is counted under one name: a crafted file can hold any number of them
     devices = Table(_ops.MAX_ACCOUNTS_COUNTED)
+    used = [0, 0]           # Firefox's times on a page; of them, those of a page with no visit
     accounts: dict = {}      # (host, parameter, value in lower case) -> [as first seen, rows, first ns, last ns]
     past_accounts = [0]
 
@@ -1103,7 +1104,7 @@ def run_browser_history(session, opts, log) -> Result:
             """An event's row; `search`: the search it is the first row of."""
             counts["shown"] += 1
             named = browsers.url_accounts(e.url)
-            if named and not same_as and e.kind != "search":        # a search's URL is its visit's, counted there
+            if named and not same_as and e.kind not in ("search", "use"):        # a search's URL is its visit's, counted there
                 count_accounts(named, e)
             points_at = browsers.url_kind(e.url)
             if points_at:
@@ -1111,6 +1112,9 @@ def run_browser_history(session, opts, log) -> Result:
             service = browsers.ai_site(e.url)
             if service and not same_as:
                 ai_services[service] += 1
+            if e.kind == "use":
+                used[0] += 1
+                used[1] += e.state == browsers.NO_VISIT
             if e.visit_source and not same_as and e.kind == "visit":
                 sources[e.visit_source if e.visit_source in browsers.KNOWN_SOURCES else "another value, which cdexp does not know"] += 1
                 if e.from_device:
@@ -1139,7 +1143,8 @@ def run_browser_history(session, opts, log) -> Result:
                     "url_kind": points_at, "ai_service": service,
                     "older_copy": (browsers.snapshot_of(path) or (None, None))[1], "driven_by": browsers.driven_by(path),
                     "visit_source": e.visit_source, "from_device": e.from_device,
-                    "copied_by": browsers.copied_by(path)}
+                    "copied_by": browsers.copied_by(path), "seconds_open": e.seconds_open, "seconds_viewed": e.seconds_viewed,
+                    "key_presses": e.key_presses, "seconds_typing": e.seconds_typing, "seconds_scrolling": e.seconds_scrolling}
 
         ie_searches = Capped(websearch.MAX_SEARCHES_HELD)      # index.dat's, whose files are read one by one
 
@@ -1188,7 +1193,7 @@ def run_browser_history(session, opts, log) -> Result:
                 localised(events)
             counts["events"] += len(events)
             if after is not None or before is not None:
-                no_time[0] += sum(e.time_ns is None and not (no_ad_hosts and e.kind in ("visit", "host") and
+                no_time[0] += sum(e.time_ns is None and not (no_ad_hosts and e.kind in ("visit", "host", "use") and
                                                              browsers.ad_domain(browsers.host_of(e.url))) for e in events)
                 events = [e for e in events if e.time_ns is not None and (after is None or e.time_ns >= after) and
                           (before is None or e.time_ns < before)]
@@ -1331,7 +1336,7 @@ def run_browser_history(session, opts, log) -> Result:
                 if visits_once and same_as:
                     merged["copies_out"] += 1
                     continue
-                if no_ad_hosts and e.kind in ("visit", "host"):
+                if no_ad_hosts and e.kind in ("visit", "host", "use"):
                     ad = browsers.ad_domain(browsers.host_of(e.url))
                     if ad:
                         ad_hosts[ad] += 1
@@ -1367,6 +1372,11 @@ def run_browser_history(session, opts, log) -> Result:
             result.notes.append("how visits came into the history, where the browser says so, by visit_source: " + ", ".join(f"{n} {what}" for what, n in sources.most_common())
                                 + (f"; {len(devices)}{' or more' if devices.full else ''} other device(s), by from_device" if len(devices) else "")
                                 + ". A visit synced from another device was not made on this computer, and its time is of that device's clock. A visit without such a mark can still be of a program")
+        if used[0]:
+            result.summary["uses"], result.summary["uses_without_visit"] = used
+            result.notes.append(f"{used[0]} row(s) of kind use: a page of Firefox that was in front, with the seconds that it was looked at and the keys pressed on it. "
+                                "A program that drives the browser can send keys too"
+                                + (f". {used[1]} of them are of a page with no visit in the history: those visits were removed since, or became old" if used[1] else ""))
         if ai_services:
             result.summary["ai_services"] = dict(ai_services.most_common())
             result.notes.append("rows with an address of an AI service, by ai_service: " + ", ".join(f"{n} {name}" for name, n in ai_services.most_common())

@@ -1337,9 +1337,9 @@ export function AnalysisDialog({
                 </>
               )}
               {kind === "browser-history" && (
-                <Field label="Kinds (--kind)" hint="None ticked: all three">
+                <Field label="Kinds (--kind)" hint="None ticked: all. Use: the time on a page and the keys pressed (Firefox)">
                   <div style={{ display: "flex", gap: 12 }}>
-                    {["visit", "search", "download"].map((k) => (
+                    {["visit", "search", "download", "use"].map((k) => (
                       <Checkbox key={k} label={k} checked={historyKinds.includes(k)}
                                 onChange={(_, d) => setHistoryKinds(toggle(historyKinds, k, !!d.checked))} />
                     ))}
