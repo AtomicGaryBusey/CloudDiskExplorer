@@ -49,7 +49,7 @@ KNOWN: list[Limit] = [
           "nothing of them\"", "tests/test_persistence.py::test_a_windows_whose_hives_cannot_be_read_is_not_said_to_hold_none"),
     Limit("ai-settings-files", "ai-settings", "settings of AI agents that are not read: files in YAML (Goose, Continue, DeepSeek's desktop app, Kiro's permissions) and JSON5 that is more than "
           "JSON with comments (OpenClaw), what an app keeps in a database (Cursor's and VS Code's `state.vscdb`), policies in the registry and in macOS profiles, options given "
-          "when an app is started (`--dangerously-skip-permissions` and others), rule files and skills, settings that are deleted, and those behind a link", "a note when nothing is found, and one for "
+          "when an app is started (`--dangerously-skip-permissions` and others), what rule files and skills say, settings that are deleted, and those behind a link", "a note when nothing is found, and one for "
           "each file that was not read", "tests/test_aisettings.py::test_what_is_not_read_is_named"),
     Limit("ai-agents-places", "ai-agents", f"AI apps whose places are not known: {', '.join(aiplaces.NOT_KNOWN)}; nor what a package of a Linux distribution installs for all accounts. Of the places that are known, those of some apps come from the app's "
           "source code or its maker's documents and were not seen on a real installation (`seen` in cdexp/aiplaces.py)", "a note in each result: \"cdexp does not know the places of ...\", and `apps_not_known` in the summary",

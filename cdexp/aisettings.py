@@ -17,7 +17,7 @@ from collections import Counter
 from itertools import islice, zip_longest
 from typing import NamedTuple
 
-from . import bounded, files
+from . import airules, bounded, files
 from .aiagents import Finder, account_of, like
 from .unread import Notes, words
 
@@ -587,9 +587,12 @@ def find(index, read, sources=SOURCES) -> tuple[list[dict], dict, Notes]:
                 rows.append({"application": source.app, "user": account_of(base), "scope": scope, "path": entry["path"], "modified": entry["mtime"],
                              "event": None, "name": None, "command": None, "address": None, "variables": None, "value": None, "flag": None, **row,
                              "project": row["project"] or (_text(base) if scope == "project" else None), "note": "; ".join(more) or None})
+    texts, its = airules.find(index, read, finder, notes)
+    rows += texts
+    count += its
     kinds = Counter(row["kind"] for row in rows)
     summary = {"applications": sorted({row["application"] for row in rows}), "users": sorted({row["user"] for row in rows if row["user"]}), "kinds": dict(sorted(kinds.items())),
-               "checks_off": sum(row["flag"] is not None for row in rows), "files_read": count["read"], "files_not_read": count["not_read"], "files_not_whole": count["not_whole"],
+               "checks_off": sum(row["flag"] == CHECKS_OFF for row in rows), "hidden_text": count["hidden"], "files_read": count["read"], "files_not_read": count["not_read"], "files_not_whole": count["not_whole"],
                "places_not_known": count["not_known"],
                "files_deleted": count["deleted"], "links_not_followed": count["links"]}
     return rows, summary, notes

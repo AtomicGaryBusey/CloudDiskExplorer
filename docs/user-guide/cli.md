@@ -3029,6 +3029,7 @@ GitHub Copilot, Visual Studio Code, and others: those of an account, of a projec
 | `trusted` | A folder that the account trusted, or the answer to that question |
 | `address` | Where requests are sent, if it is not the usual place. An attacker can read all that goes through it |
 | `environment` | Variables that the app sets |
+| `instructions` | A file of text that steers an agent: a `rule`, `skill`, `command`, `subagent`, or `memory` (`value`) |
 
 - `path` is the file, and `where` is the place in it. `modified` is the time of the file, and not of one setting.
 - `scope` is `account`, `project`, `plugin`, or `all accounts`. An app can ask before it uses the settings of a project.
@@ -3037,6 +3038,9 @@ GitHub Copilot, Visual Studio Code, and others: those of an account, of a projec
 - A `command` of `(not in the usual form: read the file)` means that the file has a command that cdexp cannot take apart.
 - **A note names each command, argument, and address that no row gives.** cdexp does not know its place in the file, so it cannot
   tell if the app uses it. Read the file.
+- **`flag` also shows hidden text in a file of instructions.** Such a file can have characters that an editor does not show. An
+  attacker can use them to give an agent an order that the owner does not see. `where` is the line of the first one.
+- cdexp finds the files of instructions by their names and folders. It does not show what they say, and does not judge it. Read the file.
 - **A hook in a file did not always run.** To see what ran, use [`execution`](#execution) and the sessions that
   [`ai-agents`](#ai-agents) lists.
 - A note names each file that cdexp did not read, for example a deleted one. [`limits`](#limits) names the settings that it

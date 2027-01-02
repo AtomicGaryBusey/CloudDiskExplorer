@@ -1666,7 +1666,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
      are looked for, design page), for which account, first and last use, sessions and the folders that they worked
      in, commands that they ran, files that they wrote or changed (with the copies from before the change that some keep), sites and servers that they reached.
   3. (Hooks, MCP servers, permissions, trusted folders and addresses are there since 2027-01-01: `ai-settings`, `cdexp/aisettings.py`. Left: names in other letters than an app's own for what is not a command (`URL` is read, `MCPServers` too; `Env`, `Disabled` are not), YAML settings, databases, policies,
-     options at the start, rule files and skills, hidden instructions.) **What can be used against the owner of the disk, flagged:** hooks, MCP servers, plugins, skills and rule files (each can start a program or steer an agent at
+     options at the start. Rule files, skills, commands, subagents and memory are listed (`cdexp/airules.py`), with hidden characters flagged; left: `collect` does not take those of projects, and instructions hidden in other files that an agent read.) **What can be used against the owner of the disk, flagged:** hooks, MCP servers, plugins, skills and rule files (each can start a program or steer an agent at
      every session: a place of persistence), permission checks turned off, instructions hidden in files that an agent read.
   4. **Readers for the formats that cdexp cannot read yet:** LevelDB with Local Storage and IndexedDB (most desktop apps are Chromium inside), session files
      in JSON Lines shown as a conversation, protobuf files with no published description, VS Code's `state.vscdb`. SQLite is read already.

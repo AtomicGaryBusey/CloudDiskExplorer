@@ -456,6 +456,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-settings` | the `ai-settings` analysis: what the settings of AI agents start, allow and trust |
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
+| `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
 | `browser-ai-service` | `browser-history` rows' `ai_service` and `summary.ai_services`: the AI service that a URL is of |
 | `collect-ai-agents` | the `collect` targets `ai-agents` and `ai-agents-keys`. The job's message names the files with sign-ins and keys that `ai-agents` left out |
 | `collect-groups` | `groups` of the `collect` targets. The target `windows` also takes the files of Windows XP, of services and of `Windows.old`, and the job's message says which patterns took no file |
@@ -3017,12 +3018,13 @@ Numbers can be text with `0x` for hexadecimal.
 
 **Rows:** One row per setting of an AI agent that starts, allows, or trusts something: `application`, `kind`, `user`, `scope`, `project`, `event`, `name`, `command`, `address`, `variables`, `value`, `flag`, `path`, `where`, `modified`, `note` (feature `ai-settings`)
 
-- `kind` is one of `hook`, `command`, `mcp-server`, `plugin`, `permission`, `allowed`, `trusted`, `address`, `environment`
+- `kind` is one of `hook`, `command`, `mcp-server`, `plugin`, `permission`, `allowed`, `trusted`, `address`, `environment`, `instructions`
 - `scope` is one of `account`, `project`, `plugin`, `all accounts`
-- `flag` has a value only where a setting lets an agent act without a question, or outside its limits
+- `flag` has a value only where a setting lets an agent act without a question, or outside its limits, and where a file of instructions has hidden text
+- A row of the kind `instructions` is a file that steers an agent (feature `ai-settings-instructions`). `value` is one of `rule`, `skill`, `command`, `subagent`, `memory`, and `where` is the line of the first hidden text. What the file says is not in the row
 - `variables` has the names of variables and headers, and never their values
 - `path` is the file, `where` is the place in it, and `modified` is the time of the file
-- The summary has `applications`, `users`, `kinds` with the rows of each, `checks_off` with the number of flagged rows, `files_read`, `files_not_read`, `files_not_whole`, `places_not_known`, `files_deleted`, and `links_not_followed`
+- The summary has `applications`, `users`, `kinds` with the rows of each, `checks_off` with the number of settings that are flagged, `hidden_text` with the number of files that have hidden text, `files_read`, `files_not_read`, `files_not_whole`, `places_not_known`, `files_deleted`, and `links_not_followed`
 - `places_not_known` counts the places with a command, an argument, or an address that no row gives. A note names them for each file
 
 **Formats:** `csv`, `json`
