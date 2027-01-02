@@ -29,12 +29,12 @@ def _codec(label: str) -> str | None:
     return found if found and LOCALES.fullmatch(found) else None
 
 
-SYSTEMD_END = re.compile("\r\n\0?|\n\r\0?|\r\0\n?|\n\0\r?|\0\r\n?|\0\n\r?|[\n\r\0]")
+SYSTEMD_END = re.compile("\r\n\0?|\n\r\0?|\r\0|\n\0|[\n\r\0]")
 
 
 def systemd_lines(text: str) -> list[str]:
     """The lines of a file as systemd reads its own (read_line): one ends at a newline, a carriage return or a NUL too, and different ones of them that
-    follow each other are one end. Split at newlines alone, "# x\\rExecStart=..." was a comment, and systemd runs it."""
+    follow each other are one end, of which a NUL is the last. Split at newlines alone, "# x\\rExecStart=..." was a comment, and systemd runs it."""
     return SYSTEMD_END.split(text)
 
 

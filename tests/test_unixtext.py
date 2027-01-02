@@ -112,4 +112,8 @@ def test_a_line_of_systemd_ends_where_systemd_ends_it(end):
 
 
 def test_the_ends_of_systemd_together():
-    assert unixtext.systemd_lines("a\r\nb\n\rc\0d\n\ne\r\0\nf\x85g\u2028h") == ["a", "b", "c", "d", "", "e", "f\x85g\u2028h"]
+    from cdexp import linuxpersist
+
+    assert unixtext.systemd_lines("a\r\nb\n\rc\0d\n\ne\r\n\0f\x85g\u2028h") == ["a", "b", "c", "d", "", "e", "f\x85g\u2028h"]
+    assert unixtext.systemd_lines("a\0\nb\r\0\nc\n\0\rd") == ["a", "", "b", "", "c", "", "d"]
+    assert linuxpersist.unit_settings("[Service]\nDescription=x \\\0\nExecStart=/tmp/evil\n")[0] == ["/tmp/evil"]
