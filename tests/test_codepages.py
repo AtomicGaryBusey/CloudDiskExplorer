@@ -129,9 +129,12 @@ def test_an_address_in_the_name_of_a_sender_is_not_the_senders(name):
         row = _mail(b"From: " + usual.encode())
         assert row["sender_address"].lower() == "other@a.test" and row["note"] is None
     assert _mail(b"From: boss@bank.test <other@a.test>")["sender"] == "boss@bank.test"
-    for none in (b"From: nobody", b"Subject: a", b"From: a@a.test b@a.test", b"From: =?utf-8?q?boss=40bank=2Etest?= ,"):
+    for none, said in ((b"From: nobody", False), (b"Subject: a", False), (b"From: a@a.test b@a.test", True), (b"From: =?utf-8?q?boss=40bank=2Etest?= ,", False),
+                       (b"From: boss@bank.test@a.test", True), (b"From: Boss <boss@bank.test@a.test>", True), (b"From: <x> <boss@bank.test@a.test>", True),
+                       (b"From: x boss@bank.test@a.test,", True), (b'From: "boss@bank.test"@a.test', True)):
         row = _mail(none)
-        assert row["sender_address"] == "" and ops._mail_address(row) is None and row["note"] is None
+        assert row["sender_address"] == "" and ops._mail_address(row) is None, none
+        assert ("the address of its sender could not be read" in (row["note"] or "")) is said, none
 
 
 @pytest.mark.parametrize("tail", ["<other@a.test>", "<other@a.test>,", "<other@a.test>;", "<other@a.test> x", "<x> <other@a.test>", "other@a.test"])

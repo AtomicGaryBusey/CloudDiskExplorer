@@ -64,7 +64,7 @@ def _addresses(value) -> list[dict]:
 
 
 QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
-IN_TEXT = re.compile(r"""(?<![^\s<>,;:"()\[\]])[^\s<>,;:"()\[\]@]+@[^\s<>,;:"()\[\]@]+""")          # each tried once: from where a word begins
+IN_TEXT = re.compile(r"""(?<![^\s<>,;:"()\[\]])[^\s<>,;:"()\[\]@]+@[^\s<>,;:"()\[\]]+""")          # each tried once: from where a word begins
 
 
 def _bare(address: str) -> str:
@@ -74,14 +74,14 @@ def _bare(address: str) -> str:
 
 def _sender_address(pairs: list[dict], stored: str | None) -> str:
     """The address of a message's sender from its From header as it is stored: the first that is parsed; where none is, the last one between < and >,
-    or the only one there is; else "", so that nobody looks for one in the decoded text, where a name can have one."""
+    or the only one there is; else "", so that nobody looks for one in the decoded text, where a name can have one. A word with two @ is no address,
+    and no part of it is taken for one."""
     if pairs and IN_TEXT.fullmatch(pairs[0]["address"] or ""):
-        return _bare(pairs[0]["address"])
-    text = QUOTED.sub(" ", stored or "")
-    if marked := re.findall(r"<\s*([^<>\s]+@[^<>\s]+)\s*>", text):
-        return _bare(marked[-1])
-    bare = {_bare(a) for a in IN_TEXT.findall(codepages.WORD.sub(" ", text))}
-    return bare.pop() if len(bare) == 1 else ""
+        found = [pairs[0]["address"]]
+    else:
+        text = QUOTED.sub(" ", stored or "")
+        found = re.findall(r"<\s*([^<>\s]+@[^<>\s]+)\s*>", text)[-1:] or list({_bare(a) for a in IN_TEXT.findall(codepages.WORD.sub(" ", text))})
+    return _bare(found[0]) if len(found) == 1 and found[0].count("@") == 1 else ""
 
 
 def _date(value) -> tuple[str | None, int | None]:
@@ -402,6 +402,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         if there:
             notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
                          + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
+    if not address and "@" in (of_sender or ""):
+        notes.append("the address of its sender could not be read from its From header")
     if address and {a.casefold().strip(".'") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".'")}:
         notes.append(f"its From header has an address in it that is not the sender's: the sender's is {address[:200]!r}")
     notes.extend(of_charset[:3])
