@@ -29,6 +29,9 @@ Then open a new PowerShell window.
 
 ## 2. Install Cloud Disk Explorer
 
+These commands install the newest code. For casework, install a release: after the `cd` command, type `git checkout v0.1.2`.
+[Update](update.md) tells you how to examine the signature of a release.
+
 ```powershell
 git clone https://github.com/AtomicGaryBusey/CloudDiskExplorer.git
 cd CloudDiskExplorer
@@ -71,6 +74,8 @@ Long paths are not a problem. It is not necessary to change a setting of Windows
 PhotoRec and UnRAR have only x64 versions. On ARM64, Windows runs them with its x64 emulation.
 
 ## Update to the newest code
+
+For casework, do not use these commands. Go from one release to the next as [Update](update.md) tells you.
 
 ```powershell
 git pull

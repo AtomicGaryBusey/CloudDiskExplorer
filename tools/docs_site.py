@@ -30,6 +30,7 @@ PAGES = [
     ("docs/user-guide/install-mac.md", "install-mac", "Start here", "Install on Mac"),
     ("docs/user-guide/install-linux.md", "install-linux", "Start here", "Install on Linux"),
     ("docs/user-guide/install-windows.md", "install-windows", "Start here", "Install on Windows"),
+    ("docs/user-guide/update.md", "update", "Start here", "Update"),
     ("docs/user-guide/first-steps.md", "first-steps", "Start here", "First steps"),
     ("docs/user-guide/common-commands.md", "common-commands", "Start here", "Common commands"),
     ("docs/azure/access-and-snapshots.md", "azure/access-and-snapshots", "Cloud disks", "Azure: get a SAS URL"),
