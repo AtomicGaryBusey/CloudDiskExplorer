@@ -1,5 +1,6 @@
 """AI apps in Windows' own lists of installed programs (cdexp/aiinstalled.py, for `cdexp ai-agents`). All names are made up but those of the apps."""
 
+import plistlib
 import types
 
 import pytest
@@ -8,7 +9,7 @@ import hivewriter as hw
 from test_aiagents import _index
 from test_winsys import CLASSES, _classes
 
-from cdexp import aiinstalled, aiplaces, ops, registry, timezone, winsys
+from cdexp import aiagents, aiinstalled, aiplaces, files, ops, registry, timezone, winsys
 from cdexp.gui import server
 
 SOFTWARE, ANN, BOB = "/Windows/System32/config/SOFTWARE", "/Users/ann/NTUSER.DAT", "/Users/bob/NTUSER.DAT"
@@ -167,3 +168,73 @@ def test_the_table_is_well_formed():
         assert all(name == name.strip() and aiinstalled.plain(name) == name.casefold() for name in app.names), app.name
     for table, kind in ((aiinstalled.BY_NAME, "names"), (aiinstalled.BY_KEY, "keys"), (aiinstalled.BY_PACKAGE, "packages")):
         assert len(table) == sum(len(getattr(app, kind)) for app in aiinstalled.LISTED)        # none is in the table twice
+
+
+def _own(tmp_path, held: dict, **more):
+    """own_versions over files with these contents: (the rows, the notes)."""
+    index = _index(tmp_path, list(held), **more)
+    rows, *_ = aiagents.find(index)
+    notes = aiinstalled.own_versions(rows, index, lambda entry: iter([held[entry["path"]]] if isinstance(held[entry["path"]], bytes) else held[entry["path"]]))
+    return {(r["path"], r["user"]): r["version"] for r in rows if r["kind"] == "program"}, notes
+
+
+def _plist(value, name="CFBundleShortVersionString"):
+    return plistlib.dumps({"CFBundleName": "x", name: value})
+
+
+def test_the_version_that_an_app_gives_of_itself(tmp_path):
+    npm = "/opt/lib/node_modules/@openai/codex"
+    got, notes = _own(tmp_path, {
+        "/Applications/Claude.app/Contents/Info.plist": _plist("1.2.3"), "/Users/ann/Applications/Cursor.app/Contents/Info.plist": plistlib.dumps({"CFBundleShortVersionString": " 3.1 "}, fmt=plistlib.FMT_BINARY),
+        f"{npm}/package.json": b'{"name": "x", "version": "0.166.0"}', "/Users/ann/.local/bin/claude": b"never read"})
+    assert got == {("/Applications/Claude.app", None): "1.2.3", ("/Users/ann/Applications/Cursor.app", "ann"): "3.1", (npm, None): "0.166.0", ("/Users/ann/.local/bin/claude", "ann"): None}
+    assert notes == []
+
+
+@pytest.mark.parametrize("held, why", [
+    (b"\xff", "the version is not known"), (_plist(7), "it gives no CFBundleShortVersionString"), (_plist(" "), "it gives no"), (_plist("1", "other"), "it gives no"), (plistlib.dumps(["a"]), "it gives no"),
+    ([b" " * (1 << 19)] * 3, "more than 1048576 bytes")])
+def test_a_version_that_cannot_be_read_is_told_of(tmp_path, held, why):
+    got, notes = _own(tmp_path, {"/Applications/Claude.app/Contents/Info.plist": held})
+    assert list(got.values()) == [None] and len(notes) == 1 and why in notes[0] and notes[0].startswith("/Applications/Claude.app/Contents/Info.plist: "), notes
+
+
+def test_json_that_is_nested_deep_ends_nothing(tmp_path):
+    base = "/opt/node_modules/@openai/codex"
+    got, notes = _own(tmp_path, {f"{base}/package.json": b"[" * 200_000, "/Applications/Claude.app/Contents/Info.plist": _plist("1")})
+    assert got == {(base, None): None, ("/Applications/Claude.app", None): "1"} and len(notes) == 1
+
+
+def test_a_deleted_version_file_is_not_read_and_a_missing_one_is_said(tmp_path):
+    got, notes = _own(tmp_path, {"/Applications/Claude.app/Contents/a": b""}, deleted=["/Applications/Claude.app/Contents/Info.plist", "/Applications/Cursor.app/Contents/Info.plist"])
+    assert got == {("/Applications/Claude.app", None): None, ("/Applications/Cursor.app", None): None}
+    assert notes == ["/Applications/Claude.app/Contents/Info.plist: the version is not known: it is not there, or is a link"]
+
+
+def test_what_is_read_for_one_app_takes_nothing_from_another(tmp_path, monkeypatch):
+    monkeypatch.setattr(aiinstalled, "MAX_OWN_BYTES", 8000)
+    held = {f"/p{n}/node_modules/@anthropic-ai/claude-code/package.json": b'{"version": "1"}' for n in range(4)}
+    got, notes = _own(tmp_path, {**held, "/p/node_modules/@openai/codex/package.json": b'{"version": "2"}'})
+    assert sorted(map(str, got.values())) == ["1", "1", "2", "None", "None"]
+    assert notes == ["Claude Code: the version of 2 more is not read: 8000 bytes were read for this app"]
+
+
+def test_what_is_not_understood_counts_too(tmp_path, monkeypatch):
+    monkeypatch.setattr(aiinstalled, "MAX_OWN_BYTES", 20_000)
+    got, notes = _own(tmp_path, {f"/p{n}/node_modules/@openai/codex/package.json": b"?" * 20_000 for n in range(3)})
+    assert set(got.values()) == {None} and len(notes) == 2 and notes[1] == "Codex: the version of 2 more is not read: 20000 bytes were read for this app"
+
+
+def test_only_a_programs_folder_is_asked_for_its_version(tmp_path):
+    got, notes = _own(tmp_path, {"/p/node_modules/x/.claude/settings.json": b"{}"})
+    assert got == {} and notes == []
+
+
+def test_a_long_version_is_cut(tmp_path):
+    assert [len(v) for v in _own(tmp_path, {"/Applications/Claude.app/Contents/Info.plist": _plist("1" * 999)})[0].values()] == [200]
+
+
+def test_the_analysis_gives_an_apps_own_version(tmp_path, monkeypatch):
+    monkeypatch.setattr(files, "stream", lambda _volume, _disk, _entry: iter([_plist("4.5")]))
+    rows = _run(tmp_path, monkeypatch, {}, ["/Applications/Claude.app/Contents/Info.plist"])[2]
+    assert [(r["kind"], r["version"]) for r in rows] == [("program", "4.5")]

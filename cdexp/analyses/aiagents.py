@@ -11,8 +11,8 @@ AI_AGENT_COLUMNS = ["application", "vendor", "kind", "user", "path", "version", 
 
 def run_ai_agents(session, opts, log) -> Result:
     """A row for each place of an AI app that the volume has, from the index alone, and for each entry of one in Windows' lists of
-    installed programs. No file of an app is opened."""
-    from .. import aiagents, aiinstalled
+    installed programs. Of an app's files, only the one that gives its version is opened."""
+    from .. import aiagents, aiinstalled, files
 
     log("looking for the places of AI apps")
     unknown = f"cdexp does not know the places of {', '.join(aiagents.NOT_KNOWN)}: that none of them is listed says nothing of them"
@@ -21,6 +21,7 @@ def run_ai_agents(session, opts, log) -> Result:
     listed, not_read, more = aiinstalled.find(session.volume, session.disk, session.index)
     found = aiinstalled.join(found, summary, listed, not_read)
     notes.extend(more)
+    notes.extend(aiinstalled.own_versions(found, session.index, lambda entry: files.stream(session.volume, session.disk, entry)))
 
     def rows(_result):
         for row in found:
@@ -31,7 +32,7 @@ def run_ai_agents(session, opts, log) -> Result:
     result.notes.extend(notes)
     if found:
         result.notes.append(
-            "by the names and places of files: no file of an app was opened, so that a folder is there says nothing of what was asked or done. `last_written` is the "
+            "by the names and places of files: no file of an app was opened but the one that gives its version, so that a folder is there says nothing of what was asked or done. `last_written` is the "
             "newest time of a file there, and an update or a start without a question can write one. `sessions` counts files: one database can hold many sessions")
         result.notes.append(unknown)
         if listed:

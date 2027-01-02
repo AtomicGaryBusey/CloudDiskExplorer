@@ -2962,13 +2962,14 @@ cdexp ai-agents mac --format json -o ai.json
 
 #### What ai-agents shows
 
-cdexp looks for the folders and files of each app by name, for one account and for all accounts. It does not open them. Thus
-no row has text of a conversation, or a key. On Windows it also reads the lists of installed programs in the registry.
+cdexp looks for the folders and files of each app by name, for one account and for all accounts. It opens only the file that
+gives the version of an app: `Info.plist` (macOS) or `package.json` (npm). Thus no row has text of a conversation, or a key. On
+Windows it also reads the lists of installed programs in the registry.
 
 | `kind` | What is there |
 |---|---|
 | `installed` | An entry in a list of installed programs of Windows, with its version. `path` is the registry hive |
-| `program` | The app. `version` comes from the name of the folder or file |
+| `program` | The app. `version` comes from the name of the folder or file, or from the file of the app that gives it |
 | `data` | The folder of the app |
 | `sessions` | The record of what was asked, answered, and run |
 | `prompts` | What a person typed, kept apart from the sessions |

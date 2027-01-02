@@ -1,6 +1,9 @@
-"""What Windows' own lists of installed programs say of AI apps (for `cdexp ai-agents`): the Uninstall keys, for all accounts in SOFTWARE
+"""Which versions of AI apps are installed (for `cdexp ai-agents`), from what Windows lists and from what an app says of itself.
+
+Windows' own lists of installed programs are the Uninstall keys, for all accounts in SOFTWARE
 and for one in its NTUSER.DAT, and the packages in its UsrClass.dat. Both ways to install are looked for, as both can be there at once.
-Only these hives are opened, and no file of an app.
+Of an app's own files only two kinds are opened, as they have its version and no text of a person: `Info.plist` of an app of macOS, and
+`package.json` of one that npm installed.
 
 An entry is an app's by its key, which the app's installer makes, or by the name that Windows shows. Another program can have the
 same name, and an account can write any entry into its own hive: each row says what it goes by, with the name and the publisher
@@ -9,12 +12,14 @@ on 2027-01-01. Most command-line agents have no entry at all: that none is liste
 
 from __future__ import annotations
 
+import json
 import re
+from collections import Counter
 from typing import NamedTuple
 
-from . import registry
+from . import plists, registry
 from .aiagents import account_of
-from .unread import Notes
+from .unread import Notes, words
 
 
 class Listed(NamedTuple):
@@ -52,6 +57,8 @@ BY_NAME = {name.casefold(): app for app in LISTED for name in app.names}
 BY_KEY = {registry.fold(key): app for app in LISTED for key in app.keys}
 BY_PACKAGE = {family.rpartition("_")[0].casefold(): app for app in LISTED for family in app.packages}
 FAMILIES = {family.casefold() for app in LISTED for family in app.packages}
+MAX_OWN = 1 << 20                   # bytes of an Info.plist or package.json (those of five AI apps had 39 KiB at most)
+MAX_OWN_BYTES = 16 << 20            # of all of them for one app: its own, so that no app's can use up another's
 SHOWN = 200                         # characters of a name, a publisher or a place in a note
 LEFT_OUT = re.compile(r"(?: \((?:user|x64|arm64)\)| (?:version )?v?[0-9][^ ]*)$")      # at the end of a name: whom it is for, its version
 
@@ -154,6 +161,53 @@ def find(volume, disk, index) -> tuple[list[dict], list[str], Notes]:
                 missing(path, "not all of it was read")
             rows += filter(None, map(one, got[0]))
     return rows, not_read, notes
+
+
+def _own_file(path: str) -> tuple[str, str] | None:
+    """(the file in a program's folder that has its version, the name of the value)."""
+    if path.lower().endswith(".app"):
+        return path + "/Contents/Info.plist", "CFBundleShortVersionString"
+    return (path + "/package.json", "version") if "/node_modules/" in path.lower() else None
+
+
+def _own_version(index, read, path: str, value: str, used: Counter, app: str) -> str:
+    """The version that a file gives. `used`: the bytes read for each app, also of a file that is then not understood."""
+    entry = next((row for row in index.lookup_all(path, case_insensitive=True) if row["kind"] == "file" and not row["deleted"]), None)
+    if entry is None:
+        raise ValueError("it is not there, or is a link")
+    pieces, size = [], 0
+    for piece in read(entry):           # what is read counts: the size that the disk gives can be a lie
+        size += len(piece)
+        used[app] += len(piece)
+        if size > MAX_OWN:
+            raise ValueError(f"more than {MAX_OWN} bytes")
+        pieces.append(piece)
+    raw = b"".join(pieces)
+    held = plists.loads(raw) if value.startswith("CF") else json.loads(raw)
+    got = held.get(value) if isinstance(held, dict) else None
+    if not isinstance(got, str) or not got.strip():
+        raise ValueError(f"it gives no {value}")
+    return got.strip()[:SHOWN]
+
+
+def own_versions(rows: list[dict], index, read) -> Notes:
+    """Give each program that is there the version that its own file has. `read(entry)` gives a file in pieces."""
+    notes, used, missed = Notes(), Counter(), Counter()
+    for row in rows:
+        own = _own_file(row["path"]) if row["kind"] == "program" and row["state"] == "there" else None
+        if own is None:
+            continue
+        app = row["application"]
+        if used[app] >= MAX_OWN_BYTES:
+            missed[app] += 1
+            continue
+        used[app] += 4096               # what finding and opening one costs, however small it is
+        try:
+            row["version"] = _own_version(index, read, *own, used, app)
+        except (Exception, RecursionError) as exc:
+            notes.append(f"{own[0]}: the version is not known: {words(exc)[:SHOWN]}")
+    notes.extend(f"{app}: the version of {count} more is not read: {MAX_OWN_BYTES} bytes were read for this app" for app, count in missed.items())
+    return notes
 
 
 def join(places: list[dict], summary: dict, listed: list[dict], not_read: list[str]) -> list[dict]:
