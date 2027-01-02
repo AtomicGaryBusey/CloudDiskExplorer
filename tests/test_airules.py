@@ -105,6 +105,8 @@ def test_what_is_left_out_of_a_text_in_utf_16_is_said():
     assert "\x1b" not in first and "\x9b" not in first and " finds 2 more control character(s) " in note
     for text in ("be kind\r\n" * 90, "\u2764\ufe0f" * 90, other):
         assert hiddentext.decoded(f"\ufeff{text}".encode("utf-16"))[1] is None
+    for units in (b"\xd8\x1b[8", b"\xd8\x3d\xdc\x1b", b"\xdc\x1b", b"\x08\xfe", b"\xfe\x08"):
+        assert " finds 1 more " in hiddentext.decoded(b"\xfe\xff" + other.encode("utf-16-be") + units)[1]
     for run in ("\u00ad", "\u034f", "\u061c", "\x9b"):
         assert airules.hidden(hiddentext.decoded(b"\xff\xfe" + other.encode("utf-16-le") + (run * 2).encode() + other.encode("utf-16-le"))[0][0])[0], ascii(run)
     syllables = "\u304b\u306a\u306b\u306f\u3057\u3066\u3044\u305f\u306e\u306b"

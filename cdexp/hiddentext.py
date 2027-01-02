@@ -79,8 +79,9 @@ def decoded(data: bytes) -> tuple[list[str], str | None]:
     for at in () if plain else range(2, len(data), 64):         # one part of a file can be in single bytes, and the next not
         part = data[at:at + 64]
         if not _single(part):
-            letters = part.decode("utf-16-le" if data[0] == 0xFF else "utf-16-be", "replace")
-            out += sum(1 for c in letters if c > "\xff" and (c < "\ufe00" or c > "\ufe0f") and {ord(c) >> 8 & 0xFF, ord(c) & 0xFF}.intersection(_LOW))
+            high, low = (part[1::2], part[::2]) if data[0] == 0xFF else (part[::2], part[1::2])
+            # by the bytes, and not by the characters: half of a pair is none. The other reading has all below U+0100, and U+FE0E and U+FE0F are usual
+            out += sum(1 for a, b in zip(high, low) if a and (a in _LOW or b in _LOW) and (a, b) not in ((0xFE, 0x0E), (0xFE, 0x0F)))
             part = part.translate(None, _LOW)
             out += sum(len(pair) == 2 for pair in _CHANCE.findall(part))
             part = _CHANCE.sub(lambda m: m[0] if len(m[0]) > 2 else b"", part)
