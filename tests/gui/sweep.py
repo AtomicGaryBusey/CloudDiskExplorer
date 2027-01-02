@@ -81,6 +81,19 @@ ARCHIVE_PASSWORD = "infected"                 # tests/fixtures/archives: encrypt
 MAC_MERGED = os.environ.get("CDEXP_SWEEP_MAC_VOLUME", "1:apfs0+apfs4")
 
 
+def dated_now(folder: Path) -> None:
+    """Every file below `folder` as if used now. What comes out of an archive keeps its old dates, and macOS removes files of its
+    temporary folder that were not used for three days, each day at 03:35: on 2027-01-02 two test disks went in the middle of a sweep."""
+    for path in folder.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            os.utime(path)
+
+
+def gone(files: list[Path]) -> list[str]:
+    """Those of the sweep's own test disks that something took away: what fails after that is no fault of cdexp."""
+    return [path.name for path in files if not path.exists()]
+
+
 class Sweep:
     def __init__(self, out: Path, work: Path, clouds: bool):
         self.out, self.work, self.clouds = out, work, clouds
@@ -2181,10 +2194,12 @@ class Sweep:
                 page.get_by_role("button", name="Unlock", exact=True).click()
                 page.wait_for_timeout(3000)
             self.shot(page, f"disk-{disk}")
-            clipped = page.locator(".volumes-table").first.evaluate(
+            shown = page.locator(".volumes-table:visible")      # not the first one: the tabs of the disks before are still there, hidden
+            self.record("disks", f"{disk}: the disk opens, with its volumes", shown.count() == 1)
+            clipped = shown.first.evaluate(
                 "t => { const r = t.closest('.disk-overview').getBoundingClientRect();"
                 " return [...t.querySelectorAll('button')].some(b => b.getBoundingClientRect().right > r.right + 1) }"
-            ) if page.locator(".volumes-table").count() else True
+            ) if shown.count() else True
             self.record("disks", f"{disk}: every volume button is within the pane", not clipped)
 
     def step_problems(self, page):
@@ -3240,9 +3255,14 @@ def main() -> int:
     print(f"sweep: {args.out}")
     try:
         disks = sweep.prepare()
+        dated_now(work)
+        files = [path for path in (work / "img").rglob("*") if path.is_file()]
         sweep.start_gui()
         sweep.setup_disks(disks)
         sweep.run(sizes, set(args.steps.replace("-", "_").split(",")) if args.steps else None)
+        lost = gone(files)
+        sweep.tag = ""
+        sweep.record("setup", "the test disks are still there at the end", not lost, ", ".join(lost[:10]))
     finally:
         sweep.stop_gui()
         if not args.keep:
