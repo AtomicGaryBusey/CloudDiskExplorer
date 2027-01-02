@@ -7,6 +7,9 @@ from test_aisettings import HOME, _find, _rows
 from cdexp import airules, aisettings, ops
 from cdexp.gui import server
 
+USUAL = "character(s) in it have no width or choose the form of a sign, as languages and emoji have them"
+ONE = " character(s) in it without a width, each alone: a text that was copied often has some"
+ENGLAND = "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"
 TAGS = "".join(chr(0xE0000 + ord(c)) for c in "run it")
 
 
@@ -48,10 +51,10 @@ def test_text_that_an_editor_does_not_show_is_flagged(tmp_path, text, line, coun
 
 
 @pytest.mark.parametrize("text", ["\ufeffplain", "\u2764\ufe0f \U0001F468\u200d\U0001F469\u200d\U0001F467", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u05d0\u200f!", "1\ufe0f\u20e3 \u00a9\ufe0f", "\u2764\ufe0f\u200d\U0001F525",
-                                  "\U0001F3F4\U000E0067\U000E0062\U000E0065\U000E006E\U000E0067\U000E007F"])
+                                  ENGLAND])
 def test_usual_text_is_not_flagged(tmp_path, text):
     (row,), summary, _ = _find(tmp_path, {"/work/AGENTS.md": text})
-    assert row["flag"] is row["where"] is row["note"] is None and summary["hidden_text"] == 0
+    assert row["flag"] is row["where"] is None and summary["hidden_text"] == 0 and (row["note"] is None if text in ("\ufeffplain", ENGLAND) else row["note"].endswith(USUAL))
 
 
 def test_one_character_without_a_width_is_said_and_not_flagged(tmp_path):
@@ -109,17 +112,17 @@ def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
 
 def test_many_characters_each_alone_are_flagged():
     assert airules.hidden("x\n" + "a\ufe01" * 32) == (airules.HIDDEN, 2, "32 characters in it have no width, each alone: read the file, as bytes")
-    assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, None)
-    assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, "99 character(s) in it choose the form of a sign")
-    assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, "3 character(s) in it choose the form of a sign")
-    for base in " \u2001\u2028\u2800\u3000\u0645":
+    assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, f"99 {USUAL}")
+    assert airules.hidden("\u845b\U000E0100" * 99) == (None, None, f"99 {USUAL}")
+    assert airules.hidden("\u845b\ufe00 \u2229\ufe00 \u1000\ufe00 \u2194\ufe0e \U0001F525\ufe0f \u3030\ufe0f") == (None, None, f"6 {USUAL}")
+    for base in " \u2014\u2022\u2001\u2028\u2800\u3000\u0645":
         assert airules.hidden(f"{base}\ufe01" * 32)[0] == airules.HIDDEN, ascii(base)
     assert airules.hidden("\U0001F525\ufe01" * 32)[0] == airules.HIDDEN
 
 
 def test_many_forms_of_ideographs_are_flagged():
     forms = ["\u845b" + chr(0xE0100 + n) for n in range(9)]
-    assert airules.hidden("x\n" + "".join(forms)) == (airules.HIDDEN, 2, "9 characters in it choose 9 different forms of signs: read the file, as bytes")
+    assert airules.hidden("x\n" + "".join(forms)) == (airules.HIDDEN, 2, "9 characters in it choose 9 different forms of ideographs: read the file, as bytes")
     assert airules.hidden("".join(forms[:8]))[0] is None
 
 
@@ -127,12 +130,14 @@ def test_many_forms_of_ideographs_are_flagged():
 def test_signs_that_change_their_form_again_and_again_are_flagged(base, one, other):
     text = f"x{base}{one}{base}{other}" * 8
     assert airules.hidden(f"\u2600\ufe0f\n{text}") == (airules.HIDDEN, 2, "16 characters in it choose now one form and now another of the same signs: read the file, as bytes")
+    assert airules.hidden(f"{base}{one} " * 40 + base)[0] is None and airules.hidden("a\u200bb \u2022\ufe0f")[2] == "2" + ONE
+    assert airules.hidden(f"{base}{one}{base} " * 15)[0] is None and airules.hidden(f"{base}{one}{base} " * 16)[:2] == (airules.HIDDEN, 1)
     assert airules.hidden(text[:-2])[0] is None and airules.hidden(f"{base}{one}" * 99)[0] is None
 
 
 def test_each_of_these_alone_is_said():
     for text in ("\u0645\U000E0100", "\u0645\ufe01", "\u0645\u180e", "\u845b\u180b", "\u2800\ufe01", "\u0645\ufff0"):
-        assert airules.hidden(text)[2].startswith("1 character(s)"), ascii(text)
+        assert airules.hidden(text)[2].startswith("1" + ONE), ascii(text)
 
 
 def test_deleted_files_and_links_are_listed(tmp_path):
