@@ -3216,7 +3216,7 @@ and of Internet Explorer. It also finds those of web pages in other apps (WebVie
 | `version`, `made_with` | The version that used the profile last, and the one that made it |
 | `state` | `there`, `deleted`, `only an older copy` (a copy that Edge or Chrome made before an update), or `listed, not there` (the browser's list names it, and it has no folder) |
 | `driven_by` | The tool of an AI agent, or the script library, that made the profile: Playwright, Puppeteer, and others |
-| `created`, `last_used` | Times that the browser wrote |
+| `created`, `last_used` | Times that the browser wrote. cdexp reads `last_used` for Chromium browsers alone; for the others it is empty |
 | `last_written` | The newest time of the files that `holds` names |
 | `holds` | Which files are there: history, tabs, bookmarks, cookies, sign-ins, form entries, extensions, settings |
 | `older_copies` | The versions of the older copies of the history. [`browser-history`](#browser-history) reads them |

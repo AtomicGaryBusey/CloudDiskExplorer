@@ -44,7 +44,7 @@ def test_a_profile_of_chrome_with_what_the_browser_wrote_of_it(tmp_path):
         "browser": "Chrome", "user": "ann", "profile": "Default", "profile_name": "Work", "signed_in": "ann@example.com, other@example.com", "version": "130.0.1.2", "made_with": "110.0.0.1",
         "state": "there", "driven_by": None, "created": (13300000000 - 11644473600) * NS, "last_used": 1700000000 * NS + NS // 2, "last_written": 7 * NS,
         "holds": ["history", "tabs", "cookies", "sign-ins", "settings"], "older_copies": [], "path": f"{CHROME}/Default", "note": None}]
-    assert summary == {"browsers": {"Chrome": 1}, "users": ["ann"], "states": {"there": 1}, "driven": {}, "files_not_read": 0} and not notes
+    assert summary == {"browsers": {"Chrome": 1}, "users": ["ann"], "states": {"there": 1}, "driven": {}, "files_not_read": 0, "profiles_not_whole": 0} and not notes
 
 
 def test_profiles_that_are_gone_are_rows(tmp_path):
@@ -140,6 +140,13 @@ def test_a_damaged_or_crafted_file_costs_only_itself(tmp_path, bad):
     assert [r["browser"] for r in found] == ["Chrome", "Firefox"] and [r["created"] for r in found] == [None, None] and [r["last_used"] for r in found] == [None, None]
     assert summary["files_not_read"] == (3 if bad[:1] in b"[n" else 0) == sum(": not read: " in note for note in notes)
     json.dumps(found, ensure_ascii=False).encode()          # half a surrogate pair cannot be written
+
+
+def test_profiles_that_were_not_read_whole_are_counted(tmp_path):
+    """Two files of one profile count once; a list that cannot be read is of no profile alone."""
+    summary = _find(tmp_path, {f"{CHROME}/Local State": "bad", f"{CHROME}/Default/History": "x", f"{FOX}/a/places.sqlite": "x", f"{FOX}/a/times.json": "bad",
+                               f"{FOX}/a/compatibility.ini": b"x" * (browserprofiles.MAX_INI + 1), f"{FOX}/b/places.sqlite": "x"})[1]
+    assert (summary["files_not_read"], summary["profiles_not_whole"]) == (3, 1)
 
 
 def test_names_in_a_list_that_are_no_folder_are_passed_over(tmp_path):

@@ -86,7 +86,7 @@ class Finder:
         self.index, self.read = index, read
         self.notes = Notes()
         self.left = MAX_ALL
-        self.not_read = self.over = self.lists_over = 0
+        self.not_read = self.over = self.lists_over = self.not_whole = 0
         self.profiles = bounded.Table(MAX_PROFILES)         # (folder, kind): a file of another browser that was put in a profile must not hide it
         self.copies: dict[str, list[str]] = {}      # folder: the versions that its older copies are of
         self.lists: list[tuple[str, object]] = []
@@ -234,7 +234,7 @@ class Finder:
     # -- a row for each --------------------------------------------------------------------------------------------
 
     def row(self, folder: str, kind: str) -> dict:
-        known = self.known.get((folder, kind), {})
+        known, before = self.known.get((folder, kind), {}), self.not_read
         notes = list(known.get("notes", ()))
         holds, gone, written = [], [], []
         for label, name in OF[kind]:
@@ -259,6 +259,7 @@ class Finder:
             self._chromium(folder, row, notes)
         elif kind == "firefox":
             self._firefox(folder, row, notes)
+        self.not_whole += self.not_read > before
         if row["driven_by"] in browsers.COPIES_A_PERSON:
             notes.append("it can have begun as a copy of a person's profile")
         return {**row, "note": "; ".join(notes) or None}
@@ -314,4 +315,5 @@ def find(index, read) -> tuple[list[dict], dict, Notes]:
         finder.notes.append(f"not all profiles are listed: more than {MAX_PROFILES}")
     return rows, {
         "browsers": dict(Counter(row["browser"] or "not known" for row in rows)), "users": sorted({row["user"] for row in rows if row["user"]}),
-        "states": dict(Counter(row["state"] for row in rows)), "driven": dict(Counter(row["driven_by"] for row in rows if row["driven_by"])), "files_not_read": finder.not_read}, finder.notes
+        "states": dict(Counter(row["state"] for row in rows)), "driven": dict(Counter(row["driven_by"] for row in rows if row["driven_by"])), "files_not_read": finder.not_read,
+        "profiles_not_whole": finder.not_whole}, finder.notes

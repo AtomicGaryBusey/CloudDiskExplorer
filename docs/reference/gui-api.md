@@ -3078,7 +3078,8 @@ Numbers can be text with `0x` for hexadecimal.
 - `holds` is a text with the kinds of data, separated by `; `: for example `history; tabs; cookies; sign-ins`. `older_copies` is a text with versions, in the same form
 - `driven_by` is the tool of an AI agent, or the script library, that made the profile. It is null where no folder name tells that
 - `signed_in` has the accounts of the browser's own sync, and `profile_name` the name that the browser shows
-- The summary has `browsers`, `states`, and `driven` with the rows of each, `users`, and `files_not_read`
+- `last_used` is the browser's own record, and never the time of a file. cdexp reads it for Chromium browsers alone (`active_time` in `Local State`), and it is null for the others. `last_written` is always the time of a file
+- The summary has `browsers`, `states`, and `driven` with the rows of each, `users`, `files_not_read`, and `profiles_not_whole`. That one counts the profiles with a file of their own that could not be read
 
 **Formats:** `csv`, `json`
 
