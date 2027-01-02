@@ -162,6 +162,11 @@ The fifty-fifth named build. Named on my own judgment under the owner's standing
 
 **Known in it.** Those marked * are fixed after it, on the development branch.
 
+- \* **Can affect results:** `persistence` does not read `StartOverride`, a driver's own start for its hardware. On a real Windows 11 it listed 49 drivers as starting at boot that do not. A driver
+  that starts only by such an override is not in the default list.
+- \* **Can affect results:** `key_written` of a WMI subscription in `persistence` is not when it was written. Do not use it.
+- \* **Can affect results:** `ran_not_installed` of `launched` has programs that only a jump list shows, also where they are installed: they were not compared.
+- \* Names in a folder that ext4 encrypts, whose index uses the oldest hash, are not given as Linux shows them without the key.
 - `persistence` on Windows does not read Office add-ins, browser extensions, Winsock providers, credential providers or extensions of Explorer.
 - A compressed EROFS file of repeated blocks can have a note that its index is missing, where its bytes are right.
 - **Can affect results:** of two file systems that are both valid in one partition, one can be opened with no word of the other.
@@ -205,12 +210,12 @@ Commit `4cd648610b5b14c1784b28fbb254c40677b5ae6f`. Every whole run was at this c
 | Windows 11 x64, Azure VM (25H2, a standard user) | 1 | `tools/ci.py run` | 11,414 passed, 174 skipped, 0 failed | 15 reports, all met | 1,020 of 1,020 | four Pythons: 192 each; both installs | 161 min |
 | Linux ARM64 (the ZGX) | 2 | `tools/ci.py run` | 11,436 passed, 152 skipped, 0 failed | | | | 68 min |
 | Windows 11 ARM64 (the Surface laptop) | 2 | `tools/ci.py run` | 11,419 passed, 161 skipped, 0 failed | | 1,020 of 1,020 | four Pythons: 193 each | 148 min |
-| Linux x64, Azure VM | 2 | `tools/ci.py run` | asked for when the build was named | | | | |
+| Linux x64, Azure VM (ended after the build was named) | 2 | `tools/ci.py run` | 11,433 passed, 155 skipped, 0 failed | 15 reports, all met or partly met | 1,020 of 1,020 | four Pythons: 194 each; both installs | 102 min |
 
 Not verified: no command was run against a live AWS, Azure or Google Cloud account for this build. WIM and `.esd` reading was not tried on a full-size
 `install.wim` or `install.esd`.
 
-The MCP server's build for it is `d65a6548` (`mcp-stable-20270101c`), whose suite passed against it on macOS (13,375 passed), Windows x64 (13,337 passed), Windows ARM64 (13,366 passed) and Linux ARM64 (13,366 passed).
+The MCP server's build for it is `d65a6548` (`mcp-stable-20270101c`), whose suite passed against it on macOS (13,375 passed), Windows x64 (13,337 passed), Windows ARM64 and Linux ARM64 (13,366 passed on each), and Linux x64 (13,365 passed).
 
 ### stable-20270101b: 8e817651 (named 2027-01-01, tag object `cd8068f2`)
 
