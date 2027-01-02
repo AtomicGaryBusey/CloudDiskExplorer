@@ -5,7 +5,7 @@ from __future__ import annotations
 from .. import ops as _ops
 
 from .. import cli
-from .. import norows, rawread, unread
+from .. import norows, rawread, textform, unread
 from ..account import NOT_READ, named as named_first
 from ..bounded import Capped, Distinct
 from ..unread import failed_because, unanswered
@@ -575,7 +575,7 @@ def run_doc_meta(session, opts, log) -> Result:
 def _selected_files(index, opts) -> list:
     """The index's files that opts' name (a glob on the name, any case), under (a folder), exclude (globs on the
     whole path) and deleted (include, exclude or only) select, in path order."""
-    name = (getattr(opts, "name", None) or "*").lower()
+    name = getattr(opts, "name", None) or "*"
     # a folder written without its leading "/" ("Users") is the root's: stored paths all start with "/", so it
     # matched nothing (the engineering review's D-716)
     under = ("/" + (getattr(opts, "under", None) or "/").lstrip("/")).rstrip("/")
@@ -592,7 +592,7 @@ def _selected_files(index, opts) -> list:
         like = under.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "/%"
         params = (under, like)
     return [r for r in index.db.execute(query + " ORDER BY path", params)
-            if fnmatch.fnmatchcase(r["name"].lower(), name)
+            if (fnmatch.fnmatchcase(r["name"].lower(), name.lower()) or not name.isascii() and textform.matches(name, r["name"]))
             and not any(fnmatch.fnmatchcase(r["path"].lower(), e) for e in excludes)]
 
 
@@ -801,6 +801,9 @@ def run_grep(session, opts, log) -> Result:
             "brackets; text is searched as UTF-8 and UTF-16LE, a regular expression over the bytes as UTF-8 "
             f"(matches crossing a 4 MiB piece found up to {grep.SPAN} bytes long); a deleted file is searched where "
             "its contents can still be read; no match in a file not searched (too big, unreadable) says nothing")
+        if getattr(opts, "ignore_case", False) and any(not r.isascii() for r in getattr(opts, "regex", None) or []):
+            result.notes.append("in a regular expression, only the case of ASCII letters is ignored: other letters were searched for as they are "
+                                "written in it. --text finds the capitals of every script")
         if counts["too_big"]:
             result.notes.append(f"{counts['too_big']} file(s) larger than {max_size} bytes not searched (--max-size)")
         if counts["over_max_bytes"]:

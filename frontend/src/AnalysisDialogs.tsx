@@ -1582,7 +1582,7 @@ export function AnalysisDialog({
                       <Textarea className="mono" value={grepRegex} onChange={(_, d) => setGrepRegex(d.value)} rows={1} />
                     </Field>
                   </div>
-                  <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (ASCII letters; --ignore-case)" />
+                  <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (--ignore-case)" />
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Names (--name)" hint="* and ?, any case; empty: every file" style={{ flex: 1 }}>
                       <Input className="mono" value={grepName} placeholder="*.txt" onChange={(_, d) => setGrepName(d.value)} />
@@ -1649,7 +1649,7 @@ export function AnalysisDialog({
                   <Field label="Bytes (--hex)" hint="One per line, in hex">
                     <Textarea className="mono" value={freeHex} onChange={(_, d) => setFreeHex(d.value)} />
                   </Field>
-                  <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (ASCII letters; --ignore-case)" />
+                  <Checkbox checked={freeCase} onChange={(_, d) => setFreeCase(!!d.checked)} label="Any case (--ignore-case)" />
                   <Field label="At most (MiB of free space; --max-bytes)" hint="Empty: all of it">
                     <Input className="mono" value={freeLimit} onChange={(_, d) => setFreeLimit(d.value)} />
                   </Field>

@@ -1,0 +1,131 @@
+"""A name or a word found in capitals of any script, and with its accents composed or decomposed."""
+import io
+import tarfile
+import types
+import unicodedata
+
+import pytest
+
+import test_archives
+from cdexp import bounded, cli, freesearch, grep, index, textform
+from cdexp.analyses import content
+
+NFC, NFD = (lambda text: unicodedata.normalize("NFC", text)), (lambda text: unicodedata.normalize("NFD", text))
+
+
+@pytest.mark.parametrize(("one", "other"), [("Привет", "ПРИВЕТ"), ("café", NFD("CAFÉ")), ("Straße", "STRASSE"), ("σας", "ΣΑΣ"), ("が", NFD("が")), ("한글", NFD("한글")), ("ŁÓDŹ", "łódź"), ("A", "a")])
+def test_two_forms_of_one_text_have_one_key(one, other):
+    assert textform.key(one) == textform.key(other)
+
+
+@pytest.mark.parametrize(("one", "other"), [("café", "cafe"), ("й", "и"), ("か", "が"), ("a", "b")])
+def test_other_letters_have_another(one, other):
+    assert textform.key(one) != textform.key(other)
+
+
+def _index(tmp_path, names, fs_type=None):
+    tmp_path.mkdir(exist_ok=True)
+    path = tmp_path / "a.tar"
+    with tarfile.open(path, "w") as tar:
+        for name in names:
+            info = tarfile.TarInfo(name)
+            info.size = 3
+            tar.addfile(info, io.BytesIO(b"abc"))
+    _, _, opened = test_archives._indexed(path, tmp_path)
+    if fs_type:
+        opened.db.execute("UPDATE meta SET value = ? WHERE key = 'fs_type'", (fs_type,))
+        opened.db.commit()
+    return opened
+
+
+NAMES = ["Привет.doc", "ПРИВЕТ.DOC", "x/привет.doc", NFD("café.txt"), "CAFÉ.TXT", "cafe.txt", "Straße.txt", "plain.txt"]
+
+
+@pytest.mark.parametrize(("pattern", "found"), [
+    ("привет*", {"Привет.doc", "ПРИВЕТ.DOC", "привет.doc"}), ("*ИВЕТ.?oc", {"Привет.doc", "ПРИВЕТ.DOC", "привет.doc"}), ("café*", {NFD("café.txt"), "CAFÉ.TXT"}), (NFD("café.txt"), {NFD("café.txt"), "CAFÉ.TXT"}),
+    ("STRAß?.txt", {"Straße.txt"}), ("stra?e.txt", {"Straße.txt"}), ("й*", set()), ("PLAIN*", {"plain.txt"}), ("*é*", {NFD("café.txt"), "CAFÉ.TXT"})])
+def test_find_takes_every_form(tmp_path, pattern, found):
+    opened = _index(tmp_path, NAMES)
+    rows = [row["name"] for row in opened.find(pattern)]
+    assert set(rows) == found and len(rows) == len(found)
+    assert [row["path"] for row in opened.find(pattern)] == sorted(row["path"] for row in opened.find(pattern))
+    assert not list(opened.find(pattern, only_deleted=True))
+
+
+def test_two_searches_at_once(tmp_path):
+    opened = _index(tmp_path, NAMES)
+    first, second = opened.find("привет*"), opened.find("café*")
+    got = [(next(first)["name"], next(second)["name"]) for _ in range(2)]
+    assert all("ривет" in a.lower() and "caf" in b.lower() for a, b in got)
+
+
+def test_the_files_that_a_content_search_selects(tmp_path):
+    opened = _index(tmp_path, NAMES)
+    def chosen(**opts):
+        return {row["name"] for row in content._selected_files(opened, types.SimpleNamespace(**opts))}
+    assert chosen(name="привет*") == {"Привет.doc", "ПРИВЕТ.DOC", "привет.doc"} and chosen(name="CAFÉ*") == {NFD("café.txt"), "CAFÉ.TXT"}
+    assert chosen(name="*.TXT") == {n for n in NAMES if n.lower().endswith(".txt")}
+
+
+def _paths(opened, path, **more):
+    return [row["path"] for row in opened.lookup_all(path, **more)]
+
+
+@pytest.mark.parametrize("fs_type", ["hfs", "apfs"])
+def test_a_path_on_a_volume_of_a_mac(tmp_path, fs_type):
+    opened = _index(tmp_path, [NFD("é") + "/" + NFD("café.txt"), "ü.txt"], fs_type)
+    stored = "/" + NFD("é/café.txt")
+    assert _paths(opened, "/é/café.txt") == _paths(opened, stored) == _paths(opened, "/é/" + NFD("café.txt")) == [stored]
+    assert _paths(opened, NFD("/ü.txt")) == ["/ü.txt"]
+    assert _paths(opened, "/É/CAFÉ.txt", case_insensitive=True) == [stored] and _paths(opened, "/É/CAFÉ.txt") == []
+    assert _paths(opened, "/é/cafè.txt", case_insensitive=True) == []
+    opened = _index(tmp_path / "other", [NFD("é.txt")], fs_type)
+    assert _paths(opened, "/é.txt") == ["/" + NFD("é.txt")] and _paths(opened, "/É.txt") == [] and _paths(opened, "/É.txt", case_insensitive=True) == ["/" + NFD("é.txt")]
+
+
+def test_elsewhere_the_two_forms_are_two_names_and_it_is_said(tmp_path):
+    opened = _index(tmp_path, [NFD("café.txt")])
+    assert _paths(opened, "/café.txt", case_insensitive=True) == [] and opened.other_form("/café.txt")["path"] == "/" + NFD("café.txt")
+    assert opened.other_form("/cafè.txt") is None and opened.other_form("/cafe.txt") is None and opened.other_form("/\ud800é") is None
+    session = types.SimpleNamespace(index=opened, volume=None)
+    said = cli.Session._not_found(session, "/café.txt")
+    assert said.startswith("not found: /café.txt (") and f"Give it as @{opened.other_form('/café.txt')['ref']}" in said
+    assert cli.Session._not_found(session, "/é.txt") == "not found: /é.txt"
+
+
+def _hits(data, *texts, ignore_case=True, tool=grep):
+    if tool is grep:
+        return [(hit["offset"], hit["encoding"]) for hit in grep.search([data], *grep.compile_search(list(texts), [], [], ignore_case))]
+    regex, names, longest = freesearch.compile_patterns(list(texts), [], ignore_case)
+    assert all(len(match.group()) <= longest for match in regex.finditer(data))
+    return [(match.start(), names[match.lastgroup][1]) for match in regex.finditer(data)]
+
+
+@pytest.mark.parametrize("tool", [grep, freesearch])
+@pytest.mark.parametrize(("text", "data"), [("пароль", "ПАРОЛЬ"), ("ПАРОЛЬ", "Пароль"), ("café", NFD("CAFÉ")), (NFD("café"), "café"), ("straße", "STRASSE"), ("straße", "STRAẞE"), ("σας", "ΣΑΣ"), ("ΣΑΣ", "σας"),
+                                            ("한글", NFD("한글")), ("10 µm", "10 μm"), ("密码", "密码"), ("Łódź 7", NFD("łÓDŹ 7")), ("ế", "Ế"), ("ế", NFD("Ế")), ("😀a", "😀A")])
+def test_a_text_is_found_in_every_form(tool, text, data):
+    for codec, name in (("utf-8", "utf-8"), ("utf-16-le", "utf-16le")):
+        assert _hits(b"\0\0" + data.encode(codec) + b"\0\0", text, tool=tool) == [(2, name)]
+
+
+@pytest.mark.parametrize(("regex", "ignore_case", "said"), [("парол.", True, True), ("парол.", False, False), ("passw.", True, False)])
+def test_a_regular_expression_says_what_it_does_not_ignore(tmp_path, regex, ignore_case, said):
+    opened = _index(tmp_path, ["a.txt"])
+    session = types.SimpleNamespace(index=opened, volume=types.SimpleNamespace(fs_type="ext"), matcher=lambda r: r)
+    result = content.run_grep(session, types.SimpleNamespace(regex=[regex], ignore_case=ignore_case, name="none"), lambda *_: None)
+    list(result.rows or ())
+    assert any("only the case of ASCII letters is ignored" in note for note in result.notes) is said
+
+
+def test_without_the_option_capitals_differ_and_accents_do_not():
+    assert _hits("ПАРОЛЬ".encode(), "пароль", ignore_case=False) == [] and _hits("CAFÉ".encode(), "café", ignore_case=False) == []
+    assert _hits(NFD("café").encode(), "café", ignore_case=False) == _hits("café".encode(), NFD("café"), ignore_case=False) == [(0, "utf-8")]
+    assert _hits(b"cafe", "café") == _hits("cafè".encode(), "café") == []
+
+
+def test_a_form_that_is_longer_is_found_across_two_pieces():
+    data = b"-" * 200 + NFD("ééé").encode() + b"-" * 200
+    for cut in range(195, 215):
+        regex, names, overlap = grep.compile_search(["ééé"], [], [], False)
+        assert [hit["offset"] for hit in grep.search([data[:cut], data[cut:]], regex, names, overlap)] == [200], cut

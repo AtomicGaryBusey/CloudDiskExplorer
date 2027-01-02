@@ -451,7 +451,7 @@ For performance figures, see the [research log](../research-log.md).
 - **Filter**: type in the box to filter the current folder by name.
 - **Search**: push Enter in the box to search the whole volume by name.
   - Without `*` or `?`, the GUI searches for `*TEXT*`. With wildcards, it uses the pattern as it is. The search ignores the
-    case of ASCII letters.
+    case of letters in every script.
   - The results have a Path column. The GUI shows at most 5000 results. If there were more, a banner tells you.
   - The names of alternate data streams match too. The result shows as `NAME:STREAM`, for example `Tracing:test.dll`. If you
     open, download or export this result, the GUI uses that stream.

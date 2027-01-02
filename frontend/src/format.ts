@@ -160,6 +160,11 @@ export function stampedFolder(home: string, disk: string, what?: string): string
   return [home.replace(/[\\/]+$/, ""), "cdexp-export", name].join(sep);
 }
 
+/** Text as a filter compares it: small letters, and an accent in one form (a file system can keep é as e and an accent). */
+export function looked(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
 /** What an opened Azure disk reads: its snapshot's name, or ACCOUNT/CONTAINER/BLOB for a page blob opened, which has
  *  no snapshot (the engineering review's D-804: o.snapshot.split crashed the whole app). Here, with the other pure
  *  helpers, so it runs under node in the tests. */
@@ -170,6 +175,6 @@ export const azureOpenedName = (o: { snapshot?: string; blob?: { account: string
 // The cloud panels' search: the text typed, found anywhere in a name, letters in any case. Spaces at its ends are
 // left out (pasted with a name, most often); an empty search matches everything.
 export function matchesSearch(name: string, search: string): boolean {
-  const wanted = search.trim().toLowerCase();
-  return wanted === "" || name.toLowerCase().includes(wanted);
+  const wanted = looked(search.trim());
+  return wanted === "" || looked(name).includes(wanted);
 }

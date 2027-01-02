@@ -22,6 +22,9 @@ from __future__ import annotations
 
 import re
 import time
+import unicodedata
+
+from . import textform
 
 WINDOW = 64 << 20               # bytes of free space prefetched, then searched, at a time
 MAX_HITS = 10_000
@@ -211,6 +214,8 @@ def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> t
     parts, names, longest = [], {}, 1
 
     def letter(char: str, encode) -> bytes:
+        if not char.isascii():
+            return b"(?:" + b"|".join(re.escape(encode(form)) for form in textform.forms(char, ignore_case)) + b")"
         raw = re.escape(encode(char))
         if ignore_case and char.isascii() and char.isalpha() and char.lower() != char.upper():
             return b"(?:" + re.escape(encode(char.lower())) + b"|" + re.escape(encode(char.upper())) + b")"
@@ -219,11 +224,12 @@ def compile_patterns(texts: list[str], hexes: list[str], ignore_case: bool) -> t
     for text in texts:
         if not text or len(text) > MAX_PATTERN:
             raise ValueError("a text pattern must be 1 to 4096 characters")
+        composed = unicodedata.normalize("NFC", text)
         for encoding, encode in (("utf-8", lambda c: c.encode("utf-8")), ("utf-16le", lambda c: c.encode("utf-16-le"))):
             name = f"p{len(names)}"
-            parts.append(b"(?P<" + name.encode() + b">" + b"".join(letter(c, encode) for c in text) + b")")
+            parts.append(b"(?P<" + name.encode() + b">" + b"".join(letter(c, encode) for c in composed) + b")")
             names[name] = (text, encoding)
-            longest = max(longest, len(text.encode(encoding.replace("le", "-le") if "16" in encoding else encoding)))
+            longest = max(longest, sum(len(encode(c)) if c.isascii() else max(len(encode(form)) for form in textform.forms(c, ignore_case)) for c in composed))
     for value in hexes:
         raw = bytes.fromhex(value.replace(" ", ""))
         if not raw or len(raw) > MAX_PATTERN:

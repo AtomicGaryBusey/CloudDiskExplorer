@@ -1747,7 +1747,8 @@ cdexp find web01 -v 1 "*" --with user-ea
 cdexp find web01 -v 1 "*" --under /home --with acl
 ```
 
-Quote the pattern, so that the shell does not expand it. ASCII letters match without regard to case. Each line shows flags,
+Quote the pattern, so that the shell does not expand it. Letters of every script match without
+regard to case, and `é` matches in both ways that it can be stored (one character, or `e` and an accent). Each line shows flags,
 size, and path; deleted entries end with `@N`.
 
 #### Options of find
@@ -4963,6 +4964,13 @@ cdexp grep web01 --text password -i --under /Users
 cdexp grep web01 --regex "[0-9]{3}-[0-9]{2}-[0-9]{4}" --name "*.txt" -o matches.csv
 ```
 
+`é` can be stored as one character, or as `e` and an accent. `--text` finds both, with `-i` and without. It looks for text in
+UTF-8 and UTF-16LE only: **text in an old character set, such as Windows-1251 or Shift JIS, is not found.** For such a text, give its
+bytes with `--hex`.
+
+> **Warning.** Version 0.1.2 and earlier ignore the case of ASCII letters only, in `find`, `grep` and `free-search`, and find an
+> accented letter in one form only. Nothing in their output says so. Repeat a search for words with other letters.
+
 #### Options of grep
 
 | Option | Meaning |
@@ -4970,7 +4978,7 @@ cdexp grep web01 --regex "[0-9]{3}-[0-9]{2}-[0-9]{4}" --name "*.txt" -o matches.
 | `--text TEXT` | Text to find, as UTF-8 and as UTF-16LE. You can use it more than once |
 | `--hex HEX` | Bytes to find, in hex |
 | `--regex REGEX` | A Python regular expression, on the bytes read as UTF-8 |
-| `-i`, `--ignore-case` | Do not distinguish between capital and small letters (ASCII only) |
+| `-i`, `--ignore-case` | Do not distinguish between capital and small letters. In a `--regex`, only for ASCII letters |
 | `--name GLOB` | Only files with a matching name (`*` and `?`) |
 | `--under FOLDER` | Only files below this folder |
 | `--exclude GLOB` | Skip files whose full path matches. `*` also matches `/`. You can use it more than once |
@@ -5087,7 +5095,7 @@ cdexp free-search web01 --text "password" -i
 |---|---|
 | `--text TEXT` | Text to find, as UTF-8 and UTF-16. Can be repeated |
 | `--hex HEX` | Bytes to find. Can be repeated |
-| `-i` | Upper and lower case are the same (ASCII letters) |
+| `-i` | Upper and lower case are the same |
 | `--max-bytes N` | Search only this many bytes of free space |
 | `--format csv\|json`, `-o`, `--output FILE` | The format, and a file to write |
 | `-v`, `--volume LABEL` | The volume |

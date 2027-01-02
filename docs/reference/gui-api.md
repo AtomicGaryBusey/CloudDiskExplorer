@@ -1680,7 +1680,7 @@ Searches the whole volume by name.
 
 | Query parameter | Default | Meaning |
 |---|---|---|
-| `pattern` | required, or `*` with `with` | `*` matches any text and `?` one character. It is compared with each name, and separately with each stream name. The case of ASCII letters is ignored. **To find text inside a name, write `*TEXT*`** |
+| `pattern` | required, or `*` with `with` | `*` matches any text and `?` one character. It is compared with each name, and separately with each stream name. The case of letters is ignored, and a letter with an accent matches in both ways that it can be stored. **To find text inside a name, write `*TEXT*`** |
 | `deleted` | `1` | `0` leaves out deleted entries; `only` gives only deleted entries |
 | `under` | none | Only entries inside this folder |
 | `kind` | none | One or more of `file`, `dir`, `symlink`, `junction`, `other`, with commas |

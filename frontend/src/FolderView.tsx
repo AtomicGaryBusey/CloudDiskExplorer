@@ -56,7 +56,7 @@ const CONTAINER = /\.(zip|7z|rar|r00|tar|tgz|tbz2?|txz|gz|bz2|xz|zst|cab|jar|apk
 import { AnalyzeMenuItems } from "./AnalysisDialogs";
 import { ContextMenuAt, type MenuPoint } from "./ContextMenu";
 import { FileGrid, sortEntries, type SortState } from "./FileGrid";
-import { displayName, exactSize, fsLabel, formatBytes, formatCount, parentPath, printable, streamNoun } from "./format";
+import { displayName, exactSize, formatBytes, formatCount, fsLabel, looked, parentPath, printable, streamNoun } from "./format";
 
 export interface FolderTabState {
   id: string;
@@ -192,9 +192,9 @@ export function FolderView(props: Props) {
 
   const source = search ? search.entries : entries ?? [];
   const rows = useMemo(() => {
-    const needle = search ? "" : filter.trim().toLowerCase();
+    const needle = looked(search ? "" : filter.trim());
     const visible = source.filter(
-      (e) => (showDeleted || !e.deleted) && (!needle || e.name.toLowerCase().includes(needle)),
+      (e) => (showDeleted || !e.deleted) && (!needle || looked(e.name).includes(needle)),
     );
     return sortEntries(visible, sort);
   }, [source, showDeleted, filter, search, sort]);
@@ -343,8 +343,8 @@ export function FolderView(props: Props) {
 
   const segments = tab.path.split("/").filter(Boolean);
   // Deleted entries that match the name filter (shown, or hidden by the deleted toggle).
-  const needle = search ? "" : filter.trim().toLowerCase();
-  const deletedCount = source.filter((e) => e.deleted && (!needle || e.name.toLowerCase().includes(needle))).length;
+  const needle = looked(search ? "" : filter.trim());
+  const deletedCount = source.filter((e) => e.deleted && (!needle || looked(e.name).includes(needle))).length;
   const atRoot = tab.path === "/";
   const volumeTitle = volumeInfo
     ? `Volume ${volumeInfo.label} (${fsLabel(volumeInfo.fs_type)}, ${formatBytes(volumeInfo.size)})`

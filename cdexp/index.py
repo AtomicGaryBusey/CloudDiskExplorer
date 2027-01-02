@@ -19,10 +19,11 @@ import stat
 import struct
 from dataclasses import replace
 import time
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded, fscrypt, neverread, proclock, unnamed
+from . import account, bounded, fscrypt, neverread, proclock, textform, unnamed
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
@@ -328,6 +329,14 @@ def _upper_one_to_one(text: str) -> str:
     return "".join(u if len(u := c.upper()) == 1 and (c.isascii() or not u.isascii()) else c for c in text)
 
 
+def _composed(text: str) -> str:
+    return unicodedata.normalize("NFC", text)
+
+
+def _composed_upper(text: str) -> str:
+    return _upper_one_to_one(_composed(text))
+
+
 OF_WINDOWS = ("system32", "ntuser.dat", "winevt", "prefetch", "appdata", "$recycle.bin", "$mft")       # names that only Windows gives
 
 
@@ -339,6 +348,7 @@ class Index:
         self.kept_before = ""           # build_index gave the index made before, not the new one: why (_before)
         self._folded: dict = {}         # {(folder, length): {upper-cased: names}} for _lookup_folded
         self._folded_held, self._folded_at = 0, -1
+        self._named = False             # whether the database has find's own comparison of names
         self.db = sqlite3.connect(sqlite_path(path))     # a long path on Windows (winpath)
         try:
             self._add_exact()
@@ -516,21 +526,35 @@ class Index:
                                    (path,)).fetchall()
             if not path.isascii() and all(r["deleted"] for r in rows):
                 rows = self._lookup_folded(path) or rows
+        if not path.isascii() and all(r["deleted"] for r in rows) and self._of_apple():
+            rows = self._lookup_folded(path, _composed_upper if case_insensitive else _composed) or rows
         return rows
 
-    def _lookup_folded(self, path: str):
+    def _of_apple(self) -> bool:
+        """HFS+ and APFS, also those that tell capitals from small letters, take a composed and a decomposed name for one."""
+        return self.db.execute("SELECT 1 FROM meta WHERE key = 'fs_type' AND value IN ('hfs', 'apfs')").fetchone() is not None
+
+    def other_form(self, path: str):
+        """An entry whose path differs from one that is not here in capitals or in the form of its accents only, or None: for a message, never to
+        be read in its place."""
+        if path.isascii():
+            return None
+        return next(iter(self._lookup_folded("/" + path.strip("/"), textform.key)), None)
+
+    def _lookup_folded(self, path: str, fold=None):
         """NOCASE folds ASCII only, so /CAFÉ.TXT never found Café.txt (the engineering review's D-1005). Each name
         compared upper-cased one character to one, as NTFS's upcase table and FAT's long names map them (a character
         whose upper case is longer, as ß, stays as it is), one component at a time: of each folder, only the names of
         the same length are read. Every match is followed and returned, with no cap: a volume's names are its
         writer's, and a cap would let many look-alike folders hide the real one (our commit security review of
-        4a5ddb40); each path followed is a distinct entry of the index, so the work is bounded by it."""
+        4a5ddb40); each path followed is a distinct entry of the index, so the work is bounded by it.
+        With `fold`, by that in place of the capitals, and of each folder all names: their lengths can differ."""
         parents = ["/"]
         for part in path.strip("/").split("/"):
-            wanted = _upper_one_to_one(part)
+            wanted = (fold or _upper_one_to_one)(part)
             found = []
             for parent in parents:
-                found += [parent.rstrip("/") + "/" + name for name in self._folder_names(parent, len(part)).get(wanted, ())]
+                found += [parent.rstrip("/") + "/" + name for name in self._folder_names(parent, None if fold else len(part), fold).get(wanted, ())]
             parents = sorted(set(found))
             if not parents:
                 return []
@@ -539,15 +563,15 @@ class Index:
             rows += self.db.execute("SELECT * FROM entries WHERE path = ?", (found_path,)).fetchall()
         return sorted(rows, key=lambda row: (row["deleted"], row["ref"]))   # as the other lookups order them
 
-    def _folder_names(self, parent: str, length: int) -> dict[str, list]:
-        """{upper-cased: the names} of a folder, of one length. Kept, as a list of commands can ask for thousands of names in one folder,
+    def _folder_names(self, parent: str, length: int | None, fold=None) -> dict[str, list]:
+        """{upper-cased, or folded: the names} of a folder, of one length or of all. Kept, as a list of commands can ask for thousands of names in one folder,
         each of which read them all: up to MAX_FOLDED names, and until the index is written to."""
         if self._folded_at != self.db.total_changes or self._folded_held > MAX_FOLDED:
             self._folded, self._folded_held, self._folded_at = {}, 0, self.db.total_changes
-        if (names := self._folded.get((parent, length))) is None:
-            names = self._folded[parent, length] = {}
-            for (name,) in self.db.execute("SELECT DISTINCT name FROM entries WHERE parent_path = ? AND length(name) = ?", (parent, length)):
-                names.setdefault(_upper_one_to_one(name), []).append(name)
+        if (names := self._folded.get((parent, length, fold))) is None:
+            names = self._folded[parent, length, fold] = {}
+            for (name,) in self.db.execute("SELECT DISTINCT name FROM entries WHERE parent_path = ? AND (? IS NULL OR length(name) = ?)", (parent, length, length)):
+                names.setdefault((fold or _upper_one_to_one)(name), []).append(name)
                 self._folded_held += 1
         return names
 
@@ -592,7 +616,12 @@ class Index:
                     stack.append(row["path"])
 
     def find(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
-        query = "SELECT * FROM entries WHERE name LIKE ? ESCAPE '\\'"
+        """Entries whose name matches a * and ? pattern, in capitals of any script, and with its accents composed or decomposed."""
+        query, asked = "SELECT * FROM entries WHERE name LIKE ? ESCAPE '\\'", []
+        if not pattern.isascii():           # LIKE ignores the case of ASCII letters only. A name in ASCII alone cannot match in another way
+            self.db.create_function("cdexp_named", 2, textform.matches, deterministic=True) if not self._named else None
+            self._named = True
+            query, asked = query.replace("name LIKE", "(name LIKE") + " OR length(name) != length(CAST(name AS BLOB)) AND cdexp_named(?, name))", [pattern]
         if only_deleted:
             query += " AND deleted = 1"
         elif not include_deleted:
@@ -600,11 +629,10 @@ class Index:
         like = pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_").replace("*", "%").replace("?", "_")
         # a cursor: callers may stop early. By id where two entries share a path, so that every search of one build gives
         # them in one order, and a next page goes on where the last one ended
-        return self.db.execute(query + " ORDER BY path, id", (like,))
+        return self.db.execute(query + " ORDER BY path, id", (like, *asked))
 
     def find_streams(self, pattern: str, include_deleted: bool = True, only_deleted: bool = False):
         """(entry, stream name) for NTFS alternate data streams whose name matches a * and ? pattern."""
-        regex = bounded.wildcard(pattern)
         query = "SELECT * FROM entries WHERE streams IS NOT NULL AND streams != '{}'"
         if only_deleted:
             query += " AND deleted = 1"
@@ -612,7 +640,7 @@ class Index:
             query += " AND deleted = 0"
         for row in self.db.execute(query + " ORDER BY path, id"):
             for name in sorted(json.loads(row["streams"])):  # in (path, name) order, like find
-                if regex.fullmatch(name):
+                if textform.matches(pattern, name):
                     yield row, name
 
     def timeline(self, include_deleted: bool = True):

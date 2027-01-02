@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
-from . import desktopini, fatdeleted, files, private, sourcereads, winpath
+from . import desktopini, fatdeleted, files, private, sourcereads, textform, winpath
 from .blob import RemoteError, as_opened_now, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
@@ -1762,6 +1762,8 @@ class Session:
             found = slack_name_folder(self.index, path)
             said = slack_name(self.volume, *found) if found else None
             why = said[0] if said else None
+        if why is None and (other := self.index.other_form(_unescape(path))) is not None:
+            why = f"{other['path']} is here: its name has other capitals, or its accents in another form. Give it as @{other['ref']}"
         return f"not found: {_printable(path)}" + (f" ({_printable(why)})" if why else "") + _slash_hint(path)
 
     def zone(self):
@@ -3864,7 +3866,7 @@ def find_filter(under: str | None = None, kinds=None, exclude=(), case_insensiti
             tests.append(lambda row, key=key, before=before: row[key] is not None and row[key] < before)
     prefix = "/" + under.strip("/") if under and under.strip("/") else None
     if prefix:
-        fold = str.casefold if case_insensitive else str
+        fold = textform.key if case_insensitive else str
         inside = fold(prefix) + "/"
         tests.append(lambda row: fold(row["path"]).startswith(inside))
     if kinds:
@@ -9260,7 +9262,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
     p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
     p.add_argument("--regex", action="append", metavar="REGEX",
                    help="a Python regular expression over each file's bytes as UTF-8 (repeatable)")
-    p.add_argument("-i", "--ignore-case", action="store_true", help="ASCII letters in any case")
+    p.add_argument("-i", "--ignore-case", action="store_true", help="letters in any case (in a --regex: ASCII letters)")
     p.add_argument("--name", metavar="GLOB", help="only files whose name matches (* and ?, any case; default *)")
     p.add_argument("--under", metavar="FOLDER", help="only files under this folder")
     p.add_argument("--exclude", action="append", metavar="GLOB",
@@ -9316,7 +9318,7 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                                      "stays) for text (UTF-8 and UTF-16LE) or bytes")
     p.add_argument("--text", action="append", metavar="TEXT", help="text to find, as UTF-8 and UTF-16LE (repeatable)")
     p.add_argument("--hex", action="append", metavar="HEX", help="bytes to find, in hex (repeatable)")
-    p.add_argument("-i", "--ignore-case", action="store_true", help="ASCII letters in any case")
+    p.add_argument("-i", "--ignore-case", action="store_true", help="letters in any case")
     p.add_argument("--max-bytes", type=int, metavar="N", help="search at most N bytes of free space")
     p.add_argument("--format", choices=["csv", "json"], default="csv")
     p.add_argument("-o", "--output", metavar="FILE", help="write here instead of stdout")
