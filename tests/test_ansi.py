@@ -1,5 +1,6 @@
 """Texts that are not in Unicode are read in the code page of the disk's own Windows, and the result says which (cdexp/ansi.py)."""
 
+import json
 import struct
 import types
 
@@ -8,6 +9,7 @@ import pytest
 import hivewriter as hw
 from cdexp import account, ansi, cli, dbx, files, ops, pstcarve, recyclebin, shellitems, winsearch
 from cdexp.index import Index
+from test_gui import env, server, vol_url             # noqa: F401
 
 HIVE = "/Windows/System32/config/SYSTEM"
 BIN = "/RECYCLER/S-1-5-21-1-2-3-1001/INFO2"
@@ -160,3 +162,76 @@ def test_of_several_other_volumes_the_first_windows_is_taken(monkeypatch):
     others = [lambda label=label: (label, label, None, types.SimpleNamespace(db=types.SimpleNamespace(close=lambda: closed.append(label)))) for label in "123"]
     session = types.SimpleNamespace(volume="0", disk=None, index=None, other_indexes=lambda: iter([lambda: 1 / 0, *others]))
     assert cli.Session.code_pages(session) == {"ansi": 1250, "source": "/s on volume 2", "basis": "system"} and closed == ["1", "2"]
+
+
+def _registry(data: bytes, pages=None) -> str | None:
+    from cdexp import registry
+
+    root = hw.Key("ROOT")
+    root.values.append(("v", 1, data))
+    with ansi.reading(lambda: pages):
+        value, = registry.key_json(registry.open_hive(hw.hive(root))[0], "")["values"]
+    assert not value.get("note") or value["data_hex"] == data.hex()
+    return value.get("note")
+
+
+RU = {"ansi": 1251, "source": HIVE, "basis": "system"}
+
+
+@pytest.mark.parametrize(("data", "pages", "said"), [
+    ("Иван".encode("cp1251") + b"\0", RU, "'Иван' (read as cp1251, the code page of the disk's Windows)"),          # nine bytes: no UTF-16
+    ("Иванов1".encode("cp1251") + b"\0", RU, "'Иванов1' (read as cp1251, "),                                     # eight, and private letters as UTF-16
+    ("C:\\Отчёт.doc".encode("cp1251") + b"\0", {**RU, "basis": "copy"}, "(read as cp1251, a guess)"),
+    ("議事録".encode("cp932") + b"\0", {**RU, "ansi": 932}, "'議事録' (read as cp932, "),
+    (b"M\xfcller\0", None, "'Müller' (read as Windows-1252)")])
+def test_8_bit_text_in_the_registry(data, pages, said):
+    assert "may be 8-bit text, not UTF-16: " in _registry(data, pages) and said in _registry(data, pages)
+
+
+@pytest.mark.parametrize(("data", "pages"), [
+    ("Иван".encode("cp1251") + b"\0", None), ("議事録を開く".encode("utf-16-le") + b"\0\0", RU), ("語説A".encode("utf-16-le"), RU),
+    (b"\x98\x98\x98\x98\0", RU), ("«»—…".encode("cp1251") + b"\0", RU)])
+def test_what_is_no_8_bit_text_in_the_registry_gets_no_note(data, pages):
+    """No page is known; UTF-16 with its end and without; bytes that the page has not; no letters."""
+    from cdexp import hivecells
+
+    assert _registry(data, pages) is None
+    with ansi.reading(lambda: pages):
+        assert hivecells.eight_bit(1, data) is None
+
+
+def test_reg_and_the_api_know_the_page(monkeypatch, capsys):
+    import threading
+    import weakref
+
+    from cdexp import registry
+    from cdexp.gui import server
+
+    root = hw.Key("ROOT")
+    root.values.append(("v", 1, "Иван".encode("cp1251") + b"\0"))
+    raw, row = hw.hive(root), {"path": "/S", "kind": "file", "size": 4096, "ref": 5, "deleted": 0, "name": "S"}
+    index = types.SimpleNamespace(lookup=lambda path: row, lookup_all=lambda *a, **k: [row], children=lambda *a, **k: [], meta=lambda: {})
+    monkeypatch.setattr(files, "stream", lambda *a, **k: iter([raw]))
+    monkeypatch.setattr(registry, "log_entries", lambda *a, **k: ([], []))
+    session = types.SimpleNamespace(entry=lambda path: row, volume=None, disk=None, index=index, case_insensitive=True, close=lambda: None, code_pages=lambda: RU)
+    monkeypatch.setattr(cli, "Session", lambda args: session)
+    cli.cmd_reg(types.SimpleNamespace(hive="/S", key="", segments=None, json=True, apply_unordered_logs=False))
+    assert "'Иван' (read as cp1251" in json.loads(capsys.readouterr().out)["values"][0]["note"]
+    disk = type("DiskState", (), {})()
+    state = types.SimpleNamespace(fs_lock=threading.RLock(), index_lock=threading.Lock(), disk_state=disk, require_index=lambda: index, code_pages=lambda: RU)
+    app = server.App.__new__(server.App)
+    app.volume, app.lock = lambda name, label: state, threading.Lock()
+    app._hives = {("d", "0", "/S", 5, False, False): (weakref.ref(disk), *registry.open_hive(raw))}
+    assert "'Иван' (read as cp1251" in app.registry_key("d", "0", {"hive": "/S"})["values"][0]["note"]
+    assert ansi.page().found() is None
+
+
+def test_the_gui_looks_the_page_up(server, tmp_path):                                # noqa: F811
+    from test_nameencoding import _fat
+
+    server.json("POST", "/api/disks", {"name": "f", "url": str(_fat(tmp_path, b"A       TXT"))}, expect=201)
+    label = server.json("GET", "/api/disks/f")["volumes"][0]["label"]
+    job = server.json("POST", vol_url("f", label, "index"), {}, expect=202)["job"]
+    assert server.wait_job(job["id"])["status"] == "done"
+    state = server.app.volume("f", label)
+    assert state.code_pages() is None and ansi.META in state.require_index().meta()

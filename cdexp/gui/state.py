@@ -820,6 +820,17 @@ class VolumeState:
         self._zone = ...
         self._clock = None
 
+    def code_pages(self) -> dict | None:
+        """cli.Session.code_pages, through a volume and an index connection of its own: with no lock held."""
+        from .analysis import GuiSession
+
+        session = GuiSession(self)
+        try:
+            return session.code_pages()
+        finally:
+            if session._index is not None:
+                session._index.db.close()
+
     def clock(self):
         """(ops.clock_known, its notes): what the event logs say of this Windows' clock, for the routes that judge
         registry times by it. The first call reads both logs, as clock-changes does; kept until the index is rebuilt.

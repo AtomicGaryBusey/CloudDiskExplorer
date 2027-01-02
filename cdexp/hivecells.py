@@ -23,11 +23,12 @@ import bisect
 import io
 import re
 import struct
+import unicodedata
 from functools import cached_property
 
 from dissect.regf import regf
 
-from . import registry
+from . import ansi, codepages, registry
 from .bounded import Capped, Distinct
 from .names import decode_utf16
 
@@ -135,6 +136,32 @@ def _rids(kind: int, data: bytes) -> str | None:
     return f"its bytes may be 32-bit numbers, not text: {', '.join(map(str, numbers))}"
 
 
+def _of_page(data: bytes, text: bytes) -> bool:
+    """Whether these bytes with one NUL after them are words in the code page of the disk's Windows, such as Russian ones, which have hardly any ASCII, and no
+    UTF-16: their number is odd, or as UTF-16 they have characters that no text has."""
+    if len(data) % 2 == 0 and not any(unicodedata.category(c) in ("Co", "Cn", "Cs") for c in data.decode("utf-16-le", "surrogatepass")):
+        return False
+    pages = ansi.page().found()
+    if not pages:
+        return False
+    try:
+        words = text.decode(codepages.number(pages["ansi"]))
+    except ValueError:
+        return False
+    return 2 * sum(c.isalpha() for c in words) >= len(words) and all(c.isprintable() or c in "\t\r\n" for c in words)
+
+
+def _read_as(parts: list[bytes]) -> tuple[list[str], str]:
+    """(texts in the disk's code page, what to say of that)."""
+    if all(p.isascii() for p in parts):
+        return [p.decode("ascii") for p in parts], ""
+    pages = ansi.page().found()
+    if not pages:
+        return [codepages.text(p, ansi.GUESS) for p in parts], " (read as Windows-1252)"
+    codec = codepages.number(pages["ansi"])
+    return [codepages.text(p, codec) for p in parts], f" (read as {codec}, " + ("the code page of the disk's Windows)" if pages["basis"] == "system" else "a guess)")
+
+
 def _maybe(kind: int, data: bytes) -> tuple[str, list[bytes]] | None:
     """(what may be 8-bit text in a string value read as UTF-16, that text or those of a list), or None."""
     text = data.rstrip(b"\0")
@@ -148,7 +175,7 @@ def _maybe(kind: int, data: bytes) -> tuple[str, list[bytes]] | None:
                  if len(t) >= NOTED_ASCII and ASCII_LINES.fullmatch(t)]
         return ("the bytes of some of its strings", parts) if parts else None
     if len(text) >= NOTED_ASCII and (ASCII_LINES.fullmatch(text) or len(data) == len(text) + 1 and
-                                     PRINTABLE.fullmatch(text) and 2 * sum(b < 0x80 for b in text) >= len(text)):
+                                     PRINTABLE.fullmatch(text) and (2 * sum(b < 0x80 for b in text) >= len(text) or _of_page(data, text))):
         return "its bytes", [text]
     # with other bytes after its NUL, and no UTF-16 one
     head = text.partition(b"\0")[0]
@@ -173,10 +200,10 @@ def eight_bit(kind: int, data: bytes, default: bool = False) -> str | None:
     if not (found := _maybe(kind, data)):
         return None
     what, parts = found
-    texts = [p[:200].decode("cp1252", "replace") for p in parts[:20]]
+    texts, said = _read_as([p[:200] for p in parts[:20]])
     return (f"{what} may be 8-bit text, not UTF-16: {texts if kind == 7 else texts[0]!r}"
             + (" (and more)" if len(parts) > 20 or any(len(p) > 200 for p in parts) else "")
-            + ("" if all(p.isascii() for p in parts) else " (read as Windows-1252)"))
+            + said)
 
 
 def decode(kind: int, data: bytes, default: bool = False) -> tuple[int | str | list[str] | bytes, str | None]:

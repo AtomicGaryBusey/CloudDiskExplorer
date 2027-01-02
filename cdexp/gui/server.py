@@ -49,7 +49,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from .. import (__version__, account, applesparse, blob, bulkhash, cli, desktopini, files, knownbad, neverread, optional, parallels,
+from .. import (__version__, account, ansi, applesparse, blob, bulkhash, cli, desktopini, files, knownbad, neverread, optional, parallels,
                 nameencoding, private, zoneofrecord)
 from ..index import IN_PART, build_index, gaps_said, meta_gaps, meta_try_again
 from .export import collect_targets, export
@@ -2320,7 +2320,8 @@ class App:
                 raise ApiError(400, 'segments must be a JSON list of key names, e.g. ["Software","JavaSoft"]',
                                "bad_request")
         try:
-            key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
+            with ansi.reading(lambda: state.code_pages()):
+                key = registry.key_json(hive, str(query.get("key", "")), segments=segments)
         except KeyError:
             parts = segments if segments is not None else registry.path_parts(str(query.get("key", "")))
             lost = registry.lost_beside(hive, parts)

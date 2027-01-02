@@ -751,12 +751,13 @@ Windows on the volume. When there is more than one, a note names them, and `laun
 ### Text that is not in Unicode
 
 Old Windows programs wrote text in the ANSI code page of their system, and the text does not say which one. Examples are the names in shortcuts, in the
-Recycle Bin of Windows XP, and in the folders of Outlook Express.
+Recycle Bin of Windows XP, in the folders of Outlook Express, and in pictures (EXIF).
 
 - cdexp reads such text in the code page of the Windows on the same volume. If there is none, it uses the Windows on another indexed volume of the disk.
   [`system`](#system) shows this code page.
 - If there is no Windows, but a copy of its `SYSTEM` file is in another folder, cdexp uses the code page of that file. If there is none, it reads the
   text as Windows-1252. In both cases a note says that **this is a guess**.
+- A value of the registry that can be such text shows as Windows shows it. Its note gives the other reading.
 - A note says how many texts were read this way, and in which code page. The code page can be wrong for a file that came from another computer.
 
 Text files of Linux, such as logs and `/etc/passwd`, are read as UTF-8. cdexp reads a line that is not UTF-8 in the character set that the system's

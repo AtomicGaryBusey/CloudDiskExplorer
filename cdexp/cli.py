@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
-from . import desktopini, fatdeleted, files, nameencoding, private, sourcereads, textform, winpath
+from . import ansi, desktopini, fatdeleted, files, nameencoding, private, sourcereads, textform, winpath
 from .blob import RemoteError, as_opened_now, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
@@ -5979,7 +5979,8 @@ def cmd_reg(args):
     used = [{"path": r["path"], "ref": r["ref"], "deleted": bool(r["deleted"])} for r in log_rows]
     try:
         hive, replayed = registry.open_hive(primary, logs, bool(getattr(args, "apply_unordered_logs", False)))
-        key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))
+        with ansi.reading(lambda: session.code_pages()):
+            key = registry.key_json(hive, args.key or "", segments=getattr(args, "segments", None))
     except registry.HiveError as exc:
         raise SystemExit(f"{_printable(args.hive)}: {exc}")
     except KeyError:

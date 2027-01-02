@@ -9,7 +9,10 @@ result says that this is a guess. Either way the page is that of this system: a 
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import json
+import types
 
 from . import codepages, unixtext
 
@@ -47,6 +50,9 @@ def of_volume(volume, disk, index) -> dict | None:
         except Exception:
             pass
     return found
+
+
+_asked: contextvars.ContextVar[Page | None] = contextvars.ContextVar("cdexp_ansi_page", default=None)
 
 
 class Page:
@@ -98,7 +104,17 @@ def page() -> Page:
         if run.page is not None:
             return run.page
         run = run.outer
-    return Page(())
+    return _asked.get() or Page(())
+
+
+@contextlib.contextmanager
+def reading(code_pages):
+    """For what runs inside and is no analysis, such as `reg`: `code_pages` gives the pages of its disk (cli.Session.code_pages)."""
+    token = _asked.set(Page([types.SimpleNamespace(code_pages=code_pages)]))
+    try:
+        yield
+    finally:
+        _asked.reset(token)
 
 
 def text(raw: bytes) -> str:
