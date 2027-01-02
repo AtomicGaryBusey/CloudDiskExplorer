@@ -445,14 +445,14 @@ _SAS_QUERY = re.compile(r"(https?://[^\s?'\"<>]+)\?[^\s'\"<>)]*")
 
 
 # user:password@ up to the LAST "@" before the authority ends (a password may hold "@"), as urlsplit splits it
-_USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s'\"<>?]*@")      # a password may hold # (D-304)
+USERINFO = re.compile(r"(\b[a-zA-Z][a-zA-Z0-9+.-]*://)[^/\s'\"<>?]*@")      # a password may hold # (D-304)
 _ANY_URL = re.compile(r"\bhttps?://[^\s'\"<>)]+")
 _QUOTED_PATH = re.compile(r"\burl: \S+")
 
 
 def scrub(text: str) -> str:
     """Remove query strings (SAS tokens) and user:password@ from any URLs in text, e.g. exception messages."""
-    text = _USERINFO.sub(r"\1<redacted>@", _SAS_QUERY.sub(r"\1?<redacted>", str(text)))
+    text = USERINFO.sub(r"\1<redacted>@", _SAS_QUERY.sub(r"\1?<redacted>", str(text)))
     # Libraries also quote bare paths ("url: /disk.vhd?sv=...&sig=..."): drop any query with a signature or token.
     return _BARE_SAS_QUERY.sub("?<redacted>", text)
 

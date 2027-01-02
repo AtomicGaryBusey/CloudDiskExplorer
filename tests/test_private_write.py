@@ -261,9 +261,27 @@ def test_a_source_given_as_a_url_is_kept_by_its_hash(tmp_path):
     assert private.setting_key("disk1") == "disk1" and private.setting_key("/a/b.img") == "/a/b.img"
 
 
-def test_a_zone_kept_under_a_url_is_still_read_and_moved_at_the_next_change(tmp_path):
-    url, file = "https://a.test/d.vhd?sig=SECRET", tmp_path / zoneofrecord.ZONES_FILE
-    file.write_text(json.dumps({url: {"1": "Asia/Tokyo"}}))
-    assert zoneofrecord.examiner_zone(tmp_path, url, "1").name == "Asia/Tokyo"
-    zoneofrecord.set_examiner_zone(tmp_path, url, "2", "UTC")
-    assert "SECRET" not in file.read_text() and list(json.loads(file.read_text()).values()) == [{"1": "Asia/Tokyo", "2": "UTC"}]
+def test_zones_kept_under_urls_are_still_read_and_moved_at_the_next_change(tmp_path):
+    url, other = "https://a.test/d.vhd?sv=1&sig=SECRET", "https://b.test/e.vhd?sig=HIDDEN"
+    renewed, file = url.replace("SECRET", "NEW"), tmp_path / zoneofrecord.ZONES_FILE
+    file.write_text(json.dumps({url: {"1": "Asia/Tokyo", "3": "UTC"}, other: {"*": "Europe/Paris"}, "plain": {"*": "UTC"}}))
+    assert [zoneofrecord.examiner_zone(tmp_path, disk, "1").name for disk in (url, renewed, other, "plain")] == ["Asia/Tokyo", "Asia/Tokyo", "Europe/Paris", "UTC"]
+    zoneofrecord.set_examiner_zone(tmp_path, renewed, "1", "UTC")               # every one is moved, not that disk's alone
+    assert "://" not in file.read_text() and "SECRET" not in file.read_text()
+    assert sorted(map(str, json.loads(file.read_text()).values())) == sorted(map(str, ({"1": "UTC", "3": "UTC"}, {"*": "Europe/Paris"}, {"*": "UTC"})))
+    old = private.without_urls({url: {"1": "old", "2": "kept"}, private.setting_key(url): {"1": "new"}, other: 5})
+    assert old == {private.setting_key(url): {"1": "new", "2": "kept"}, private.setting_key(other): 5}
+
+
+def test_other_evidence_never_shares_a_setting():
+    """A snapshot or a version of a blob is named in the URL's query (the security review of the first form of this)."""
+    key, url = private.setting_key, "https://a.test/c/d.vhd"
+    sas = "sv=2024-11-04&st=x&se=y&sr=b&sp=r&spr=https&sip=1.1.1.1&skoid=a&sktid=b&skt=c&ske=d&sks=b&skv=e&sig=Zz%2B%3D"
+    assert len({key(url), key(f"{url}?{sas}"), key(f"https://user:pw@a.test/c/d.vhd?{sas.upper()}"), key(f"{url}?X-Amz-Signature=1&X-Amz-Date=2&Expires=3")}) == 1
+    first, second = (f"{url}?snapshot=2026-01-0{n}T00:00:00Z" for n in "12")
+    assert len({key(url), key(first), key(second), key(f"{url}?versionid=1"), key(f"{url}?versionId=2")}) == 5
+    assert key(first) == key(f"{first}&{sas}") == key(f"{url}?{sas}&snapshot=2026-01-01T00:00:00Z")
+    chained = [key(f"chain:{url}?{sas}+/local/{name}#{part}") for name in "ab" for part in "12"]
+    assert len(set(chained)) == 4
+    assert key("chain:https://user:pw@a.test/d.vhd+/b") == key("chain:https://a.test/d.vhd+/b") != key("chain:https://a.test/d.vhd+/c")
+    assert key(f"{url}?unknown=1") != key(url)                  # what is not known to be a credential stays in

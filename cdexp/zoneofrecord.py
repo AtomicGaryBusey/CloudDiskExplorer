@@ -541,7 +541,7 @@ def examiner_zones(config) -> dict:
         found = json.loads(private.read_text(config / ZONES_FILE))
     except (OSError, ValueError):
         return {}
-    return found if isinstance(found, dict) else {}
+    return private.without_urls(found) if isinstance(found, dict) else {}
 
 
 def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) -> None:
@@ -551,9 +551,10 @@ def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) ->
     from . import private
 
     with private.changing(config / ZONES_FILE) as found:
-        key = private.setting_key(disk)
-        earlier = found.pop(disk, None) if key != disk else None        # a URL was kept here as it was given, until 2027-01-02
-        mine = found.setdefault(key, earlier if isinstance(earlier, dict) else {})
+        key, plain = private.setting_key(disk), private.without_urls(found)     # until 2027-01-02 a URL was kept here as it was given
+        found.clear()
+        found.update(plain)
+        mine = found.setdefault(key, {})
         if zone is None:
             mine.pop(label or "*", None)
             if not mine:
@@ -565,8 +566,7 @@ def set_examiner_zone(config, disk: str, label: str | None, zone: str | None) ->
 def examiner_zone(config, disk: str, label: str) -> Zone | None:
     from . import private
 
-    zones = examiner_zones(config)
-    mine = zones.get(private.setting_key(disk)) or zones.get(disk) or {}
+    mine = examiner_zones(config).get(private.setting_key(disk)) or {}
     text = mine.get(label) or mine.get("*")
     if not text:
         return None

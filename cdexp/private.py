@@ -320,13 +320,28 @@ def read_text(path) -> str:
 
 
 def setting_key(disk: str) -> str:
-    """What a disk is called in a settings file: its saved name or path, and for a source given as a URL a hash of it without its query and password.
-    The URL itself can be a credential (a SAS), which has no place there, and another one for the same evidence has the same settings."""
-    from .blob import redact_source
+    """What a disk is called in a settings file: its saved name or path, and for a source given as a URL a hash of it. The URL itself can be a
+    credential (a SAS), which has no place there. The hash leaves out what is known to be one (blob.content_query), so that a renewed SAS has the
+    same settings; the snapshot or the version stays in it. A source of several parts cannot be split without doubt (a signature can hold a +), so
+    it is hashed whole but for passwords: other evidence never shares a setting."""
+    from . import blob
 
     if "://" not in disk:
         return disk
-    return "source-" + hashlib.sha256(redact_source(disk).encode("utf-8", "surrogateescape")).hexdigest()[:32]
+    if disk.startswith(("http://", "https://")):
+        disk = f"{blob.redact(disk)}?{blob.content_query(disk)}"
+    else:
+        disk = blob.USERINFO.sub(r"\1", disk)
+    return "source-" + hashlib.sha256(disk.encode("utf-8", "surrogateescape")).hexdigest()[:32]
+
+
+def without_urls(found: dict) -> dict:
+    """A settings file's {disk: {label: value}} with no URL among its disks (setting_key). Of two values for one, that under the newer form stays."""
+    out: dict = {}
+    for disk in sorted(found, key=lambda name: "://" in name):
+        key, value = setting_key(disk), found[disk]
+        out[key] = {**value, **out[key]} if isinstance(value, dict) and isinstance(out.get(key), dict) else out.get(key, value)
+    return out
 
 
 def load(path) -> dict:
