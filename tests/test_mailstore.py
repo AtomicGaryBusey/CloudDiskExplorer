@@ -253,6 +253,7 @@ def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeyp
 
     from cdexp.gui.analysis import Analyses
     from cdexp.gui.jobs import JobManager
+    from cdexp.gui.state import Library
 
     monkeypatch.setitem(sys.modules, "pypff", None)          # import pypff raises ImportError
     row = {"path": "/Users/informant/AppData/Local/Microsoft/Outlook/a.ost", "deleted": 0}
@@ -263,6 +264,7 @@ def test_an_outlook_store_with_no_libpff_is_evidence_not_read_said_first(monkeyp
 
     class App:
         jobs = JobManager()
+        library = Library()
 
     def build(job, log):
         return ops.run_mail(types.SimpleNamespace(index=no_msf, case_insensitive=True),

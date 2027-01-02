@@ -945,9 +945,11 @@ def test_a_jobs_chunks_not_decoded_are_counted_as_a_field():
     from cdexp import evtx, ops
     from cdexp.gui.analysis import Analyses
     from cdexp.gui.jobs import JobManager
+    from cdexp.gui.state import Library
 
     class App:
         jobs = JobManager()
+        library = Library()
 
     def run(notes):
         def build(job, log):

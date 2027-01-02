@@ -377,9 +377,11 @@ def test_a_gui_job_that_read_past_a_failed_request_says_so_first():
     from cdexp import blob, ops
     from cdexp.gui.analysis import Analyses
     from cdexp.gui.jobs import JobManager
+    from cdexp.gui.state import Library
 
     class App:
         jobs = JobManager()
+        library = Library()
 
     def rows():
         yield {"n": 1}
@@ -411,9 +413,11 @@ def test_a_job_that_ends_without_a_result_says_its_reads_failed(lost):
     from cdexp import blob
     from cdexp.gui.analysis import Analyses
     from cdexp.gui.jobs import JobManager
+    from cdexp.gui.state import Library
 
     class App:
         jobs = JobManager()
+        library = Library()
 
     def build(job, log):
         for _ in range(lost):

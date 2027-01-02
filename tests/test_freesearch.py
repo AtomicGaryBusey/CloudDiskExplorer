@@ -121,6 +121,7 @@ def test_progress_says_the_speed_and_time_left_and_a_cancel_keeps_the_hits_found
 
     from cdexp.gui.analysis import Analyses
     from cdexp.gui.jobs import JobManager
+    from cdexp.gui.state import Library
 
     data, bs, start, across, _ = planted
     monkeypatch.setattr(freesearch, "WINDOW", bs)
@@ -134,6 +135,7 @@ def test_progress_says_the_speed_and_time_left_and_a_cancel_keeps_the_hits_found
 
     class App:
         jobs = JobManager()
+        library = Library()
 
     analyses = Analyses(App())
     holder = {}
