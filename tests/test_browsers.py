@@ -1164,7 +1164,7 @@ def test_the_accounts_are_summed_once_a_visit(tmp_path, monkeypatch):
     events = [browsers.Event(kind, at + n * 10**10, url=url) for n, (kind, url) in enumerate((
         ("visit", "https://m.test/?login=Bob"), ("visit", "https://m.test/a?login=bob"),
         ("search", "https://m.test/a?login=bob"), ("visit", "https://m.test/?q=1"), ("visit", "https://n.test/?user=eve"), ("visit", "https://n.test/?q=eve%20|%20user=bob&nick=a%20|%20user=bob")))]
-    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", list(events)))
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds, path="": ("webcache", list(events)))
 
     def run():
         folder = tmp_path / str(len(list(tmp_path.iterdir())))
@@ -1212,7 +1212,7 @@ def test_a_webcache_containers_local_time_is_put_on_utc(tmp_path, monkeypatch):
     visit = browsers.Event("visit", 1_700_000_000 * 10**9, url="https://example.test/",
                            state="daily container, modified 2023-11-14T22:13:20Z (local)",
                            state_local_ns=1_700_000_000 * 10**9)
-    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [visit]))
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds, path="": ("webcache", [visit]))
     rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
     assert len(rows) == 1 and "no UTC given" in rows[0]["state"], rows
 
@@ -1235,7 +1235,7 @@ def test_a_visit_in_the_low_and_medium_history_containers_is_one(tmp_path, monke
                                                                       500 * s + 16_000_000),
               visit(low, "https://b.test/", 1000 * s, 600 * s), visit(medium, "https://b.test/", 1000 * s + 1_700_000_000,
                                                                       616 * s)]
-    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", events))
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds, path="": ("webcache", events))
     rows = list(ops.run_browser_history(session, _opts(), lambda m: None).rows)
     marked = {(r["url"], r["transition"]): r["same_as"] for r in rows}
     assert marked[("https://a.test/", medium)] == f"{path} ({low})" and marked[("https://a.test/", low)] is None
@@ -1268,7 +1268,7 @@ def test_a_weekly_mshist_copy_is_matched_on_its_modified_time_put_on_utc(tmp_pat
         stray = browsers.Event("visit", visit + 95_000 * s, url="https://a.test/", user="alice",
                                transition="MSHist012014010620140113 (container 16, partition M)",
                                state="modified (local time)", state_local_ns=visit - 4 * 3600 * s)
-        monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: ("webcache", [history, rolled, stray]))
+        monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds, path="": ("webcache", [history, rolled, stray]))
         return {r["transition"]: r["same_as"] for r in ops.run_browser_history(session, _opts(), lambda m: None).rows}
 
     (tmp_path / "False").mkdir()

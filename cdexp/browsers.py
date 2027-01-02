@@ -64,7 +64,7 @@ import json
 import re
 from dataclasses import dataclass
 
-from . import ansi, codepages, tabs
+from . import ansi, codepages, names, tabs
 from .bounded import Distinct
 
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -190,6 +190,8 @@ def browser_of(path: str, profile: bool = False) -> str | None:
     beside it is a Chromium profile's, so it is one wherever it is."""
     if copy := snapshot_of(path):
         path = copy[0]
+    if tabs.CHROMIUM.search(path):          # a session file is of the browser whose history is in the profile's folder
+        path = tabs.profile_of(path) + "/History"
     lower = path.lower()
     name = lower.rsplit("/", 1)[-1]
     if name == "history":
@@ -449,8 +451,9 @@ def family(db, notes: list[str]) -> str | None:
     return None
 
 
-def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple[str | None, list[Event]]:
-    """The events of one history database (and its log), sorted by time, and which kind of history it is. What
+def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS, path: str = "") -> tuple[str | None, list[Event]]:
+    """The events of one history database (and its log), sorted by time, and which kind of history it is. `path` is
+    needed for a session file of Chromium alone, whose name says what its records are. What
     cannot be read goes in `notes`; nothing raises."""
     wanted = set(kinds)
     derive = "search" in wanted                   # searches decoded from visits' URLs need the visits read
@@ -466,6 +469,12 @@ def read(data: bytes, wal: bytes | None, notes: list[str], kinds=KINDS) -> tuple
         except Exception as exc:
             notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
             return "firefox-session", []
+    if data.startswith(tabs.SNSS):
+        try:
+            return "chromium-session", _finish(tabs.chromium(data, notes, "tabs" in path.rsplit("/", 1)[-1].lower()), wanted, False)
+        except Exception as exc:
+            notes.append(f"stopped reading: {type(exc).__name__}: {exc}"[:300])
+            return "chromium-session", []
     if data[4:8] == ESE_MAGIC:
         db, kind = open_webcache(data, notes), "webcache"
     else:
@@ -851,8 +860,8 @@ def _clean(event: Event) -> None:
         value = getattr(event, name)
         if isinstance(value, (bytes, bytearray)):
             setattr(event, name, bytes(value).decode("utf-8", "replace"))
-        elif value is not None and not isinstance(value, str):
-            setattr(event, name, str(value))
+        elif value is not None:         # JSON can name half of a pair of UTF-16, which no output can write
+            setattr(event, name, names.escape_lone_surrogates(str(value)))
     for name in NUMBER_FIELDS:
         setattr(event, name, _int(getattr(event, name)))
 

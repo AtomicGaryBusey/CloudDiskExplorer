@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 from cdexp import browsers, ops, tabs
-from test_browsers import UNIX, _opts, _session, make_firefox
+from test_browsers import UNIX, _opts, _session, make_chrome, make_firefox
 
 PROFILE = "/home/ann/.mozilla/firefox/x.default"
 MAIN, BACKUPS = f"{PROFILE}/sessionstore.jsonlz4", f"{PROFILE}/sessionstore-backups"
@@ -154,3 +154,150 @@ def test_the_pages_and_the_depth_of_groups_are_limited(monkeypatch):
 def test_a_file_of_that_name_elsewhere_is_no_session_of_firefox():
     assert browsers.browser_of(f"{BACKUPS}/recovery.jsonlz4") == browsers.browser_of(MAIN) == "Firefox" and browsers.browser_of("/home/ann/recovery.jsonlz4") is None
     assert tabs.profile_of(f"{BACKUPS}/recovery.jsonlz4") == tabs.profile_of(MAIN) == tabs.profile_of(f"{PROFILE}/places.sqlite") == PROFILE
+
+
+# -- Chromium: records as components/sessions/core/ writes them --
+
+CHROME = "/Users/ann/AppData/Local/Google/Chrome/User Data/Default"
+NOW = (UNIX + 11_644_473_600) * 10**6
+
+
+def i32(*values) -> bytes:
+    return b"".join(v.to_bytes(4, "little", signed=True) for v in values)
+
+
+def i64(value) -> bytes:
+    return value.to_bytes(8, "little", signed=True)
+
+
+def text(value, wide=False) -> bytes:
+    data = value.encode("utf-16-le" if wide else "utf-8")
+    return i32(len(value) if wide else len(data)) + data + bytes(-len(data) % 4)
+
+
+def pickle(*parts) -> bytes:
+    return len(b"".join(parts)).to_bytes(4, "little") + b"".join(parts)
+
+
+def page(tab, place, url, at=0, *, number=tabs.PAGE, state="SECRET", old=False) -> tuple[int, bytes]:
+    parts = [i32(tab, place), text(url), text(url[-3:], True), text(state), i32(0x38000001)]
+    if not old:
+        parts += [i32(0), text("https://from.test/"), i32(0), text(url), i32(0), i64(NOW + at * 10**6), text("", True), i32(200)]
+    return number, pickle(*parts)
+
+
+def log(*records, version=3) -> bytes:
+    return tabs.SNSS + i32(version) + b"".join((len(content) + 1).to_bytes(2, "little") + bytes([number]) + content for number, content in records)
+
+
+def closing(number, which, at) -> tuple[int, bytes]:
+    return number, i32(which, 0) + i64(NOW + at * 10**6)
+
+
+def chromium(data, name="Session_1"):
+    notes = []
+    kind, events = browsers.read(data, None, notes, path=f"{CHROME}/Sessions/{name}")
+    assert kind == "chromium-session"
+
+    def ago(ns):
+        return ns and ns // 10**9 - UNIX
+    return sorted(((e.url or "")[-1:], ago(e.time_ns), ago(e.last_ns), e.state) for e in events), notes
+
+
+def test_the_tabs_of_a_chromium_session_with_what_was_taken_out_of_them():
+    u = "https://a.test/"
+    rows, notes = chromium(log(
+        (tabs.WINDOW_OF, i32(1, 10)), page(10, 0, u + "0", 1), page(10, 1, u + "1", 2), page(10, 2, u + "2", 3), page(10, 3, u + "3", 4), (tabs.SELECTED, i32(10, 3)),
+        (tabs.PRUNED, i32(10, 1, 1)),                       # 0, 2, 3: the third is shown, at place 2
+        page(10, 2, u + "4", 5), closing(tabs.LAST_ACTIVE, 10, 50),          # takes the place of 3
+        (tabs.WINDOW_OF, i32(1, 11)), page(11, 0, u + "5", 6), closing(tabs.CLOSED, 11, 60),
+        (tabs.WINDOW_OF, i32(2, 12)), page(12, 0, u + "6", 7), (tabs.WINDOW_OF, i32(2, 13)), page(13, 0, u + "7", 8), (tabs.WINDOW_OF, i32(1, 13)), closing(tabs.WINDOW_CLOSED, 2, 70)))
+    gone = "a page that the tab did not have any more"
+    assert rows == [("0", 1, None, "open tab: page 1 of 3 in the tab's history, before the one shown"), ("1", 2, None, f"open tab: {gone}"),
+                    ("2", 3, None, "open tab: page 2 of 3 in the tab's history, before the one shown"), ("3", 4, None, f"open tab: {gone}"), ("4", 5, 50, "open tab: the page shown"),
+                    ("5", 6, 60, "closed tab: the page shown"), ("6", 7, 70, "tab of a closed window: the page shown"), ("7", 8, None, "open tab: the page shown")]
+    assert notes == []
+
+
+@pytest.mark.parametrize(("command", "left", "shown"), [((tabs.PRUNED_BACK, i32(1, 2)), "01", "1"), ((tabs.PRUNED_FRONT, i32(1, 2)), "23", "3"), ((tabs.PRUNED, i32(1, 2, 2)), "01", "1"),
+                                                          ((tabs.PRUNED, i32(1, 0, 1)), "123", "3"), ((tabs.PRUNED, i32(1, 0, -1)), "0123", "3")])
+def test_pages_are_taken_out_as_chromium_does_it(command, left, shown):
+    rows, _ = chromium(log(*[page(1, n, f"https://a.test/{n}", n) for n in range(4)], (tabs.SELECTED, i32(1, 3)), command))
+    assert "".join(u for u, *_, state in rows if "any more" not in state) == left and [u for u, *_, state in rows if state.endswith("the page shown")] == [shown]
+
+
+@pytest.mark.parametrize(("selected", "shown"), [(0, "0"), (1, "0"), (2, "2"), (3, "3")])
+def test_the_page_shown_moves_with_the_pages_before_it(selected, shown):
+    """Taking out the page that was shown leaves the one before it."""
+    rows, _ = chromium(log(*[page(1, n, f"https://a.test/{n}", n) for n in range(5)], (tabs.SELECTED, i32(1, selected)), (tabs.PRUNED, i32(1, 1, 1))))
+    assert [u for u, *_, state in rows if state.endswith("the page shown")] == [shown]
+
+
+def test_the_closed_tabs_of_chromium_and_those_opened_again():
+    def closed(tab, at, *urls):
+        return [(tabs.CLOSED_TAB, i32(tab, len(urls) - 1) + i64(NOW + at * 10**6)), *[page(tab, n * 3, f"https://a.test/{u}", n, number=tabs.CLOSED_PAGE) for n, u in enumerate(urls)]]
+    window = pickle(i32(90, 0, 2), i64(NOW + 30 * 10**6), i32(0, 0, 1, 1, 1), text(""), i32(0))
+    rows, notes = chromium(log(*closed(1, 10, "a", "b"), *closed(2, 20, "c"), (tabs.RESTORED, i32(2)), (tabs.CLOSED_WINDOW, window), *closed(3, 0, "d"),
+                               (tabs.CLOSED_TAB, i32(4, 0)), page(4, 0, "https://a.test/e", number=tabs.CLOSED_PAGE), *closed(5, 50, "f"),
+                               (tabs.OLD_CLOSED_WINDOW, i32(91, 0, 1, 0) + i64(NOW + 60 * 10**6)), (tabs.CLOSED_TAB, i32(6, 0)), page(6, 0, "https://a.test/g", number=tabs.CLOSED_PAGE),
+                               (tabs.RESTORED, i32(91))), "Tabs_7")
+    assert [(u, last, state) for u, _, last, state in rows] == [
+        ("a", 10, "closed tab: page 1 of 2 in the tab's history, before the one shown"), ("b", 10, "closed tab: the page shown"), ("c", 20, "closed tab, opened again: the page shown"),
+        ("d", 0, "tab of a closed window: the page shown"), ("e", 30, "tab of a closed window: the page shown"), ("f", 50, "closed tab: the page shown"),
+        ("g", 60, "tab of a closed window, opened again: the page shown")]
+    assert notes == []
+
+
+def test_chromium_s_tabs_beside_the_history(tmp_path, monkeypatch):
+    make_chrome(tmp_path / "h")
+    data = log(page(1, 0, "https://example.com/", 1), page(1, 1, "https://gone.test/", 2), page(1, 2, "chrome://settings/", 3))
+    files = {f"{CHROME}/History": (tmp_path / "h").read_bytes(), f"{CHROME}/Sessions/Session_20": data, f"{CHROME}/Sessions/Session_100": data,
+             "/Users/ann/x/Sessions/Session_1": data, "/Users/ann/x/Session_1": data, f"{CHROME}/Tabs_notes": data, f"{CHROME}/Sessions/Session_x": data}
+    result = ops.run_browser_history(_session(tmp_path, monkeypatch, files), _opts(kinds=["tab"]), lambda m: None)
+    rows = list(result.rows)
+    own = [r for r in rows if not r["same_as"]]
+    assert [(r["url"], r["in_history"], r["time"][:19], r["transition"], r["referrer"]) for r in own] == [
+        ("https://example.com/", True, "2024-03-01T12:00:01", "TYPED|FROM_API|CHAIN_START|CHAIN_END", "https://from.test/"), ("https://gone.test/", False, "2024-03-01T12:00:02", own[0]["transition"], "https://from.test/"),
+        ("chrome://settings/", None, "2024-03-01T12:00:03", own[0]["transition"], "https://from.test/")]
+    assert {(r["database"][-11:], r["browser"], r["profile"], r["user"]) for r in own} == {("Session_100", "Chrome", "Default", "ann")} and len(rows) == 6        # the newest first
+    assert result.summary["databases"] == 3 and "SECRET" not in repr((rows, result.notes))
+
+
+def test_an_unknown_chromium_browser_s_tabs_are_known_by_its_profile(tmp_path, monkeypatch):
+    folder = "/Users/ann/odd/Default"
+    files = {f"{folder}/Sessions/Tabs_1": log((tabs.CLOSED_TAB, i32(1, 0) + i64(NOW)), page(1, 0, "https://a.test/", number=tabs.CLOSED_PAGE)), f"{folder}/Preferences": b"{}", f"{folder}/Web Data": b"x",
+             f"{folder}/Current Session": log(page(1, 0, "https://b.test/", old=True), version=1)}
+    rows = list(ops.run_browser_history(_session(tmp_path, monkeypatch, files), _opts(), lambda m: None).rows)
+    assert sorted((r["url"], r["browser"], r["time"] and r["time"][:10]) for r in rows) == [("https://a.test/", "Chromium-based (odd)", "2024-03-01"), ("https://b.test/", "Chromium-based (odd)", None)]
+
+
+@pytest.mark.parametrize(("data", "said"), [
+    (log(version=5), "encrypted with a key of the account"), (log(version=9), "its version, 9, is not known"), (log(page(1, 0, "https://a.test/"))[:-4], "byte(s) cannot be read as a record"),
+    (log((tabs.PAGE, pickle(i32(1, 0), i32(500)))), "1 record(s) cannot be read"), (log((tabs.PAGE, pickle(i32(1, 0), i32(-5)))), "1 record(s) cannot be read"), (log((tabs.SELECTED, b"ab")), "1 record(s) cannot be read"),
+    (tabs.SNSS, "its version, 0, is not known")])
+def test_a_damaged_session_of_chromium_says_so(data, said):
+    rows, notes = chromium(data)
+    assert rows == [] and any(said in n for n in notes)
+
+
+def test_what_is_read_of_one_chromium_session_is_limited(monkeypatch):
+    many = [page(n, 0, f"https://a.test/{n}") for n in range(5)]
+    monkeypatch.setattr(tabs, "MAX_PAGES", 3)
+    rows, notes = chromium(log(*many))
+    assert len(rows) == 3 and "only the first 3 pages read: what comes after is not" in notes
+    _, notes = chromium(log(*[(tabs.WINDOW_OF, i32(1, n)) for n in range(5)]))
+    assert "only the first 3 tabs read: what comes after is not" in notes
+    monkeypatch.setattr(tabs, "MAX_MOVED", 4)
+    rows, notes = chromium(log(*many[:3], *[(tabs.PRUNED, i32(0, 9, 1))] * 9, (tabs.PRUNED, i32(1, 0, 1))))
+    assert any("more often than is followed" in n for n in notes) and not any("any more" in state for *_, state in rows)
+    monkeypatch.setattr(tabs, "MAX_SESSION", 10)
+    assert chromium(log(*many))[1] == [f"it has {len(log(*many))} bytes, more than the 10 that are read"]
+
+
+def test_half_of_a_pair_in_a_title_can_be_written(tmp_path, monkeypatch):
+    """From a commit's security review: JSON can name one, and the whole CSV could then not be written."""
+    session = _session(tmp_path, monkeypatch, {MAIN: packed(b'{"windows":[{"tabs":[{"entries":[{"url":"https://a.test/\\ud800","title":"t\\udc00"}]}]}]}')})
+    result = ops.run_browser_history(session, _opts(), lambda m: None)
+    rows = list(result.rows)
+    assert (rows[0]["url"], rows[0]["title"]) == ("https://a.test/\\uD800", "t\\uDC00")
+    "".join(result.renderers["csv"](iter(rows), result.summary)).encode()

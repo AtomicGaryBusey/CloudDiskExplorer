@@ -23,7 +23,7 @@ def _run(tmp_path, monkeypatch, databases, kind="chromium", **opts):
     """browser-history over {path: events}, browsers.read standing in for the databases."""
     contents = {path: str(n).encode() for n, path in enumerate(databases)}
     by_data = {str(n).encode(): events for n, events in enumerate(databases.values())}
-    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds: (
+    monkeypatch.setattr(browsers, "read", lambda data, wal, told, kinds, path="": (
         kind, [browsers.Event(**vars(e)) for e in by_data[data] if e.kind in kinds]))
     folder = tmp_path / str(len(list(tmp_path.iterdir())))
     folder.mkdir()

@@ -4,6 +4,10 @@ history does not.
 Firefox (browser/components/sessionstore/): sessionstore.jsonlz4 when it was closed in order; while it runs, and after a crash, sessionstore-backups/
 recovery.jsonlz4 and recovery.baklz4; previous.jsonlz4 and upgrade.jsonlz4-BUILD are older. Each is JSON in one LZ4 block after "mozLz40\\0" and a length.
 Firefox does not write private windows there. The files can also hold cookies and what was typed in forms: neither is read from them here, and a note says that.
+
+Chromium (components/sessions/core/): Sessions/Session_TIME (windows and tabs; Apps_TIME for those of web apps) and Tabs_TIME (closed a short time before); before 2021
+"Current Session", "Last Session", "Current Tabs" and "Last Tabs" in the profile. Each is a log of commands after "SNSS" and a version, and is replayed here as the browser
+does it, with one difference: a page that the log took out of a tab again is given too. A page can hold form data (its page state), which is not read. No incognito window is there.
 """
 
 from __future__ import annotations
@@ -19,19 +23,217 @@ MAX_PAGES = 200_000             # pages given of one file
 MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 # A session file of Firefox by its path: the profile's own one, and those in sessionstore-backups
 FIREFOX = re.compile(r"/(?:sessionstore\.jsonlz4|sessionstore-backups/(?:recovery\.(?:jsonlz4|baklz4)|previous\.jsonlz4|upgrade\.jsonlz4-[^/]*))$", re.IGNORECASE)
+CHROMIUM = re.compile(r"/(?:sessions(?:_encrypted)?/(session|tabs|apps)_([0-9]{1,20})|(current|last) (session|tabs))$", re.IGNORECASE)
+SNSS = b"SNSS"
+PAGE, WINDOW_OF, PRUNED_BACK, SELECTED, PRUNED_FRONT, CLOSED, WINDOW_CLOSED, LAST_ACTIVE, PRUNED = 6, 0, 5, 7, 11, 16, 17, 21, 24        # Session_'s commands
+CLOSED_PAGE, RESTORED, OLD_CLOSED_WINDOW, CLOSED_TAB, CLOSED_WINDOW = 1, 2, 3, 4, 9           # those of Tabs_
+MAX_MOVED = 20_000_000          # pages gone through, in all, for the commands that take some out of a tab
 NEWEST_FIRST = ("/sessionstore.jsonlz4", "/recovery.jsonlz4", "/recovery.baklz4", "/previous.jsonlz4")      # then those of an upgrade
 
 
 def rank(path: str) -> int:
     """Where this file is among those of one profile, the newest first."""
     low = path.lower()
+    if found := CHROMIUM.search(path):
+        return -int(found[2]) if found[2] else 0 if found[3].lower() == "current" else 1
     return next((n for n, end in enumerate(NEWEST_FIRST) if low.endswith(end)), len(NEWEST_FIRST))
 
 
 def profile_of(path: str) -> str:
     """The folder of the profile that a session file is of."""
     folder = path.rsplit("/", 1)[0]
-    return folder.rsplit("/", 1)[0] if folder.lower().endswith("/sessionstore-backups") else folder
+    return folder.rsplit("/", 1)[0] if folder.lower().endswith(("/sessionstore-backups", "/sessions", "/sessions_encrypted")) else folder
+
+
+def is_session(path: str) -> bool:
+    return bool(FIREFOX.search(path) or CHROMIUM.search(path))
+
+
+class _Full(Exception):
+    """More than is read of one file."""
+
+
+class _Pickle:
+    """Chromium's base::Pickle: a length, then values that each begin at a multiple of four bytes."""
+
+    def __init__(self, data: bytes):
+        self.data, self.at = data, 4
+
+    def take(self, size: int) -> bytes:
+        if size < 0 or self.at + size > len(self.data):
+            raise ValueError("a value runs past the end of its record")
+        found = self.data[self.at:self.at + size]
+        self.at += size + -size % 4
+        return found
+
+    def int32(self) -> int:
+        return int.from_bytes(self.take(4), "little", signed=True)
+
+    def text(self) -> str:
+        return self.take(self.int32()).decode("utf-8", "replace")
+
+    def text16(self) -> str:
+        return self.take(2 * self.int32()).decode("utf-16-le", "replace")
+
+
+def _page(data: bytes) -> tuple[int, int, dict]:
+    """(the tab's number, the page's place in it, the page) of a record of one (SerializedNavigationEntry::WriteToPickle)."""
+    p = _Pickle(data)
+    tab, index, page = p.int32(), p.int32(), {"url": p.text(), "title": p.text16(), "referrer": None, "time": None}
+    p.take(p.int32())                   # the page state
+    page["transition"] = p.int32()
+    try:                                # older versions ended here, or after each of these
+        p.int32()
+        page["referrer"] = p.text() or None
+        p.int32()
+        p.text()
+        p.int32()
+        page["time"] = int.from_bytes(p.take(8), "little", signed=True) or None
+    except ValueError:
+        pass
+    return tab, index, page
+
+
+def chromium(data: bytes, notes: list[str], closed_ones: bool) -> list:
+    """An event of kind tab for each page of each tab in a session file of a Chromium browser. `closed_ones`: it is a Tabs_ file, whose commands are others."""
+    if len(data) > MAX_SESSION:
+        notes.append(f"it has {len(data)} bytes, more than the {MAX_SESSION} that are read")
+        return []
+    version = int.from_bytes(data[4:8], "little")
+    if version in (2, 4, 5):
+        notes.append("its tabs are encrypted with a key of the account, so they cannot be read. As a rule the browser writes them to the folder Sessions too, not encrypted")
+        return []
+    if version not in (1, 3):
+        notes.append(f"its version, {version}, is not known, so it cannot be read")
+        return []
+    bad = pages = 0
+
+    def commands():
+        at = 8
+        while at + 3 <= len(data):
+            size = int.from_bytes(data[at:at + 2], "little")
+            if not size or at + 2 + size > len(data):
+                break
+            yield data[at + 2], data[at + 3:at + 2 + size]
+            at += 2 + size
+        if at < len(data):
+            notes.append(f"its last {len(data) - at} byte(s) cannot be read as a record: it was cut short, or is damaged")
+
+    tabs: list = []                     # {"pages": {place: page}, "gone": [page], "selected", "closed", "window", "active", "what"}
+    moved = 0
+
+    def new(what: str) -> dict:
+        if len(tabs) == MAX_PAGES:
+            raise _Full(f"only the first {MAX_PAGES} tabs read: what comes after is not")
+        tabs.append({"pages": {}, "gone": [], "selected": None, "closed": None, "window": None, "active": None, "what": what})
+        return tabs[-1]
+
+    def numbers(content: bytes, count: int) -> list[int]:
+        if len(content) < 4 * count:
+            raise ValueError("a record is too short")
+        return [int.from_bytes(content[4 * n:4 * n + 4], "little", signed=True) for n in range(count)]
+
+    def when(content: bytes) -> int | None:
+        return int.from_bytes(content[-8:], "little", signed=True) or None if len(content) >= 12 else None
+
+    by_number: dict = {}
+    by_window: dict = {}
+    current, window_left = None, [0, None, None]            # of a closed window: its tabs still to come, its number, the time
+    for number, content in commands():
+        try:
+            if number == (CLOSED_PAGE if closed_ones else PAGE):
+                pages += 1
+                if pages > MAX_PAGES:
+                    raise _Full(f"only the first {MAX_PAGES} pages read: what comes after is not")
+            if closed_ones:
+                if number == CLOSED_TAB:
+                    tab, selected = numbers(content, 2)
+                    current = new("tab of a closed window" if window_left[0] else "closed tab")
+                    current["selected"], current["closed"] = selected, when(content) if len(content) >= 16 else None
+                    by_number[tab] = [current]
+                    if window_left[0]:
+                        window_left[0] -= 1
+                        current["closed"] = current["closed"] or window_left[2]
+                        by_number.setdefault(window_left[1], []).append(current)
+                elif number in (CLOSED_WINDOW, OLD_CLOSED_WINDOW):
+                    window, _, count = numbers(content[4 * (number == CLOSED_WINDOW):], 3)
+                    window_left = [max(count, 0), window, int.from_bytes(content[16:24], "little", signed=True) or None if len(content) >= 24 else None]
+                    by_number[window], current = [], None
+                elif number == CLOSED_PAGE and current is not None:
+                    _, _, page = _page(content)         # the places have gaps, and are counted again, as the browser does it
+                    current["pages"][len(current["pages"])] = page
+                elif number == RESTORED:
+                    tab, = numbers(content, 1)
+                    current = None
+                    for held in by_number.pop(tab, ()):         # a window's number stands for its tabs
+                        held["what"] += ", opened again"
+                continue
+            if number == PAGE:
+                tab, place, page = _page(content)
+                held = by_number.get(tab) or by_number.setdefault(tab, new("open tab"))
+                before = held["pages"].get(place)
+                if before is not None and (before["url"], before["time"]) != (page["url"], page["time"]):
+                    held["gone"].append(before)
+                held["pages"][place] = page
+            elif number in (WINDOW_CLOSED, CLOSED):
+                which, closed = numbers(content, 1)[0], when(content)
+                for held in [by_number[which]] if number == CLOSED and which in by_number else by_window.pop(which, ()) if number == WINDOW_CLOSED else ():
+                    if held["closed"] is None and (number == CLOSED or held["window"] == which):            # not one that was moved to another window
+                        held["what"], held["closed"] = "closed tab" if number == CLOSED else "tab of a closed window", closed
+            elif number == WINDOW_OF:
+                window, tab = numbers(content, 2)
+                held = by_number.get(tab) or by_number.setdefault(tab, new("open tab"))
+                if held["window"] != window:
+                    held["window"] = window
+                    by_window.setdefault(window, []).append(held)
+            elif number == SELECTED:
+                tab, place = numbers(content, 2)
+                if tab in by_number:
+                    by_number[tab]["selected"] = place
+            elif number == LAST_ACTIVE:
+                tab = numbers(content, 1)[0]
+                if tab in by_number:
+                    by_number[tab]["active"] = when(content)
+            elif number in (PRUNED, PRUNED_BACK, PRUNED_FRONT):
+                tab, first = numbers(content, 2)
+                count = numbers(content, 3)[2] if number == PRUNED else first if number == PRUNED_FRONT else 1 << 32
+                first = 0 if number == PRUNED_FRONT else first
+                held = by_number.get(tab)
+                if held is None or count <= 0:
+                    continue
+                moved += len(held["pages"])
+                if moved > MAX_MOVED:
+                    notes.append("it takes pages out of its tabs more often than is followed: what comes after is not read")
+                    break
+                held["gone"] += [page for place, page in sorted(held["pages"].items()) if first <= place < first + count]
+                held["pages"] = {place if place < first else place - count: page for place, page in held["pages"].items() if not first <= place < first + count}
+                if held["selected"] is not None and held["selected"] >= first:
+                    held["selected"] = first - 1 if held["selected"] < first + count else held["selected"] - count
+        except _Full as exc:
+            notes.append(str(exc))
+            break
+        except ValueError:
+            bad += 1
+    if bad:
+        notes.append(f"{bad} record(s) cannot be read: each is shorter than what it holds")
+    return _chromium_events(tabs)
+
+
+def _chromium_events(tabs: list) -> list:
+    from .browsers import Event, transition_name, webkit_ns
+
+    events = []
+    for tab in tabs:
+        places = sorted(tab["pages"])
+        # the page that was selected, or the one nearest before it, as some are not written; with none said, the last
+        shown = next((p for p in reversed(places) if tab["selected"] is None or p <= tab["selected"]), places[0] if places else None)
+        closed = webkit_ns(tab["closed"])
+        for n, (place, page) in enumerate([(p, tab["pages"][p]) for p in places] + [(None, page) for page in tab["gone"]], 1):
+            where = ("a page that the tab did not have any more" if place is None else "the page shown" if place == shown else
+                     f"page {n} of {len(places)} in the tab's history, {'before' if place < shown else 'after'} the one shown")
+            events.append(Event("tab", webkit_ns(page["time"]), url=page["url"], title=page["title"] or None, referrer=page["referrer"], transition=transition_name(page["transition"]),
+                             state=f"{tab['what']}: {where}", last_ns=closed or (webkit_ns(tab["active"]) if place is not None and place == shown else None)))
+    return events
 
 
 def _list(value) -> list:

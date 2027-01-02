@@ -3725,13 +3725,17 @@ time in front. Firefox keeps this apart from the visits: each row of kind `use` 
 - A page can have a row of kind `use` and no visit. `state` then says so: the visit was deleted, or it became old. A note counts these rows.
 
 **Open and recently closed tabs.** Firefox saves its tabs in `sessionstore.jsonlz4` and in the folder `sessionstore-backups`, to bring them back at
-the next start. Each page of a tab is a row of kind `tab`. `state` says if the tab was open, or was closed, and which of its pages it showed.
+the next start. Chrome, Edge, and other Chromium browsers save them in the folder `Sessions` of the profile (`Session_*` for the windows and tabs,
+`Tabs_*` for those closed a short time before). Each page of a tab is a row of kind `tab`. `state` says if the tab was open, or was closed, and which of its pages it showed.
 
 - **A page can be there and not in the history.** `in_history` is then `false`. The visit was deleted, became old, or was not recorded.
-- A tab has one time, for the page that it showed: when it was last in front, or when it was closed. The pages before and after it have no time.
+- In Firefox, a tab has one time, for the page that it showed: when it was last in front, or when it was closed. The pages before and after it have no time.
+- In a Chromium browser, each page has its own time. `last_time` is when the tab was closed or last in front.
+- Chromium's files are logs. A page that the log took out of a tab again is given too, and `state` says that the tab did not have it any more.
+- A newer Chromium browser can also write these files encrypted, in `Sessions_Encrypted`. cdexp does not read those, and a note says so.
 - More than one of the files can hold the same tab. The newest file is read first, and the rows of the others have `same_as`.
 - These files can also hold cookies and text that was typed in a form. cdexp does not show them. A note says when they are there.
-- Tabs of private windows are not in these files. The tabs of Chromium browsers and of Safari are not read yet.
+- Tabs of private windows are not in these files. The tabs of Safari are not read yet.
 
 **Visits that were not made by a person at this computer.** `visit_source` gives what the browser itself says of a visit. Chrome, Edge, and other
 Chromium browsers mark a visit that was synced from another device, added by an extension, imported from another browser, or made by
