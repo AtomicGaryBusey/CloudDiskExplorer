@@ -47,18 +47,19 @@ To see the version that you have, type `cdexp --version`. For the MCP server, te
    - In the terminal where `cdexp gui` runs, press Ctrl+C. It is not sufficient to close the browser window.
    - Close each AI application that uses the MCP server. This also stops the server and its cdexp.
 6. **Make a copy of the configuration folder.** It contains your saved disks, keys and settings. It is
-   `.config/clouddiskexplorer` in your home folder, or the folder in `CDEXP_CONFIG`.
+   `.config/clouddiskexplorer` in your home folder, or the folder in `CDEXP_CONFIG`. In these commands, replace `0.1.1` with
+   the version that you have now. Use a new name for each copy.
 
 On Mac and Linux:
 
 ```sh
-cp -Rp ~/.config/clouddiskexplorer ~/clouddiskexplorer-config-backup
+cp -Rp ~/.config/clouddiskexplorer ~/clouddiskexplorer-config-0.1.1
 ```
 
 On Windows:
 
 ```powershell
-Copy-Item -Recurse "$HOME\.config\clouddiskexplorer" "$HOME\clouddiskexplorer-config-backup"
+Copy-Item -Recurse "$HOME\.config\clouddiskexplorer" "$HOME\clouddiskexplorer-config-0.1.1"
 ```
 
 > [!WARNING]
@@ -67,18 +68,35 @@ Copy-Item -Recurse "$HOME\.config\clouddiskexplorer" "$HOME\clouddiskexplorer-co
 
 ## Update cdexp
 
-Open a terminal in the `CloudDiskExplorer` folder. If you installed with the guide to the MCP server, this folder is
-`cdexp-stable`. In these commands, replace `v0.1.2` with the tag of the new release.
+Open a terminal in the folder where you installed cdexp. This is `CloudDiskExplorer`, or `cdexp-stable` if you installed it with
+the guide to the MCP server. **If you have the two folders, update cdexp in each one.** They use the same saved disks and the
+same cache. The MCP server uses only the cdexp in `cdexp-stable`.
+
+In these commands, replace `v0.1.2` with the tag of the new release. If you used "Update to the newest code" before, your code can
+be newer than the newest release. Then these steps take you back to older code.
 
 ### 1. Get the new version and examine its signature
 
-The first command copies the list of trusted signers that you have now. Thus, the download cannot change the list that you
-use. Do it only the first time. Keep the copy for subsequent updates.
+**Only for your first update,** copy the list of trusted signers that you have now. Thus, the download cannot change the list
+that you use. Keep the copy for subsequent updates. If you installed with the guide to the MCP server, you have it already.
 
 On Mac and Linux:
 
 ```sh
 cp release/allowed_signers ../cdexp-allowed-signers
+```
+
+On Windows:
+
+```powershell
+Copy-Item release\allowed_signers ..\cdexp-allowed-signers
+```
+
+**For each update,** get the new version and examine its signature.
+
+On Mac and Linux:
+
+```sh
 git fetch --tags origin
 git -c gpg.ssh.allowedSignersFile="$PWD/../cdexp-allowed-signers" verify-tag v0.1.2
 ```
@@ -86,7 +104,6 @@ git -c gpg.ssh.allowedSignersFile="$PWD/../cdexp-allowed-signers" verify-tag v0.
 On Windows:
 
 ```powershell
-Copy-Item release\allowed_signers ..\cdexp-allowed-signers
 git fetch --tags origin
 git -c gpg.ssh.allowedSignersFile="$PWD\..\cdexp-allowed-signers" verify-tag v0.1.2
 ```
@@ -153,17 +170,19 @@ Update the two programs together, before you start the AI application again. The
 [releases page](https://github.com/AtomicGaryBusey/CloudDiskExplorer-MCP/releases) tell you which version of cdexp goes with
 each version of the server.
 
-1. In the folder of the server, `mcp-stable`, do step 1 above with the tag of the server's release. The same key signs the two
-   programs.
-2. Install it. The commands are the same on all systems:
+1. Make sure that you updated cdexp in `cdexp-stable`, as the part before this one tells you. If not, do it first.
+2. Open a terminal in the folder of the server, `mcp-stable`. Get the new version and examine its signature, with the second
+   group of commands in step 1 above and the tag of the server's release. The same key signs the two programs. The copy of the
+   list of signers must be in the folder that contains `mcp-stable`.
+3. Install it. The commands are the same on all systems:
 
    ```sh
    git checkout v0.1.2
    uv sync --frozen --no-dev
    ```
 
-3. Start the AI application again, and start a new session.
-4. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new version of cdexp and of the server.
+4. Start the AI application again, and start a new session.
+5. Tell the agent to use `cdexp_server_info`. Make sure that it shows the new version of cdexp and of the server.
 
 It is not necessary to add the server to the AI application again if its folder is the same. For named pairs and more about the set-up,
 read [the guide to the server](https://docs.clouddiskexplorer.app/mcp/).
@@ -174,14 +193,15 @@ read [the guide to the server](https://docs.clouddiskexplorer.app/mcp/).
   release note names something that you used in a case, do that analysis again with the new version. Compare the two results.
 - **Some volumes get a new index.** If the new version reads a file system better, cdexp makes the index again when you open
   the volume. For a large volume, this can be a long task. cdexp keeps the data that it downloaded before.
-- **Do not use two versions with the same cache.** Each can make the index of the other again. If you must keep two versions,
-  give each its own `CDEXP_CONFIG` and `CDEXP_CACHE`.
+- **Do not use two versions with the same cache.** Each can make the index of the other again. If you have two folders with cdexp,
+  update them together. If you must keep two versions, give each its own `CDEXP_CONFIG` and `CDEXP_CACHE`.
 
 ## Go back to the version before
 
 1. Stop all the programs, as before the update.
-2. Do the steps of the update again with the tag of the older version. For the MCP server, also use its older tag.
-3. Make sure that `cdexp sources` shows your saved disks. If it does not, put the copy of the configuration folder back.
+2. Keep the copy of the configuration folder that you made before the update. Do not replace it.
+3. Do the steps of **Update cdexp** with the tag of the older version. For the MCP server, also use its older tag.
+4. Make sure that `cdexp sources` shows your saved disks. If it does not, put the copy of the configuration folder back.
    Disks that you added after you made the copy are not in it.
 
 Do not delete the folder `.clouddiskexplorer-mcp` in your home folder. The server uses it to give each job a different number.
@@ -193,6 +213,7 @@ The older version has the faults that the newer one corrected.
 | What you see | What to do |
 |---|---|
 | `Your local changes to the following files would be overwritten by checkout` | You changed files of the program. Keep your changes in a different place, or install the new version in a new folder |
+| `You are not currently on a branch`, from `git pull` | You use a release. To get the newest code again, and not a release, type `git switch main` first |
 | `WinError 32`, on Windows | cdexp or the MCP server is in operation. Stop it. Then do the two `pip` commands again |
 | `pip` stops with an error about a hash | Do not continue, and do not remove `--require-hashes`. Try again later. If the error stays, [tell us](https://github.com/AtomicGaryBusey/CloudDiskExplorer/issues) |
 | The version is the old one | A different installation is first on your PATH. Use the full path of `cdexp` in the `.venv` folder |
