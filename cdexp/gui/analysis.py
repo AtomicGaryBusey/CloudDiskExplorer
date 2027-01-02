@@ -25,6 +25,8 @@ from ..targets import MAX_FILE_SIZE
 from .jobs import Cancelled, Job
 from .state import ApiError, DiskView, VolumeState, inner_title, scrub, waiting_on
 
+EARLIER_IMAGE = ("these results are of the image that the disk's name stood for when the analysis was started: the name was "
+                 "given to another image since, or removed")
 PAGE_MAX = 5000
 TICKET_SECONDS = 60
 EXTENSIONS = {"csv": "csv", "json": "json", "bodyfile": "body", "txt": "txt"}
@@ -1515,7 +1517,9 @@ class Analyses:
             notes = "; ".join(result.notes)
             return f"{len(stored.offsets)} row(s)" + (f". {notes.removeprefix('0 rows: ')}" if notes else "")
 
+        stands_for = self.app.library.opened_as(name)
         job = self.app.jobs.start("analysis", title, work, disk=name, volume=label, analysis=kind)
+        job.stands_for = stands_for
         return {"job": job.to_json()}
 
     def _collect(self, state: VolumeState, name: str, label: str, opts, body=None) -> dict:
@@ -1587,6 +1591,9 @@ class Analyses:
         if (job.meta.get("source_reads") or {}).get("changed"):     # also of a cancelled job, whose message has no word of it
             summary["source_changed"] = True
             summary["notes"] = [sourcereads.CHANGED_NOTE, *result.notes]
+        if self.app.library.another(job.meta["disk"], job.stands_for):
+            summary["disk_replaced"] = True
+            summary["notes"] = [EARLIER_IMAGE, *summary["notes"]]
         return {"analysis": job.meta.get("analysis"), "total": len(stored.offsets), "offset": offset,
                 "columns": [{"key": key, "label": label} for key, label in result.columns],
                 "rows": [ops.public(row) for row in stored.rows(offset, limit)],

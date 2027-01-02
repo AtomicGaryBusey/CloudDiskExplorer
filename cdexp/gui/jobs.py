@@ -31,6 +31,7 @@ class Job:
         self.asker = account.Asker(self.cancel_requested if self.cancellable else None)
         self.account = account.Account()    # what the disk's source does not give it, whatever the job is
         self.waits = None                   # an analysis's Waits (state.py): its reads waiting out an outage
+        self.stands_for: str | None = None  # an analysis's: what its disk's name stood for when it was started (standsfor.of)
         self.exports: list | None = None    # an export's manifest (none: no rows), for its end line (case.manifest_summary)
         self.record = None                  # the "gui started" line of the request that started it (case.py)
         self._ended_hook = None             # JobManager's on_end, once both the job and its record are known

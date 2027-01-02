@@ -282,6 +282,16 @@ locale takes back the one before it, and the words that mark rows (`ansi.Page`) 
 - The same count is in `aisettings.py` and `containers.py`, and Firefox's `downloads/metaData` has a limit: done 2027-01-02.
 - RTF whose `\ansicpg` is not a known code page is read as Windows-1252, and the row says that this is a guess: done 2027-01-02. (One without it is read so by the format's own rule.)
 
+## A saved name given to another image
+
+Done 2027-01-02: the server of the GUI compares what a name stands for with what it has open (`standsfor.py`). Left:
+
+- Saved keys and known-bad marks are tied to the address without its query (`cli._key_binding`). So a blob's two
+  snapshots (`?snapshot=`) are one disk for them, and a source made of other saved disks does not change with these.
+  Use `standsfor.of`, and keep the files that were saved before readable.
+- The time zone and the character set that the examiner set for a name stay when the name is given to another image.
+- In the window, a tab that was open on the earlier image keeps its paths after a refresh, and then reads the new one.
+
 ## From the engineering review of 2027-01-01
 
 Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again, on one with

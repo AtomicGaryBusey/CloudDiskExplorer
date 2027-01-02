@@ -389,6 +389,9 @@ that say no character set, and names on a disc with no Joliet. **Set character s
   renewed SAS that you write to the file
 - `ebs://SNAPSHOT?region=REGION&profile=PROFILE`, an EBS snapshot. Cloud Disk Explorer reads it with your AWS CLI sign-in.
 
+If you give a saved name to another image in the terminal while the window is open, the window refuses to read that disk
+until you refresh it. So files of the earlier image are not shown under the name of the new one.
+
 **Disks in more than one part.** Give each part as a saved name, a URL or a path:
 
 - `chain:CHILD+PARENT`, a differencing VHD or VHDX and its parent. Use this if Cloud Disk Explorer does not find the parent

@@ -31,7 +31,7 @@ from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, dete
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
 from ..index import Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
-from .. import nameencoding, seeking, sourcereads
+from .. import nameencoding, seeking, sourcereads, standsfor
 from ..unread import met
 from ..winpath import sqlite_uri
 
@@ -1003,8 +1003,9 @@ def _missing_bytes(vol) -> dict:
 
 
 class DiskState:
-    def __init__(self, name: str, source: str, disk, library: "Library | None" = None):
+    def __init__(self, name: str, source: str, disk, library: "Library | None" = None, stands_for: str | None = None):
         self.name, self.source, self.disk = name, source, disk
+        self.stands_for = stands_for        # standsfor.of its name when it was opened; None where that was not known
         self.library = library
         self.lock = threading.Lock()
         self._layout: dict | None = None
@@ -1641,7 +1642,41 @@ class Library:
     def opened(self, name: str) -> DiskState | None:
         """The disk's state if it is open already, else None: never opens it."""
         with self.lock:
-            return self._disks.get(name)
+            state = self._disks.get(name)
+        return None if state is None else self._same(name, state)
+
+    def _stands_for(self, name: str) -> str | None:
+        try:
+            return standsfor.of(self.transient.get(name, name))
+        except standsfor.NotKnown:
+            return None
+
+    def opened_as(self, name: str) -> str | None:
+        """What the name stood for when the disk that is open under it was opened; None where that is not known."""
+        with self.lock:
+            state = self._disks.get(name)
+        return None if state is None else state.stands_for
+
+    def another(self, name: str, stood_for: str | None) -> bool:
+        """Whether the name stands for something else now than `stood_for`, or for nothing."""
+        now = None if stood_for is None else self._stands_for(name)
+        return now is not None and now != stood_for
+
+    def replaced(self, name: str) -> bool:
+        """Whether the name stands for another image now than the one opened under it here."""
+        return self.another(name, self.opened_as(name))
+
+    def _same(self, name: str, state: DiskState) -> DiskState:
+        """The open disk, while its name still stands for it. Another program (`cdexp remove` and `add`) can give the
+        name to another image: what is read of the open one would then be shown as the new one's."""
+        if name not in self.transient and name not in cli._load_sources():
+            raise ApiError(404, f"unknown disk {name!r}: it was removed since it was opened here", "no_disk")
+        if self.replaced(name):
+            raise ApiError(409, f"{name!r} stands for another image now than the one that was opened here, or one that it is "
+                                f"made of does: nothing more is read under this name until the disk is refreshed, which "
+                                f"opens the new one. A job that still reads the earlier image must end or be cancelled "
+                                f"first", "disk_replaced")
+        return state
 
     def source_changed(self, name: str) -> bool | None:
         """Whether the source of a disk was seen to change since it was opened here (sourcereads.of_disk); None too for one
@@ -1655,14 +1690,15 @@ class Library:
     def disk(self, name: str) -> DiskState:
         with self.lock:
             state = self._disks.get(name)
-            if state is not None:
-                return state
             opening = self._opening.setdefault(name, threading.Lock())
+        if state is not None:
+            return self._same(name, state)
         with opening:  # opening a remote disk takes a round trip or two; don't block other disks
             with self.lock:
                 state = self._disks.get(name)
-                if state is not None:
-                    return state
+            if state is not None:
+                return self._same(name, state)
+            stands_for = self._stands_for(name)     # before the source is read: a change between the two is then seen
             source = self._source(name)
             from ..applecrypt import IMAGE_LABEL, ImageLocked, describe_header
             from ..ad1 import Ad1Locked
@@ -1695,7 +1731,7 @@ class Library:
                     raise ApiError(404, scrub(exc), "no_disk") from None
                 raise ApiError(502, f"cannot open disk {name!r}: {scrub(exc, secret)}", "open_failed") from None
             disk.cdexp_encodings = self.encodings(name)
-            state = DiskState(name, source, disk, self)
+            state = DiskState(name, source, disk, self, stands_for)
             with self.lock:
                 self._disks[name] = state
             return state
@@ -1739,6 +1775,7 @@ class Library:
                 wait = int(UNLOCK_WINDOW - (now - recent[0])) + 1
                 raise ApiError(429, f"too many failed unlock attempts for disk {name}; try again in {wait} s",
                                "rate_limited", retry_after=wait)
+            stands_for = self._stands_for(name)
             source = self._source(name)
             header = None
             try:
@@ -1776,7 +1813,7 @@ class Library:
                     if name in self._disks:
                         opened.close()
                     else:
-                        self._disks[name] = DiskState(name, source, opened, self)
+                        self._disks[name] = DiskState(name, source, opened, self, stands_for)
                 return {"unlocked": True, "encryption": "image", "saved": saved}
             except (SystemExit, Exception) as exc:
                 secret = urlsplit(source).query or None if source.startswith(("http://", "https://")) else None

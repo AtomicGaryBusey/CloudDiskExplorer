@@ -507,6 +507,7 @@ A flag says that this server has something that the first API did not have. Read
 | `apfs-cloud-folders` | an APFS folder whose files are only in iCloud, or in part, is said to be so: in `ls` by `X-Cdexp-Unread` and `X-Cdexp-Note`, in its `entry_note`, and in the counts of an index build |
 | `overlay-metacopy-erofs` | what `overlay-metacopy` says holds on EROFS too, and a file with no block whose attributes cannot all be read is refused on each of these file systems |
 | `overlay-metacopy` | a file that overlayfs marks as metadata only, with no block of the disk, is refused where it read as zeros, and the `find` filter `metacopy` |
+| `disk-replaced` | A disk whose name was given to another image since it was opened here is refused with `409 disk_replaced` until it is refreshed, and results of the earlier image have `summary.disk_replaced: true` and a note first in `summary.notes` |
 | `disk-source-changed` | `source_changed` of an open disk, in `GET /api/disks/{disk}` and [`GET /api/disks/{disk}/source`](#get-apidisksdisksource) |
 | `result-source-changed` | a page of a job's results has `summary.source_changed: true`, and a note first in `summary.notes`, where the job's `source_reads` has `changed: true` |
 | `source-reads` | a job that has ended has `source_reads`: requests answered, tries that failed, pages that were read before, and whether the source was seen to change |
@@ -1167,8 +1168,15 @@ Each entry of `volumes`:
 | `replayed` | On `LABEL@replayed` (feature `replayed-view`): `of`, `note` (say it with everything you read from this view), `transactions`, `blocks`, `different_in_place`, `orphans_not_finished`; ext: `fast_commits_replayed`, `fast_commits_left_out`; XFS: `updates_left_out`, `updates_finished`, `intents_not_finished`; Btrfs: `logged_files_and_folders`, `logged_subvolumes`. `updates_left_out` above 0: the view is not yet what Linux would show |
 | `not_replayed` | The journal holds changes and there is no replayed view: why |
 
-Errors: `404 no_disk`, `423 image_locked` (an encrypted image: see [`unlock-image`](#post-apidisksdiskunlock-image)),
-`502 open_failed`, `502 read_failed`.
+Errors: `404 no_disk`, `409 disk_replaced`, `423 image_locked` (an encrypted image: see
+[`unlock-image`](#post-apidisksdiskunlock-image)), `502 open_failed`, `502 read_failed`.
+
+**`409 disk_replaced`** (feature `disk-replaced`): another program gave the saved name to another image, for example with
+`cdexp remove` and `cdexp add`, or replaced a disk that this one is made of. Every route that reads the disk gives it,
+so that nothing of the earlier image is shown as the new one's. `?refresh=1` opens the new image. While a job reads the earlier
+one, the refresh gives `409 disk_replaced` too: let the job end, or cancel it. A renewed link (another signature for the same address) is
+the same disk. The results of an analysis of the earlier
+image keep the name: they have `summary.disk_replaced: true` and a note.
 
 ### GET /api/disks/{disk}/source
 
@@ -3641,6 +3649,7 @@ the others have `no-store`.
 | `bad_token` | 401 | The token is missing or wrong |
 | `bad_url` | 400 | Invalid disk URL or path |
 | `busy` | 409 | An analysis of the volume runs, or too many images are open |
+| `disk_replaced` | 409 | The name stands for another image than the one opened here: [refresh the disk](#get-apidisksdisk) |
 | `gcp_busy` | 409 | Another open, close, or cleanup runs in the project |
 | `image_locked` | 423 | An encrypted image with no saved password: see [`unlock-image`](#post-apidisksdiskunlock-image) |
 | `index_changed` | 409 | The index was built again: start at the first page |

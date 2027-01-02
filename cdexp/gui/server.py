@@ -62,7 +62,7 @@ from .state import (fs_locked, inner_title, MAX_KEY_FILE, MAX_KEY_TEXT, ApiError
 STATIC = Path(__file__).parent / "static"
 FIND_LIMIT = 5000
 MAX_FIND_LIMIT = 20_000         # entries of one answer, for a client that asks for more than FIND_LIMIT
-FEATURES = ["browser-profiles", "collect-linux-browsers", "collect-browser-tabs", "browser-safari-tabs", "row-text-encoding", "text-encoding", "search-encodings", "old-texts", "system-code-pages", "name-encoding", "browser-older-copies", "browser-driven-by", "browser-visit-source", "browser-copied-by", "browser-page-use", "browser-tabs", "search-every-script", "mail-sender-address", "ai-settings-instructions", "browser-ai-service", "collect-ai-agents", "ai-agents-installed", "ai-agents-not-known", "launched-not-compared", "ai-settings", "ai-agents", "persistence-windows", "collect-groups", "search-index-accounts", "system-own-hive", "chromium-by-folders", "launched-store-package", "store-packages", "encrypted-said", "program-system-component", "elsewhere", "systems-in-folders", "phone-places", "fscrypt-said", "evtx-header-time", "left-out-no-time", "system-user-programs", "lnk-as-windows", "known-bad-kept", "cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
+FEATURES = ["disk-replaced", "browser-profiles", "collect-linux-browsers", "collect-browser-tabs", "browser-safari-tabs", "row-text-encoding", "text-encoding", "search-encodings", "old-texts", "system-code-pages", "name-encoding", "browser-older-copies", "browser-driven-by", "browser-visit-source", "browser-copied-by", "browser-page-use", "browser-tabs", "search-every-script", "mail-sender-address", "ai-settings-instructions", "browser-ai-service", "collect-ai-agents", "ai-agents-installed", "ai-agents-not-known", "launched-not-compared", "ai-settings", "ai-agents", "persistence-windows", "collect-groups", "search-index-accounts", "system-own-hive", "chromium-by-folders", "launched-store-package", "store-packages", "encrypted-said", "program-system-component", "elsewhere", "systems-in-folders", "phone-places", "fscrypt-said", "evtx-header-time", "left-out-no-time", "system-user-programs", "lnk-as-windows", "known-bad-kept", "cache-folders", "registry-without-logs", "keep-alive", "carve-view", "carve-plan", "registry-newer-logs", "mail-eudora", "mail-eml", "mail-maildir", "hashset-not-hashed", "export-known-bad-compared", "export-known-bad", "appledouble", "mac-owner", "mac-flags", "apfs-cloud-folders", "overlay-metacopy-erofs", "overlay-metacopy", "disk-source-changed", "result-source-changed", "source-reads", "replayed-fast-commits", "replayed-btrfs", "export-left-out", "index-never-read", "check-volume-btrfs", "evtx-audit-policy", "find-pages", "rock-ridge-owner", "find-compressed-end", "logfile-damage-fields", "find-xattrs-btrfs-f2fs-erofs", "f2fs-erofs-xattrs", "fat-orphans-volume-geometry", "linux-sudo-unmatched", "journal-overwritten-before-delete", "btrfs-xattrs", "find-xattrs", "linux-xattr-download", "persistence-capabilities", "linux-xattrs", "qcow2-snapshots", "check-image-dmg", "volume-missing-bytes", "unreadable-why", "journal-absence-known", "udf-renamed", "diff-hash-changed", "clock-changes-basis", "srum-clock-corrected", "diff-fetch-limit", "diff-estimate-kept", "diff-held-sizes", "expect-builds", "pattern-timeout", "index-build", "xfs-checksums-said", "btrfs-contents-checked", "partial-dirs", "damage-passed", "check-volume-xfs", "search-errors-unexpected", "floppy-data-errors", "job-cancel-requested", "job-source-trying", "diff-csv", "floppy-never-read", "mft-search", "never-read", "clock-sessions-log-order", "ntfs-clusters-shared", "second-fat-entry-note", "index-kept-before", "index-unanswered-dirs", "source-failures", "second-fat-said", "volumes-as-linux", "index-warnings-kept", "luks2-header-choice", "luks2-second-header", "slack-inode-fields", "replayed-view-xfs", "replayed-view", "journal-verdict", "disk-start-beside", "copies-not-whole", "only-zeros", "journal-not-replayed", "index-problems", "boot-sector-copy", "fat-damaged-folders", "read-failures-always", "registry-text-utf16", "doc-meta-recovery", "mail-cut-short", "mail-windows-db", "ext-deleted-file-key", "linux-account-logs", "zipscan-offset-base", "find-type", "refs-log-deleted", "archive-cut-short", "export-cut-short", "check-disk-not-readable", "lnk-string-limit", "ntfs-damaged-records", "no-rows-everywhere", "sqlite-wal-left", "browser-searches", "recycle-bin-was-empty", "evtx-values-as-windows", "deleted-clusters-shared", "hfs-finder-info", "partition-table-chains", "ext-deleted-modified-from", "ext-deleted-overwritten", "xfs-deleted-log-check", "entry-note", "clock-estimate-bounds", "clock-after-correction", "registry-clock-corrected", "diff-hash-estimate", "launched-first-why",
             "no-rows", "explorer-used-estimate", "usb-tied-by", "usb-shared-serial", "filezilla-queue", "browser-tor", "browser-no-ad-hosts", "exif-copied",
             "fat-orphans-unplaced", "fat-orphans-end-check", "check-disk-placed", "gpt-backup", "raw-source", "zip-beside-volume", "systemd-journal", "narrow-panes", "gui-cloud-key-warnings",
             "refs-log-latest", "logfile-long-names", "volume-at-containers", "logins-arm64", "packages-dpkg-updates", "packages-per-arch",
@@ -805,15 +805,15 @@ class App:
         if name in self.library.transient:
             raise ApiError(409, f"{name!r} is open as a transient disk; remove it first", "name_taken")
         try:
-            before = self._evidence(name)
+            before = self._evidence(name), self.library._stands_for(name)
             cli.cmd_add(SimpleNamespace(name=name, url=url))  # same normalization and 0600 storage as the CLI
         except OSError as exc:
             raise ApiError(400, scrub(f"cannot save disk: {exc}"), "bad_url") from None
         except SystemExit as exc:   # a name opened through a cloud command: closed there first
             raise ApiError(409, scrub(exc), "cloud_opened") from None
         self.library.forget(name)  # a replaced URL takes effect on the next request
-        if before is None or before != self._evidence(name):        # (a new access link for the same evidence takes no mark away)
-            self.forget_known_bad(name, removed=False)
+        if before[0] is None or before != (self._evidence(name), self.library._stands_for(name)):        # (a new access link for the same evidence takes no mark away)
+            self._another_image(name)
         return {"name": name, "description": cli._describe(cli._load_sources()[name])}
 
     @staticmethod
@@ -880,8 +880,7 @@ class App:
         # Images open-inner opened from it, at any depth, would read through handles left open and then fail on their
         # next reopen naming a disk that is gone: they are closed with it. (One opened from another opened image
         # stays open when that one is closed: its source names the saved disk itself, not the image's handles.)
-        with self.lock:
-            under = [n for n, s in self.library.transient.items() if s != name and _base_source(s) == name]
+        under = self._opened_from(name)
         for inner in under:
             self._close_transient(inner)
         return {"removed": name, **({"closed": sorted(under)} if under else {})}
@@ -1575,8 +1574,28 @@ class App:
     def refresh_disk(self, name: str) -> None:
         """Pick up a changed source (a renewed SAS, a replaced URL): the disk reopens on its next request, unless a
         running job is reading it."""
-        busy = any(j["status"] == "running" and j.get("disk") == name for j in self.jobs.list())
+        busy = self._read_by_a_job({name})
+        if self.library.replaced(name):
+            if self._read_by_a_job({name, *self._opened_from(name)}):
+                return          # (it stays as it is, and every read under the name is refused: Library._same)
+            self._another_image(name)
         self.library.refresh(name, busy=busy)
+
+    def _read_by_a_job(self, names: set[str]) -> bool:
+        return any(j["status"] == "running" and j.get("disk") in names for j in self.jobs.list())
+
+    def _opened_from(self, name: str) -> list[str]:
+        """The images that open-inner opened from a saved disk, at any depth."""
+        with self.lock:
+            return [n for n, s in self.library.transient.items() if s != name and _base_source(s) == name]
+
+    def _another_image(self, name: str) -> None:
+        """A name stands for another image now: nothing that was set for the earlier one in this session is used for it,
+        and the images opened from inside the earlier one are closed."""
+        self.library.drop(name)
+        self.forget_known_bad(name, removed=False)
+        for inner in self._opened_from(name):
+            self._close_transient(inner)
 
     def bookmark(self, name, label, body: dict) -> dict:
         """Bookmark one entry (body: path or ref, as the entry route takes them; note; hash) in the open case."""

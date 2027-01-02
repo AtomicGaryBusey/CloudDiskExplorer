@@ -611,9 +611,7 @@ def test_refresh_reopens_replaced_source(server, fat_image, tmp_path, capsys):
     server.json("POST", "/api/disks", {"name": "r", "url": str(fat_image)}, expect=201)
     server.json("GET", "/api/disks/r")
     cli.main(["add", "r", str(copy)])  # replaced outside the GUI
-    assert server.app.library.disk("r").source != cli.resolve_source("r")
-    server.json("GET", "/api/disks/r")  # without refresh, the open disk is kept
-    assert server.app.library.disk("r").source != cli.resolve_source("r")
+    assert server.json("GET", "/api/disks/r", expect=409)["code"] == "disk_replaced"    # never the earlier image's
     server.json("GET", "/api/disks/r?refresh=1")
     assert server.app.library.disk("r").source == cli.resolve_source("r")
 
