@@ -24,6 +24,7 @@ from .bounded import Capped
 MOZ_LZ4 = b"mozLz40\0"
 MAX_SESSION = 64 << 20          # bytes of JSON read from one file (Firefox's are seldom over 30 MiB)
 MAX_PAGES = 200_000             # pages given of one file
+MAX_ID = 200                    # signs given of a conversation's ID (they have 36)
 MAX_DEPTH = 8                   # of windows, groups and tabs in one another
 # A session file of Firefox by its path: the profile's own one, and those in sessionstore-backups
 FIREFOX = re.compile(r"/(?:sessionstore\.jsonlz4|sessionstore-backups/(?:recovery\.(?:jsonlz4|baklz4)|previous\.jsonlz4|upgrade\.jsonlz4-[^/]*))$", re.IGNORECASE)
@@ -274,7 +275,7 @@ def codex(data: bytes, notes: list[str]) -> list:
     except (ValueError, RecursionError) as exc:
         notes.append(f"its JSON cannot be read ({type(exc).__name__}: {exc})"[:300])
         return []
-    events = Capped(MAX_PAGES)
+    events, odd = Capped(MAX_PAGES), 0
     for _ in range(MAX_DEPTH):
         below: list = []
         for held in level:
@@ -282,13 +283,21 @@ def codex(data: bytes, notes: list[str]) -> list:
             if not isinstance(page, dict) or "conversationId" not in held:
                 below += held.values() if isinstance(held, dict) else held if isinstance(held, list) else ()
                 continue
+            number = held["conversationId"]         # made text once: it is in the row of each page
+            if isinstance(number, int) and number.bit_length() < 64:
+                number = str(number)
+            if not isinstance(number, str) or len(number) > MAX_ID:
+                odd += 1
+                number = number[:MAX_ID] + "..." if isinstance(number, str) else None
             navigation = page.get("navigation")
             others = [p for p in _list(navigation.get("entries") if isinstance(navigation, dict) else None) if p.get("url") != page.get("url")]
-            events.add(Event("tab", _when(page.get("updatedAt")), url=page.get("url"), title=page.get("title"), state="page of a conversation: the page shown", conversation=held["conversationId"]))
+            events.add(Event("tab", _when(page.get("updatedAt")), url=page.get("url"), title=page.get("title"), state="page of a conversation: the page shown", conversation=number))
             for other in others:
-                events.add(Event("tab", None, url=other.get("url"), title=other.get("title"), conversation=held["conversationId"],
+                events.add(Event("tab", None, url=other.get("url"), title=other.get("title"), conversation=number,
                                  state="page of a conversation: another page in the tab's history; its own time is not kept"))
         level = below
+    if odd:
+        notes.append(f"the ID of {odd} conversation(s) is not given, or not whole: it is no text or number, or has more than {MAX_ID} signs")
     if level:
         notes.append(f"what is more than {MAX_DEPTH} deep in its JSON is not read")
     if events.dropped:

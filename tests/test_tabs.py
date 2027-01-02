@@ -340,3 +340,13 @@ def test_the_pages_of_codex_are_limited(monkeypatch):
 def test_a_page_of_codex_with_no_conversation_is_looked_into_and_a_number_is_given_as_text():
     data, notes = json.dumps({"page": {"url": "https://none.test/", "chats": [_chat(5, "https://a.test/")]}}).encode(), []
     assert [(e.url, e.conversation) for e in browsers.read(data, None, notes, path=CODEX)[1]] == [("https://a.test/", "5")]
+
+
+def test_the_number_of_a_conversation_is_made_text_once_and_has_a_limit():
+    """From a commit's security review: it is in the row of each of its pages, and a large one was made again for each."""
+    pages = [f"https://a.test/{n}" for n in range(50)]
+    for number, given in (("x" * 5_000_000, "x" * tabs.MAX_ID + "..."), (["x"] * 1_000_000, None), (10**4000, None), ("y" * tabs.MAX_ID, "y" * tabs.MAX_ID)):
+        notes = []
+        events = tabs.codex(json.dumps([_chat(number, "https://a.test/", MS, *pages)]).encode(), notes)
+        assert len(events) == 51 and {e.conversation for e in events} == {given} and len({id(e.conversation) for e in events}) == 1
+        assert bool(notes) is (given is None or given.endswith("...")) and all("the ID of 1 conversation(s) is not given, or not whole" in n for n in notes)
