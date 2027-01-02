@@ -714,6 +714,8 @@ Deleting a FAT file marks its entry and frees its clusters; the index lists it a
 - **CSV and JSON in a file or pipe keep names exactly.** In CSV, a cell that starts with `=`, `+`, `-`, `@`, a tab, a return,
   or `'` gets one `'` in front, so that a spreadsheet does not run it. Remove the first `'` to get the value. JSON does not
   change.
+- **A file or pipe gets UTF-8**, whatever the language settings of your computer are. On Linux and macOS, if `PYTHONIOENCODING` is set, its
+  character set is used. A terminal gets its own character set. A character that it does not have is shown as `\uNNNN`.
 - A CSV file written with `-o` starts with a byte-order mark, so Excel reads it correctly. The export manifest has none:
   open it in Excel with **Data > From Text/CSV**, UTF-8.
 - Sizes in listings are in K, M, G, T (1024). `stat` and the manifest give exact bytes.

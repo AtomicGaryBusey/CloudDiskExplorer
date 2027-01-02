@@ -55,6 +55,34 @@ def test_a_windows_console_is_left_alone(monkeypatch):
     assert console.encoding == "cp437"
 
 
+@pytest.mark.parametrize(("console", "named", "encoding", "written"), [
+    (False, None, "utf-8", "Отчёт é 😀\n".encode()), (True, None, "koi8-r", "Отчёт ".encode("koi8-r") + b"\\xe9 \\U0001f600\n"),
+    (False, "koi8-r", "koi8-r", "Отчёт ".encode("koi8-r") + b"\\xe9 \\U0001f600\n")])
+def test_a_locale_that_is_not_utf8_elsewhere(monkeypatch, console, named, encoding, written):
+    """`cdexp find` ended with an error at the first name that the locale has no letter for, its list cut there."""
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setenv("PYTHONIOENCODING", named or "")
+    out = (_Console if console else io.TextIOWrapper)(io.BytesIO(), encoding="koi8-r")
+    monkeypatch.setattr(sys, "stdout", out)
+    cli._utf8_redirected_output()
+    print("Отчёт é 😀")
+    out.flush()
+    assert out.buffer.getvalue() == written and out.encoding == encoding
+
+
+def test_a_list_is_whole_in_a_locale_that_is_not_utf8(tmp_path):
+    with zipfile.ZipFile(tmp_path / "a.zip", "w") as made:
+        for name in ("表題.txt", "Отчёт é.txt", "z.txt"):
+            made.writestr(name, "x")
+    base = {**os.environ, "PYTHONPATH": str(Path(cli.__file__).parents[1]), "CDEXP_CONFIG": str(tmp_path / "c"), "CDEXP_CACHE": str(tmp_path / "k"),
+            "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0", "LC_ALL": "C"}
+    for more, first in (({}, "表題.txt"), ({"PYTHONIOENCODING": "ascii"}, "\\u8868\\u984c.txt")):
+        run = subprocess.run([sys.executable, "-m", "cdexp", "find", str(tmp_path / "a.zip"), "*.txt"], env={**base, **more}, capture_output=True, timeout=60)
+        said = run.stdout.decode()
+        assert run.returncode == 0 and said.count(".txt") == 3, run.stderr
+        assert first in said or sys.platform == "win32"
+
+
 def test_a_stale_owner_table_is_rebuilt_with_no_handle_left_open(env, tmp_path, monkeypatch):
     # Windows cannot delete a file that is still open. sqlite3's `with` only commits, so a stale extents table was
     # unlinked while its connection was open: PermissionError, every run, until deleted by hand.

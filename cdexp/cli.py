@@ -10089,15 +10089,16 @@ def _slash_hint(path: str) -> str:
 
 
 def _utf8_redirected_output():
-    """On Windows a redirected or piped stdout/stderr is written in the ANSI code page (cp1252, strict), which cannot
-    encode most file names, so `cdexp ls x > list.txt` failed mid-listing. Write UTF-8 there, with LF line ends, as
-    `-o` files are (`timeline > f` and `timeline -o f` give the same bytes). A console is left alone: Python writes it
-    with WriteConsoleW, which takes any name."""
-    if sys.platform != "win32":
-        return
+    """A redirected or piped stdout/stderr is written in the locale's character set, strict: on Windows the ANSI code page (cp1252), elsewhere that of
+    LANG. It cannot encode most file names, so `cdexp ls x > list.txt` failed mid-listing. Write UTF-8 there, with LF line ends, as `-o` files are
+    (`timeline > f` and `timeline -o f` give the same bytes). A Windows console is left alone: Python writes it with WriteConsoleW, which takes any
+    name. A terminal elsewhere, and a stream whose character set PYTHONIOENCODING names, keep it; what it has no letter for is shown as \\uNNNN."""
     for stream in (sys.stdout, sys.stderr):
         try:
-            if stream is None or stream.isatty():
+            if stream is None or sys.platform == "win32" and stream.isatty():
+                continue
+            if sys.platform != "win32" and (stream.isatty() or os.environ.get("PYTHONIOENCODING")):
+                stream.reconfigure(errors="backslashreplace")
                 continue
             stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
         except (AttributeError, ValueError, OSError):

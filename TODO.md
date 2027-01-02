@@ -1700,7 +1700,7 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   1. **Audit** of each place that decodes text: done 2027-01-02. In this order (names in zip, CAB and RAR 4 archives: done for Japanese, and no false folders, `tests/test_archivenames.py`;
      the examiner chooses the character set with `cdexp encoding`, `tests/test_nameencoding.py`; still cp437 whatever is chosen: `read --fat-entries` and `check-archive`; text in RTF and carved messages
      of ANSI Outlook stores: done, `tests/test_rtftext.py`; properties of OLE documents and PDFs: done, `tests/test_docmeta.py`, `tests/test_pdfmeta.py`): live messages of ANSI Outlook stores (libpff has `set_ascii_codepage`; a real store in another language is needed); search words in an address that names its encoding; the index of Outlook Express; Usenet articles;
-     logs of Linux; ISO 9660 names with no Joliet; output in a locale that is not UTF-8.
+     logs of Linux. Output in a locale that is not UTF-8 no longer stops (`tests/test_cli.py`).
   2. **One place that knows the code pages of a system** (Windows: `Nls\CodePage` in SYSTEM; Linux: the locale; old Macs: the script), and one list of encodings with their other names.
   3. **Each decoded text says its encoding and how it is known:** by the format, by the system, chosen by the examiner, or guessed. A guess is never given as a fact.
   4. **Search** finds a word in old encodings, in composed and decomposed form, and in capitals of every script, or says what it did not look for.
