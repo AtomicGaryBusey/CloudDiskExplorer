@@ -334,3 +334,22 @@ def test_each_account_and_kind_has_its_own_room(tmp_path, monkeypatch):
     assert summary["hidden_text"] == 1 and any(n.startswith("Claude Code: not all listed: there are 2 files of the kind rule and 3 more") and n.endswith("for bob") for n in notes)
     assert any("files of instructions of bob are listed and not read" in n for n in notes) and summary["files_not_read"] >= 4
     assert "ai-settings-instructions" in server.FEATURES
+
+
+@pytest.mark.parametrize("mark", [b"\xff\xfe", b"\xfe\xff"])
+def test_the_shortest_files_with_a_mark_end_nothing(tmp_path, mark):
+    """Three bytes, as FF FE FF, ended the whole analysis with an IndexError (the engineering review of 2027-01-02)."""
+    signs = b"\0\x1b\x80\xff\xfe\xd8\xdca0\n\r"
+    for data in [b"", *(bytes([a]) for a in range(256)), *(bytes([a, b]) for a in signs for b in signs), *(bytes([a, b, c]) for a in signs for b in signs for c in signs)]:
+        for text in hiddentext.decoded(mark + data)[0]:
+            airules.hidden(text)
+    rows, summary, _ = _find(tmp_path, {"/a/CLAUDE.md": mark + b"\xff", "/b/CLAUDE.md": f"x{TAGS}"})
+    assert [(row["path"], row["flag"]) for row in rows] == [("/a/CLAUDE.md", None), ("/b/CLAUDE.md", airules.HIDDEN)] and summary["files_read"] == 2
+
+
+def test_a_fault_in_one_file_is_said_and_ends_nothing(tmp_path, monkeypatch):
+    real = airules.decoded
+    monkeypatch.setattr(airules, "decoded", lambda data: real(data) if data != b"bad" else [][0])
+    rows, summary, _ = _find(tmp_path, {"/a/CLAUDE.md": "bad", "/b/CLAUDE.md": f"x{TAGS}"})
+    assert [(row["path"], row["flag"]) for row in rows] == [("/a/CLAUDE.md", None), ("/b/CLAUDE.md", airules.HIDDEN)]
+    assert rows[0]["note"].startswith("not looked through for hidden text, by a fault of cdexp: IndexError") and summary["files_not_read"] == 1

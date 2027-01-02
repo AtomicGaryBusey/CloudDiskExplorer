@@ -149,8 +149,12 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                     count["not_whole"] += more
                     if more:
                         said.append(f"only its first {MAX_TEXT_FILE} bytes were looked through")
-                texts, other = decoded(bytes(data))
-                flag, line, note = max(map(hidden, texts), key=lambda one: (one[0] is not None, one[2] is not None))
+                try:
+                    texts, other = decoded(bytes(data))
+                    flag, line, note = max(map(hidden, texts), key=lambda one: (one[0] is not None, one[2] is not None))
+                except (Exception, RecursionError) as exc:        # one file must not end the others
+                    texts, other, note = [], None, f"not looked through for hidden text, by a fault of cdexp: {type(exc).__name__}: {words(exc)[:200]}"
+                    count["not_read"] += 1
                 said += [one for one in (note, other) if one]
                 said += dict.fromkeys(one for text in texts for one in _said(path, text))
                 count["hidden"] += flag is not None

@@ -67,6 +67,8 @@ _CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c|\xef\xbf[\xb9-\
 def _single(part: bytes) -> int:
     """Whether a part of a file is text in UTF-8, and not in UTF-16. In UTF-16 a letter of English has a zero byte, one of Chinese or Korean is mostly
     no UTF-8, and each second byte of Japanese syllables or of Russian is the same: what is between these letters is looked at alone. 2: so clearly that no text in UTF-16 has such a part."""
+    if len(part) < 2:               # a whole file of one byte after the mark: no letter of UTF-16, and nothing can be said of it
+        return 0
     if len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part):
         return 2
     for first in (0, 1):
