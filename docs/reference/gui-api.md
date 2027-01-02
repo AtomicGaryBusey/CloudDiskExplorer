@@ -460,6 +460,7 @@ A flag says that this server has something that the first API did not have. Read
 | `search-index-accounts` | `search-index` and `mail` read the Windows Search index that an account has in its own profile |
 | `system-own-hive` | `system`, `usb`, `execution` and `crypto-inventory` read SYSTEM's own registry hive (`System32/config/DEFAULT`) as an account's: `user` is `SYSTEM`. `crypto-inventory` also reads the certificate stores of services, and each account's from Group Policy |
 | `chromium-by-folders` | `browser-history` reads a Chromium profile of any maker, and of an app's web pages (WebView2): `browser` is `Chromium-based (FOLDER)` |
+| `ai-agents-not-known` | `apps_not_known` in the summary of an `ai-agents` job: the apps whose places cdexp does not know |
 | `launched-not-compared` | `ran_not_compared` in the summary of a `launched` job: the programs that only a jump list shows. Without it, they are in `ran_not_installed`, also where they are installed |
 | `launched-store-package` | `launched` has the column `store_package`, and no longer ties a program to an Uninstall key by the word "Microsoft" alone: such a program is now in `ran_not_installed` |
 | `store-packages` | `system` lists the packages of the Microsoft Store, and other MSIX packages, of each account: `store_packages`, `store_packages_not_read`, `store_packages_accounts_left_out` |
@@ -3000,7 +3001,7 @@ Numbers can be text with `0x` for hexadecimal.
 
 - `kind` is one of `program`, `data`, `sessions`, `prompts`, `copies`, `settings`, `steering`, `schedule`, `policy`, `logs`, `keys`
 - `path` can have `*` for a name, where many files are counted in one row
-- The summary has `applications`, `with_a_program`, `without_a_program`, `users`, and `kinds` with the rows of each
+- The summary has `apps_not_known` (feature `ai-agents-not-known`), `applications`, `with_a_program`, `without_a_program`, `users`, and `kinds` with the rows of each
 
 **Formats:** `csv`, `json`
 

@@ -2978,7 +2978,9 @@ no row has text of a conversation, or a key.
 | `logs` | Logs |
 | `keys` | A sign-in or a key. The row says where it is, and not what it is. `cat` and `cp` give the file as any other |
 
-- `files`, `size`, `first_written`, and `last_written` are of the files there. `deleted_files` counts the deleted ones.
+- `files`, `size`, `first_written`, and `last_written` are of the files there. `deleted_files` counts the deleted ones. If no file
+  is there now, the two times are of the deleted ones.
+- A note, and `apps_not_known` in the summary, name the apps whose places cdexp does not know.
 - A `path` with `*` counts many files in one row.
 - **An app that is installed was not always used.** A folder without a program can mean that the app was removed.
 - A project can have a folder such as `.claude` too. The note then says that the folder is no account's. Read the settings and

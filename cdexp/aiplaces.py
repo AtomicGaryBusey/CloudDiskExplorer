@@ -40,6 +40,8 @@ class App(NamedTuple):
 P = Place
 ROAMING, LOCAL, SUPPORT = "~/AppData/Roaming/", "~/AppData/Local/", "~/Library/Application Support/"
 
+NOT_KNOWN = ("Windsurf", "Kiro", "Amazon Q", "Amp", "Trae", "Kimi's desktop app", "Mistral's desktop app", "Microsoft 365 Copilot")         # apps whose places cdexp does not know
+
 APPS = (
     App("Claude Code", "Anthropic", (
         P("program", "~/.local/bin/claude", "ml", "m"), P("program", "~/.local/bin/claude.exe", "w", "w"),

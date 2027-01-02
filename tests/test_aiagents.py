@@ -1,5 +1,6 @@
 """AI agents and AI apps by the places of their files (cdexp/aiagents.py, aiplaces.py; `cdexp ai-agents`). All names are made up."""
 
+import re
 import types
 
 import pytest
@@ -63,6 +64,7 @@ def test_the_table_is_well_formed():
         for place in app.places:
             assert set(place.seen) <= set(place.systems) <= set("wml") and place.systems, place
             assert place.path.startswith(("~/", "/", "EDITORS/", "ANYWHERE/")) and "//" not in place.path, place
+            assert not re.match(r"(?:~|EDITORS|ANYWHERE)?/\*", place.path), place         # a search by name needs its beginning
         assert len(set(app.places)) == len(app.places), app.name
 
 
@@ -109,6 +111,30 @@ def test_sizes_times_and_deleted_files(tmp_path):
     got = {(r["user"], r["kind"]): (r["state"], r["files"], r["deleted_files"], r["size"], r["first_written"], r["last_written"]) for r in rows}
     assert got == {("ann", "data"): ("there", 3, 1, 112, WHEN - 99, WHEN + 99), ("ann", "sessions"): ("there", 2, 1, 12, WHEN - 9, WHEN + 3),
                    ("bob", "data"): ("deleted", 0, 1, 0, WHEN, WHEN), ("bob", "sessions"): ("deleted", 0, 1, 0, WHEN, WHEN)}
+
+
+def test_the_times_are_of_the_files_there(tmp_path):
+    """Found by the engineering review: a deleted file's times widened those of the files there. Only where no file is left are they its own."""
+    base = "/Users/ann/.claude/projects"
+    index = _index(tmp_path, {f"{base}/-x/1.jsonl": (5, WHEN, WHEN + 1)})
+    index._insert([(f"{base}/-x/0.jsonl", f"{base}/-x", "0.jsonl", "file", 9, 77, 1), (f"{base}/-y", base, "-y", "dir", 0, 78, 0),
+                   (f"{base}/-y/2.jsonl", f"{base}/-y", "2.jsonl", "file", 9, 79, 1)])
+    index.db.execute("UPDATE entries SET btime = ?, mtime = ? WHERE deleted = 1", (WHEN - 50, WHEN + 50))
+    rows, *_ = aiagents.find(index)
+    assert {(r["kind"], r["files"], r["deleted_files"], r["size"], r["first_written"], r["last_written"]) for r in rows} == {
+        ("data", 1, 2, 5, WHEN, WHEN + 1), ("sessions", 1, 2, 5, WHEN, WHEN + 1)}
+    index.db.execute("DELETE FROM entries WHERE name = '1.jsonl'")
+    rows, *_ = aiagents.find(index)
+    assert {(r["kind"], r["state"], r["first_written"], r["last_written"]) for r in rows} == {
+        ("data", "there", WHEN - 50, WHEN + 50), ("sessions", "deleted", WHEN - 50, WHEN + 50)}
+
+
+def test_a_pattern_whose_beginning_ends_in_z_and_an_editor_of_no_account(tmp_path):
+    index = _index(tmp_path, ["/Users/ann/.fooZ1/a", "/Users/bob/.fooz2/a", "/srv/globalStorage/rooveterinaryinc.roo-cline/a"])
+    rows, *_ = aiagents.find(index, [aiplaces.App("T", "V", (aiplaces.Place("data", "~/.fooZ*/"),))])
+    assert [r["path"] for r in rows] == ["/Users/ann/.fooZ1", "/Users/bob/.fooz2"]
+    rows, *_ = aiagents.find(index)
+    assert {(r["user"], r["note"]) for r in rows} == {(None, aiagents.NOT_AN_ACCOUNTS)}
 
 
 def test_a_file_in_a_folders_place_and_names_that_are_like(tmp_path):
@@ -180,6 +206,13 @@ def test_the_analysis_opens_no_file_and_says_what_it_does_not_know(tmp_path, mon
     assert any("no file was opened" in note for note in result.notes)
 
 
+def test_a_limit_of_one_folder_is_said_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(aiagents, "MAX_ENTRIES", 1)
+    notes = aiagents.find(_index(tmp_path, [f"/Users/ann/.claude/projects/-{x}/{n}.jsonl" for x in "ab" for n in range(3)]), [
+        App("T", "V", (Place("data", "~/.claude/"), Place("sessions", "~/.claude/projects/-a/*.jsonl"), Place("logs", "~/.claude/projects/-a/*.js*")))])[2]
+    assert notes == ["T: /Users/ann/.claude: not all counted: more than 1 entries of this app", "T: /Users/ann/.claude/projects/-a: not all counted: more than 1 entries of this app"]
+
+
 def test_what_was_not_listed_is_a_note_of_the_result(tmp_path, monkeypatch):
     monkeypatch.setattr(aiagents, "MAX_PLACES", 1)
     _rows, result = _run(tmp_path, monkeypatch, ["/Users/ann/.claude/a", "/Users/bob/.claude/a"])
@@ -188,8 +221,12 @@ def test_what_was_not_listed_is_a_note_of_the_result(tmp_path, monkeypatch):
 
 def test_a_volume_with_none_says_what_was_looked_for(tmp_path, monkeypatch):
     rows, result = _run(tmp_path, monkeypatch, ["/Users/ann/a.txt"])
-    assert rows == [] and any("`limits` names others that it does not know" in note for note in result.notes), result.notes
-    assert not any("no file was opened" in note for note in result.notes)
+    assert rows == [] and any("does not know the places of Windsurf, Kiro" in note for note in result.notes), result.notes
+    assert result.summary["apps_not_known"] == list(aiplaces.NOT_KNOWN) and not any("no file was opened" in note for note in result.notes)
+    (tmp_path / "2").mkdir()
+    rows, result = _run(tmp_path / "2", monkeypatch, ["/Users/ann/.claude/a"])
+    assert rows and any(note.startswith("cdexp does not know the places of Windsurf, Kiro") for note in result.notes)
+    assert not set(aiplaces.NOT_KNOWN) & {app.name for app in aiplaces.APPS}
 
 
 def test_a_deleted_program_beside_one_of_the_same_name_has_its_own_row(tmp_path):

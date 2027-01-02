@@ -11,7 +11,7 @@ import re
 from collections import Counter
 
 from . import bounded
-from .aiplaces import APPS, App, Place
+from .aiplaces import APPS, NOT_KNOWN, App, Place
 from .unread import Notes
 
 MAX_PLACES = 2_000              # folders that one place of the table is found in
@@ -65,7 +65,7 @@ class Finder:
         if count:
             query, asked = query + "= ? COLLATE NOCASE", [fixed[-1]]
         else:                               # `.openclaw*`: from the index of names, by how it begins
-            start = fixed[0].partition("*")[0]
+            start = fixed[0].partition("*")[0].lower()                  # as NOCASE compares: "Z" is before "_", and "z" after it
             query, asked = query + "COLLATE NOCASE >= ? AND name COLLATE NOCASE < ? AND name LIKE ? ESCAPE '\\'", [
                 start, start[:-1] + chr(ord(start[-1]) + 1), like(fixed[0])]
         if before:
@@ -97,8 +97,8 @@ class Finder:
 
     def _count(self, where: str, asked: list) -> dict:
         """Files, their size and times, of the entries that a condition names: those that are there, and the deleted ones."""
-        out = {"files": 0, "deleted_files": 0, "size": 0, "first": None, "last": None}
-        seen = 0
+        out = {"files": 0, "deleted_files": 0, "size": 0}
+        seen, times = 0, {}
         # sizes are evidence: SQLite ends a sum past 2^63 with an error, so their halves are added apart
         for deleted, count, files, high, low, first, last in self.index.db.execute(
                 "SELECT deleted, COUNT(*), SUM(kind != 'dir'), SUM(CASE WHEN kind = 'file' THEN size >> 32 END), "
@@ -108,8 +108,8 @@ class Finder:
             seen += count
             out["deleted_files" if deleted else "files"] = files or 0
             out["size"] += 0 if deleted else ((high or 0) << 32) + (low or 0)
-            out["first"] = min((t for t in (out["first"], first) if t is not None), default=None)
-            out["last"] = max((t for t in (out["last"], last) if t is not None), default=None)
+            times[bool(deleted)] = first, last
+        out["times"] = [times]
         out["whole"] = seen <= self.left
         self.left -= seen
         return out
@@ -117,7 +117,7 @@ class Finder:
     def rows(self, app: App, place: Place):
         """A row for each folder that has the place; for a program one for each version, and for a folder one for each of its names."""
         for base, anchor, rest in self._anchors(app, place):
-            notes = [NOT_AN_ACCOUNTS] if place.path.startswith("~/") and not self._home(base) else []
+            notes = [NOT_AN_ACCOUNTS] if place.path.startswith("~/") and not self._home(base) or place.path.startswith("EDITORS/") and account_of(base) is None else []
             one = {"application": app.name, "vendor": app.vendor, "kind": place.kind, "user": account_of(base)}
             found = self._below(anchor["path"], rest, bounded.Capped(MAX_MATCHES)) if rest and (place.kind == "program" or place.path.endswith("/")) else None
             if found is not None and found.more():
@@ -136,21 +136,27 @@ class Finder:
             if found.more():
                 self.notes.append(f"{app.name}: {folder}: not all counted: {len(found)} folders{found.more()}")
             folders = sorted({row["path"] for row in found if row["kind"] == "dir"})
-        got = {"files": 0, "deleted_files": 0, "size": 0, "first_written": None, "last_written": None}
+        got = {"files": 0, "deleted_files": 0, "size": 0, "times": []}
         for one in folders:
             count = self._count("parent_path = ? AND name LIKE ? ESCAPE '\\'", [one, like(parts[-1])])
             self._whole(app, one, count)
-            for name in ("files", "deleted_files", "size"):
+            for name in ("files", "deleted_files", "size", "times"):
                 got[name] += count[name]
-            got["first_written"] = min((t for t in (got["first_written"], count["first"]) if t is not None), default=None)
-            got["last_written"] = max((t for t in (got["last_written"], count["last"]) if t is not None), default=None)
         if not got["files"] and not got["deleted_files"]:
             return None
-        return {**got, "state": "there" if got["files"] else "deleted"}
+        times = self._times(got)
+        del got["times"]
+        return {**got, **times, "state": "there" if got["files"] else "deleted"}
+
+    @staticmethod
+    def _times(count: dict) -> dict:
+        """The first and last time of the files that are there; where none is, of the deleted ones."""
+        pairs = [times[not count["files"]] for times in count["times"] if (not count["files"]) in times]
+        return {"first_written": min((t for t, _ in pairs if t is not None), default=None), "last_written": max((t for _, t in pairs if t is not None), default=None)}
 
     def _whole(self, app: App, path: str, count: dict) -> None:
-        if not count["whole"]:
-            self.notes.append(f"{app.name}: {path}: not all counted: more than {MAX_ENTRIES} entries of this app")
+        if not count["whole"] and (said := f"{app.name}: {path}: not all counted: more than {MAX_ENTRIES} entries of this app") not in self.notes:
+            self.notes.append(said)
 
     def _row(self, one: dict, place: Place, row, notes: list[str]):
         folder = place.path.endswith("/")
@@ -164,12 +170,12 @@ class Finder:
             self._whole(App(one["application"], "", ()), row["path"], count)
         else:
             count = {"files": int(not row["deleted"]), "deleted_files": int(bool(row["deleted"])), "size": row["size"] if row["kind"] == "file" and not row["deleted"] else 0,
-                     "first": row["btime"] if row["btime"] is not None else row["mtime"], "last": row["mtime"]}
+                     "times": [{bool(row["deleted"]): (row["btime"] if row["btime"] is not None else row["mtime"], row["mtime"])}]}
         version = None
         if place.kind == "program":
             version = VERSION.search(row["name"]) or VERSION.search((row["link"] or "").rpartition("/")[2])
         yield {**one, "path": row["path"], "version": version and version[0], "files": count["files"], "deleted_files": count["deleted_files"], "size": count["size"],
-               "first_written": count["first"], "last_written": count["last"],
+               **self._times(count),
                "state": "deleted" if row["deleted"] else "there", "note": "; ".join(notes) or None}
 
 
@@ -186,5 +192,5 @@ def find(index, apps=APPS) -> tuple[list[dict], dict, Notes]:
     summary = {
         "applications": sorted({row["application"] for row in rows}), "with_a_program": sorted(programs),
         "without_a_program": sorted({row["application"] for row in rows} - programs), "users": sorted({row["user"] for row in rows if row["user"]}),
-        "kinds": dict(sorted(Counter(row["kind"] for row in rows).items()))}
+        "kinds": dict(sorted(Counter(row["kind"] for row in rows).items())), "apps_not_known": list(NOT_KNOWN)}
     return rows, summary, finder.notes
