@@ -290,6 +290,7 @@ class Finder:
                          localappdata=home + ("\\local settings\\application data" if old else "\\appdata\\local"))
             known.setdefault("temp", known["localappdata"] + "\\temp")
         text = re.sub(r"%([^%]{1,40})%", lambda m: known.get(m[1].lower(), m[0]), text)
+        text = re.sub(r'(?i)^("?)\\\?\?\\unc\\', r"\1\\\\", text)               # the kernel's form of a share
         if got := KERNEL_PATH.match(text):
             text = got[1] + (windows + "\\" if got[2].lower() == "\\systemroot\\" else "") + text[got.end():]
         return LOCAL_PATH.sub(lambda m: f"{m[1]}{m[2]}:\\", text, count=1) if text.lstrip('"').startswith("\\\\") else text
@@ -369,7 +370,7 @@ class Finder:
             name = "\\".join([*(p[:-1] if p.endswith(".") and not p.endswith("..") else p for p in folders), last if last == ".." else last.rstrip(". ")])
         for base in bases:
             full = "\\" + "\\".join(p for p in f"{base}\\{name}".split("\\") if p and p != ".")
-            if "\\..\\" in full:
+            if "\\..\\" in full + "\\":
                 yield "not known: its path goes up with .."
                 return
             forms = [f"{here.folder}\\SysWOW64{full[len(system):]}"] if wow and full.lower().startswith(system.lower() + "\\") else []
@@ -558,17 +559,17 @@ class Finder:
 
     # -- services ---------------------------------------------------------------------------------------------------------
 
-    def read_services(self, hive, path: str, base: str, here: Windows) -> None:
+    def read_services(self, hive, path: str, base: str, here: Windows, hardware: int | None = None) -> None:
         name = f"{base}\\Services"
         top = self._open(hive, path, name)
         room, left, room_below = [MAX_SERVICE_ROWS], [MAX_SERVICE_VALUES], [MAX_KEYS]
         for sub in self._subkeys(top, path, name, [MAX_KEYS]) if top is not None else ():
             at = f"{name}\\{sub.name}"
-            if self._part(path, at, self._service, sub, path, at, here, room, left, room_below) is False:
+            if self._part(path, at, self._service, sub, path, at, here, room, left, room_below, hardware) is False:
                 self._tell(path, "rows", f"not read: more services than cdexp gives of one hive; the rest from {at} on is not listed")
                 return
 
-    def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list) -> bool:
+    def _service(self, sub, path: str, at: str, here: Windows, room: list, left: list, room_below: list, hardware: int | None) -> bool:
         """One service or driver. False: there is no room for more rows."""
         values = self._values(sub, left, path, SERVICE_VALUES)
         unread = not values.whole
@@ -586,7 +587,17 @@ class Finder:
         whole = not sub.problems.values and room_below[0] > 0 and count < MAX_KEYS_BELOW
         # None: not known, as its subkeys were not all read. It is then listed, and not taken as one that waits to be asked
         trigger = True if registry.fold("TriggerInfo") in below else False if whole else None
-        if not self.every and (start == 4 or start == 3 and trigger is False):
+        other, over = [], below.get(registry.fold("StartOverride"))
+        if over is not None:                    # a start of its own for each hardware configuration, by its number
+            held = self._values(over, left, path)
+            unread = unread or not held.whole
+            own = held.get(str(hardware)) if hardware is not None else None
+            if isinstance(own, int) and own != start:
+                other = [f"its Start is {said!r:.200}, and its StartOverride for this computer's hardware ({hardware}) is {own}, which Windows takes"]
+                said = start = own
+            elif hardware is None and (differ := [f"{name[:20]}: {v}" for name, v in held.items() if isinstance(v, int) and v != start]):
+                other = [f"its StartOverride has other starts ({', '.join(differ[:5])}), and which of them Windows takes is not known: HardwareConfig has no LastId"]
+        if not self.every and not other and (start == 4 or start == 3 and trigger is False):
             self.disabled += start == 4
             self.on_request += start == 3
             return True
@@ -601,7 +612,7 @@ class Finder:
             target, state = self.target(f"system32\\drivers\\{sub.name}.sys", here, ext=".sys", driver=True)
         else:
             target, state = self.target(library or image, here, ext=".dll" if library else ".sys" if driver else ".exe", driver=driver)
-        note = [] if start in STARTS else [f"its Start is {said!r:.200}"]
+        note = other if other or start in STARTS else [f"its Start is {said!r:.200}"]
         if unread:
             note.append("not all of its values were read: what it starts can be another program")
         if not whole:
@@ -615,12 +626,12 @@ class Finder:
         elif start == 2 and values.get("DelayedAutostart") == 1:
             when = "after boot (delayed)"
         if kind & PER_USER and start == 2:
-            when = ANY_SIGN_IN
+            when = ANY_SIGN_IN + (", and on a trigger" if trigger else "")
         runs_as = values.get("ObjectName")
         row = {"kind": "driver" if driver else "per-user service" if kind & PER_USER else "service", "scope": "machine",
                "user": _cut(runs_as) if isinstance(runs_as, str) and not driver else None, "label": sub.name,
                "program": image or None, "library": library, "schedule": when,
-               "disabled": "disabled (Start is 4)" if start == 4 else None, "path": path, "registry_key": at, "value": "ImagePath" if image else None,
+               "disabled": None if start != 4 else "disabled (StartOverride is 4)" if values.get("Start") != 4 else "disabled (Start is 4)", "path": path, "registry_key": at, "value": "ImagePath" if image else None,
                "key_written": registry.key_written_ns(sub), "target": target, "target_state": state, "note": "; ".join(note) or None}
         whole = self.add(room, **row)
         failure = values.get("FailureCommand")
@@ -839,10 +850,12 @@ class Finder:
         chosen = [s for s in sets if s.lower() in {t.lower() for t in there}] or there[:4]
         if others := [t for t in there if t.lower() not in {c.lower() for c in chosen}]:
             self.notes.append(f"{path}: the services and settings of {', '.join(others[:10])} are not listed: Windows starts with {', '.join(chosen)}")
+        key = self._open(hive, path, "HardwareConfig")
+        hardware = self._values(key, [MAX_PLACE_VALUES], path, ("LastId",)).get("LastId") if key is not None else None
         for base in chosen:
             for place in SYSTEM:
                 self._part(path, f"{base}\\{place.key}", self.read_place, hive, path, place, base + "\\", here, "machine")
-            self._part(path, f"{base}\\Services", self.read_services, hive, path, base, here)
+            self._part(path, f"{base}\\Services", self.read_services, hive, path, base, here, hardware if isinstance(hardware, int) else None)
 
     def read_account(self, row) -> None:
         from . import winsys
@@ -1009,6 +1022,8 @@ class Finder:
         command = command.partition("\0")[0]
         if got := re.match(r'"([^"]+)"', command):          # with options after it
             command = got[1]
+        elif '"' in command:                                # no name has one: here begin its options, or its own quotes ended (_script_list took the outer ones)
+            command = command.partition('"')[0].rstrip()
         if not KERNEL_PATH.match(command):
             command = command.rstrip(". ")                  # as Windows opens a name
         if re.search(r"[\\/%]|^[A-Za-z]:", command):
@@ -1092,7 +1107,7 @@ class Finder:
         return {"kind": "WMI subscription", "scope": "machine", "user": None, "label": consumer.name if consumer else one.label, "program": program,
                 "target": target, "target_state": state, "schedule": _cut("at a WMI event: " + " or ".join(queries[:5])) if queries else None,
                 "disabled": "no longer in use" if consumer and not consumer.live else None, "path": path,
-                "key_written": (consumer or one.bindings[0]).written, "note": "; ".join(s for s in said if s) or None, "windows_value": usual or None}
+                "note": "; ".join(s for s in said if s) or None, "windows_value": usual or None}
 
     @staticmethod
     def _times(row) -> dict:

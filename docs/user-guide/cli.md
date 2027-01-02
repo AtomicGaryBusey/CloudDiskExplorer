@@ -2334,11 +2334,16 @@ These columns are for Windows:
 | `target` | The file that the command starts. For a command without quotes, cdexp tries the names in the sequence that Windows uses. It also finds a named stream (`a.txt:b.exe`) and a short name (`PROGRA~1`) |
 | `target_state` | If that file is on the volume: `there`, `not there`, `deleted`, or why cdexp does not know |
 | `disabled` | If Task Manager or Settings set it to off, and when. For a service: if it is disabled. For a WMI subscription: `no longer in use` if it was deleted |
-| `key_written` | When the registry key was last changed. The change can be to a different value of the key. For a WMI subscription: when Windows wrote the consumer |
+| `key_written` | When the registry key was last changed. The change can be to a different value of the key. Empty for a WMI subscription: its record has a time, but on a real Windows 11 that time was before the subscription was made |
 | `windows_value` | The value is as Windows sets it. This says nothing about the file: an attacker can replace the file |
 
 By default, the result does not list services that are disabled, or that start only when a program asks for them. A note gives
 their number. Use `--all` to list them.
+
+**A start for each hardware configuration.** A service or a driver can have a key `StartOverride`, with a different start for a
+hardware configuration. Windows takes the value that has the number in `HardwareConfig`, `LastId`. If there is no such value, it
+takes `Start`. When the two are different, cdexp always lists the service. `schedule` is what Windows does, and the note has both
+values. We saw this for drivers on Windows 11, but did not examine it for other services.
 
 **WMI event subscriptions.** Windows keeps them in the file `OBJECTS.DATA`, and not in the registry. A *filter* is the event to wait
 for. A *consumer* is what to start. A *binding* connects the two.

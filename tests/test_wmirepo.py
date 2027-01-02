@@ -87,7 +87,7 @@ def test_a_command_that_an_event_starts(tmp_path, monkeypatch):
     (row,) = rows
     assert (row["label"], row["program"], row["target"], row["target_state"]) == ("evil", "C:\\evil.exe -q", "C:\\evil.exe", "there")
     assert row["schedule"] == "at a WMI event: SELECT * FROM X" and row["scope"] == "machine" and row["path"] == f"{FOLDER}/OBJECTS.DATA"
-    assert row["key_written"].startswith("2024-01-17") and row["note"] == "made by S-1-5-32-544"
+    assert row["key_written"] is None and row["note"] == "made by S-1-5-32-544"
     assert row["windows_value"] is None and row["disabled"] is None and result.summary["not_whole"] == []
     assert "WMI" not in winpersist.NOT_READ
 

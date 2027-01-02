@@ -970,3 +970,47 @@ def test_a_value_of_what_opens_programs_that_is_no_text_is_said(tmp_path, monkey
         (tmp_path / str(n)).mkdir()
         *_, result = _opens(tmp_path / str(n), monkeypatch, {**usual, **more})
         assert any(f"{SOFTWARE}: Classes\\{at} is no text, and was not read" in note for note in result.notes) and result.summary["not_whole"] == [SOFTWARE]
+
+
+@pytest.mark.parametrize("start, over, last, schedule, note", [
+    (0, {"0": 3}, 0, "when something asks for it", "its Start is 0, and its StartOverride for this computer's hardware (0) is 3, which Windows takes"),
+    (3, {"1": 2}, 1, "at boot", "its Start is 3, and its StartOverride for this computer's hardware (1) is 2, which Windows takes"),
+    (4, {"1": 1}, 1, "at boot", "its Start is 4, and its StartOverride for this computer's hardware (1) is 1, which Windows takes"),
+    (0, {"0": 3}, 1, "at boot, by the boot loader", None), (1, {"1": 1}, 1, "at boot", None), (1, {"1": [b"3"]}, 1, "at boot", None),
+    (1, {"0": 3, "1": 1}, None, "at boot", "its StartOverride has other starts (0: 3), and which of them Windows takes is not known: HardwareConfig has no LastId"),
+    (3, {"0": 0}, None, "when something asks for it",
+     "its StartOverride has other starts (0: 0), and which of them Windows takes is not known: HardwareConfig has no LastId")])
+def test_a_driver_with_a_start_for_each_hardware_configuration(tmp_path, monkeypatch, start, over, last, schedule, note):
+    """Windows 11 has dozens of drivers of its own with Start 0 and an override of 3: they do not start at boot."""
+    over = {name: value if isinstance(value, int) else value[0] for name, value in over.items()}
+    more = {} if last is None else {"HardwareConfig": {"LastId": last}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"d": {"Type": 1, "Start": start}, "d\\StartOverride": over}, more)})
+    (row,) = rows
+    assert (row["schedule"], row["note"], row["disabled"]) == (schedule, note, None)
+    assert result.summary["left_out_on_request"] == result.summary["left_out_disabled"] == 0
+
+
+def test_an_override_can_turn_a_service_off_and_the_same_start_is_left_out(tmp_path, monkeypatch):
+    services = {"off": {"Type": 16, "Start": 2, "ImagePath": "C:\\a.exe"}, "off\\StartOverride": {"1": 4},
+                "ask": {"Type": 16, "Start": 3, "ImagePath": "C:\\b.exe"}, "ask\\StartOverride": {"1": 3, "0": 2}}
+    rows, result = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system(services, {"HardwareConfig": {"LastId": 1}})})
+    (row,) = rows
+    assert (row["label"], row["schedule"], row["disabled"]) == ("off", "never", "disabled (StartOverride is 4)")
+    assert result.summary["left_out_on_request"] == 1
+
+
+def test_a_per_user_service_with_a_trigger_says_both(tmp_path, monkeypatch):
+    rows, _ = _run(tmp_path, monkeypatch, {SOFTWARE: _software(), SYSTEM: _system({"p": {"Type": 0x50, "Start": 2, "ImagePath": "C:\\p.exe"}, "p\\TriggerInfo\\0": {"Type": 1}})})
+    assert rows[0]["schedule"] == "when any account signs in, and on a trigger"
+
+
+def test_a_script_with_quoted_options_and_forms_of_a_path(tmp_path, monkeypatch):
+    """The quotes round a whole value are taken off, also where they belong to two parts of it: no file name has one."""
+    rows, _ = _scripts(tmp_path, monkeypatch, '[Logon]\r\n0CmdLine="evil.cmd" "a b"\r\n1CmdLine=evil.cmd "a b"\r\n2CmdLine="C:\\evil.exe" "a"\r\n'
+                       '3CmdLine=\\??\\UNC\\localhost\\c$\\evil.exe\r\n',
+                       {f"{SCRIPTS}/Logon/evil.cmd": b"x", "/evil.exe": b"MZ"})
+    assert [(r["target"] or "").rpartition("\\")[2] for r in rows[:4]] == ["evil.cmd", "evil.cmd", "evil.exe", "evil.exe"]
+    assert [r["target_state"] for r in rows] == ["there"] * 4
+    (tmp_path / "up").mkdir()
+    rows, _ = _run(tmp_path / "up", monkeypatch, {SOFTWARE: _software({f"{CV}\\Run": {"a": '"C:\\Windows\\.."', "b": '"C:\\Windows\\..\\x.exe"'}})})
+    assert [r["target_state"] for r in rows] == ["not known: its path goes up with .."] * 2

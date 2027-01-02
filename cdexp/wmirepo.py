@@ -53,7 +53,6 @@ class Thing:
     """One instance: a filter, a consumer or a binding."""
     of: str
     values: dict
-    written: int | None                     # nanoseconds since 1970
     sid: str | None
     live: bool                              # in the table of a page that is in use
 
@@ -124,7 +123,7 @@ def decode(name: str, data: bytes, live: bool, hashed: int) -> Thing:
     """The instance that `data` begins with; ValueError, IndexError or struct.error where it is not one. `hashed`: bytes of its hash."""
     from .winsys import sid_text
 
-    written, _, _, own, _ = struct.unpack_from("<QQIIB", data, hashed)
+    _, _, _, own, _ = struct.unpack_from("<QQIIB", data, hashed)
     at = hashed + 25
     properties = CLASSES[name]
     states = data[at:at + (2 * len(properties) + 7) // 8]
@@ -154,7 +153,7 @@ def decode(name: str, data: bytes, live: bool, hashed: int) -> Thing:
             count = struct.unpack_from("<I", region, raw)[0]
             got = sid_text(region[raw + 4:raw + 4 + min(count, 68)])
             sid = got[0] if got else None
-    return Thing(name, values, (written - 116444736000000000) * 100 if written else None, sid, live)
+    return Thing(name, values, sid, live)
 
 
 def read(source, size: int, maps: list[tuple[str, bytes]]) -> Found:
