@@ -349,3 +349,23 @@ def test_no_character_set_of_text_without_an_index(monkeypatch):
     monkeypatch.setattr(analysis, "GuiSession", lambda volume: NotIndexed())
     volume = types.SimpleNamespace(_text_encoding=...)
     assert state.VolumeState.text_encoding(volume) is None and volume._text_encoding is ...          # asked again when it is indexed
+
+
+def test_a_second_file_viewed_meanwhile_is_not_told_that_no_system_is_known(monkeypatch):
+    """The answer was stored as none before the registry was read, which takes a while on a remote disk."""
+    import types
+
+    from cdexp import ansi
+    from cdexp.gui import analysis, state
+
+    volume = types.SimpleNamespace(_text_encoding=...)
+    meanwhile = []
+
+    def pages(*_):
+        if not meanwhile:
+            meanwhile.append(None)
+            meanwhile[0] = state.VolumeState.text_encoding(volume)
+        return {"basis": "system", "ansi": 1251, "source": "/SYSTEM"}
+    monkeypatch.setattr(analysis, "GuiSession", lambda _: types.SimpleNamespace(volume=None, disk=None, index=None, _index=None, code_pages=lambda: None, locale=lambda: None))
+    monkeypatch.setattr(ansi, "of_volume", pages)
+    assert state.VolumeState.text_encoding(volume) == ("cp1251", "/SYSTEM") == meanwhile[0] == volume._text_encoding

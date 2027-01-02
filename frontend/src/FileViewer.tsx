@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Button,
+  Checkbox,
   Dialog,
   DialogActions,
   DialogBody,
@@ -19,7 +20,8 @@ import {
 } from "@fluentui/react-components";
 import { Warning16Regular } from "@fluentui/react-icons";
 import { api, ApiError, startDownload, viewCarved, viewFile, type Entry, type Viewed } from "./api";
-import { decodeText, ENCODINGS } from "./text";
+import { displayName } from "./format";
+import { decodeText, ENCODINGS, unseen, withCodes } from "./text";
 
 const TEXT = new Set(["txt", "log", "csv", "tsv", "json", "xml", "ini", "inf", "cfg", "conf", "md", "html", "htm",
   "yaml", "yml", "reg", "bat", "cmd", "ps1", "sh", "py", "js", "css", "sql", "eml", "rtf", "url", "lst", "nfo"]);
@@ -63,7 +65,7 @@ export function FileViewer({ disk, volume, entry, notify, ...rest }: {
   const read = useCallback(() => viewFile(disk, volume, entry, entry.stream ?? ""), [disk, volume, entry]);
   const download = () =>
     startDownload(disk, volume, entry, entry.stream ?? "").then(
-      (started) => started && notify(`Downloading ${entry.name}`, "info"),
+      (started) => started && notify(`Downloading ${displayName(entry.name)}`, "info"),
       (e) => notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error"),
     );
   const system = useCallback(() => api.encoding(disk, volume).then((e) => [e.text_encoding ?? "", e.text_encoding_source ?? ""] as const), [disk, volume]);
@@ -122,6 +124,9 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
   }, [read, onClose]);
   const bytes = useMemo(() => (viewed ? new Uint8Array(viewed.bytes) : null), [viewed]);
   const decoded = useMemo(() => (bytes && mode === "text" ? decodeText(bytes, viewed?.cut, encoding, ...page) : null), [bytes, mode, viewed, encoding, page]);
+  const hidden = useMemo(() => (decoded ? unseen(decoded.text) : ""), [decoded]);
+  const [codes, setCodes] = useState(false);
+  const shownText = useMemo(() => (decoded && (codes && hidden ? withCodes(decoded.text) : decoded.text)), [decoded, codes, hidden]);
   const imageUrl = useMemo(() => {
     // an image only where the whole file was read: a cut one would draw as broken
     if (!viewed || mode !== "image" || viewed.cut || viewed.cutShort || !IMAGES[ext]) return null;
@@ -133,9 +138,9 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
 
   return (
     <Dialog open onOpenChange={(_, d) => !d.open && onClose()} modalType="modal">
-      <DialogSurface style={{ maxWidth: "min(1100px, 95vw)", width: "95vw" }} aria-label={`View ${name}`}>
+      <DialogSurface style={{ maxWidth: "min(1100px, 95vw)", width: "95vw" }} aria-label={`View ${displayName(name)}`}>
         <DialogBody>
-          <DialogTitle>{name}</DialogTitle>
+          <DialogTitle><bdi dir="ltr">{displayName(name)}</bdi></DialogTitle>
           <DialogContent style={{ display: "flex", flexDirection: "column", gap: 8 }}>
             {!viewed && !error && <Spinner label="Reading…" />}
             {error && (
@@ -167,6 +172,13 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
                       {ENCODINGS.map(([id, shown]) => <Option key={id} value={id}>{shown}</Option>)}
                     </Dropdown>
                   </div>
+                )}
+                {hidden && (
+                  <span data-testid="viewer-unseen" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
+                    <Warning16Regular className="warn-icon" aria-label="Warning" />
+                    {hidden}
+                    <Checkbox label="Show their codes" checked={codes} onChange={(_, d) => setCodes(!!d.checked)} />
+                  </span>
                 )}
                 {viewed.cutShort && (
                   <span data-testid="viewer-cut-short" role="note" style={{ color: "var(--colorPaletteDarkOrangeForeground1)" }}>
@@ -212,10 +224,10 @@ function Viewer({ name, stream, read, system, onDownload, onClose, onOpenInside 
                 )}
                 {mode === "text" && decoded && (
                   <pre data-testid="viewer-text" role="region" aria-label="File contents, as text" tabIndex={0} style={{ maxHeight: "60vh", overflow: "auto", whiteSpace: "pre-wrap", unicodeBidi: "plaintext", margin: 0,
-                    fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{decoded.text}</pre>
+                    fontFamily: "var(--fontFamilyMonospace)", fontSize: 12 }}>{shownText}</pre>
                 )}
                 {mode === "image" && (imageUrl
-                  ? <img data-testid="viewer-image" src={imageUrl} alt={name}
+                  ? <img data-testid="viewer-image" src={imageUrl} alt={displayName(name)}
                       style={{ maxWidth: "100%", maxHeight: "60vh", objectFit: "contain", alignSelf: "center" }} />
                   : <span>The image is larger than the viewer&apos;s limit, so it cannot be drawn: download it, or raise the limit in Settings.</span>)}
                 {mode === "hex" && bytes && (

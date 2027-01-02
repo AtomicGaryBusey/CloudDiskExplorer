@@ -220,3 +220,11 @@ def test_rules_in_an_old_character_set_and_with_a_byte_order_mark(tmp_path, monk
     (row,) = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)]), lambda m: None).rows
     found = "/a.txt" if encode("я") == b"\xff" else "/b.txt"
     assert (row["path"], row["rule"]) == (found, "a") and "d" in json.loads(row["meta"])
+
+
+def test_a_text_about_a_rule_in_an_old_character_set_can_be_read(tmp_path, monkeypatch):
+    session = _session(tmp_path, monkeypatch, {"/a.txt": b"secret"})
+    rules = tmp_path / "a.yar"
+    rules.write_bytes('rule a { meta: author = "José" strings: $a = "secret" condition: $a }'.encode("cp1252"))
+    (row,) = ops.run_yara(session, types.SimpleNamespace(rules=[str(rules)]), lambda m: None).rows
+    assert json.loads(row["meta"])["author"] == "Jos\\xe9"

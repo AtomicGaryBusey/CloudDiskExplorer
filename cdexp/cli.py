@@ -6372,7 +6372,7 @@ def _export(session, targets, out_dir: Path, note: str, left: files.LeftOut | No
     source = _describe(session.source)      # every URL in it without its query, a composite's too
     total = 0
     start = time.perf_counter()
-    taken: dict = {}        # each output path: the path in the evidence it holds
+    taken = files.Taken()        # each output path: the path in the evidence it holds
     placed: dict = {}       # each file's evidence path: (its output path, whether it was renamed), for its streams
     entries = [entry for entry, stream in targets if not stream]
     if len(entries) > 1:

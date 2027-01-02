@@ -525,7 +525,9 @@ one of three ways. Tabs let you change between them:
   on the disk, or the character set of its Linux, and names the file that says so. If no system is known, it uses Windows-1252, and says that this is a
   guess. The viewer tells you which encoding it used. If the text looks wrong, choose another **Encoding**: UTF-16 text in
   Korean, Japanese or Chinese, for example, has no sign of its encoding. If some bytes are not valid in the encoding that
-  you chose, the viewer says so. Lines in Hebrew or Arabic go from right to left.
+  you chose, the viewer says so. Lines in Hebrew or Arabic go from right to left. Some characters cannot be seen, or change
+  the order in which the text is drawn: a file can use them to show you something else than it holds. The viewer counts them
+  and names them. To see where they are, select **Show their codes**.
 - **Image**: `.jpg`, `.jpeg`, `.png`, `.gif`, `.bmp`, `.webp` and `.ico`, drawn as an image. The viewer does not draw an
   image that is larger than its limit.
 - **Hex**: any other file, as offsets, bytes in hex and their printable characters (the first 64 KiB).

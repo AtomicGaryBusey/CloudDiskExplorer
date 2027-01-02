@@ -1626,7 +1626,8 @@ export function AnalysisDialog({
                          onChange={(e) => {
                            const file = e.target.files?.[0];
                            if (!file) return;
-                           file.arrayBuffer().then((data) => { setYaraRules(rulesText(new Uint8Array(data))); setYaraFile(file.name); });
+                           file.arrayBuffer().then((data) => { setYaraRules(rulesText(new Uint8Array(data))); setYaraFile(file.name); })
+                             .catch(() => { setYaraRules(""); setYaraFile(`${file.name}: not read, as its UTF-16 is damaged or the file could not be opened`); });
                          }} />
                   <div style={{ display: "flex", gap: 8 }}>
                     <Field label="Names (--name)" hint="* and ?, any case; empty: every file" style={{ flex: 1 }}>

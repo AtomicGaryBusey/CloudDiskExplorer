@@ -44,14 +44,17 @@ def engine():
 _ESCAPED = re.compile(r"(?<!\\)(\\+)[\udc80-\udcff]")
 
 
-def source(data: bytes) -> str:
+def source(data: bytes, name: str = "the rules") -> str:
     """The text of a rules file. Windows editors put a byte order mark before it, or save UTF-16. In a file of an old character set, each byte that is not
     UTF-8 becomes \\xNN, which finds that same byte, as YARA itself does: replaced by U+FFFD, a string with such letters found nothing without a word."""
     for mark, codec in ((codecs.BOM_UTF8, "utf-8"), (codecs.BOM_UTF16_LE, "utf-16-le"), (codecs.BOM_UTF16_BE, "utf-16-be")):
         if data.startswith(mark):
             data = data[len(mark):]
             if codec != "utf-8":
-                return data.decode(codec, "replace")
+                try:
+                    return data.decode(codec)
+                except UnicodeDecodeError as exc:       # replaced by U+FFFD, a string would look for that
+                    raise RulesError(f"{name}: the UTF-16 is damaged at byte {len(mark) + exc.start}") from None
             break
     # after a backslash that escapes it, \\xNN would be the four characters: such a byte stays a fault, which the engine names
     return _ESCAPED.sub(lambda m: m[1] + "\ufffd" if len(m[1]) % 2 else m[0], data.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
@@ -112,7 +115,7 @@ def compile_rules(paths: list[str] | None = None, text: str | None = None):
                 raise RulesError(f"the rules are more than {MAX_RULES_TEXT} bytes")
             compiler.add_include_dir(str(path.parent))
             compiler.new_namespace(str(path))
-            compiler.add_source(source(data), origin=str(path))
+            compiler.add_source(source(data, str(path)), origin=str(path))
             sources += 1
         rules = compiler.build()
     except yara_x.CompileError as exc:
@@ -159,7 +162,7 @@ class Scanner:
                         matches.append((pattern.identifier, m.offset, m.length,
                                         data[m.offset:m.offset + min(m.length, MAX_SHOWN)]))
             out.append({"rule": rule.identifier, "namespace": rule.namespace, "tags": list(rule.tags),
-                        "meta": [(k, v.hex() if isinstance(v, bytes) else v) for k, v in rule.metadata],
+                        "meta": [(k, v.decode("utf-8", "backslashreplace") if isinstance(v, bytes) else v) for k, v in rule.metadata],
                         "matches": matches, "count": count, "capped": capped})
         return out
 

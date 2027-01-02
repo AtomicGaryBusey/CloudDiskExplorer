@@ -182,3 +182,20 @@ def test_one_sign_of_a_pattern(pattern, name, found):
 
 def test_what_ascii_alone_can_match():
     assert [textform.other_than_ascii(p) for p in ("plain.com", "*.EXE", "k*", "Setup", "é", "*ﬁ*", "off", "FLY", "if")] == [False, False, True, True, True, True, True, True, False]
+
+
+def test_many_names_of_an_export_that_clash_are_told_apart_at_once(tmp_path, monkeypatch):
+    """Each clash looked through every name written before: 20,000 pairs of a crafted image took many minutes."""
+    from cdexp import files
+
+    taken, keys = files.Taken({tmp_path / "manifest": "cdexp's own manifest"}), []
+    key = textform.key
+    for n in range(300):
+        taken[tmp_path / f"caf\u00e9{n}"] = f"/caf\u00e9{n}"
+    monkeypatch.setattr(textform, "key", lambda text: keys.append(text) or key(text))
+    assert "/caf\u00e97 has the same name with its accents stored" in files._clash_reason(tmp_path / "cafe\u03017", "/cafe\u03017", taken)
+    taken[tmp_path / "\u00c9T\u00c9"] = "/\u00c9T\u00c9"
+    assert "/\u00c9T\u00c9 has the same output name" in files._clash_reason(tmp_path / "e\u0301te\u0301", "/other", taken)           # both at once
+    assert "case collision with /caf\u00e98" in files._clash_reason(tmp_path / "CAF\u00c98", "/CAF\u00c98", taken)
+    assert "already in the output folder" in files._clash_reason(tmp_path / "cafe7", "/cafe7", taken) and len(keys) < 10
+    assert files._clash_reason(tmp_path / "MANIFEST", "/MANIFEST", taken) == "renamed: that output name is cdexp's own manifest's"

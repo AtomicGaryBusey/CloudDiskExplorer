@@ -25,7 +25,17 @@ export const ENCODINGS: ReadonlyArray<readonly [string, string]> = [
   ["koi8-r", "KOI8-R (Russian)"],
   ["koi8-u", "KOI8-U (Ukrainian)"],
   ["iso-8859-2", "ISO 8859-2 (Central European)"],
+  ["iso-8859-3", "ISO 8859-3 (Maltese, Esperanto)"],
+  ["iso-8859-4", "ISO 8859-4 (Northern European)"],
+  ["iso-8859-5", "ISO 8859-5 (Cyrillic)"],
+  ["iso-8859-6", "ISO 8859-6 (Arabic)"],
+  ["iso-8859-7", "ISO 8859-7 (Greek)"],
+  ["iso-8859-8", "ISO 8859-8 (Hebrew)"],
+  ["iso-8859-10", "ISO 8859-10 (Nordic)"],
+  ["iso-8859-13", "ISO 8859-13 (Baltic)"],
+  ["iso-8859-14", "ISO 8859-14 (Celtic)"],
   ["iso-8859-15", "ISO 8859-15 (Western, with the euro sign)"],
+  ["iso-8859-16", "ISO 8859-16 (Romanian)"],
   ["macintosh", "Mac Roman (Western)"],
   ["x-mac-cyrillic", "Mac Cyrillic"],
   ["shift_jis", "Shift_JIS (Japanese)"],
@@ -49,7 +59,9 @@ export const DOS: Readonly<Record<string, string>> = {
 /** The browser's names for the code pages that cdexp finds in a disk's Windows or Linux (Python's names). */
 const SYSTEM: Readonly<Record<string, string>> = {
   cp874: "windows-874", cp932: "shift_jis", cp936: "gb18030", gb18030: "gb18030", cp949: "euc-kr", cp950: "big5", big5hkscs: "big5", euc_jp: "euc-jp",
-  "koi8-r": "koi8-r", "koi8-u": "koi8-u", "iso8859-2": "iso-8859-2", "iso8859-15": "iso-8859-15",
+  "koi8-r": "koi8-r", "koi8-u": "koi8-u", "iso8859-2": "iso-8859-2", "iso8859-3": "iso-8859-3", "iso8859-4": "iso-8859-4",
+  "iso8859-5": "iso-8859-5", "iso8859-6": "iso-8859-6", "iso8859-7": "iso-8859-7", "iso8859-8": "iso-8859-8", "iso8859-10": "iso-8859-10",
+  "iso8859-13": "iso-8859-13", "iso8859-14": "iso-8859-14", "iso8859-15": "iso-8859-15", "iso8859-16": "iso-8859-16",
   cp1250: "windows-1250", cp1251: "windows-1251", cp1252: "windows-1252", cp1253: "windows-1253", cp1254: "windows-1254", cp1255: "windows-1255",
   cp1256: "windows-1256", cp1257: "windows-1257", cp1258: "windows-1258",
 };
@@ -115,16 +127,21 @@ const UTF8 = /[\x00-\x7f]+|[\xc2-\xdf][\x80-\xbf]|\xe0[\xa0-\xbf][\x80-\xbf]|[\x
 /** The text of a YARA rules file, as cdexp/yarascan.py source() reads it: a byte that is not UTF-8 becomes \xNN, which finds that same byte. After a backslash
  * that escapes it, it stays a fault, which the engine names. */
 export function rulesText(bytes: Uint8Array): string {
-  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  const wide = bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : bytes[0] === 0xfe && bytes[1] === 0xff ? "utf-16be" : "";
+  if (wide) return new TextDecoder(wide, { fatal: true }).decode(bytes);          // a fault is raised: with \ufffd in it, a string would look for that
   const text = strict(bytes, "utf-8", false);
   if (text !== null) return text;
   const mark = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf ? 3 : 0;
   const binary = Array.from(bytes.subarray(mark), (b) => String.fromCharCode(b)).join("");
+  const slashesAt = (text: string) => {
+    let n = 0;
+    while (text[text.length - 1 - n] === "\\") n++;
+    return n;
+  };
   let slashes = 0;                    // at the end of what is before
   return binary.replace(UTF8, (found) => {
     const escaped = slashes % 2 === 1;
-    slashes = /\\*$/.exec(found.slice(-1000))?.[0].length ?? 0;
+    slashes = slashesAt(found);
     if (found.length === 1 && found >= "\x80") return escaped ? "\ufffd" : `\\x${found.charCodeAt(0).toString(16)}`;
     return found < "\x80" ? found : new TextDecoder("utf-8", { ignoreBOM: true }).decode(Uint8Array.from(found, (c) => c.charCodeAt(0)));
   });
@@ -158,5 +175,29 @@ export function decodeText(bytes: Uint8Array, cut = false, chosen = "", system =
   const own = SYSTEM[system];
   const whose = own ? strict(bytes, own, cut) : null;
   if (whose !== null) return { text: whose, encoding: `${ENCODINGS.find(([id]) => id === own)?.[1]}, as ${source} on this disk says (not valid UTF-8)` };
-  return { text: loose("windows-1252"), encoding: "Windows-1252, a guess (not valid UTF-8)" };
+  const named = system && system !== "utf-8" ? `, and ${own ? "not valid in " : "cdexp's viewer cannot read "}${system}, which ${source} on this disk names` : "";
+  return { text: loose("windows-1252"), encoding: `Windows-1252, a guess (not valid UTF-8${named})` };
 }
+
+/** What is drawn as nothing, or turns the order of what stands beside it: controls, marks and overrides of direction, characters of no width, tags. A joiner
+ *  is usual in Arabic, Persian, the scripts of India and emoji, and is counted only behind a Latin, Greek or Cyrillic letter or a digit. */
+// eslint-disable-next-line no-control-regex, no-misleading-character-class
+const UNSEEN = /[\0-\x08\x0b\x0e-\x1f\x7f-\x9f\xad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]|(?<=[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}0-9])[\u200c\u200d]/gu;
+const codeOf = (found: string) => `U+${found.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+
+/** How many of such characters the text has, and which; "" for none. */
+export function unseen(text: string): string {
+  const counts = new Map<string, number>();
+  let all = 0;
+  for (const [found] of text.matchAll(UNSEEN)) {
+    counts.set(found, (counts.get(found) ?? 0) + 1);
+    all++;
+  }
+  if (!all) return "";
+  const most = [...counts].sort((a, b) => b[1] - a[1]);
+  const named = most.slice(0, 5).map(([found, n]) => `${codeOf(found)}${n > 1 ? ` (${n} times)` : ""}`).join(", ");
+  return `${all === 1 ? "1 character" : `${all} characters`} in this text cannot be seen, or can change the order in which the text is drawn: ${named}${most.length > 5 ? " and others" : ""}.`;
+}
+
+/** The text with the code of each of them in its place. */
+export const withCodes = (text: string): string => text.replace(UNSEEN, (found) => `\u27e8${codeOf(found)}\u27e9`);

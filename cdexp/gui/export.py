@@ -139,7 +139,7 @@ def _export(job: Job, state: VolumeState, targets: list, output: Path, deleted: 
             if anchor is not None else "")
     manifest_path = output / "cdexp-manifest.csv"
     # each output path: the path in the evidence it holds (a file named cdexp-manifest.csv must not clobber it)
-    taken = {(root / manifest_path.name if anchor is not None else manifest_path.resolve()): "cdexp's own manifest"}
+    taken = files.Taken({(root / manifest_path.name if anchor is not None else manifest_path.resolve()): "cdexp's own manifest"})
     placed: dict = {}   # each file's evidence path: (its output path, whether it was renamed), for its streams
     # every URL in the source redacted, a composite's (chain:, inner:, parts:, spaces:...) too: only a source starting
     # with http was, so an inner:https://...?sig= wrote its signature into every manifest row (the engineering

@@ -845,16 +845,17 @@ class VolumeState:
         session = GuiSession(self)
         try:
             here = session.volume, session.disk, session.index
-            self._text_encoding = None
+            known = None                    # kept once it is found: another file viewed meanwhile was told that no system is known
             for pages, locale in ((lambda: ansi.of_volume(*here), lambda: unixtext.of_volume(*here)), (session.code_pages, session.locale)):
                 found = pages()
                 if found and found["basis"] == "system" and (codec := codepages.number(found["ansi"])):
-                    self._text_encoding = codec, found["source"]
+                    known = codec, found["source"]
                 else:
-                    self._text_encoding = locale()
-                if self._text_encoding:
+                    known = locale()
+                if known:
                     break
-            return self._text_encoding
+            self._text_encoding = known
+            return known
         except ApiError:
             return None
         finally:

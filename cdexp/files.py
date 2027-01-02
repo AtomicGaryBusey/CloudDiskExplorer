@@ -1803,6 +1803,26 @@ MAX_NAME_TRIES = 10_000     # names tried for one file before it is given up (sa
 SEAL_NAME = re.compile(r"cdexp-manifest\.csv\.seal(-[^/\\]*)?\.json", re.IGNORECASE)
 
 
+class Taken(dict):
+    """The output paths of an export, each with the path in the evidence that it holds. `like` gives the first of them whose name differs in case or in the
+    form of its accents alone: looked for one by one, 20,000 such pairs of a crafted image took many minutes."""
+
+    def __init__(self, *given):
+        super().__init__()
+        self._folded: dict[str, str] = {}
+        self._forms: dict[str, str] = {}
+        for path, was in dict(*given).items():
+            self[path] = was
+
+    def __setitem__(self, path, was):
+        super().__setitem__(path, was)
+        self._folded.setdefault(str(path).casefold(), was)
+        self._forms.setdefault(textform.key(str(path)), was)
+
+    def like(self, path) -> str | None:
+        return self._folded.get(str(path).casefold()) or self._forms.get(textform.key(str(path)))
+
+
 def safe_destination(out_dir: Path, entry, taken, windows: bool | None = None, why: list | None = None,
                      anchor=None) -> Path:
     """Where to write `entry` under `out_dir`, without ever escaping it or reusing a path.
@@ -1923,11 +1943,7 @@ def _clash_reason(candidate: Path, path: str, taken) -> str:
     is a dict), in another case where the output folder does not tell case apart, or it was there already."""
     other = taken.get(candidate) if isinstance(taken, dict) else None
     if other is None and isinstance(taken, dict) and candidate not in taken:
-        folded = str(candidate).casefold()
-        other = next((was for written, was in taken.items() if str(written).casefold() == folded), None)
-        if other is None and not folded.isascii():
-            form = textform.key(str(candidate))
-            other = next((was for written, was in taken.items() if not str(written).isascii() and textform.key(str(written)) == form), None)
+        other = (taken if isinstance(taken, Taken) else Taken(taken)).like(candidate)
     if other is not None and not other.startswith("/"):          # not a file of the evidence: the manifest
         return f"renamed: that output name is {other}'s"
     if other is not None and other != path and other.casefold() == path.casefold():

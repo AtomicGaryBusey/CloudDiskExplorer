@@ -5,6 +5,12 @@ const MANY = 200;          // a text with more slashes is no path, and each part
  *  their direction: each name is isolated from the next, and keeps its extension on the right. The text itself, and what is copied from it, stays the same. */
 export function PathText({ path }: { path: string }) {
   const parts = RIGHT_TO_LEFT.test(path) ? path.split(/([/\\])/) : [];
-  if (!parts.length || parts.length > MANY) return <>{path}</>;
-  return <>{parts.map((part, i) => (i % 2 ? part : <bdi key={i} dir="ltr">{part}</bdi>))}</>;
+  if (!parts.length) return <>{path}</>;
+  const first = Math.max(0, (parts.length - MANY) & ~1);          // what stands before the last ones is one piece: its names can be drawn in the reverse order
+  return (
+    <>
+      {first > 0 && <bdi dir="ltr" title="The folders in this part can be drawn in the reverse order">{parts.slice(0, first).join("")}</bdi>}
+      {parts.slice(first).map((part, i) => (i % 2 ? part : <bdi key={i} dir="ltr">{part}</bdi>))}
+    </>
+  );
 }

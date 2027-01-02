@@ -210,7 +210,7 @@ export function FolderView(props: Props) {
   const download = async (entry: Entry) => {
     try {
       if (await startDownload(tab.disk, tab.volume, entry, entry.stream ?? ""))
-        notify(`Downloading ${entry.name}${entry.stream ? `:${entry.stream}` : ""}`, "info");
+        notify(`Downloading ${displayName(entry.name)}${entry.stream ? `:${printable(entry.stream)}` : ""}`, "info");
     } catch (e) {
       notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error");
     }
@@ -223,7 +223,7 @@ export function FolderView(props: Props) {
 
   const downloadVariant = async (entry: Entry, variant: "slack" | "record-slack", what: string) => {
     try {
-      if (await startDownload(tab.disk, tab.volume, entry, "", variant)) notify(`Downloading the ${what} of ${entry.name}`, "info");
+      if (await startDownload(tab.disk, tab.volume, entry, "", variant)) notify(`Downloading the ${what} of ${displayName(entry.name)}`, "info");
     } catch (e) {
       notify(`Download failed: ${e instanceof Error ? e.message : e}`, "error");
     }
