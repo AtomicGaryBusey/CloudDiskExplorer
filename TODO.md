@@ -271,6 +271,12 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 - [x] **D-526** (fixed 2026-12-20: an empty range holds nothing; kept, as tests use it): sparse.holds_data says an empty [start, end) holds data when a range covers start. It has no caller outside its own test: fix it when one is added, or remove it.
 - [x] **D-807** (fixed 2026-12-20: read and changed under the app's lock): the GUI's storage_keys is iterated in _json while it may change: a rare RuntimeError.
 
+## From the engineering review of 2027-01-02
+
+Open, all small: the note for a `From` header with more than one author calls the second one "not the sender's"; `filename*` with an unknown character set is
+read as Windows-1252 without a note, and a raw 0x80 beside `%E9` in it loses the set that it names; the page's own filters (`looked()` in
+`frontend/src/format.ts`) do not take `ß` and `SS`, or `σ` and `ς`, for the same.
+
 ## From the engineering review of 2027-01-01
 
 Fixed the same day: typed text in `linuxaudit`, an address held in memory only in `check-disk`, `cache --clear` on a folder in use again, on one with
