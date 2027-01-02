@@ -763,6 +763,8 @@ Recycle Bin of Windows XP, in the folders of Outlook Express, and in pictures (E
   text as Windows-1252. In both cases a note says that **this is a guess**.
 - A value of the registry that can be such text shows as Windows shows it. Its note gives the other reading.
 - A note says how many texts were read this way, and in which code page. The code page can be wrong for a file that came from another computer.
+- With `--format json`, a row with a word from such a text has `text_encoding` (the code page) and `text_encoding_basis`: `system`, or `copy` or
+  `guessed` for a guess. CSV does not have them.
 
 Text files of Linux, such as logs and `/etc/passwd`, are read as UTF-8. cdexp reads a line that is not UTF-8 in the character set that the system's
 `LANG` names. If that is UTF-8, or no file names one, each wrong byte shows as `\xNN`, and a note gives the number of lines.

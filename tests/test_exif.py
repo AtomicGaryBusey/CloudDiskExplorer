@@ -493,7 +493,7 @@ def test_texts_of_a_picture_that_are_no_utf_8(tmp_path, monkeypatch):
     data = data.replace(b"\x0f\x01\x02\0\x04\0\0\0\0\0\0\0", b"\x0f\x01\x02\0\x04\0\0\0" + "ФЭД".encode("cp1251") + b"\0")
     result = ops.run_exif(_session(tmp_path, monkeypatch, {"/DCIM/a.jpg": (data, 0)}), types.SimpleNamespace(path=[], all=True), lambda m: None)
     row, = result.rows
-    assert (row["make"], row["model"]) == ("ФЭД", "Ж-1 UTF-8") and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1251", "basis": "system", "source": "/s"}
+    assert (row["make"], row["model"]) == ("ФЭД", "Ж-1 UTF-8") and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1251", "basis": "system", "source": "/s", "rows": 1}
 
 
 @pytest.mark.parametrize(("language", "raw", "text"), [

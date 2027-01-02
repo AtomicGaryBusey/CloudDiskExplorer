@@ -1058,6 +1058,7 @@ def test_an_ansi_string_is_in_the_code_page_of_the_disks_windows():
     with account.use(run):
         records, problems = _read(_event_data(("Name", made.ANSI, "Счёт".encode("cp1251")), ("Utf8", made.ANSI, "Счёт".encode())).bytes())
     assert records[0].data == {"Name": "Счёт", "Utf8": "Счёт"} and run.page.texts == 0            # counted for the log, not twice
+    assert run.page.marked({"data": records[0].data})["text_encoding"] == "cp1251"
     assert len(problems) == 1 and f"1 {evtx.CODE_PAGE_NOTE} cp1251, the ANSI code page of the Windows of /SYSTEM" in problems[0]
     assert not evtx.read_in_part(problems)
 

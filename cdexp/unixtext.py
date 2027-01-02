@@ -66,8 +66,8 @@ def of_volume(volume, disk, index) -> tuple[str, str] | None:
 class Reader:
     """`find`: gives of_volume's answer. It is asked at the first line that is no UTF-8."""
 
-    def __init__(self, find=lambda: None):
-        self.find, self.lines, self._found = find, 0, ...
+    def __init__(self, find=lambda: None, heard=lambda text, codec, basis: text):
+        self.find, self.heard, self.lines, self._found = find, heard, 0, ...         # heard: ansi.Page's
 
     def found(self) -> tuple[str, str] | None:
         if self._found is ...:
@@ -90,7 +90,8 @@ class Reader:
                 out.append(line.decode("utf-8"))
             except ValueError:
                 self.lines += 1
-                out.append(line.decode(codec, "backslashreplace"))
+                read = line.decode(codec, "backslashreplace")
+                out.append(self.heard(read, codec, "system") if codec != "utf-8" else read)
         return "\n".join(out)
 
     def note(self) -> str | None:
@@ -101,11 +102,12 @@ class Reader:
             f"read as {found[0]}, the character set that {found[1]} names; what another computer sent can have another" if found and found[0] != "utf-8"
             else "each byte of them that is wrong is given as \\xNN; the system names no other character set")
 
-    def tell(self, result) -> None:
+    def tell(self, result, of_rows=lambda codec: {}) -> None:
         """Say it in an ops.Result: in its summary, `old_lines`, and in a note."""
         if self.lines:
             found = self.found()
-            result.summary["old_lines"] = {"lines": self.lines, "encoding": found[0] if found and found[0] != "utf-8" else None, "source": found and found[1]}
+            codec = found[0] if found and found[0] != "utf-8" else None
+            result.summary["old_lines"] = {"lines": self.lines, "encoding": codec, "source": found and found[1], **(of_rows(codec) if codec else {})}
             result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), self.note()]
 
 

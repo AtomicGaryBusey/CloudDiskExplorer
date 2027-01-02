@@ -278,7 +278,9 @@ class Reader(bxml.Bxml):
             return raw.decode()
         except UnicodeDecodeError:
             self.guessed += 1
-            return codepages.text(raw, ansi.page().how()[0])
+            page = ansi.page()
+            found, codec = page.found(), page.how()[0]
+            return page.heard(codepages.text(raw, codec), codec, found["basis"] if found else "guessed")
 
     def _one(self, kind: int, raw: bytes):
         if kind in (BxmlType.STRING, EVENT_XML):

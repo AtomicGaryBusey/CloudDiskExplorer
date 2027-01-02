@@ -69,7 +69,7 @@ def test_the_page_of_the_windows_on_the_volume(tmp_path, monkeypatch, page, code
     session = _session(tmp_path, monkeypatch, {BIN: _info2(b"C:\\" + name.encode(codec)), HIVE: _system(page)})
     rows, result = _deleted(session)
     assert rows == ["C:\\" + name]
-    assert result.summary["old_texts"] == {"texts": 1, "encoding": codec, "basis": "system", "source": HIVE}
+    assert result.summary["old_texts"] == {"texts": 1, "encoding": codec, "basis": "system", "source": HIVE, "rows": 1}
     said, = [note for note in result.notes if note.startswith(ansi.SAID)]
     assert f"1 read as {codec}, the ANSI code page of the Windows of {HIVE}" in said
     monkeypatch.setattr(files, "stream", lambda volume, disk, row: iter([_info2(b"C:\\" + name.encode(codec))] if row["path"] == BIN else 1 / 0))
@@ -94,7 +94,7 @@ def test_a_copy_of_a_hive_is_a_guess_and_comes_after_every_windows(tmp_path, mon
     (tmp_path / "b").mkdir()
     session = _session(tmp_path / "b", monkeypatch, {BIN: _info2("D:\\žluť".encode("cp1250")), COPY: _system("1251")}, {HIVE: _system("1250")})
     rows, result = _deleted(session)
-    assert rows == ["D:\\žluť"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1250", "basis": "system", "source": f"{HIVE} on volume 1"}
+    assert rows == ["D:\\žluť"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1250", "basis": "system", "source": f"{HIVE} on volume 1", "rows": 1}
     (tmp_path / "c").mkdir()
     session = _session(tmp_path / "c", monkeypatch, {BIN: _info2("D:\\Счёт".encode("cp1251")), COPY: _system("1251")}, {"/b" + COPY: _system("1250")})
     assert _deleted(session)[0] == ["D:\\Счёт"]                           # of two copies, the volume's own
@@ -104,7 +104,7 @@ def test_a_copy_of_a_hive_is_a_guess_and_comes_after_every_windows(tmp_path, mon
 def test_with_no_page_it_is_a_guess(tmp_path, monkeypatch, hive):
     session = _session(tmp_path, monkeypatch, {BIN: _info2("C:\\été".encode("cp1252")), **({HIVE: hive} if hive else {})})
     rows, result = _deleted(session)
-    assert rows == ["C:\\été"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1252", "basis": "guessed", "source": None}
+    assert rows == ["C:\\été"] and result.summary["old_texts"] == {"texts": 1, "encoding": "cp1252", "basis": "guessed", "source": None, "rows": 1}
     assert any("read as cp1252, which is a guess" in note for note in result.notes)
     assert (ansi.META in session.index.meta()) == (hive != b"no hive")      # one that could not be read is asked again
 
@@ -235,3 +235,55 @@ def test_the_gui_looks_the_page_up(server, tmp_path):                           
     assert server.wait_job(job["id"])["status"] == "done"
     state = server.app.volume("f", label)
     assert state.code_pages() is None and ansi.META in state.require_index().meta()
+
+
+def _marks(rows):
+    return [(row.get("text_encoding"), row.get("text_encoding_basis")) for row in rows]
+
+
+def test_a_row_says_in_which_character_set_its_old_text_was_read(tmp_path, monkeypatch):
+    """Each row of its own, in a list or read as asked for; a row of Unicode or plain text has no mark."""
+    session = _session(tmp_path, monkeypatch, {HIVE: _system("1251"), BIN: _info2("D:\\Счёт 1.doc".encode("cp1251"))})
+    result = ops.run_recycle_bin(session, types.SimpleNamespace(path=None, verbose=0), lambda *a: None)
+    rows = list(result.rows)
+    assert _marks(rows) == [("cp1251", "system")] and json.loads("".join(result.render("json", rows)))["text_encoding"] == "cp1251"
+
+    def run(session, lazy):
+        old = ansi.text("Москва".encode("cp1251"))
+        made = [{"a": None, "b": {"c": [f"({old.upper()[:0]}{old}, 1)"]}}, {"a": "Ёлка, Осло", "b": 7}, {"a": "plain", "b": None}]
+        return ops.Result("x", [], iter(made) if lazy else made, {})
+    for lazy in (True, False):
+        result = account.analysis(run)(session, lazy)
+        assert _marks(result.rows) == [("cp1251", "system"), (None, None), (None, None)] and result.summary["old_texts"]["rows"] == 1
+
+
+@pytest.mark.parametrize(("hive", "basis"), [(None, "guessed"), (COPY, "copy")])
+def test_a_guess_is_called_one_in_the_row(tmp_path, monkeypatch, hive, basis):
+    contents = {BIN: _info2(b"D:\\\xe9t\xe9")} | ({hive: _system("1252")} if hive else {})
+    result = ops.run_recycle_bin(_session(tmp_path, monkeypatch, contents), types.SimpleNamespace(path=None, verbose=0), lambda *a: None)
+    assert _marks(result.rows) == [("cp1252", basis)]
+
+
+def test_the_words_that_mark_rows_have_a_limit_and_it_is_said(monkeypatch):
+    monkeypatch.setattr(ansi, "MAX_WORDS", 2)
+    monkeypatch.setattr(ansi, "MAX_WORD", 8)
+    page = ansi.Page(())
+    assert page.heard("été à", "cp1252", "guessed") == "été à" and page.of_rows("cp1252") == {"rows": 0}
+    assert page.marked({"a": "l'été"})["text_encoding_basis"] == "guessed" and "text_encoding" not in page.marked({"a": "étés"})
+    page.heard("où", "cp1252", "guessed")
+    assert "text_encoding" not in page.marked({"a": "où"}) and page.of_rows("cp1252") == {"rows": 1, "rows_not_whole": True}
+    page = ansi.Page(())
+    page.heard("é" * 9, "cp1252", "guessed")
+    assert page.of_rows("cp1252") == {"rows": 0, "rows_not_whole": True}
+    deep = value = []
+    for _ in range(5000):
+        value.append([])
+        value = value[0]
+    page.heard("é", "cp1252", "guessed")
+    assert page.marked({"a": deep}) == {"a": deep}          # no end of the stack
+
+
+def test_a_row_with_such_a_field_of_its_own_keeps_it():
+    page = ansi.Page(())
+    page.heard("é", "cp1252", "guessed")
+    assert page.marked({"a": "é", "text_encoding": "koi8-r"}) == {"a": "é", "text_encoding": "koi8-r"}

@@ -32,7 +32,7 @@ def test_a_line_in_the_character_set_of_the_system(tmp_path, monkeypatch, place,
     log = LINE.format(1, name).encode(codec) + LINE.format(2, name).encode() + LINE.format(3, "bob").encode()
     users, result = _users(_session(tmp_path, monkeypatch, {LOG: log, place: setting.encode()}))
     assert users == [name, name, "bob"]
-    assert result.summary["old_lines"] == {"lines": 1, "encoding": codec, "source": place}
+    assert result.summary["old_lines"] == {"lines": 1, "encoding": codec, "source": place, "rows": 2}      # the second row has the same word
     assert any(note.startswith(unixtext.SAID + f"1, read as {codec}, the character set that {place} names") for note in result.notes)
 
 

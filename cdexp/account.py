@@ -666,7 +666,7 @@ def _rows(account: Account, result, rows, args: tuple):
             if row is _END:
                 break
             given += 1
-            yield row
+            yield account.page.marked(row) if account.page is not None else row
     finally:
         with use(account), contextlib.suppress(Stopped):
             getattr(rows, "close", lambda: None)()
@@ -696,6 +696,7 @@ def analysis(run):
         else:
             account.say_progress("")
             _none(account, result, len(result.rows))
+            result.rows = type(result.rows)(map(account.page.marked, result.rows)) if type(result.rows) in (list, tuple) else result.rows
         _indexes(account, args)
         account.tell(result)
         return result

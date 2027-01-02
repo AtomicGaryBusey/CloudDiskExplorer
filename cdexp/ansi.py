@@ -9,17 +9,22 @@ result says that this is a guess. Either way the page is that of this system: a 
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import contextvars
 import json
+import re
 import types
 
-from . import codepages, unixtext
+from . import bounded, codepages, unixtext
 
 META = "code_pages-2"               # a volume's own, kept in its index once found: a hive on a remote disk is a download
 GUESS = "cp1252"
 PAGES = {874, 932, 936, 949, 950, *range(1250, 1259), 65001}        # those that a Windows can have as its ANSI page: a value that says another is not followed
 SAID = "texts that are not in Unicode: "
+MAX_WORDS, MAX_WORD = 200_000, 1000         # words of such texts that are held to know the rows that have them, and the letters of one
+MAX_DEPTH = 20                              # lists and objects inside a row's value
+WORD = re.compile("[0-9A-Za-z_\x80-\U0010ffff]+")
 
 
 def of_volume(volume, disk, index) -> dict | None:
@@ -52,6 +57,20 @@ def of_volume(volume, disk, index) -> dict | None:
     return found
 
 
+def _words(text: str):
+    """The words of a text that have a letter outside ASCII."""
+    return () if text.isascii() else (word for word in WORD.findall(text) if not word.isascii())
+
+
+def _texts(value, depth: int = 0):
+    """The texts in a row's value, those in lists and objects too."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (dict, list, tuple)) and depth < MAX_DEPTH:
+        for one in value.values() if isinstance(value, dict) else value:
+            yield from _texts(one, depth + 1)
+
+
 _asked: contextvars.ContextVar[Page | None] = contextvars.ContextVar("cdexp_ansi_page", default=None)
 
 
@@ -61,7 +80,32 @@ class Page:
     def __init__(self, sessions):
         self.sessions = [one for one in sessions if hasattr(one, "code_pages")]
         self.texts, self._found = 0, ...
-        self.unix = unixtext.Reader(self.sessions[0].locale if len(self.sessions) == 1 and hasattr(self.sessions[0], "locale") else lambda: None)
+        self.unix = unixtext.Reader(self.sessions[0].locale if len(self.sessions) == 1 and hasattr(self.sessions[0], "locale") else lambda: None, self.heard)
+        self.words, self.rows = bounded.Table(MAX_WORDS), collections.Counter()
+
+    def heard(self, text: str, codec: str, basis: str) -> str:
+        """`text`, which was read in `codec`. Its words are held, as the rows are made from it in many ways after that."""
+        for word in _words(text):
+            if len(word) > MAX_WORD:
+                self.words.full = True
+            else:
+                self.words.put(word, (codec, basis))
+        return text
+
+    def marked(self, row):
+        """A row of the result, with `text_encoding` and `text_encoding_basis` where a word in it was read from such a text in this run."""
+        if self.words and isinstance(row, dict) and "text_encoding" not in row:
+            for text in _texts(row):
+                for word in _words(text):
+                    if word in self.words:
+                        codec, basis = self.words[word]
+                        self.rows[codec] += 1
+                        return {**row, "text_encoding": codec, "text_encoding_basis": basis}
+        return row
+
+    def of_rows(self, codec: str) -> dict:
+        """What a summary says of the rows with such words."""
+        return {"rows": self.rows[codec], **({"rows_not_whole": True} if self.words.full else {})}
 
     def found(self) -> dict | None:
         if self._found is ...:
@@ -73,7 +117,8 @@ class Page:
     def text(self, raw: bytes) -> str:
         found = self.found()
         self.texts += 1
-        return codepages.text(raw, codepages.number(found["ansi"]) if found else GUESS)
+        codec = codepages.number(found["ansi"]) if found else GUESS
+        return self.heard(codepages.text(raw, codec), codec, found["basis"] if found else "guessed")
 
     def how(self) -> tuple[str, str]:
         """(the codec, where it is from in words)."""
@@ -87,11 +132,11 @@ class Page:
 
     def tell(self, result) -> None:
         """Say it in an ops.Result: in its summary, `old_texts`, and in a note."""
-        self.unix.tell(result)
+        self.unix.tell(result, self.of_rows)
         if not self.texts:
             return
         found, (codec, why) = self.found(), self.how()
-        result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": found["basis"] if found else "guessed", "source": found and found["source"]}
+        result.summary["old_texts"] = {"texts": self.texts, "encoding": codec, "basis": found["basis"] if found else "guessed", "source": found and found["source"], **self.of_rows(codec)}
         result.notes[:] = [*(note for note in result.notes if not note.startswith(SAID)), f"{SAID}{self.texts} read as {codec}, {why}"]
 
 
