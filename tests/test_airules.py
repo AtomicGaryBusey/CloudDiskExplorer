@@ -84,9 +84,30 @@ def test_there_are_limits_for_all_accounts_together(tmp_path, monkeypatch):
 
 def test_what_a_skill_or_a_command_starts(tmp_path):
     text = "---\nname: x\nhooks:\n  Stop: a\nAllowed-Tools: Bash\n---\nsee !`git status` and\n!`ls`, not a!`b`\n"
-    rows = _rows(tmp_path, {f"{HOME}/.claude/commands/a.md": text, "/work/.claude/agents/b.md": text, f"{HOME}/.codex/prompts/c.md": "x\n---\nhooks:\n---\n !`ls`"}, "value", "note")
+    rows = _rows(tmp_path, {f"{HOME}/.claude/commands/a.md": text, "/work/.claude/agents/b.md": text.replace("!`", "`"), f"{HOME}/.codex/prompts/c.md": "x\n---\nhooks:\n---\n !`ls`"}, "value", "note")
     head = "its first lines have allowed-tools and hooks: read the file"
-    assert sorted(rows, key=str) == [("command", f"{head}; it has 2 command(s) in the form !`…`, which Claude Code runs when the file is used: read the file"), ("command", None), ("subagent", head)]
+    assert sorted(rows, key=str) == [("command", f"{head}; it has 2 command(s) in the form !`…`, which Claude Code runs when such a file is used as a command or a skill: read the file"), ("command", None), ("subagent", head)]
+
+
+@pytest.mark.parametrize("path", ["/work/.claude/commands/.github/workflows/go.md", "/work/.claude/commands/AGENTS.md", "/work/plugins/x/.claude/commands/memory/go.md"])
+def test_no_name_of_a_folder_hides_a_command(tmp_path, path):
+    (row,), _, _ = _find(tmp_path, {path: "!`ls`"})
+    assert row["note"].startswith("it has 1 command(s)") and ("memory" not in path or row["value"] == "command")
+
+
+def test_all_that_unicode_calls_ignorable_is_flagged_in_a_run():
+    """Default_Ignorable_Code_Point of Unicode 17 (DerivedCoreProperties.txt)."""
+    spans = [(0xAD, 0xAD), (0x34F, 0x34F), (0x61C, 0x61C), (0x115F, 0x1160), (0x17B4, 0x17B5), (0x180B, 0x180F), (0x200B, 0x200F), (0x202A, 0x202E), (0x2060, 0x206F), (0x3164, 0x3164),
+             (0xFE00, 0xFE0F), (0xFEFF, 0xFEFF), (0xFFA0, 0xFFA0), (0xFFF0, 0xFFF8), (0x1BCA0, 0x1BCA3), (0x1D173, 0x1D17A), (0xE0000, 0xE0FFF)]
+    missed = [hex(c) for a, b in spans for c in range(a, b + 1) if airules.hidden(f"a{chr(c) * 2}b")[0] is None]
+    assert missed == []
+
+
+def test_many_characters_each_alone_are_flagged():
+    assert airules.hidden("x\n" + "a\ufe01" * 32) == (airules.HIDDEN, 2, "32 characters in it have no width, each alone: read the file, as bytes")
+    assert airules.hidden("a\ufe01" * 31)[0] is None and airules.hidden("\u2764\ufe0f " * 99) == (None, None, None) == airules.hidden("\u845b\U000E0100" * 99)
+    for text in ("\u0645\U000E0100", "\u0645\ufe01", "\u0645\u180e", "\u845b\u180b", "\u0645\ufff0"):
+        assert airules.hidden(text)[2].startswith("1 character(s)"), ascii(text)
 
 
 def test_deleted_files_and_links_are_listed(tmp_path):

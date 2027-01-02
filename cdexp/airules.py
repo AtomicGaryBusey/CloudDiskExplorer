@@ -34,16 +34,22 @@ NAMES = {
     "claude.md": "Claude Code", "claude.local.md": "Claude Code", "agents.md": "several", "agents.override.md": "Codex", "gemini.md": "Gemini CLI", "qwen.md": "Qwen Code",
     ".cursorrules": "Cursor", ".windsurfrules": "Windsurf", ".clinerules": "Cline", ".roorules": "Roo Code", "copilot-instructions.md": "GitHub Copilot"}
 ALL_ACCOUNTS = {"claudecode", "claude-code"}            # folders of an administrator's CLAUDE.md
-PLUGIN = re.compile(r"/(?:plugins|extensions|marketplaces|installed-plugins)/", re.I)
+PLUGINS = {"plugins", "extensions", "marketplaces", "installed-plugins"}
 
 # a flag of England, Scotland or Wales is written with the same characters as hidden text
 _FLAG = re.compile("\U0001F3F4[\U000E0030-\U000E0039\U000E0061-\U000E007A]{3,6}\U000E007F")
-# what has no width, or only changes the character before it. Languages and emoji have them one by one; the pair is of emoji that are joined
-_THIN = ("\u00ad\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u2065\u206a-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\U000E0100-\U000E01EF")
+# what has no width, or only changes the character before it: with the two sets in _HIDES, all that Unicode calls Default_Ignorable_Code_Point. Languages and emoji have them one by one; the pair is of emoji that are joined
+_THIN = ("\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2060-\u2065\u206a-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
+         "\U0001BCA0-\U0001BCA3\U0001D173-\U0001D17A\U000E0100-\U000E01EF")
 _JOINED = re.compile(f"(?<![{_THIN}])\ufe0f\u200d(?![{_THIN}])")
-_HIDES = re.compile(f"[\U000E0000-\U000E007F]+|[\u202a-\u202e\u2066-\u2069]+|[{_THIN}]{{2,}}")
-# one alone: of no use anywhere, or after a Latin letter or a sign, where no language has it. The sign of a key (1, # and others) and \u00a9 and \u00ae can have one
-_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff]|(?:(?<=[\0-\u02ff])|\\A)(?!(?<=[0-9#*])\ufe0f\u20e3|(?<=[\u00a9\u00ae])[\ufe0e\ufe0f])[{_THIN}]")
+_HIDES = re.compile(f"[\U000E0000-\U000E00FF\U000E01F0-\U000E0FFF]+|[\u202a-\u202e\u2066-\u2069]+|[{_THIN}]{{2,}}")
+# one alone: of no use anywhere, or after a character that no language or sign has it with. A sign of a key (1, # and others) and \u00a9 and \u00ae can have one
+_SIGN = "(?<=[0-9#*])\ufe0f\u20e3|(?<=[\u00a9\u00ae])[\ufe0e\ufe0f]"
+_IDEOGRAPH = "\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003FFFF"
+_VARIED = f"\u1000-\u109f\u2000-\u33ff\ua840-\ua87f\U0001F000-\U0001FAFF{_IDEOGRAPH}"        # what has forms that FE00 to FE0F choose
+_ALONE = re.compile(f"[\u200b\u2060-\u2065\ufeff\ufff0-\ufff8]|(?<![\u1800-\u18af])[\u180b-\u180f]|(?<![{_IDEOGRAPH}])[\U000E0100-\U000E01EF]|(?!{_SIGN})(?<![{_VARIED}])[\ufe00-\ufe0f]"
+                    f"|(?:(?<=[\0-\u02ff])|\\A)(?!{_SIGN})[{_THIN}]")
+MANY_ALONE = 32                 # so many of them can be a message with a letter between each two
 _HEAD = re.compile(r"---[ \t]*\r?\n(.*?)^---[ \t]*\r?$", re.S | re.M)
 _IN_HEAD = re.compile(r"^(allowed-tools|hooks)[ \t]*:", re.M | re.I)
 _RUN = re.compile(r"(?:^|(?<=\s))!`[^`\n]+`")
@@ -58,7 +64,7 @@ def _what(path: str) -> tuple[str, str, int] | None:
         return NAMES[name], "rule", last - 1 if low[last - 1] in FOLDERS else last
     if not name.endswith((".md", ".mdc")):
         return None
-    skill, kinds, plugin = False, [], PLUGIN.search(path)
+    skill, kinds, plugin = False, [], False
     for at in range(last - 1, -1, -1):          # each folder of an app: a folder with such a name inside another must not hide what is there
         part = low[at]
         if part in FOLDERS:
@@ -66,6 +72,7 @@ def _what(path: str) -> tuple[str, str, int] | None:
             kind = "skill" if skill and name == "skill.md" else kinds[0 if plugin else -1] if kinds else "rule" if part == ".clinerules" else None
             if kind:
                 return "Antigravity" if part == ".gemini" and low[at + 1].startswith("antigravity") else FOLDERS[part], kind, at
+        plugin |= part in PLUGINS
         if kind := KINDS.get("rules" if part.startswith("rules-") else part):
             skill |= kind == "skill"
             kinds += [kind] if kind != "skill" else []
@@ -83,17 +90,19 @@ def hidden(text: str) -> tuple[str | None, int | None, str | None]:
     if count:
         return HIDDEN, text.count("\n", 0, first) + 1, f"{count} characters in it are not shown by an editor: read the file, as bytes"
     alone = sum(1 for _ in _ALONE.finditer(plain))
+    if alone >= MANY_ALONE:
+        return HIDDEN, text.count("\n", 0, _ALONE.search(plain).start()) + 1, f"{alone} characters in it have no width, each alone: read the file, as bytes"
     return None, None, f"{alone} character(s) in it without a width, each alone: a text that was copied often has some" if alone else None
 
 
-def _said(app: str, kind: str, text: str) -> list[str]:
-    """What a file starts or allows, by its form."""
+def _said(path: str, text: str) -> list[str]:
+    """What a file starts or allows, by its form. It does not go by the kind in the row: a folder can have a name that two kinds or two apps have."""
     said = []
     head = _HEAD.match(text.removeprefix("\ufeff"))
     if head and (names := sorted({m[1].lower() for m in _IN_HEAD.finditer(head[1])})):
         said.append(f"its first lines have {' and '.join(names)}: read the file")
-    if app == "Claude Code" and kind in ("command", "skill") and (runs := sum(1 for _ in _RUN.finditer(text))):
-        said.append(f"it has {runs} command(s) in the form !`…`, which Claude Code runs when the file is used: read the file")
+    if "/.claude/" in path.lower() and (runs := sum(1 for _ in _RUN.finditer(text))):
+        said.append(f"it has {runs} command(s) in the form !`…`, which Claude Code runs when such a file is used as a command or a skill: read the file")
     return said
 
 
@@ -156,11 +165,11 @@ def find(index, read, finder, notes) -> tuple[list[dict], Counter]:
                 texts = _decoded(bytes(data))
                 flag, line, note = max(map(hidden, texts), key=lambda one: (one[0] is not None, one[2] is not None))
                 said += [note] if note else []
-                said += dict.fromkeys(one for text in texts for one in _said(app, kind, text))
+                said += dict.fromkeys(one for text in texts for one in _said(path, text))
                 count["hidden"] += flag is not None
             parts = path.split("/")
             base = "/".join(parts[:at])
-            scope = ("plugin" if PLUGIN.search(path) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
+            scope = ("plugin" if PLUGINS.intersection(map(str.lower, parts[:-1])) else "all accounts" if user is None and parts[at - 1].lower() in ALL_ACCOUNTS else
                      "account" if finder._home(base) else "project")
             rows.append({"application": app, "kind": "instructions", "user": user, "scope": scope, "project": (base or "/") if scope == "project" else None, "event": None,
                          "name": parts[-2] if kind == "skill" else parts[-1], "command": None, "address": None, "variables": None, "value": kind, "flag": flag, "path": path,
