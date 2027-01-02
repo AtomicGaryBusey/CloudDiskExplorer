@@ -158,6 +158,8 @@ Most commands take a `DISK` argument. It can be:
 | A URL | `http://` or `https://`, also signed URLs of Azure, Amazon S3, and Google Cloud Storage. The server must answer range requests |
 | `-` | The URL from the `CDEXP_URL` environment variable |
 
+The signature, the access key ID, and the other parts of a signed URL that give access do not go into messages, logs, or the name of the cache.
+
 If a saved value is `@/path/to/file`, cdexp reads the URL from that file each time, so a renewed SAS is used at once.
 
 For disks that need more than one file, or a special way to open:
@@ -205,6 +207,8 @@ cdexp add vm "parents:https://acct.blob.core.windows.net/vms/?SAS#child-blob"   
 cdexp add vm "chain:checkpoint.avhdx+vm.vhdx"                  # paths, URLs or saved names, child first
 cdexp add vm "chain:child-blob+parent-blob"
 ```
+
+A chain can have 64 disks at most. cdexp refuses a longer one, and one in which a disk comes again.
 
 **A parent that does not match what the child recorded is refused**: it was changed after the child was made, or it is
 another disk.
