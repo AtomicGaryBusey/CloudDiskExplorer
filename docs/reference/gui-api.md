@@ -1068,6 +1068,11 @@ disk lasts until the server stops or you remove it. Use this for a URL from a pa
 
 Opens the disk, if it is not open, and returns its layout. The first call reads the partition table and file system headers.
 
+> **Warning.** In version 0.1.2 and earlier, if another program gives a saved name to another image while the server runs (for
+> example `cdexp remove` and `cdexp add`), `GET /api/disks` shows the new image, but every read is still from the earlier one. No
+> response says so. Use a new name for each image. If a name was given to another image, start the server again, and make again
+> all the results that you made after the change.
+
 | Query parameter | Default | Meaning |
 |---|---|---|
 | `refresh` | `0` | `1`: read the source again, reopen the disk if it changed (not while an index or export job runs on it), and list the volumes again. Use it after `azure renew`, `add`, or `unlock` |

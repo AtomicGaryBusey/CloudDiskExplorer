@@ -366,6 +366,13 @@ true for an exFAT time that was recorded without an offset.
 3. In **SAS URL or path**, type one of the sources below.
 4. Click **Add**.
 
+> **Warning. Use a new name for each image.** Do not give a saved name to another image in the terminal while `cdexp gui` runs
+> (`cdexp remove` and `cdexp add`, or `cdexp add` with the same name). In version 0.1.2 and earlier, the list then shows the new
+> image, but the files that you see, hash and export are those of the earlier image. No message tells you.
+>
+> If you did this, stop `cdexp gui` and start it again. To close the browser window is not enough. Then make again all the
+> results that you made after the change.
+
 **Disk images and archives on this computer:**
 
 - The path of a local image: raw, VHD (fixed, dynamic or differencing), VHDX, ISO/UDF, a raw CD image (BIN, MDF, NRG,

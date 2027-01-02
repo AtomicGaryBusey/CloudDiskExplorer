@@ -889,6 +889,9 @@ Saves a disk under a short name, so you can use the name in other commands.
 cdexp add NAME URL
 ```
 
+> **Warning.** Use a new name for each image. If `cdexp gui` runs while you give a saved name to another image, it continues to
+> read the earlier image and does not tell you. See [Adding a disk](gui.md#adding-a-disk). The other commands are not affected.
+
 #### Examples of add
 
 ```sh
