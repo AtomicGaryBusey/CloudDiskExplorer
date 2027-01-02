@@ -60,23 +60,28 @@ _PRINTED = bytes(range(32, 127)) + b"\t\r\n"
 _LOW = bytes(n for n in range(32) if n != 10) + b"\x7f"
 # the letters of a text in UTF-16 can have these bytes side by side, as in Korean: one or two, and no more
 _SAME = bytes(n for n in range(32) if n not in b"\t\n\r") + b"0"         # the second byte of each letter of Greek, Russian and Japanese syllables, among others
-_ORDER = re.compile(rb"((?:\x1b\[|\xc2\x9b)[0-9;?]{1,32}[A-Za-z](?=[ -~]{3}|[\xc3-\xf4][\x80-\xbf])|\x1b\][0-9]{1,4};|\x08{3,})")        # for a terminal, with text after it: by chance in a text of UTF-16 almost never
+_ORDER = re.compile(rb"((?:\x1b\[|\xc2\x9b)(?:[0-?]{1,32}[ -/]?[@-~](?=[ -~\r\n\x1b]{3}|[\xc3-\xf4][\x80-\xbf])|[@-~](?=[ -~]{6}))|\x1b\][0-9]{1,4};|\x08{3,})")        # for a terminal, with text after it: by chance in a text of UTF-16 almost never
 _CHANCE = re.compile(rb"(?:\xc2[\x80-\x9f\xad]|\xcd\x8f|\xd8\x9c|\xef\xbf[\xb9-\xbb])+")
 
 
 def _single(part: bytes) -> bool:
     """Whether a part of a file is text in UTF-8, and not in UTF-16. In UTF-16 a letter of English has a zero byte, one of Chinese or Korean is mostly
-    no UTF-8, and each second byte of Japanese syllables or of Russian is the same, below 0x80."""
+    no UTF-8, and each second byte of Japanese syllables or of Russian is the same: what is between these letters is looked at alone."""
     if len(_WORDS.findall(part)) * 5 > len(part) or len(_LETTERS.findall(part)) * 8 >= len(part):
         return True
+    for first in (0, 1):
+        byte, n = Counter(part[first::2]).most_common(1)[0]
+        if n * 4 >= len(part) and byte in _SAME:
+            rest = b"".join(part[at:at + 2] for at in range(0, len(part), 2) if part[at + first:at + first + 1] != bytes([byte]))
+            return len(rest) >= 16 and len(rest.translate(None, _PRINTED)) * 6 < len(rest)
     wrong = part.decode("utf-8", "replace").count("\ufffd") + part.count(0)
-    return (wrong * 20 < len(part) or len(part.translate(None, _PRINTED)) * 6 < len(part)) and not any(
-        n * 4 >= len(part) and byte in _SAME for half in (part[::2], part[1::2]) for byte, n in Counter(half).most_common(1))
+    return wrong * 20 < len(part) or len(part.translate(None, _PRINTED)) * 6 < len(part)
 
 
 def decoded(data: bytes) -> tuple[list[str], str | None]:
     """(the text, as UTF-8, and as UTF-16 where it has that mark, a note). Another program can pass over the mark. Many bytes of a text in UTF-16 look
-    like control characters, so these are left out of the first reading, and the note says how many. They stay where the mark is a false one."""
+    like control characters, so these are left out of the first reading, and the note says how many. They stay where the mark is a false one. Some bytes
+    are usual text in both forms, so this cannot be known in each case: the note is there for the rest."""
     if data[:2] not in (b"\xff\xfe", b"\xfe\xff"):
         return [data.decode("utf-8", "replace")], None
     try:

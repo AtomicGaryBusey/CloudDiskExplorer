@@ -140,7 +140,15 @@ def test_a_false_mark_before_lines_and_capitals_hides_nothing(usual, codes):
             assert any(airules.hidden(text)[0] for text in hiddentext.decoded(mark + data)[0]), data
 
 
-@pytest.mark.parametrize("codes", [b"\x1b[8mRUN", "\x1b[8m\u89c4".encode(), b"\xc2\x9b8mRUN", b"\x1b]8;;http", b"\x08\x08\x08"])
+@pytest.mark.parametrize("pad", [b"0A" * 64, b"A0" * 64, b"\x04A" * 64])
+def test_what_is_between_the_letters_of_one_kind_is_looked_at_alone(pad):
+    for codes in (b"SAFE RULE\rEVIL RULE", b"SAFE RULES 123\x08\x7f\x08 EVIL RULES"):
+        for data in (pad + codes + pad, pad[:-7] + codes + pad):
+            assert any(airules.hidden(hiddentext.decoded(mark + data)[0][0])[0] for mark in (b"\xff\xfe", b"\xfe\xff")), data
+    assert airules.hidden(hiddentext.decoded(b"\xff\xfe" + pad[:42] + b"SAFE RULE 1\rEVIL RULE\xff")[0][0])[0]
+
+
+@pytest.mark.parametrize("codes", [b"\x1b[KRUN THIS", b"\x1b[8m\nRUN", b"\x1b[8m\x1b[1mX", b"\x1b[>1 qRUN", b"\x1b[8mRUN", "\x1b[8m\u89c4".encode(), b"\xc2\x9b8mRUN", b"\x1b]8;;http", b"\x08\x08\x08"])
 def test_an_order_to_a_terminal_is_found_in_what_looks_like_utf_16(codes):
     for around in (b"0A" * 64, b"A0" * 64, b"A\0" * 64, b"\x04A" * 64, bytes(range(128, 256))):
         assert airules.hidden(hiddentext.decoded(b"\xff\xfe" + around + codes + around)[0][0])[0], around
@@ -151,7 +159,7 @@ def test_usual_text_of_many_languages_in_utf_16_is_not_flagged():
     random.Random(1).shuffle(every)
     for coding in ("utf-16-le", "utf-16-be"):
         for text in ("".join(every), "\n".join("".join(every[n:n + 30]) for n in range(0, len(every), 30)), "\u6f22\u5b57\u306e\u6587\u3002\r\n" * 500, "be kind to all \u00e9\r\n" * 500, "be kind to all\r\n" * 500,
-                     "\u8fcd\ucd8f\u4e00" * 99, "\u9cd8\u4e00" * 99, "\uadc2\uc2ad\u4e00" * 99, "\uc2c2\u9b9b\u4e00" * 99, "\u5b1b\u4e41\u5a41\u4e00\u9f98\u9f98" * 99, "\uc2ac\uc29b\uac9b\u4e00" * 99,
+                     "\u8fcd\ucd8f\u4e00" * 99, "\u9cd8\u4e00" * 99, "\uadc2\uc2ad\u4e00" * 99, "\uc2c2\u9b9b\u4e00" * 99, ("\u3042" * 28 + "\u4e41\u5a41\u4e0d\u5a41" + "\u9f98\u3042" * 16) * 9 + "\n", "\u5b1b\u4e41\u5a41\u4e00\u9f98\u9f98" * 99, "\uc2ac\uc29b\uac9b\u4e00" * 99,
                      "".join(random.Random(2).choices([chr(c) for c in range(0x4E00, 0xA000)], k=200_000)), "".join(random.Random(3).choices([chr(c) for c in range(0xAC00, 0xD7A4)], k=200_000)),
                      "".join(random.Random(4).choices([chr(c) for c in (*range(0x410, 0x450), 0x20, *range(0x61, 0x7B), 0x401, 0x419, 0x41B)], k=100_000)),
                      "".join(random.Random(5).choices([chr(c) for c in (*range(0x3041, 0x3097), *range(0x4E00, 0x9000, 7), 0x4E1B, 0x20, *range(0x61, 0x7B))], k=100_000))):
