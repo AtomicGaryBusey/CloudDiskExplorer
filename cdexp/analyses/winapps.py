@@ -355,7 +355,7 @@ def run_forte_agent(session, opts, log) -> Result:
     GROUPS.DAT beside it), its account, the newsgroups subscribed to with their article stores, and the full articles
     kept (forteagent.py; the MCP server's round r1204, ask 3). Agent's formats are not published: the subscribed flag is
     an inference, said in the notes."""
-    from .. import forteagent
+    from .. import ansi, forteagent
 
     index = session.index
     notes, unread = [], []      # unread: of the notes, those that leave something unread
@@ -384,7 +384,7 @@ def run_forte_agent(session, opts, log) -> Result:
                     return None
             log(f"reading Forté Agent's files in {folder}")
             ini = read("AGENT.INI")
-            who = forteagent.account(ini.decode("latin-1")) if ini else {}
+            who = forteagent.account(ansi.text(ini)) if ini else {}
             if who:
                 counts["accounts"] += 1
                 # in the summary and a note too, not only a row among the articles (the MCP server's round r1220:
@@ -448,14 +448,14 @@ def run_forte_agent(session, opts, log) -> Result:
                     "articles": len(found) if seen is None else seen[3], "note": note}
                 for article in found:
                     counts["articles"] += 1
-                    mine = bool(own) and own in (article["from"] or "").lower()
+                    mine = bool(own) and own == article["address"].lower()
                     counts["from_this_account"] += mine
                     yield dict.fromkeys(FORTE_COLUMNS) | {
                         "folder": folder, "kind": "article", "group": article["group"] or group["name"],
                         "subscribed": group["subscribed"], "store": f"{group['store']}.DAT",
                         "name": article["from"], "subject": article["subject"], "date": article["date"],
                         "message_id": article["message_id"], "newsgroups": article["newsgroups"],
-                        "newsreader": article["newsreader"], "body": article["body"],
+                        "newsreader": article["newsreader"], "body": article["body"], "note": article["note"],
                         "from_this_account": mine}
         result.summary.update(folders=len(folders), account_details=accounts, **counts)
         for one in accounts:

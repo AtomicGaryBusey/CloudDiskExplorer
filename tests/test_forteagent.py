@@ -65,11 +65,8 @@ def test_the_account_groups_and_articles():
     assert forteagent.groups(b"\xff" * 16, b"short") == []                               # an offset past the names
 
 
-def test_the_command(tmp_path, monkeypatch):
+def _command(tmp_path, monkeypatch, contents, **session):
     folder = "/Program Files/Agent/Data"
-    idx, dat = _groups(ENTRIES)
-    contents = {"AGENT.INI": INI.encode(), "GROUPS.IDX": idx, "GROUPS.DAT": dat,
-                "00000158.DAT": b"\x00" * 64 + ARTICLE + MINE, "0000168F.DAT": b"\x00\x01overview\x00" * 30}
     rows = [("/", None, "", "dir", 0, 1, 0), ("/Program Files", "/", "Program Files", "dir", 0, 2, 0),
             ("/Program Files/Agent", "/Program Files", "Agent", "dir", 0, 3, 0), (folder, "/Program Files/Agent",
                                                                                   "Data", "dir", 0, 4, 0)]
@@ -80,9 +77,27 @@ def test_the_command(tmp_path, monkeypatch):
     ix._insert(rows)
     ix._finish({})
     monkeypatch.setattr(files, "stream", lambda volume, disk, row, **_: iter([contents[row["name"]]]))
-    session = types.SimpleNamespace(index=ix, volume=None, disk=None)
-    result = ops.run_forte_agent(session, types.SimpleNamespace(), lambda m: None)
-    found = list(result.rows)
+    result = ops.run_forte_agent(types.SimpleNamespace(index=ix, volume=None, disk=None, **session), types.SimpleNamespace(), lambda m: None)
+    return list(result.rows), result
+
+
+def test_the_command_in_another_character_set(tmp_path, monkeypatch):
+    idx, dat = _groups(ENTRIES)
+    near = MINE.replace(b"Mr Evil <whoknowsme@example.net>", b'"whoknowsme@example.net" <other@example.org>').replace(b"<1@", b"<2@")
+    found, result = _command(tmp_path, monkeypatch, {"AGENT.INI": INI.replace("Mr Evil", "Иван").encode("cp1251"), "GROUPS.IDX": idx, "GROUPS.DAT": dat,
+                                                     "00000158.DAT": MINE.replace(b"hello", b"h\xe9llo") + near},
+                             code_pages=lambda: {"ansi": 1251, "source": "/SYSTEM"})
+    assert next(r["name"] for r in found if r["kind"] == "account") == "Иван" and result.summary["old_texts"]["encoding"] == "cp1251"
+    first, second = (r for r in found if r["kind"] == "article")
+    assert first["body"] == "héllo" and "which is a guess" in first["note"] and second["note"] is None
+    assert first["from_this_account"] and not second["from_this_account"]           # the address is another's, whatever the name says
+
+
+def test_the_command(tmp_path, monkeypatch):
+    idx, dat = _groups(ENTRIES)
+    found, result = _command(tmp_path, monkeypatch, {
+        "AGENT.INI": INI.encode(), "GROUPS.IDX": idx, "GROUPS.DAT": dat,
+        "00000158.DAT": b"\x00" * 64 + ARTICLE + MINE, "0000168F.DAT": b"\x00\x01overview\x00" * 30})
     account = next(r for r in found if r["kind"] == "account")
     assert account["server"] == "news news.example.net, port 119, mail smtp.example.net"
     assert account["note"].startswith("saved: Password") and "84106D94696F" not in str(found)
@@ -190,3 +205,29 @@ def test_a_stray_header_line_does_not_cost_the_next_article_its_author():
             b"Subject: the drop\nMessage-ID: <9@x>\nNewsgroups: alt.test\n\nmeet at noon\n")
     (article,) = forteagent.articles(data)
     assert (article["from"], article["message_id"], article["body"]) == ("spy@example.org", "<9@x>", "meet at noon")
+
+
+def _article(headers: bytes, body: bytes):
+    found, = forteagent.articles(b"From: " + headers + b"\r\nMessage-ID: <1@x>\r\nDate: Wed, 25 Aug 2004 10:00:00 -0500\r\n\r\n" + body + b"\r\n\x00\x01" + b"more")
+    return found
+
+
+def test_an_article_in_its_own_character_set():
+    russian, japanese = "Привет, мир", "議事録です"
+    plain = b"Content-Type: text/plain; charset="
+    found = _article("Иван <i@example.net>\r\nSubject: =?koi8-r?B?8NLJ18XU?=\r\n".encode("koi8-r") + plain + b'"koi8-r"', russian.encode("koi8-r"))
+    assert (found["from"], found["subject"], found["body"], found["note"]) == ("Иван <i@example.net>", "Привет", russian, None)
+    assert _article(b"a <a@x>\r\n" + plain + b"iso-2022-jp", japanese.encode("iso2022_jp"))["body"] == japanese
+    assert _article(b"a <a@x>\r\n" + plain + b"utf-8\r\nContent-Transfer-Encoding: quoted-printable", b"caf=C3=A9 =\r\nnoir")["body"] == "café noir"
+    assert _article(b"a <a@x>\r\n" + plain + b"utf-8\r\nContent-Transfer-Encoding: base64", b"0J/RgNC40LLQtdGC")["body"] == "Привет"
+    guess = _article(b"a <a@x>\r\nSubject: s", "été".encode("cp1252"))
+    assert guess["body"] == "été" and "which is a guess" in guess["note"]
+    assert _article(b"a <a@x>\r\nSubject: s", "été".encode())["body"] == "été"
+    assert _article(b"a <a@x>\r\nSubject: s", b"one\x1bcut")["body"] == "one"               # ESC alone is of a record, not of text
+    assert forteagent.groups(*_groups([("fido7.русский", 0x95, 1)]))[0]["name"] == "fido7.русский"
+
+
+def test_the_account_s_own_address_is_the_sender_s_not_a_word_of_the_name():
+    assert _article(b'"me@example.net" <other@example.org>\r\nSubject: s', b"x")["address"] == "other@example.org"
+    assert _article(b"=?utf-8?Q?me=40example.net?= <other@example.org>\r\nSubject: s", b"x")["address"] == "other@example.org"
+    assert _article(b"me@example.net (Me)\r\nSubject: s", b"x")["address"] == "me@example.net"

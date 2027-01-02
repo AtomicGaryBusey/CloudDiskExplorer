@@ -22,7 +22,10 @@ articles a store, MAX_BODY characters of a body.
 from __future__ import annotations
 
 import configparser
+import quopri
 import re
+
+from . import codepages, mbox
 
 MAX_GROUPS = 1_000_000
 MAX_ARTICLES = 100_000
@@ -33,7 +36,8 @@ MAX_HEADER = 4096               # characters of one header value
 SUBSCRIBED = 0x80
 FOLDER = 0x08
 HEADER_LINE = re.compile(rb"^([A-Za-z][A-Za-z0-9-]{0,63}): ?(.*)$")
-BINARY = re.compile(rb"[\x00-\x08\x0e-\x1f]")
+BINARY = re.compile(rb"[\x00-\x08\x0e-\x1a\x1c-\x1f]|\x1b(?![$(])")        # (ESC $ and ESC ( begin letters of Japanese and Korean text)
+CHARSET = re.compile(r"""charset\s{0,9}=\s{0,9}["']?([A-Za-z0-9_.:-]{1,64})""", re.IGNORECASE)
 
 
 def account(ini_text: str) -> dict:
@@ -69,12 +73,22 @@ def groups(idx: bytes, dat: bytes) -> list[dict]:
         length = r[11]
         if offset + length > len(dat) or not length:
             continue
-        name = dat[offset:offset + length].decode("latin-1")
+        name = codepages.guessed(dat[offset:offset + length])[0]
         gid = r[8] | r[9] << 8 | r[10] << 16
         out.append({"name": "".join(c if c.isprintable() else "?" for c in name), "flags": r[3],
                     "subscribed": bool(r[3] & SUBSCRIBED) and not r[3] & FOLDER, "folder": bool(r[3] & FOLDER),
                     "order": int.from_bytes(r[4:8], "little"), "id": gid, "store": f"{gid:08X}"})
     return out
+
+
+def _body(data: bytes, how: str | None, label: str | None, html: bool) -> tuple[str, str | None]:
+    """codepages.body of the text of an article, which can be stored in an encoding for the way (quoted-printable or base64)."""
+    how = (how or "").strip().lower()
+    if how == "quoted-printable":
+        data = quopri.decodestring(data)
+    elif how == "base64":
+        data = mbox._unbased(data.decode("ascii", "surrogateescape"), codepages.codec(label) or "utf-8")
+    return codepages.body(data, label, html)
 
 
 def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
@@ -104,10 +118,10 @@ def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
             match = HEADER_LINE.match(text)
             if match:
                 last = match.group(1).decode("latin-1").lower()
-                headers.setdefault(last, match.group(2).decode("latin-1", "replace").strip()[:MAX_HEADER])
+                headers.setdefault(last, match.group(2).decode("ascii", "surrogateescape").strip()[:MAX_HEADER])
             elif text[:1] in (b" ", b"\t") and last:
                 if len(headers[last]) < MAX_HEADER:     # a folded value, up to its cap
-                    headers[last] = (headers[last] + " " + text.strip().decode("latin-1", "replace"))[:MAX_HEADER]
+                    headers[last] = (headers[last] + " " + text.strip().decode("ascii", "surrogateescape"))[:MAX_HEADER]
             else:
                 break
             j += 1
@@ -128,8 +142,15 @@ def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
             body.append(chunk[:MAX_BODY])
             size += min(len(chunk), MAX_BODY) + 1
             k += 1
-        text = b"\n".join(body).decode("latin-1", "replace").strip()
-        out.append({"from": headers.get("from"), "subject": headers.get("subject"), "date": headers.get("date"),
+        kind = headers.get("content-type") or ""
+        label = found[1] if (found := CHARSET.search(kind)) else None
+        charset = codepages.codec(label)
+        text, guess = _body(b"\n".join(body), headers.get("content-transfer-encoding"), label, "html" in kind.lower())
+        text = text.strip()
+        stored = codepages.unescaped(headers.get("from") or "", charset)
+        headers = {name: codepages.words(codepages.unescaped(value, charset)) for name, value in headers.items()}
+        out.append({"from": headers.get("from"), "address": mbox._sender_address(mbox._addresses(stored), stored), "note": guess,
+                    "subject": headers.get("subject"), "date": headers.get("date"),
                     "message_id": headers.get("message-id"), "newsgroups": headers.get("newsgroups"),
                     "group": headers.get("x-agent-group"), "lines": headers.get("lines"),
                     "newsreader": headers.get("x-newsreader") or headers.get("user-agent"),

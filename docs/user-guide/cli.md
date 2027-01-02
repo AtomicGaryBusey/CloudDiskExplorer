@@ -3195,6 +3195,8 @@ cdexp forte-agent web01
 | Folder | Trash, and Outbox or Sent when kept |
 | Article | Sender, subject, date, newsgroups, start of the text, and if it came from the account |
 
+An article is read in the character set that it names. If it names none, `note` says when the one that cdexp used is a guess.
+
 The formats of Agent are not published. cdexp works them out from one version, so `subscribed` is an inference.
 
 ### google-drive
