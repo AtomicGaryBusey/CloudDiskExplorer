@@ -39,7 +39,7 @@ class Source(NamedTuple):
     app: str
     tail: str                   # the end of the path: `/` between names, `*` in the last one
     scope: str | None = None    # None: an account's or a project's, by the folder that it is in
-    inside: str | None = None   # a part that the path must have, for a file with a common name
+    inside: str | None = None   # a part that the path must have, for a file with a common name; written as the app writes it: `collect` goes by it on ext
 
 
 S = Source
@@ -70,7 +70,7 @@ SOURCES = (
     S("GitHub Copilot CLI", "github-copilot/managed-settings.json", ALL), S("GitHub Copilot CLI", "GitHubCopilot/managed-settings.json", ALL),
     S("GitHub Copilot CLI", "policy.d/*.json", ALL, "copilot/"),
     S("Visual Studio Code", "Code/User/mcp.json"), S("Visual Studio Code", "Code/User/settings.json"), S("Visual Studio Code", ".vscode/mcp.json"),
-    S("Visual Studio Code", ".vscode/settings.json"), S("Visual Studio Code", "profiles/*/mcp.json", None, "/code/user/"),
+    S("Visual Studio Code", ".vscode/settings.json"), S("Visual Studio Code", "profiles/*/mcp.json", None, "/Code/User/"),
     S("LM Studio", ".lmstudio/mcp.json"), S("Bionic", ".lmstudio/apps/bionic/.internal/ng-mcp.json"),
     S("Cline", "cline_mcp_settings.json"), S("Roo Code", "mcp_settings.json", None, "rooveterinaryinc."), S("Roo Code", ".roo/mcp.json"),
     S("OpenCode", ".config/opencode/opencode.json"), S("OpenCode", ".config/opencode/opencode.jsonc"), S("OpenCode", "opencode.json", PROJECT), S("OpenCode", "opencode.jsonc", PROJECT),
@@ -472,7 +472,7 @@ def _sources(index, source: Source):
         asked = [like(name), last, "%/" + like(above) if above else "%"]
     found = bounded.Capped(MAX_FILES)
     for row in index.db.execute(query + " ORDER BY deleted, length(path), path", asked):
-        if source.inside is None or source.inside in row["path"].lower():
+        if source.inside is None or source.inside.lower() in row["path"].lower():
             found.add(row)
     return found
 

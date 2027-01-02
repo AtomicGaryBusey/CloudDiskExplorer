@@ -53,9 +53,16 @@ def test_each_settings_file_is_taken_in_a_project_too(tmp_path, source):
                                   f"{HOME}/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/mcp_settings.json"])
 def test_a_settings_file_with_a_common_name_is_taken_at_its_places_alone(tmp_path, path):
     """The engineering review's finding of 2027-01-02: `ai-settings` read these, and the set left them out."""
-    assert any(fnmatch.fnmatch(path, "*/" + source.tail) and source.inside and source.inside in path.lower() for source in aisettings.SOURCES)
+    assert any(fnmatch.fnmatch(path, "*/" + source.tail) and source.inside and source.inside.lower() in path.lower() for source in aisettings.SOURCES)
     name = path.rpartition("/")[2]
     assert _collect(tmp_path, [path, f"/work/policy.d/{name}", f"/work/{name}x", f"/other/profiles/one/{name}", f"/work/settings/{name}x"])[0] == [path]
+
+
+@pytest.mark.parametrize("path", ["/etc/github-copilot/policy.d/one.json", "/home/ann/.config/Code/User/profiles/one/mcp.json", "/home/ann/.claude/plugins/p/hooks/hooks.json",
+                                  "/home/ann/.codex/plugins/p/hooks/hooks.json", "/home/ann/.config/Code/User/globalStorage/rooveterinaryinc.roo-cline/mcp_settings.json"])
+def test_and_on_ext_where_capital_letters_count(tmp_path, path):
+    """The commit's security review: a part written in small letters alone is in no path of Visual Studio Code there."""
+    assert _collect(tmp_path, [path], fs_type="ext")[0] == [path]
 
 
 def test_a_stream_that_is_not_there_does_not_hide_a_key(tmp_path, monkeypatch):
