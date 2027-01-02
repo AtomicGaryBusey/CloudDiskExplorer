@@ -98,7 +98,8 @@ with the reason.
 
 Decrypted with a password the investigator supplies (`cdexp unlock`, `cdexp/archive/crypto.py`): zip
 ZipCrypto (the 12-byte header's check byte tests the password; the key state is kept every 1 MiB so reads can
-jump), WinZip AES AE-1 and AE-2 (PBKDF2-HMAC-SHA1, AES in counter mode with WinZip's little-endian counter,
+jump; a password that is not ASCII is tried in UTF-8 and in some 30 code pages, as Windows Explorer writes it in the DOS page of its system, and where the one byte fits for
+several of these forms, the member's CRC-32 tells which is right), WinZip AES AE-1 and AE-2 (PBKDF2-HMAC-SHA1, AES in counter mode with WinZip's little-endian counter,
 the 2-byte password check, and for AE-2, which stores no CRC-32, the HMAC-SHA1 checked by `check-archive`), PKWARE
 strong encryption with AES (APPNOTE 7.2-7.3: the decryption header; master key DeriveKey(SHA-1(password)), which
 decrypts the random data, PKCS#7 padded, so a wrong password shows; file key DeriveKey(SHA-1(IV + random data));

@@ -1708,3 +1708,65 @@ def test_a_sources_name_is_the_last_part_of_its_path_on_windows_too(monkeypatch)
     assert parts.ConcatDisk([Held()] * 2, [r"/share/a\b.001", "x"], inside=True).describe() == r"split into 2 parts (a\b.001 ...)"
     assert file_name(r"inner:C:\case\e.dd#1:/share/a\b?.001") == r"a\b?.001"
     assert file_name("inner:https://host/e.zip?sig=ab/cd#1") == "e.zip"        # no part of a signature
+
+
+def _traditional(password: bytes, contents: bytes, method: int, salt: bytes = bytes(11)) -> bytes:
+    """A zip with one member in ZipCrypto, as a program makes it that writes the password in the code page of its system."""
+    from cdexp.archive.crypto import _Keys
+
+    crc, packed = zlib.crc32(contents), contents
+    if method == 8:
+        deflater = zlib.compressobj(wbits=-15)
+        packed = deflater.compress(contents) + deflater.flush()
+    plain, keys, out = salt + bytes([crc >> 24]) + packed, _Keys(password), bytearray()
+    for byte in plain:                      # decrypting a guess of 0 gives the key's byte, and the keys then go on with the plain one
+        stream = keys.copy().decrypt(b"\0")[0]
+        out.append(byte ^ stream)
+        keys.decrypt(bytes([byte ^ stream]))
+    head = struct.pack("<HHHHHIIIHH", 20, 1, method, 0, 33, crc, len(out), len(contents), 5, 0)
+    local = b"PK\x03\x04" + head + b"a.txt" + bytes(out)
+    central = b"PK\x01\x02" + struct.pack("<H", 20) + head + struct.pack("<HHHII", 0, 0, 0, 0, 0) + b"a.txt"
+    return local + central + b"PK\x05\x06" + struct.pack("<HHHHIIH", 0, 0, 1, 1, len(central), len(local), 0)
+
+
+@pytest.mark.parametrize(("password", "page"), [
+    ("\u043f\u0430\u0440\u043e\u043b\u044c", "cp866"), ("\u043f\u0430\u0440\u043e\u043b\u044c", "cp1251"), ("\u043f\u0430\u0440\u043e\u043b\u044c", "koi8-r"), ("za\u017c\u00f3\u0142\u0107", "cp852"), ("za\u017c\u00f3\u0142\u0107", "cp1250"),
+    ("\u65e5\u672c\u8a9e", "cp932"), ("\u5bc6\u7801", "gbk"), ("\ube44\ubc00\ubc88\ud638", "cp949"), ("\u03ba\u03c9\u03b4\u03b9\u03ba\u03cc\u03c2", "cp737"), ("caf\u00e9", "cp850"), ("caf\u00e9", "cp1252"), ("cafe\u0301", "utf-8"), ("\u20ac5", "cp1252")])
+def test_a_password_is_tried_in_the_code_page_of_the_system_that_wrote_the_zip(tmp_path, password, page):
+    """Windows Explorer writes it in the DOS code page and WinZip in that of Windows: the right password of a Russian zip was called wrong."""
+    import unicodedata
+
+    for typed in {password, unicodedata.normalize("NFC", password), unicodedata.normalize("NFD", password)}:          # a Mac can give a letter and its accent apart
+        for method, contents in ((0, b"stored text"), (8, b"text, " * 50)):
+            fs = open_archive(io.BytesIO(_traditional(password.encode(page), contents, method)), password=typed)
+            assert fs.open(fs.lookup("/a.txt")).read() == contents, method
+
+
+@pytest.mark.parametrize("method", [0, 8])
+def test_of_two_forms_that_pass_the_check_of_one_byte_the_contents_tell_the_right_one(method):
+    """That byte is right by chance in 1 of 256 wrong passwords: the first form that passed was taken, and its text was noise."""
+    from cdexp.archive.crypto import ZipCryptoStream
+
+    password, found = "\u043f\u0430\u0440\u043e\u043b\u044c", 0
+    for n in range(4000):
+        contents = b"text %d, " % n * 9
+        data = _traditional(password.encode("cp1251"), contents, method, random.Random(n).randbytes(11))
+        start, crc = 35, zlib.crc32(contents)
+        try:
+            ZipCryptoStream(io.BytesIO(data), start, 60, password.encode("cp866"), crc >> 24)         # cp866 is tried before cp1251
+        except ArchiveError:
+            continue
+        found += 1
+        fs = open_archive(io.BytesIO(data), password=password)
+        assert fs.open(fs.lookup("/a.txt")).read() == contents
+        if found == 3:
+            break
+    assert found
+
+
+def test_a_password_of_usual_letters_has_one_form():
+    from cdexp import codepages
+
+    assert codepages.password_forms("infected") == [b"infected"]
+    forms = codepages.password_forms("\u043f\u0430\u0440\u043e\u043b\u044c")
+    assert forms[0] == "\u043f\u0430\u0440\u043e\u043b\u044c".encode() and len(forms) == len(set(forms)) < 25

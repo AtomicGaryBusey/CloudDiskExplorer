@@ -23,6 +23,7 @@ import stat
 import struct
 import zlib
 
+from .. import codepages
 from . import UNDER_ENCRYPTION, ArchiveError, ArchiveFS, Member, _visible, dos_time, filetime
 from .stream import Decompressed, bzip2, deflate, lzma1_filter, lzma_raw, xz, zstd
 
@@ -41,6 +42,7 @@ RECORD_SEARCHED = 1 << 20       # how far after a record the next one is looked 
 NOT_IN_THEM = ("which do not say which members were deleted or replaced, nor their attributes (a symbolic link is "
                "listed as a file), comments or system")
 UNLISTED_NAMED = 20     # members outside the central directory named one by one (check-archive); the others counted
+CHECKED = 64 << 20       # packed bytes read to tell which form of a password is the right one
 ENCRYPTED_DIRECTORY_MAX = 1 << 30   # an encrypted central directory is decrypted whole: no larger than this
 
 
@@ -699,7 +701,7 @@ class ZipFS(ArchiveFS):
         from .crypto import WinZipAesStream, ZipCryptoStream
 
         info = member.info
-        packed, last = info["packed"] if here is None else here, None
+        packed, last, fits = info["packed"] if here is None else here, None, []
         for password in _password_bytes(self.passwords or ([self.password] if self.password else None)):
             try:
                 if "_aes" in info:
@@ -714,10 +716,14 @@ class ZipFS(ArchiveFS):
                     info["encrypted"] = f"PKWARE strong encryption ({header['name']})"
                     return stream, info["_method"]
                 check = (info["_dostime"] >> 8) & 0xFF if info["_flags"] & 0x08 else (info["crc32"] >> 24) & 0xFF
-                return ZipCryptoStream(self.fh, start, packed, password, check), info["_method"]
+                fits.append(ZipCryptoStream(self.fh, start, packed, password, check))
             except ArchiveError as exc:
                 last = exc
-        raise last
+        if not fits:
+            raise last
+        stream = fits[0] if len(fits) == 1 else next((one for one in fits if _holds(one, info, here is None)), fits[0])
+        stream.seek(0)
+        return stream, info["_method"]
 
     def verify(self, member: Member):
         """WinZip AES (AE-2 keeps no CRC-32): the HMAC-SHA1 over the encrypted data."""
@@ -855,19 +861,34 @@ class ZipFS(ArchiveFS):
 
 
 def _password_bytes(passwords):
-    """Each password as zip tools encode it: UTF-8 (Info-ZIP, 7-Zip), else the DOS code page (Windows Explorer)."""
+    """Each password as zip tools encode it: in UTF-8 (Info-ZIP, 7-Zip), or in the code page of the system that wrote it (Windows Explorer, WinZip)."""
     if not passwords:
         raise ArchiveError("encrypted: unlock the volume with its password")
-    seen = []
-    for password in passwords:
-        for encoding in ("utf-8", "cp437", "cp1252"):
+    return list(dict.fromkeys(form for password in passwords for form in codepages.password_forms(password)))
+
+
+def _holds(stream, info: dict, whole: bool) -> bool:
+    """Whether decrypted data is that of its member, by its CRC-32, or by deflate's own structure where it is too long to read for this. One byte alone is
+    checked when a password is tried, and of 20 forms of a password a wrong one passes that now and then."""
+    method, crc, left, room = info["_method"], 0, CHECKED, CHECKED * 8
+    if method not in (0, 8):
+        return True
+    inflater = zlib.decompressobj(-15) if method == 8 else None
+    stream.seek(0)
+    while left > 0 and (data := stream.read(min(left, 1 << 20))):
+        left -= len(data)
+        while data:
             try:
-                encoded = password.encode(encoding)
-            except UnicodeEncodeError:
-                continue
-            if encoded not in seen:
-                seen.append(encoded)
-                yield encoded
+                plain = inflater.decompress(data, 1 << 20) if inflater else data
+            except zlib.error:
+                return False
+            crc, room = zlib.crc32(plain, crc), room - len(plain)
+            if room < 0:
+                return True
+            data = inflater.unconsumed_tail if inflater else b""
+    if not whole or left <= 0:
+        return True
+    return crc == info["crc32"]
 
 
 def _extras(extra: bytes) -> dict[int, bytes]:

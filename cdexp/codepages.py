@@ -9,6 +9,7 @@ from __future__ import annotations
 import binascii
 import codecs
 import re
+import unicodedata
 
 LABELS = {
     "cp1252": "iso-8859-1 iso8859-1 iso_8859-1 latin1 latin-1 l1 us-ascii ascii ansi_x3.4-1968 iso-ir-100 cp819 x-cp1252 x-ansi", "cp1254": "iso-8859-9 iso8859-9 iso_8859-9 latin5 latin-5 x-cp1254",
@@ -58,6 +59,23 @@ def number(value: int | None) -> str | None:
     if value in NUMBERS:
         return NUMBERS[value]
     return codec(f"iso-8859-{value - 28590}" if 28591 <= value <= 28605 else f"cp{value}")
+
+
+# the DOS code pages (Windows Explorer, 7-Zip), those of Windows (WinZip) and some of Unix and the Mac, in which a program can have made bytes of a password
+PASSWORD_PAGES = ("cp437 cp1252 cp850 cp852 cp1250 cp866 cp1251 koi8_r koi8_u cp737 cp1253 cp857 cp1254 cp862 cp1255 cp720 cp1256 cp775 cp1257 cp1258 cp874 cp932 gbk cp950 cp949 "
+                  "euc_jp iso8859_2 iso8859_5 iso8859_15 mac_roman mac_latin2 mac_cyrillic").split()
+
+
+def password_forms(password: str) -> list[bytes]:
+    """The bytes that a program can have made of a password, UTF-8 first. Of one with ASCII letters alone there is one form."""
+    composed = unicodedata.normalize("NFC", password)
+    forms = [text.encode("utf-8", "surrogatepass") for text in (password, composed, unicodedata.normalize("NFD", password))]
+    for page in PASSWORD_PAGES:
+        try:
+            forms.append(composed.encode(page))
+        except UnicodeEncodeError:
+            continue
+    return list(dict.fromkeys(forms))
 
 
 def _kept(error):

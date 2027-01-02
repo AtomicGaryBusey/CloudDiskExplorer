@@ -5815,7 +5815,7 @@ change on its way to `--password-stdin`. Use `--password-file` there.
 | An encrypted Apple disk image (DMG, sparse image, sparse bundle) | Use `-v image`, with the password. For an image made with a certificate, use `--keyfile` |
 | An encrypted AFF4 container, or an AD1, E01, or SMART image that FTK Imager encrypted | Use `-v image`, with the password, or `--keyfile` with the private key of the certificate |
 | An encrypted qcow2 or qcow image | Use `-v image` |
-| An encrypted zip, 7z, or RAR archive | Use `-v 0`. Files of one archive can have different passwords: put them all in the password file, one on each line |
+| An encrypted zip, 7z, or RAR archive | Use `-v 0`. Files of one archive can have different passwords: put them all in the password file, one on each line. A password of a zip with letters outside ASCII is tried in UTF-8 and in the usual code pages of DOS, Windows, Unix, and the Mac |
 
 > [!WARNING]
 > Old qcow images with AES encryption give no way to test a password. A wrong password is accepted, and the disk shows
