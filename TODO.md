@@ -1678,6 +1678,25 @@ Filed as [#78](https://github.com/fox-it/dissect.ntfs/issues/78) (2027-01-01): d
   - **KAPE** (MIT; read at commit 2fe5d966): its `AICodingAgents` target names 20 others. Nothing in it has Grok, Kimi, Mistral Vibe, Muse, DeepSeek or ZCode in its name. Where a
     path is wrong, old or missing, a fix for KapeFiles is prepared; the owner reads it before it is sent. Each changed file is first run with KAPE
     itself, on made-up files only (the owner's wish, 2027-01-01).
+- [ ] **Web browsers: all that they leave, used by a person or by an AI agent** (owner's request, 2027-01-02; for collection, the MCP server's `triage` and previews in the
+  GUI). Edge, Chrome, Safari, Firefox, Internet Explorer, Opera, Brave, Vivaldi and others, and the browsers that agents drive: Playwright, Puppeteer, Selenium, those inside
+  AI apps. Today `browser-history` reads visits, searches and downloads, and nothing else of a profile.
+  1. **Research** (begun): the four kinds of machine, structure only. No address, title, cookie or form entry of a real person is written down, and nothing is decrypted.
+  2. **Which browsers and profiles there are**, for which account, in which version, and which of them an agent's tool made.
+  3. **Readers:** open and recent tabs, bookmarks, form entries, cookies and saved sign-ins (the site and the times, never the value), extensions with their permissions,
+     site permissions, downloads that `History` no longer has, cache, local storage and IndexedDB (the same LevelDB reader that the AI apps need), text of pages that a browser
+     keeps for its own AI features.
+  4. **What can be used against the owner of the disk, flagged:** extensions that were installed by force or from a folder, policies, proxies, native messaging hosts.
+  5. **A person or an agent:** only what the disk shows. Where visits of both in one profile cannot be told apart, the result says so.
+  6. **Collection sets** for Windows, macOS and Linux. Files with cookies and sign-ins are in a set of their own, as the keys of AI apps are.
+- [ ] **Unicode and character sets in all parts of cdexp and of the MCP server** (owner's request, 2027-01-02). Names in every script work since 2026-12-14. What does not:
+  about 50 places read old text as Western (cp1252, cp437, Latin-1), which gives wrong letters without a word for evidence from a Japanese, Russian, Greek or Arabic system.
+  1. **Audit** of each place that decodes text (begun; the MCP server audits its own).
+  2. **One place that knows the code pages of a system** (Windows: `Nls\CodePage` in SYSTEM; Linux: the locale; old Macs: the script), and one list of encodings with their other names.
+  3. **Each decoded text says its encoding and how it is known:** by the format, by the system, chosen by the examiner, or guessed. A guess is never given as a fact.
+  4. **Search** finds a word in old encodings, in composed and decomposed form, and in capitals of every script, or says what it did not look for.
+  5. **Viewer and output:** choice of the encoding, text from right to left, no cut inside a character, names of exported files.
+  6. **Tests** with text in many encodings, and with files made on a Windows that is set to other code pages.
 - [ ] **Microsoft Copilot and GitHub Copilot: what an image shows of them** (owner's idea, 2027-01-01, through the Windows ARM64 session; no priority set yet).
   On Windows, macOS and Linux: what is installed (apps, packages, services, tasks, editor extensions, command-line tools), which policies are set (a policy
   that is not set is "not set", never "enabled"), blocks in the hosts file, and later the use itself (the app's Chromium profile, VS Code's chat stores,
