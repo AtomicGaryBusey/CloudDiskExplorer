@@ -1478,6 +1478,16 @@ def test_a_search_that_was_removed_is_not_hidden_in_one_that_is_still_there(tmp_
     assert sorted(bool(r["same_as"]) for r in rows) == [False, True]
 
 
+def test_search_once_does_not_hide_a_removed_search(tmp_path, monkeypatch):
+    """From a commit's security review: the older copy's two searches became one before they were compared, and that one had the time of the one still there."""
+    first, second = (1, "https://www.google.com/search?q=same"), (5, "https://www.google.com/search?q=same")
+    session = _session(tmp_path, monkeypatch, {f"{EDGE}/Default/History": _history(tmp_path / "a", [first]), f"{EDGE}/Snapshots/158.0/Default/History": _history(tmp_path / "b", [first, second])})
+    result = ops.run_browser_history(session, _opts(kinds=["search"], search_once=True), lambda m: None)
+    rows = list(result.rows)
+    assert [(bool(r["older_copy"]), r["time"], r["times_seen"]) for r in rows] == [(False, "2024-03-01T12:01:00.000000Z", 1), (True, "2024-03-01T12:05:00.000000Z", 1)]
+    assert result.summary["only_in_older_copies"] == 1 and result.summary["searches_merged"] == 1
+
+
 @pytest.mark.parametrize(("path", "program"), [
     ("/Users/ann/AppData/Local/ms-playwright-mcp/mcp-chrome-1a2b3c4/Default/History", "Playwright MCP"), ("/home/ann/.cache/ms-playwright-mcp/mcp-chrome/Default/History", "Playwright MCP"),
     ("/Users/ann/.cache/chrome-devtools-mcp/chrome-profile/Default/History", "Chrome DevTools MCP"), ("/Users/ann/AppData/Local/Temp/browser-use-chrome-x1/Default/History", "browser-use"),

@@ -1180,9 +1180,26 @@ def run_browser_history(session, opts, log) -> Result:
                                                              browsers.ad_domain(browsers.host_of(e.url))) for e in events)
                 events = [e for e in events if e.time_ns is not None and (after is None or e.time_ns >= after) and
                           (before is None or e.time_ns < before)]
+            # before searches are merged: one that was removed must not be lost in one that is still there
+            copy = browsers.snapshot_of(path)
+            in_newer: dict = {}             # id(event) of an older copy -> (the newer database that has it, None)
+            of_profile = (copy[0] if copy else path).lower()
+            if of_profile in copied:
+                for e in events:
+                    if e.time_ns is None:
+                        continue
+                    key = hash((of_profile, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
+                    if copy and (where := in_profile.get(key, path)) != path:
+                        in_newer[id(e)] = where, None
+                        older[e.kind] += 1
+                    elif not in_profile.put(key, path):
+                        past_copies[0] += 1
+                if copy:
+                    only_there[path] = sum(id(e) not in in_newer for e in events), copy[1]
             if once:
                 before_once = sum(e.kind == "search" for e in events)
-                events = browsers.searches_once(events)
+                events = browsers.searches_once([e for e in events if id(e) not in in_newer]) + browsers.searches_once([e for e in events if id(e) in in_newer])
+                events.sort(key=lambda e: (e.time_ns is None, e.time_ns or 0))
                 merged["searches"] += before_once
                 merged["kept"] += sum(e.kind == "search" for e in events)
             # One WebCache keeps a visit in its History container and in its daily and weekly MSHist ones: copies in one
@@ -1254,20 +1271,7 @@ def run_browser_history(session, opts, log) -> Result:
                         bucket = by_modified.setdefault((*who, second), [])
                         if len(bucket) < 64:
                             bucket.append((e.modified_ns, e.transition, e.time_ns, e))
-            copy = browsers.snapshot_of(path)
-            of_profile = (copy[0] if copy else path).lower()
-            if of_profile in copied:
-                for e in events:
-                    if e.time_ns is None:
-                        continue
-                    key = hash((of_profile, e.kind, e.url, e.time_ns, e.download_path, e.search_terms))
-                    if copy and (where := in_profile.get(key, path)) != path:
-                        webcache_copies[id(e)] = where, None
-                        older[e.kind] += 1
-                    elif not in_profile.put(key, path):
-                        past_copies[0] += 1
-                if copy:
-                    only_there[path] = sum(id(e) not in webcache_copies for e in events), copy[1]
+            webcache_copies.update(in_newer)
             found_searches: dict = {}       # id(event) -> the search it is the first row of
             folded: set = set()             # id(event) of the other rows of a search
             if by_search and kind != "index.dat":
@@ -1381,7 +1385,7 @@ def run_browser_history(session, opts, log) -> Result:
                                 f"terms in each history database (compared casefolded), at the first time, with "
                                 f"times_seen and last_time; a search made again later is merged too, so last_time "
                                 f"and times_seen are where to look for it"
-                                + (f"; {merged['copies']} more left out as copies of a search another index.dat "
+                                + (f"; {merged['copies']} more left out as copies of a search another database "
                                    f"gave (same_as)" if merged["copies"] else ""))
         if local_only["converted"]:
             result.summary["local_offsets"] = dict(offsets)
