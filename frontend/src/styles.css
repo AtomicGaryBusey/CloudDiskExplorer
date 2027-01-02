@@ -486,7 +486,7 @@ body {
 }
 .prop {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;     /* a control in the value wraps, and never widens the pane */
   align-items: start;
   padding: 3px 0;
   border-bottom: 1px solid var(--colorNeutralStroke3);
@@ -670,7 +670,21 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  align-items: flex-start;
+  align-items: stretch;
+  min-width: 0;
+  word-break: normal;      /* the labels are words, unlike the values beside them */
+  overflow-wrap: break-word;
+}
+
+.zone-editor > .fui-Select,
+.zone-editor > .fui-Input {
+  width: 100%;
+  min-width: 0;
+}
+
+.zone-editor select {
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .zone-note {

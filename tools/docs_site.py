@@ -90,7 +90,7 @@ COMMAND_GROUPS = [
     ("Browse, find and read", ["ls", "tree", "find", "stat", "cat", "read", "owner"]),
     ("Copy files out", ["cp", "collect"]),
     ("Search the contents", ["grep", "yara", "hashset", "mft-search", "free-search", "nonzero-map", "carve", "zipscan"]),
-    ("The system and its times", ["system", "accounts", "network", "usb", "reg", "timezone", "zone", "clock-changes",
+    ("The system and its times", ["system", "accounts", "network", "usb", "reg", "timezone", "zone", "encoding", "clock-changes",
                                   "persistence"]),
     ("Compare, and timelines", ["timeline", "diff"]),
     ("Windows artifacts", ["evtx", "launched", "execution", "prefetch", "ps-history", "tasks", "srum", "lnk", "jumplists",
@@ -129,7 +129,7 @@ API_GROUPS = [
         (f"GET {VOLUME}/entry", "Read one entry"), (f"GET {VOLUME}/find", "Find by name"),
         (f"GET {VOLUME}/metadata", "Volume properties"), (f"GET {VOLUME}/diff-root", "Find where to compare")]),
     ("system-information", "The system on a volume", [
-        (f"GET {VOLUME}/zone and *", "Zone of record"), (f"GET {VOLUME}/timezone", "Time zone of the system"),
+        (f"GET {VOLUME}/zone and *", "Zone of record"), (f"GET {VOLUME}/encoding and *", "Character set of old names"), (f"GET {VOLUME}/timezone", "Time zone of the system"),
         (f"GET {VOLUME}/accounts", "Accounts and groups"), (f"GET {VOLUME}/network", "Network"),
         (f"GET {VOLUME}/system", "System"), (f"GET {VOLUME}/usb", "USB devices"),
         (f"GET {VOLUME}/registry", "Read a registry key")]),

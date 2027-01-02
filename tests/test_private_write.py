@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from cdexp import azure, case, cli, placement, private, proclock, seal, zoneofrecord
+from cdexp import azure, case, cli, nameencoding, placement, private, proclock, seal, zoneofrecord
 from cdexp.winpath import io_path
 
 
@@ -76,13 +76,14 @@ def test_a_name_as_long_as_a_file_name_can_be_is_saved(tmp_path):
 WORK = """
 import sys
 from pathlib import Path
-from cdexp import cli, placement, private, zoneofrecord
+from cdexp import cli, nameencoding, placement, private, zoneofrecord
 n = sys.argv[1]
 sys.stdin.readline()
 for k in range(12):
     cli.main(["add", f"d{n}-{k}", "https://example.test/d"])
     placement.record(f"d{n}-{k}", {"cloud": "azure"})
     zoneofrecord.set_examiner_zone(cli.CONFIG, f"d{n}-{k}", None, "UTC")
+    nameencoding.choose(cli.CONFIG, f"d{n}-{k}", None, "cp866")
     cli.save_key("shared", f"{n}-{k}", {"recovery": "1"})
     with private.changing(cli._azure_state_file()) as state:
         state[f"d{n}-{k}"] = {"snapshot": "s"}
@@ -110,7 +111,7 @@ def test_processes_that_change_the_settings_at_once_lose_no_change(tmp_path, mon
     assert not failed, "\n".join(failed)
     names = {f"d{n}-{k}" for n in range(4) for k in range(12)}
     monkeypatch.setattr(cli, "CONFIG", config)
-    for file in ("sources.json", "placements.json", "zones.json", "azure.json"):
+    for file in ("sources.json", "placements.json", "zones.json", "encodings.json", "azure.json"):
         assert set(json.loads((config / file).read_text())) == names, file
     assert {f"d{label}" for label in cli.load_keys("shared")} == names
 
@@ -126,7 +127,7 @@ def test_a_settings_file_refused_while_another_process_replaces_it_is_read_again
     monkeypatch.setattr(settings, "path", lambda: tmp_path / "gui.json", raising=True)
     files = {"sources.json": {"d": "@" + str(tmp_path / "sas")}, "azure.json": {"d": {}}, "aws.json": {"d": {}},
              "gcp.json": {"d": {}},
-             "placements.json": {"d": {"cloud": "azure"}}, "zones.json": {"d": {"*": "UTC"}},
+             "placements.json": {"d": {"cloud": "azure"}}, "zones.json": {"d": {"*": "UTC"}}, nameencoding.FILE: {"d": {"*": "cp866"}},
              "case.json": {"dir": "x"}, hashset.REGISTRY: {"s": {"kind": sorted(hashset.KINDS)[0], "path": "p"}},
              seal.SETTINGS: {"timestamp_service": "https://t.test"}, "gui.json": {}}
     for name, data in files.items():
@@ -212,7 +213,7 @@ def test_a_change_is_saved_where_the_file_system_has_no_locks(tmp_path, monkeypa
     assert json.loads((tmp_path / "f.json").read_text()) == {"a": 1}
 
 
-@pytest.mark.parametrize("what", ["add", "remove", "record", "forget", "zone", "key", "gcp"])
+@pytest.mark.parametrize("what", ["add", "remove", "record", "forget", "zone", "encoding", "key", "gcp"])
 def test_each_change_waits_for_another_processs_and_keeps_it(what, tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "CONFIG", tmp_path / "config")
     monkeypatch.setattr(cli, "CACHE", tmp_path / "cache")
@@ -223,6 +224,7 @@ def test_each_change_waits_for_another_processs_and_keeps_it(what, tmp_path, mon
         "record": (cli.CONFIG / "placements.json", lambda: placement.record("d", {"cloud": "aws"}), {}),
         "forget": (cli.CONFIG / "placements.json", lambda: placement.forget("d"), {"d": {}}),
         "zone": (cli.CONFIG / "zones.json", lambda: zoneofrecord.set_examiner_zone(cli.CONFIG, "d", None, "UTC"), {}),
+        "encoding": (cli.CONFIG / "encodings.json", lambda: nameencoding.choose(cli.CONFIG, "d", None, "cp866"), {}),
         "key": (cli._keys_file("d"), lambda: cli.save_key("d", "1", {"recovery": "1"}), {}),
         "gcp": (cli._gcp_state_file(), lambda: cli._forget_gcp("d"), {"d": reader}),
     }[what]

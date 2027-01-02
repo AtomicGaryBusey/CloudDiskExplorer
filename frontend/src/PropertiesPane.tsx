@@ -1,4 +1,4 @@
-import { Button, Checkbox, Input, Radio, RadioGroup, Tooltip } from "@fluentui/react-components";
+import { Button, Checkbox, Input, Radio, RadioGroup, Select, Tooltip } from "@fluentui/react-components";
 import { ArrowDownload16Regular, Copy16Regular, Dismiss20Regular, Warning16Regular } from "@fluentui/react-icons";
 import type React from "react";
 import { useEffect, useState } from "react";
@@ -24,6 +24,8 @@ interface Props {
   notify: (message: string, intent?: "success" | "error" | "info") => void;
   /** The volume's zone of record was set or cleared: the listing's times change with it. */
   onZoneChanged: () => void;
+  /** The character set of a volume's old names was set or cleared: its index is no longer used. */
+  onEncodingChanged: (disk: string) => void;
 }
 
 /** Rows for a file's extended attributes: Linux allows thousands. */
@@ -165,7 +167,7 @@ function ZoneEditor({ disk, volume, shown, notify, onChanged }: {
       <div>{shown}</div>
       <Input className="mono" size="small" value={text} placeholder="America/Chicago, UTC-05:00 or UTC"
              aria-label="Zone (cdexp zone ZONE)" onChange={(_, d) => setText(d.value)} />
-      <RadioGroup layout="horizontal" value={scope} onChange={(_, d) => setScope(d.value as "volume" | "disk")}>
+      <RadioGroup value={scope} onChange={(_, d) => setScope(d.value as "volume" | "disk")}>
         <Radio value="volume" label="This volume" />
         <Radio value="disk" label="Every volume of the disk" />
       </RadioGroup>
@@ -173,6 +175,78 @@ function ZoneEditor({ disk, volume, shown, notify, onChanged }: {
       <div>
         <Button size="small" appearance="primary" disabled={busy || !text.trim()} onClick={() => apply(text.trim())}>Set</Button>{" "}
         <Button size="small" disabled={busy} onClick={() => apply(null)}>Clear the examiner's zone</Button>{" "}
+        <Button size="small" appearance="subtle" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
+      </div>
+    </div>
+  );
+}
+
+/** File systems with names that are only bytes in some code page. */
+const OLD_NAMES = ["fat", "archive", "iso9660"];
+
+/** The character set that a volume's old names are read in, with a control to set it as `cdexp encoding` does. */
+function EncodingEditor({ disk, volume, notify, onChanged }: {
+  disk: string; volume: string; notify: Props["notify"]; onChanged: (disk: string) => void;
+}) {
+  const [known, setKnown] = useState<Awaited<ReturnType<typeof api.encoding>> | null>(null);
+  const [failed, setFailed] = useState("");
+  const [open, setOpen] = useState(false);
+  const [chosen, setChosen] = useState("");
+  const [scope, setScope] = useState<"volume" | "disk">("volume");
+  const [save, setSave] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  useEffect(() => {
+    let stale = false;
+    setFailed("");
+    api.encoding(disk, volume).then(
+      (d) => { if (!stale) { setKnown(d); setChosen(d.encoding ?? ""); } },
+      (e) => { if (!stale) setFailed(e instanceof Error ? e.message : String(e)); });
+    return () => { stale = true; };
+  }, [disk, volume, reload]);
+  const apply = async (encoding: string | null) => {
+    setBusy(true);
+    try {
+      await api.setEncoding(disk, scope === "volume" ? volume : null, encoding, save);
+      notify(encoding ? `Old names are read as ${encoding}${save ? "" : " for this session"}. Build the index again to see them`
+                      : "The character set is cleared. Build the index again to see the names as before", "success");
+      setOpen(false);
+      setReload((n) => n + 1);
+      onChanged(disk);
+    } catch (e) {
+      notify(e instanceof Error ? e.message : String(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (failed) return <>Could not be read: {printable(failed)}</>;
+  if (!known) return <>…</>;
+  const set = known.encodings.find((c) => c.name === known.encoding);
+  const shown = known.encoding ? `${known.encoding}${set ? ` (${set.label})` : ""}, set by the examiner` : "None set";
+  if (!open) {
+    return (
+      <>
+        {shown}{" "}
+        <Button size="small" appearance="subtle" onClick={() => setOpen(true)}>Set character set…</Button>
+      </>
+    );
+  }
+  return (
+    <div className="zone-editor">
+      <div>{shown}</div>
+      <Select size="small" value={chosen} aria-label="Character set of old names" onChange={(_, d) => setChosen(d.value)}>
+        <option value="">Choose…</option>
+        {known.encoding && !set && <option value={known.encoding}>{known.encoding}</option>}
+        {known.encodings.map((c) => <option key={c.name} value={c.name}>{`${c.label} (${c.name})`}</option>)}
+      </Select>
+      <RadioGroup value={scope} onChange={(_, d) => setScope(d.value as "volume" | "disk")}>
+        <Radio value="volume" label="This volume" />
+        <Radio value="disk" label="Every volume of the disk" />
+      </RadioGroup>
+      <Checkbox checked={save} onChange={(_, d) => setSave(!!d.checked)} label="Remember it (otherwise this session only)" />
+      <div>
+        <Button size="small" appearance="primary" disabled={busy || !chosen} onClick={() => apply(chosen)}>Set</Button>{" "}
+        <Button size="small" disabled={busy} onClick={() => apply(null)}>Clear the character set</Button>{" "}
         <Button size="small" appearance="subtle" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>
       </div>
     </div>
@@ -695,7 +769,9 @@ function NtfsSection({ info }: { info: NtfsDetails }) {
   );
 }
 
-function DiskProperties({ info }: { info: DiskInfo }) {
+function DiskProperties({ info, notify, onEncodingChanged }: {
+  info: DiskInfo; notify: Props["notify"]; onEncodingChanged: Props["onEncodingChanged"];
+}) {
   return (
     <>
       <div className="prop-section">Disk</div>
@@ -723,11 +799,19 @@ function DiskProperties({ info }: { info: DiskInfo }) {
           value={`${fsLabel(v.fs_type)}, ${formatBytes(v.size)}, ${printable(v.description)}${v.indexed ? ", indexed" : ""}`}
         />
       ))}
+      {info.volumes.some((v) => OLD_NAMES.includes(v.fs_type ?? "")) && <div className="prop-section">Character set of old names</div>}
+      {info.volumes.filter((v) => OLD_NAMES.includes(v.fs_type ?? "")).map((v) => (
+        <Prop
+          key={`names-${info.name}-${v.label}`}
+          name={`Volume ${printable(v.label)}`}
+          value={<EncodingEditor disk={info.name} volume={v.label} notify={notify} onChanged={onEncodingChanged} />}
+        />
+      ))}
     </>
   );
 }
 
-export function PropertiesPane({ target, width, onClose, notify, onZoneChanged }: Props) {
+export function PropertiesPane({ target, width, onClose, notify, onZoneChanged, onEncodingChanged }: Props) {
   return (
     <aside className="properties" style={{ width }} aria-label="Properties">
       <div className="pane-header">
@@ -741,7 +825,7 @@ export function PropertiesPane({ target, width, onClose, notify, onZoneChanged }
         {target?.kind === "entry" ? (
           <EntryProperties {...target} notify={notify} onZoneChanged={onZoneChanged} />
         ) : target?.kind === "disk" ? (
-          <DiskProperties info={target.info} />
+          <DiskProperties info={target.info} notify={notify} onEncodingChanged={onEncodingChanged} />
         ) : (
           <p style={{ color: "var(--colorNeutralForeground3)" }}>Select an item to see its properties.</p>
         )}

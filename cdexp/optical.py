@@ -216,7 +216,7 @@ def _iso_name(raw: bytes, encoding: str) -> str:
         whole = len(raw) & ~1           # a damaged record can end a name inside a letter: that byte is shown as one
         name = escape_lone_surrogates(raw[:whole].decode("utf-16-be", "surrogatepass")) + "".join(f"\\x{b:02x}" for b in raw[whole:])
     else:
-        name = raw.decode("latin-1")
+        name = raw.decode(encoding)
     base, sep, version = name.rpartition(";")
     if sep and version.isdigit():
         name = base if version == "1" else name
@@ -266,6 +266,7 @@ def _reader(base):
 class OpticalFS:
     """One directory tree of an ISO 9660 / UDF image."""
 
+    plain_names = "latin-1"     # the codec of names in neither Joliet nor Rock Ridge: none is recorded
     walk = None             # isowalk.IsoWalk, for a disc that pycdlib refuses
 
     def __init__(self, fh, tree: str | None = None):
@@ -303,6 +304,17 @@ class OpticalFS:
         self._followed: set = set()     # extents of the relocated directories CL entries led to
         self.label = self._label()
 
+    def read_names_as(self, encoding: str) -> None:
+        """Read the names that say no character set in this one (nameencoding.apply)."""
+        from .nameencoding import tolerant
+
+        self.plain_names, self._entries = tolerant(encoding), None
+        if self.walk is None:
+            self.label = self._label()
+        else:
+            self.walk.plain_names = self.plain_names
+            self.label = self.walk.label
+
     def _tolerant(self, tree: str | None, refused: Exception) -> None:
         """Read by isowalk.py, where pycdlib refused the disc for `refused`."""
         from .isowalk import IsoWalk
@@ -333,7 +345,7 @@ class OpticalFS:
         try:
             if self.tree == "joliet":
                 return _iso_name(self.iso.joliet_vd.volume_identifier.rstrip(b"\x00 "), "utf-16-be").strip()
-            return self.iso.pvd.volume_identifier.decode("latin-1").strip("\x00 ")
+            return self.iso.pvd.volume_identifier.decode(self.plain_names).strip("\x00 ")
         except Exception:
             return ""
 
@@ -388,6 +400,7 @@ class OpticalFS:
 
         try:
             walk = IsoWalk(self.fh, self.tree)
+            walk.plain_names = self.plain_names
         except ValueError as exc:
             self.problems.always(f"the folders of this tree could not be read a second time, one by one: {exc}. What is listed can "
                                  f"be incomplete")
@@ -431,7 +444,7 @@ class OpticalFS:
         if id(directory) in seen:
             return
         seen.add(id(directory))
-        encoding = "utf-16-be" if self.tree == "joliet" else "latin-1"
+        encoding = "utf-16-be" if self.tree == "joliet" else self.plain_names
         records = [r for r in directory.children if r is not None and not (r.is_dot() or r.is_dotdot())]
         i = 0
         while i < len(records):

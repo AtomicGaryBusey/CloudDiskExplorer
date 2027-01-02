@@ -171,6 +171,7 @@ def _dos_time(time: int, date: int) -> str | None:
 
 def _fat(volume, fields: dict, notes: list) -> None:
     fh = volume.fh
+    encoding = getattr(volume, "name_encoding", None) or "cp437"
     boot = _at(fh, 0, 512)
     bps, spc, reserved, nfats, root_entries, total16, media, fatsz16 = struct.unpack_from("<HBHBHHBH", boot, 11)
     hidden, total32 = struct.unpack_from("<II", boot, 28)
@@ -190,7 +191,7 @@ def _fat(volume, fields: dict, notes: list) -> None:
         serial, = struct.unpack_from("<I", boot, ext + 3)
         fields["serial"] = f"{serial >> 16:04X}-{serial & 0xFFFF:04X}"
     if signature == 0x29:
-        fields["boot_sector_label"] = _text(boot[ext + 7:ext + 18], "cp437")
+        fields["boot_sector_label"] = _text(boot[ext + 7:ext + 18], encoding)
         fields["boot_sector_label_hex"] = boot[ext + 7:ext + 18].hex(" ")
         fields["type_string"] = _text(boot[ext + 18:ext + 26])
         if fields["type_string"] and fields["type_string"] not in (subtype, "FAT"):
@@ -255,7 +256,7 @@ def _fat(volume, fields: dict, notes: list) -> None:
             break
         if entry[11] == 0x0F or not entry[11] & 0x08:     # a long-name piece, or not a volume label
             continue
-        name = _text(entry[:11], "cp437")
+        name = _text(entry[:11], encoding)
         if entry[0] == 0xE5:
             deleted.append("?" + name[1:])
         elif label is None:
@@ -721,7 +722,7 @@ def _iso9660(volume, fields: dict, notes: list, prefix: str = "") -> None:
         joliet = kind == 2 and raw[88:90] == b"%/" and raw[90:91] in b"@CE"
         if kind != 1 and not joliet:
             continue
-        encoding = "utf-16-be" if joliet else "latin-1"
+        encoding = "utf-16-be" if joliet else getattr(volume, "name_encoding", None) or "latin-1"
         key = f"{prefix}joliet_" if joliet else prefix
         for name, start, end in (("system_identifier", 8, 40), ("volume_identifier", 40, 72),
                                  ("volume_set_identifier", 190, 318), ("publisher", 318, 446),

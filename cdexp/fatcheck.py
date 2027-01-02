@@ -160,7 +160,7 @@ def _chain(fat: Fat, table: array, first: int, limit: int) -> tuple[list[int], s
         cluster = value
 
 
-def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
+def check(fh, log=lambda message: None, encoding: str = "cp437") -> tuple[list[dict], dict]:
     """(findings, coverage) for a FAT volume read through `fh`. Findings: {check, severity, detail} and, for a file,
     path; severity "inconsistent" for what chkdsk would repair, "note" for what is common without tampering."""
     fat = Fat(fh)
@@ -355,8 +355,8 @@ def check(fh, log=lambda message: None) -> tuple[list[dict], dict]:
                 continue
             long = "".join(long_parts).split("\0", 1)[0]
             long_parts = []
-            base = name11[:8].decode("cp437", "replace").rstrip()
-            ext = name11[8:].decode("cp437", "replace").rstrip()
+            base = name11[:8].decode(encoding, "replace").rstrip()
+            ext = name11[8:].decode(encoding, "replace").rstrip()
             case = slot[12]                     # Windows' lower-case flags for an 8.3 name with no long one
             base, ext = (base.lower() if case & 0x08 else base), (ext.lower() if case & 0x10 else ext)
             short = base + ("." + ext if ext else "")

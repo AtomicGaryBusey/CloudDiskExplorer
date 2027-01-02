@@ -781,6 +781,12 @@ export const api = {
   setZone: async (disk: string, volume: string | null, zone: string | null, save = true) =>
     (await call<{ zone: string | null; saved: boolean }>("POST", `/api/disks/${enc(disk)}/zone`, { volume, zone, save }))
       .data,
+  /** The character set of a volume's old names (FAT's short names, archives, discs without Joliet), and those to choose from. */
+  encoding: async (disk: string, volume: string) =>
+    (await call<{ encoding: string | null; has_old_names: boolean; encodings: { name: string; label: string }[] }>("GET", `${volBase(disk, volume)}/encoding`)).data,
+  /** Set it for one volume, or with volume null the whole disk; encoding null clears it. Such a volume must then be indexed again (`cdexp encoding`). */
+  setEncoding: async (disk: string, volume: string | null, encoding: string | null, save = true) =>
+    (await call<{ encoding: string | null; saved: boolean }>("POST", `/api/disks/${enc(disk)}/encoding`, { volume, encoding, save })).data,
   unlock: async (disk: string, volume: string, body: UnlockRequestBody) =>
     (await call<UnlockResult>("POST", `${volBase(disk, volume)}/unlock`, body)).data,
   /** An encrypted Apple disk image (DMG, sparse image, sparse bundle): checked, then saved like `cdexp unlock -v image`. */

@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import account, awake, bounded, bulkhash, cachefolders
-from . import desktopini, fatdeleted, files, private, sourcereads, textform, winpath
+from . import desktopini, fatdeleted, files, nameencoding, private, sourcereads, textform, winpath
 from .blob import RemoteError, as_opened_now, in_memory_only, kept_by_all_sources, recorded, scrub, sources_noted
 from .disk import (AT_LABEL, UnlockError, VolumeLocked, describe_swap, detect_encryption, detect_filesystem,
                    encryption_left, encryption_of, find_detached_header, get_volume, holds_note, merged_data_label, no_volume_at, open_source, read_footer,
@@ -1584,6 +1584,7 @@ class Session:
 
         try:
             self.disk = open_any(self.source, self.keys)
+            self.disk.cdexp_encodings = nameencoding.chosen(CONFIG, args.disk)
         except ImageLocked as exc:
             raise SystemExit(str(exc).replace("DISK", _describe(args.disk))) from None   # never a SAS token
         self.volume = None
@@ -4202,6 +4203,34 @@ def cmd_zone(args):
     print(f"volume {_printable(session.volume.label)}: " + (f"{zone.label} ({zone.source})" if zone else
                                                            "no zone of record (local times not shown; UTC of a FAT "
                                                            "time unknown)"))
+    session.close()
+
+
+def cmd_encoding(args):
+    """The character set of a volume's old names: show it, or set or clear the examiner's."""
+    if args.list:
+        for codec, whose in nameencoding.OFFERED.items():
+            print(f"{codec:<14} {whose}")
+        return
+    if not args.disk:
+        raise SystemExit("which disk? cdexp encoding DISK [-v LABEL] [NAME]")
+    label = None if args.all_volumes or args.volume == "auto" else args.volume
+    if args.clear or args.encoding:
+        try:
+            nameencoding.choose(CONFIG, args.disk, label, None if args.clear else args.encoding)
+        except nameencoding.EncodingError as exc:
+            raise SystemExit(str(exc))
+        if args.volume == "auto" and not args.all_volumes:
+            log("note: no -v given: set for every volume of the disk")
+    session = Session(args)
+    volume = session.volume
+    if volume.fs_type not in nameencoding.KINDS:
+        said = f"{volume.fs_type or 'no file system'}: its names are in Unicode, or say their character set, so none is set for it"
+    elif volume.name_encoding:
+        said = f"{volume.name_encoding} ({nameencoding.OFFERED.get(volume.name_encoding, 'another')}), set by the examiner"
+    else:
+        said = "none set: names that say no character set are read as cdexp guesses"
+    print(f"volume {_printable(volume.label)}: {said}")
     session.close()
 
 
@@ -8521,9 +8550,9 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                              "the setting off for one command)")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    def disk_command(name, func, help, volume=True):
+    def disk_command(name, func, help, volume=True, needed=True):
         p = sub.add_parser(name, help=help)
-        p.add_argument("disk", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); snapshot:ID#IMAGE (a qcow2 image at one of its internal snapshots); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
+        p.add_argument("disk", nargs=None if needed else "?", help="saved name; '-' for $CDEXP_URL; a URL (Azure SAS or any HTTPS server with range requests); ebs://SNAPSHOT or gcp:// (from `aws open`/`gcp open`); optical:DATA+CUE|MDS|CCD; spaces:A+B#SPACE; md:A+B (Linux MD RAID, SNIA DDF); ldm:A+B[#VOLUME] (Windows dynamic disks); chain:CHILD+PARENT (a differencing VHD or VHDX whose parent is not beside it); parents:DIR[+DIR]#CHILD (look for its parents in these folders too); snapshot:ID#IMAGE (a qcow2 image at one of its internal snapshots); inner:SOURCE#[VOLUME:]PATH (a file inside another source, such as a VHD in a zip); parts:FIRST+SECOND+... (a split archive or image; found by itself from its first part: X.001, X.z01/X.zip, X.part1.rar, X.rar+X.r00); or a local image or archive (raw, VHD, VHDX, VMDK, E01, ISO, DMG, BIN, MDF, NRG, zip, tar, tar.gz, 7z, cab, rar, ...)")
         if volume:
             p.add_argument("-v", "--volume", default="auto", help="volume label from `info` (default: largest)")
         p.set_defaults(func=func)
@@ -8714,6 +8743,13 @@ def build_parser(prog: str = "cdexp") -> argparse.ArgumentParser:
                                            "(UTC-05:00); without -v, for every volume of the disk")
     p.add_argument("--clear", action="store_true", help="forget the zone the examiner set")
     p.add_argument("--all-volumes", action="store_true", help="set or clear it for every volume of the disk")
+
+    p = disk_command("encoding", cmd_encoding, "the character set of old names that say none (FAT's short names and labels, zip, CAB and RAR archives, discs "
+                                               "without Joliet): show it, or set the examiner's", needed=False)
+    p.add_argument("encoding", nargs="?", metavar="NAME", help="read them in this one: shift_jis, cp866, gbk...; without -v, for every volume of the disk")
+    p.add_argument("--clear", action="store_true", help="forget the one the examiner set")
+    p.add_argument("--all-volumes", action="store_true", help="set or clear it for every volume of the disk")
+    p.add_argument("--list", action="store_true", help="list those that are usual")
 
     p = disk_command("timezone", cmd_timezone, "the time zone the system on a volume was set to (Windows registry, "
                                                "/etc/localtime, /etc/timezone, iOS, Android, exFAT's offsets), and "

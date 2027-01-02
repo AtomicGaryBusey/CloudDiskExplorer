@@ -71,11 +71,11 @@ def _long_piece(slot: bytes) -> str:
     return raw.decode("utf-16-le", "surrogatepass")
 
 
-def _short_text(name11: bytes, nt_res: int) -> str:
+def _short_text(name11: bytes, nt_res: int, encoding: str = "cp437") -> str:
     from .fatfix import cased_short_name
 
-    base = name11[:8].decode("cp437", "replace").rstrip(" ")
-    ext = name11[8:11].decode("cp437", "replace").rstrip(" ")
+    base = name11[:8].decode(encoding, "replace").rstrip(" ")
+    ext = name11[8:11].decode(encoding, "replace").rstrip(" ")
     return cased_short_name(base + ("." + ext if ext else ""), nt_res)
 
 
@@ -331,8 +331,9 @@ class Deleted:
         self.attributes = slot[11]
         self.continued = None          # the cluster it was read in, when past its directory's first
         self.skipped = 0               # clusters of something else passed over to reach it
-        lead = (name["first_char"] or "?").encode("cp437", "replace")[:1]     # "?" when the first character is lost
-        self.short_name = _short_text(lead + slot[1:11], slot[12])
+        encoding = getattr(fs, "encoding", "cp437")
+        lead = name.get("first_byte") or (name["first_char"] or "?").encode(encoding, "replace")[:1]     # "?" when the first character is lost
+        self.short_name = _short_text(lead + slot[1:11], slot[12], encoding)
         self.filename = self.name = name["long_name"] or self.short_name
         self._name = name
         hi, = struct.unpack_from("<H", slot, 20)
@@ -563,25 +564,31 @@ def scan(fs, data: bytes, offset_of, everything: bool = False, placed: bool = Tr
                 (attributes & ATTR_VOLUME_ID and not attributes & ATTR_DIRECTORY):
             pieces.clear()
             continue
-        name = recover_name(slot, pieces, kept=first != DELETED)
+        name = recover_name(slot, pieces, kept=first != DELETED, encoding=getattr(fs, "encoding", "cp437"))
         pieces.clear()
         entry = Deleted(fs, slot, name, offset_of(position), placed)
         yield entry, entry.offset
 
 
-def recover_name(slot: bytes, pieces: list, kept: bool) -> dict:
+def _first(name11: bytes, encoding: str) -> str:
+    """The first character of an 8.3 name, which can be two bytes."""
+    text = name11[:8].decode(encoding, "replace")
+    return text[:4] if text.startswith("\\x") else text[:1]
+
+
+def recover_name(slot: bytes, pieces: list, kept: bool, encoding: str = "cp437") -> dict:
     """The long name and the 8.3 name's first character, from the long-name entries before `slot`, with how each was
     found: {"long_name", "long_name_status", "first_char", "first_char_status"}. `kept`: the 8.3 entry still has its
     first character (an entry inside a deleted directory)."""
     if kept:
         name11 = (b"\xe5" if slot[0] == 0x05 else slot[:1]) + slot[1:11]   # 0x05 stands for a real 0xE5
-        first = name11[:1].decode("cp437")
-        candidates, first_status = [first], "kept"
+        first = _first(name11, encoding)
+        candidates, first_status = {first: name11[:1]}, "kept"
         # over the 11 bytes as stored, 0x05 kept, as Windows and Linux compute it: the 0xE5 it stands for is only
         # how the name is shown (the engineering review's D-505: a long name of such a file was refused)
         checksum = short_checksum(bytes(slot[:11]))
     else:
-        candidates, first_status, checksum = [], "lost", None
+        candidates, first_status, checksum = {}, "lost", None
     # Walk back from the 8.3 entry: the nearest piece is the name's first 13 characters. A run ends where the
     # checksum changes (another file's pieces).
     run: list[bytes] = []
@@ -589,13 +596,13 @@ def recover_name(slot: bytes, pieces: list, kept: bool) -> dict:
         if run and piece[13] != run[0][13]:
             break
         run.append(piece)
-    result = {"long_name": None, "long_name_status": "none", "first_char": candidates[0] if kept else None,
+    result = {"long_name": None, "long_name_status": "none", "first_char": first if kept else None, "first_byte": name11[:1] if kept else None,
               "first_char_status": first_status}
     if not run:
         return result
     if not kept:
-        candidates = [bytes([c]).decode("cp437") for c in VALID_FIRST
-                      if short_checksum(bytes([c]) + slot[1:11]) == run[0][13]]
+        candidates = {_first(bytes([c]) + slot[1:11], encoding): bytes([c]) for c in VALID_FIRST
+                      if short_checksum(bytes([c]) + slot[1:11]) == run[0][13]}
         checksum = run[0][13] if candidates else None
     if checksum is None or run[0][13] != checksum:
         result["long_name_status"] = "present, but its checksum does not match the 8.3 entry: not used"
@@ -613,8 +620,9 @@ def recover_name(slot: bytes, pieces: list, kept: bool) -> dict:
         # case, and +,;=[] as _. Its first character giving the checksum ties the long name to this entry; another
         # character giving it (one of the 180 bytes an 8.3 name may begin with often will) does not.
         basis = name.lstrip(" .")[:1].upper().translate(str.maketrans("+,;=[]", "______"))
-        guess = basis.encode("cp437", "replace").decode("cp437") if basis else ""
+        guess = basis.encode(encoding, "replace").decode(encoding) if basis else ""
         if guess in candidates:
+            result["first_byte"] = candidates[guess]
             result["first_char"], result["first_char_status"] = guess, "from the long name, checked by its checksum"
         else:
             result["long_name_status"] = (f"checksum matched only with a first character the long name does not give "
@@ -884,5 +892,5 @@ def entry_at(fs, offset: int) -> Deleted:
         if piece[11] != ATTR_LONG_NAME:
             break
         pieces.insert(0, piece)
-    name = recover_name(slot, pieces, kept=slot[0] != DELETED)
+    name = recover_name(slot, pieces, kept=slot[0] != DELETED, encoding=getattr(fs, "encoding", "cp437"))
     return Deleted(fs, slot, name, offset, not unplaced_at(fs, offset))

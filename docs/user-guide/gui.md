@@ -357,6 +357,12 @@ or use it for this session only, as `cdexp zone` does. The zone is one of these:
 **Clear the examiner's zone** goes back to what the evidence says. A FAT time has no UTC until a zone is set. The same is
 true for an exFAT time that was recorded without an offset.
 
+#### The character set of old names
+
+On a disk tab, a volume that can have old names has a **Character set of old names**. Old names are short names on FAT, names in an archive
+that say no character set, and names on a disc with no Joliet. **Set character set…** sets it, as
+[`cdexp encoding`](cli.md#encoding) does. Then build the index of the volume again.
+
 ## Adding a disk
 
 ![The Add disk dialog, with a display name and the path of a local image](../screenshots/59-add-disk.png)

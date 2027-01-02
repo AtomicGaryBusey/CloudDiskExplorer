@@ -23,7 +23,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import account, bounded, fscrypt, neverread, proclock, textform, unnamed
+from . import account, bounded, fscrypt, nameencoding, neverread, proclock, textform, unnamed
 from .blob import RemoteError, source_version
 from .names import escape_component, escape_lone_surrogates
 from .disk import Volume
@@ -855,6 +855,8 @@ def other_kind(meta: dict, volume) -> bool:
     was = meta.get("fs_type")
     if not was:
         return False
+    if was in nameencoding.KINDS and (meta.get("name_encoding") or None) != getattr(volume, "name_encoding", None):
+        return True             # its names were read in another character set than the examiner's now
     if (was == "archive") != (getattr(volume, "tree", None) or "").startswith("archive:"):
         return True
     if was == "iso9660" and volume.fs_type is None and not getattr(volume, "tree", None):   # a disc's tree is listed as one
@@ -946,7 +948,7 @@ def _before(path: Path, new: Index) -> tuple[str, Index | None]:
     was, keep = old.meta(), False
     try:
         lacks = f"{meta['unanswered_dirs']} folder{'s' if meta['unanswered_dirs'] != '1' else ''} the disk's source did not give"
-        if any(was.get(key) != meta.get(key) for key in ("volume", "fs_type", "volume_offset")):
+        if any(was.get(key) != meta.get(key) for key in ("volume", "fs_type", "volume_offset", "name_encoding")):
             return "", None
         if _versions(was) != _versions(meta):
             said = "it was made by another version of cdexp's index, so the two were not compared"
@@ -1197,6 +1199,8 @@ def _build(volume: Volume, disk, path: Path, made: Path, log) -> Index:
             # sectors read in 512-byte ones), and an index of the old place must not be used for the new one. The
             # partition's offset, not the one unlocking LUKS moves past its header.
             info["volume_offset"] = place
+        if getattr(volume, "name_encoding", None):
+            info["name_encoding"] = volume.name_encoding
         if index.sizes_unknown:
             log(f"warning: {index.sizes_unknown} entries record a size of 2^63 bytes or more, which no file has; "
                 f"it is shown as {_INT64[1]}, so every size limit refuses them")

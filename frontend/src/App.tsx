@@ -901,7 +901,8 @@ function Explorer() {
                 )}
                 <PropertiesPane target={target} width={propsWidth} notify={notify}
                                 onClose={() => (narrow ? show("editor") : setPropsOpen(false))}
-                                onZoneChanged={() => setReloadKey((n) => n + 1)} />
+                                onZoneChanged={() => setReloadKey((n) => n + 1)}
+                                onEncodingChanged={(name) => { void loadDisk(name, true); setReloadKey((n) => n + 1); }} />
               </>
             )}
           </div>

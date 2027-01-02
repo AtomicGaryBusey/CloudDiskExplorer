@@ -139,7 +139,7 @@ def test_long_name_recovery_rules():
                                                    thirteen.encode("utf-16-le")[22:26]], kept=False)
     assert full["long_name"] == thirteen and "may be missing" in full["long_name_status"]
     alone = fatdeleted.recover_name(slot, [], kept=False)
-    assert alone == {"long_name": None, "long_name_status": "none", "first_char": None, "first_char_status": "lost"}
+    assert alone == {"long_name": None, "long_name_status": "none", "first_char": None, "first_byte": None, "first_char_status": "lost"}
 
 
 def test_an_older_fat_index_is_rebuilt(env, windows, capsysbinary):

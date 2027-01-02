@@ -103,6 +103,8 @@ def _long_date(raw: bytes) -> types.SimpleNamespace:
 class IsoWalk:
     """One directory tree of a disc: `entries()` as optical.OpticalFS gives them, with `problems` and `unreadable`."""
 
+    plain_names = "latin-1"             # the codec of names in neither Joliet nor Rock Ridge (OpticalFS.read_names_as)
+
     def __init__(self, fh, tree: str):
         self.fh, self.tree = soft(fh), tree
         self.end = self.fh.seek(0, io.SEEK_END)
@@ -146,7 +148,7 @@ class IsoWalk:
 
     @property
     def label(self) -> str:
-        return self.descriptor[40:72].decode("utf-16-be" if self.tree == "joliet" else "latin-1", "replace").strip("\0 ")
+        return self.descriptor[40:72].decode("utf-16-be" if self.tree == "joliet" else self.plain_names, "replace").strip("\0 ")
 
     # -- where a record leads ---------------------------------------------------------------------
 
@@ -360,7 +362,7 @@ class IsoWalk:
             itself, over = self._itself(block), self._walked.get(self._table[above - 1][0])
             if itself is None or over is None:
                 continue
-            shown, odd = entry_name(_iso_name(name, "utf-16-be" if self.tree == "joliet" else "latin-1"))
+            shown, odd = entry_name(_iso_name(name, "utf-16-be" if self.tree == "joliet" else self.plain_names))
             path = f"{over[1]}{shown}" if over[1] == "/" else f"{over[1]}/{shown}"
             if self._paths.take(path):
                 if odd:
@@ -381,7 +383,7 @@ class IsoWalk:
     def _walk(self, folder: Record, path: str, above, out: list, moved: dict, stands: collections.deque) -> None:
         from .optical import _bytes_name, _iso_name
 
-        encoding = "utf-16-be" if self.tree == "joliet" else "latin-1"
+        encoding = "utf-16-be" if self.tree == "joliet" else self.plain_names
         stack = [(folder, path, above)]         # above: (block, path, the one above it), for a folder that leads back
         while stack:
             folder, path, above = stack.pop()

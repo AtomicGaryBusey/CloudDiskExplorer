@@ -146,6 +146,7 @@ class ArchiveFS:
         self.fh = fh
         self.wrapper = wrapper          # "gzip", "bzip2", "xz" around a tar
         self._members: list[Member] | None = None
+        self.name_encoding: str | None = None           # the examiner's, for names that say none
         self._entries: list[Member] | None = None
         self._by_ref: dict[int, Member] = {}
         self._targets: dict[int, Member] | None = None     # link_targets
@@ -213,12 +214,20 @@ class ArchiveFS:
             self._by_ref = {m.ref: m for m in self._members}
         return self._members
 
+    def read_names_as(self, encoding: str) -> None:
+        """Read the names that say no character set in this one (nameencoding.apply)."""
+        self.name_encoding, self._members, self._entries, self._by_ref = encoding, None, None, {}
+
     def _name_together(self, members: list[Member]) -> None:
         """Names in a character set that the archive does not name (info "_unnamed": their bytes, and the format's own code page), read with one another."""
         from .. import codepages
 
         unnamed = [m for m in members if "_unnamed" in m.info]
-        read = codepages.names([m.info["_unnamed"] for m in unnamed], [m.backslash for m in unnamed])
+        if self.name_encoding:
+            said = f"its name says no character set: read as {self.name_encoding}, which the examiner chose"
+            read = [(codepages.text(m.info["_unnamed"][0], self.name_encoding), m.backslash, said) for m in unnamed]
+        else:
+            read = codepages.names([m.info["_unnamed"] for m in unnamed], [m.backslash for m in unnamed])
         for n, m in enumerate(unnamed):                 # `zip` is a module of this package here
             name, ends, said = read[n]
             m.stored, m.backslash = name, ends

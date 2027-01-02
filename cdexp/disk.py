@@ -44,6 +44,7 @@ class Volume:
     header_note: str | None = None   # which of a LUKS2 volume's two headers it was unlocked by, where one is damaged
     aside: bool = False              # listed, but no partition in use has its bytes: check-disk still looks there
     logical: bool = False            # an LVM logical volume itself, not what is found inside one
+    name_encoding: str | None = None # the character set the examiner set for its old names (nameencoding.py)
     missing_bytes: int | None = None # how much larger than the volume its file system is, by its own record (ownsize.py)
 
     @property
@@ -2250,6 +2251,15 @@ def no_volume_at(label: str, found: list[Volume]) -> str:
 
 
 def get_volume(disk, label: str, keys: dict | None = None) -> Volume:
+    """_open_volume, with its old names in the character set that the examiner set, if one is (nameencoding)."""
+    from . import nameencoding
+
+    volume = _open_volume(disk, label, keys)
+    nameencoding.apply(disk, volume)
+    return volume
+
+
+def _open_volume(disk, label: str, keys: dict | None = None) -> Volume:
     """Open one volume, detecting only its filesystem. "auto" picks the largest with a filesystem.
 
     `keys` maps volume labels to unlock keys (see `unlock`) for encrypted volumes. Detected types are

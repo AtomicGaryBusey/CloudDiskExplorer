@@ -31,7 +31,7 @@ from ..disk import (UnlockError, VolumeLocked, at_place, detect_encryption, dete
                     no_volume_at, open_source, read_detached_header, read_footer, resolve_key, unlock, volumes, volumes_at,
                     volumes_for)
 from ..index import SCHEMA, Index, build_of, meta_problems, never_read_said, other_kind, other_source, row_factory
-from .. import seeking, sourcereads
+from .. import nameencoding, seeking, sourcereads
 from ..unread import met
 from ..winpath import sqlite_path, sqlite_uri
 
@@ -574,8 +574,9 @@ def index_is_complete(path: Path, label: str, offset: int | None = None, listed:
             if listed is not None:
                 kind = db.execute("SELECT value FROM meta WHERE key = 'fs_type'").fetchone()
                 archive = "archive" in (listed.get("fs_type"), listed.get("encryption"))
-                if other_kind({"fs_type": kind and kind[0]}, SimpleNamespace(
-                        tree="archive:" if archive else None, fs_type=listed.get("fs_type"))):
+                named = db.execute("SELECT value FROM meta WHERE key = 'name_encoding'").fetchone()
+                if other_kind({"fs_type": kind and kind[0], "name_encoding": named and named[0]}, SimpleNamespace(
+                        tree="archive:" if archive else None, fs_type=listed.get("fs_type"), name_encoding=nameencoding.of(disk, label, kind and kind[0]))):
                     return False
             made_of = db.execute("SELECT value FROM meta WHERE key = 'source_version'").fetchone()
             if disk is not None and made_of is not None and other_source({"source_version": made_of[0]}, disk):
@@ -720,6 +721,7 @@ class VolumeState:
                         raise ApiError(423, f"volume {self.label} is {what}; unlock it with Unlock… "
                                             f"in the GUI or `cdexp unlock {self.disk_state.name} -v {self.label}`",
                                        "locked")
+                    nameencoding.apply(self.disk_state.disk, vol)
                     if vol.encryption:
                         self.disk_state.remember(self.label, vol.encryption, vol.fs_type)
                     self.volume = vol
@@ -1510,6 +1512,34 @@ class Library:
         self.memory_keys: dict[str, dict[str, dict]] = {}
         # Zones of record set with save=false, for this GUI process only: {disk name: {volume label or "*": zone}}
         self.memory_zones: dict[str, dict[str, str]] = {}
+        self.memory_encodings: dict[str, dict[str, str]] = {}       # the same of the character sets of names
+
+    def encodings(self, name: str) -> dict:
+        """{volume label or "*": codec} of a disk's old names (nameencoding): those saved (none for a transient disk), then those of this session."""
+        with self.lock:
+            held, transient = dict(self.memory_encodings.get(name, {})), name in self.transient
+        return {**({} if transient else nameencoding.chosen(cli.CONFIG, name)), **held}
+
+    def set_encoding(self, name: str, label: str | None, encoding: str | None, save: bool) -> bool:
+        """Set or clear it, saved or for this session, and have the disk's volumes opened again; whether it was saved."""
+        codec = nameencoding.parse(encoding) if encoding is not None else None
+        with self.lock:
+            save = save and name not in self.transient
+            mine = self.memory_encodings.setdefault(name, {})
+            mine.pop(label or "*", None)
+            if codec is not None and not save:
+                mine[label or "*"] = codec
+            if not mine:
+                self.memory_encodings.pop(name)
+        if save:
+            nameencoding.choose(cli.CONFIG, name, label, codec)
+        state = self.disk(name)
+        state.disk.cdexp_encodings = self.encodings(name)
+        state.invalidate()
+        for volume in list(state._volumes.values()):
+            volume.volume = None
+            volume.reset_index()
+        return save
 
     def session_zone(self, name: str, label: str):
         """The zone set for this session only (save=false), or None: it comes before the saved ones."""
@@ -1567,6 +1597,7 @@ class Library:
         with self.lock:
             held = self.memory_keys.pop(name, {})
             self.memory_zones.pop(name, None)
+            self.memory_encodings.pop(name, None)
         for key in held.values():
             release_secret(*key.values())
 
@@ -1626,6 +1657,7 @@ class Library:
                 if isinstance(exc, SystemExit):
                     raise ApiError(404, scrub(exc), "no_disk") from None
                 raise ApiError(502, f"cannot open disk {name!r}: {scrub(exc, secret)}", "open_failed") from None
+            disk.cdexp_encodings = self.encodings(name)
             state = DiskState(name, source, disk, self)
             with self.lock:
                 self._disks[name] = state

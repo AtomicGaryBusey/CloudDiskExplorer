@@ -1380,6 +1380,45 @@ Without `ZONE`, cdexp shows the zone and where it comes from: from you, or from 
 zone replaces the zone of the system. For a USB stick or a memory card, only you can give the zone: no system is on the
 device. Take it from the case, for example the computer that used it.
 
+### encoding
+
+Shows or sets the character set of old names. Some names are only bytes, in the code page of the computer that wrote them, and nothing on the
+disk says which code page that was. If you know it, set it here.
+
+```
+cdexp encoding [-v LABEL] [--all-volumes] [NAME | --clear] DISK
+cdexp encoding --list
+```
+
+#### Examples of encoding
+
+```sh
+cdexp encoding usb01 shift_jis
+cdexp encoding usb01 --clear
+```
+
+#### Options of encoding
+
+| Option | Meaning |
+|---|---|
+| `NAME` | A character set, for example `cp866`, `shift_jis`, or `windows-1251` |
+| `-v`, `--volume LABEL` | One volume. Without it, the character set applies to the whole disk |
+| `--all-volumes` | Set or clear the character set for all volumes |
+| `--clear` | Remove the character set that you set |
+| `--list` | Show the usual character sets |
+
+#### Names that encoding changes
+
+| Where | Which names | Without `encoding` |
+|---|---|---|
+| FAT | Short names of files that have no long name, and volume labels | `cp437` (DOS, United States) |
+| zip, CAB, RAR 4 | Names that say no character set | [A guess](archives.md#names-in-an-archive) |
+| ISO 9660 discs | Names and labels with no Joliet and no Rock Ridge name | Latin-1 |
+
+Other names are in Unicode, or say their character set, and do not change. Bytes that are no letter in the character set that you chose show as
+`\xNN`. After a change, cdexp makes the index of the volume again. Nothing on the disk changes. In the examination, write down why you chose this
+character set: for example, the code page of the Windows system that used the device.
+
 ### timezone
 
 Shows the time zone that the system on a volume was set to, and where cdexp read it.

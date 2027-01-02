@@ -226,7 +226,7 @@ def _check_fat_volume(session, opts, log) -> Result:
             " but --integrity" if kind == "Btrfs" else ""))
     try:
         if kind == "FAT":
-            findings, coverage = fatcheck.check(session.volume.fh, log)
+            findings, coverage = fatcheck.check(session.volume.fh, log, getattr(session.volume, "name_encoding", None) or "cp437")
         elif kind == "exFAT":
             findings, coverage = exfatcheck.check(session.volume.fh, log)
         elif kind == "XFS":

@@ -79,7 +79,8 @@ names, and so do many older programs. cdexp reads them like this, and each file 
 
 In some East Asian letters, the second byte is that of a backslash. Where cdexp sees that a backslash is half of such a letter, it makes no folder
 of it, and the note says so. This is not always possible: with one such letter between letters of the Latin alphabet, a folder can show that is not in the archive.
-`stat` shows the bytes of such a name, so that you can read them in another character set.
+`stat` shows the bytes of such a name. If you know the character set, set it with
+[`encoding`](cli.md#encoding).
 
 ## More information
 

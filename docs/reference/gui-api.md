@@ -349,6 +349,7 @@ A background task: an index build, an export, or an analysis.
 | `GET` | [`/api/disks/{disk}/volumes/{label}/entry`](#get-apidisksdiskvolumeslabelentry) | 200 | One entry |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/diff-root`](#get-apidisksdiskvolumeslabeldiff-root) | 200 | Where `diff` would compare the volume from |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/metadata`](#get-apidisksdiskvolumeslabelmetadata) | 200 | What the volume records about itself (label, serial, identifiers, writers) |
+| `GET` | [`/api/disks/{disk}/volumes/{label}/encoding`](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding) | 200 | The character set of old names, and those to choose from |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/timezone`](#get-apidisksdiskvolumeslabeltimezone) | 200 | The time zone the system was set to |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/accounts`](#get-apidisksdiskvolumeslabelaccounts) | 200 | Windows accounts and groups (SAM); Linux accounts (`/etc/passwd`, shadow, group, sudoers) |
 | `GET` | [`/api/disks/{disk}/volumes/{label}/network`](#get-apidisksdiskvolumeslabelnetwork) | 200 | Windows computer name, adapters and remembered networks; a Linux root's host name, interfaces and DHCP leases |
@@ -457,6 +458,7 @@ A flag says that this server has something that the first API did not have. Read
 | `ai-agents` | the `ai-agents` analysis: the AI agents and AI apps that a volume has or had |
 | `persistence-windows` | `persistence` reads Windows: Run keys, services and drivers, Winlogon, Startup folders, PowerShell profiles, WMI event subscriptions, COM classes of an account and more, for the machine and for each account. New columns: `registry_key`, `value`, `key_written`, `library`, `target`, `target_state`, `windows_value`. New in the summary: `not_there`, `left_out_on_request`, `left_out_disabled` (whole numbers), `not_read_here` (text), `not_whole` (a list: the paths of the hives and folders that were not read, or not all), `more_hives` (true: there are more hives than cdexp reads). Rows can be missing if `not_whole` is not empty or `more_hives` is true. `systems_not_read` (a list) is there only if the reader of a system failed. `system` names each system that has files on the volume, for example `windows and linux` |
 | `ai-settings-instructions` | `ai-settings` rows of the kind `instructions`, and `summary.hidden_text` |
+| `name-encoding` | the [character set of old names](#get-apidisksdiskvolumeslabelencoding-and-post-apidisksdiskencoding): its routes |
 | `browser-older-copies` | `browser-history` rows' `older_copy`, with `same_as` where a newer database has the event too, and `summary.older_copies` and `summary.only_in_older_copies` |
 | `browser-driven-by` | `browser-history` reads the profiles that programs keep for an AI agent or a script: `driven_by`, and `summary.driven_by` |
 | `search-every-script` | `find`, `grep` with text, and `free-search` ignore the case of letters in every script, and find a letter with an accent in both ways that it can be stored |
@@ -1317,6 +1319,17 @@ The examiner's [time zone](../user-guide/cli.md#zone) (feature `times-local`).
 
 A zone changes the `times` shown and the FAT times in a timeline. It never changes indexes, exports, or manifests.
 
+### GET /api/disks/{disk}/volumes/{label}/encoding and POST /api/disks/{disk}/encoding
+
+The [character set of old names](../user-guide/cli.md#encoding) (feature `name-encoding`).
+
+- `GET`: `{"volume": "0", "encoding": "cp866", "has_old_names": true, "encodings": [{"name", "label"}]}`. `encoding` is `null` if none is set.
+  `has_old_names` is `false` for a file system whose names are in Unicode: a character set changes nothing there. `encodings` has the usual ones.
+- `POST`: `{"encoding": "shift_jis", "volume": "0"}`. Without `volume`, for the whole disk. `"encoding": null` clears it. With `"save": false`, it
+  lasts only while the server runs. Response: `{"disk", "volume", "encoding", "saved"}`, with the name that cdexp uses for it. `400 bad_encoding`.
+
+After a change, a volume with such names is not indexed: index it again.
+
 ### GET /api/disks/{disk}/volumes/{label}/diff-root
 
 Says from which folder the [`diff`](#analyses) analysis would compare this volume, from the index (feature `diff-root-route`).
@@ -2031,6 +2044,7 @@ line, and save the same files. `—` means that there is none.
 | `cat` | Download, and the other Download commands | `download-ticket`, with `variant` |
 | `read` | — | `GET /api/disks/{disk}/bytes`, `raw-ticket`, `raw` |
 | `volinfo` | Properties of a volume | `GET .../metadata` |
+| `encoding` | Character set of old names (Properties of a disk) | `GET .../encoding`, `POST /api/disks/{disk}/encoding` |
 | `zone`, `timezone` | Time zone (volume menu) | `GET .../zone`, `POST /api/disks/{disk}/zone`, `GET .../timezone` |
 | `accounts`, `network`, `system`, `usb` | Accounts…, Network…, System…, USB devices… | `GET .../accounts`, `network`, `system`, `usb` |
 | `reg` | Registry… | `GET .../registry` |
