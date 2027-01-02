@@ -6,7 +6,7 @@ import quopri
 
 import pytest
 
-from cdexp import codepages, eudora, mailstore, mbox
+from cdexp import codepages, eudora, mailstore, mbox, ops
 
 JAPANESE, RUSSIAN, CHINESE, KOREAN, THAI = "日本語の件名です", "Привет, мир", "简体中文的標題", "안녕하세요", "สวัสดีครับ"
 
@@ -117,6 +117,27 @@ def test_the_headers_of_a_message_are_decoded():
     assert row["subject"] == JAPANESE * 2 and row["sender"] == "Мир, А. <x@y>"
     assert row["header_from"] == "Мир, А. <x@y> <ann@a.test>" and row["header_cc"] == "Z <z@a.test>"
     assert [(r["name"], r["address"], r["type"]) for r in row["recipients"]] == [(KOREAN, "kim@a.test", "to"), ("B, C", "b@a.test", "to"), ("Z", "z@a.test", "cc")]
+    json.dumps(row, ensure_ascii=False).encode()
+
+
+@pytest.mark.parametrize("name", ["=?utf-8?q?boss=40bank=2Etest_=3Cboss=40bank=2Etest=3E?=", '"boss@bank.test <boss@bank.test>"'])
+def test_an_address_in_the_name_of_a_sender_is_not_the_senders(name):
+    row = _mail(f"From: {name} <other@a.test>".encode())
+    assert ops._mail_address(row) == row["sender_address"] == "other@a.test"
+    assert "an address in it that is not the sender's: the address is 'other@a.test'" in row["note"]
+    for usual in ("other@a.test <Other@a.test>", "Ann <other@a.test>", "other@a.test"):
+        row = _mail(b"From: " + usual.encode())
+        assert row["sender_address"].lower() == "other@a.test" and row["note"] is None
+    assert _mail(b"From: boss@bank.test <other@a.test>")["sender"] == "boss@bank.test"
+    assert _mail(b"From: nobody")["sender_address"] is None and _mail(b"Subject: a")["sender_address"] is None
+
+
+def test_no_text_has_half_of_a_surrogate_pair():
+    """It cannot be written to a file, and one such message ended the whole export."""
+    half = "=?utf-7?Q?a+2AA-b?="
+    multipart = f"--b\r\nContent-Type: text/plain; charset=utf-7\r\n\r\na+2AA-b\r\n--b\r\nContent-Type: application/pdf; name*=utf-7''a+2AA-b\r\n\r\nx\r\n--b--\r\n"
+    row = _mail(f'Subject: {half}\r\nFrom: {half} <a@b.test>\r\nContent-Type: multipart/mixed; boundary="b"'.encode(), multipart.encode())
+    assert row["subject"] == row["sender"] == row["attachments"][0]["name"] == row["body"].strip() == "a\ufffdb"
     json.dumps(row, ensure_ascii=False).encode()
 
 

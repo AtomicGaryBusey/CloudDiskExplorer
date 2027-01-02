@@ -48,6 +48,9 @@ def bounds(data: bytes) -> list[tuple[int, int]]:
     return list(zip(starts, starts[1:] + [len(data)]))[:MAX_MESSAGES]
 
 
+ONE_ADDRESS = re.compile(r"([^<>,\"]*)<([^<>,\"\s]+@[^<>,\"\s]+)>\s*")
+
+
 def _addresses(value) -> list[dict]:
     if value is None:                   # no such header: no one (str(None) was parsed as an address "None")
         return []
@@ -55,6 +58,8 @@ def _addresses(value) -> list[dict]:
         pairs = email.utils.getaddresses([str(value)])
     except Exception:
         return []
+    if not any(name or address for name, address in pairs) and (one := ONE_ADDRESS.fullmatch(str(value))):
+        pairs = [(one[1].strip(), one[2])]          # Python takes none where the name is an address with no quotes, which many programs write
     return [{"name": codepages.words(name) or None, "address": address or None} for name, address in pairs if name or address]
 
 
@@ -374,6 +379,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         if there:
             notes.append(f"another form of its text (mail programs show the HTML one) has words that the text given here has not ({len(there)}): "
                          + ", ".join(word[:40] for word in itertools.islice(there, MAX_WORDS)) + (", ..." if len(there) > MAX_WORDS else ""))
+    if sender and "@" in (sender[0]["name"] or "") and sender[0]["address"] and sender[0]["address"].lower() not in sender[0]["name"].lower():
+        notes.append(f"the name of its sender has an address in it that is not the sender's: the address is {sender[0]['address'][:200]!r}")
     notes.extend(of_charset[:3])
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
@@ -425,6 +432,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             mime_parts(msg, cut_short or ends_early or bool(lost) and not everywhere),
             "cut_short": "; ".join(not_whole) or None,
             "subject": headers["Subject"], "sender": (sender[0]["name"] or sender[0]["address"]) if sender else None,
+            # from the header as it is stored: a name that is decoded can have another address in it
+            "sender_address": sender[0]["address"] if sender and "@" in (sender[0]["address"] or "") else None,
             "header_from": headers["From"], "header_to": headers["To"], "header_cc": headers["Cc"],
             "header_date": headers["Date"], "header_date_utc": date_utc, "header_message_id": headers["Message-ID"],
             "recipients": [{"name": r["name"], "address": r["address"], "type": r["type"].lower()}

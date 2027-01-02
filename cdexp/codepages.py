@@ -22,6 +22,7 @@ LABELS = {
 CODECS = {label: codec for codec, labels in LABELS.items() for label in labels.split()}
 ASCII = {"us-ascii", "ascii", "ansi_x3.4-1968"}         # said of much that is not
 NO_TEXT = {"idna", "punycode", "unicode_escape", "raw_unicode_escape", "undefined", "mbcs", "oem", "palmos", "charmap"}          # codecs of Python that are no character set
+HALF = re.compile("[\ud800-\udfff]")
 WORD = re.compile(r"=\?([^?\s]{1,64})\?([BbQq])\?([^?\r\n]*)\?=")
 
 
@@ -55,8 +56,9 @@ codecs.register_error("cdexp-kept", _kept)
 
 def text(data: bytes, name: str) -> str:
     """The text of `data` in a codec that codec() gave. Of a Windows code page of single bytes, those that it has no letter for are kept, as the control
-    characters of Latin-1 that they are on the web; of others a byte that is wrong is U+FFFD."""
-    return data.decode(name, "cdexp-kept" if re.fullmatch(r"cp(?:125[0-8]|874)", name) else "replace")
+    characters of Latin-1 that they are on the web; of others a byte that is wrong is U+FFFD. So is half of a surrogate pair, which UTF-7 can give: no
+    file can be written with it."""
+    return HALF.sub("\ufffd", data.decode(name, "cdexp-kept" if re.fullmatch(r"cp(?:125[0-8]|874)", name) else "replace"))
 
 
 def guessed(data: bytes) -> tuple[str, bool]:
