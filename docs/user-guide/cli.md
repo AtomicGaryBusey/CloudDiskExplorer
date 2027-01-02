@@ -4584,6 +4584,7 @@ cdexp collect web01 -v 1 -o ./case42
 | `gcp-windows`, `gcp-linux` | Guest agent data, startup scripts, OS Config, gcloud credentials |
 | `ai-agents` | AI agents and AI apps on any system: sessions, prompts, copies of changed files, settings, rules, skills, schedules, and logs. **Not** the apps, their models, or the files with their sign-ins and keys |
 | `ai-agents-keys` | The files with the sign-ins and keys of AI agents and AI apps |
+| `browser-tabs` | The session files of browsers on any system: open and closed tabs, which `browser-history` lists. **They can hold cookies, and what a person typed in a form.** No file system has this target in its defaults. Of these files, `macos` takes Safari's only, and `windows` and `linux` take none |
 
 Patterns ignore case, because Windows and most Mac volumes do. On the file systems of Linux and Unix, such as ext and XFS, they do not.
 In an archive they ignore case too, because an archive does not say which system its files are from.

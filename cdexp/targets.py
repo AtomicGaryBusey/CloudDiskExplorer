@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from . import aitargets
+from . import aitargets, tabs
 
 # The places that one name stands for in a pattern. Windows keeps an account's files in several: a user's, a service's and SYSTEM's
 # profile, each of them also in the older installation that an upgrade leaves, and elsewhere on Windows XP. "" is no folder at all
@@ -298,6 +298,10 @@ TARGETS["ai-agents"] = {
                    "Not their sign-ins and keys",
     "patterns": _AI, "apart": "ai-agents-keys"}
 TARGETS["ai-agents-keys"] = {"description": "The files with the sign-ins and keys of AI agents and AI apps", "patterns": _AI_KEYS}
+TARGETS["browser-tabs"] = {
+    "description": "Open and closed tabs of browsers on any system: the session files of Firefox, Chromium's relatives and Safari. They can hold cookies, and what was "
+                   "typed in a form",
+    "patterns": list(tabs.PATTERNS)}
 MANY = 100                      # patterns: a message counts more than these, and does not write them out
 
 # Collect copies files larger than this only when asked (--max-size): /tmp/** and $Recycle.Bin/** are writable by

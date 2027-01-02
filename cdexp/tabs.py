@@ -40,6 +40,12 @@ SAFARI = re.compile(r"/library/safari/(safaritabs\.db|cloudtabs\.db|browserstate
 CONTAINER = re.compile(r"/library/containers/com\.apple\.safari/data(?=/library/safari$)", re.IGNORECASE)
 MAX_ATTRIBUTES = 1 << 20        # bytes of one tab's attributes
 MAX_NAME = 200                  # signs given of a tab group's or a device's name, which stands in each of its rows
+# The same files for `collect`, on any system, with what SQLite keeps beside a database; and Firefox's from before version 56, which are not read here
+PATTERNS = ("/**/sessionstore.jsonlz4", "/**/sessionstore-backups/*", "/**/sessionstore.js", "/**/sessionstore.bak",
+            "/**/Sessions/Session_*", "/**/Sessions/Tabs_*", "/**/Sessions/Apps_*", "/**/Sessions_Encrypted/*",
+            "/**/Current Session", "/**/Current Tabs", "/**/Last Session", "/**/Last Tabs", "/**/browser-sidebar-page-states.json",
+            "/**/Library/Safari/SafariTabs.db*", "/**/Library/Safari/CloudTabs.db*", "/**/Library/Safari/BrowserState.db*",
+            "/**/Library/Safari/RecentlyClosedTabs.plist", "/**/Library/Safari/LastSession.plist")
 SNSS = b"SNSS"
 PAGE, WINDOW_OF, PRUNED_BACK, SELECTED, PRUNED_FRONT, CLOSED, WINDOW_CLOSED, LAST_ACTIVE, PRUNED = 6, 0, 5, 7, 11, 16, 17, 21, 24        # Session_'s commands
 CLOSED_PAGE, RESTORED, OLD_CLOSED_WINDOW, CLOSED_TAB, CLOSED_WINDOW = 1, 2, 3, 4, 9           # those of Tabs_

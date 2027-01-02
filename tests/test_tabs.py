@@ -556,3 +556,24 @@ def test_a_negative_number_of_pages_taken_from_the_end_takes_all():
     """As the browser has it (CreateTabsAndWindows, kCommandTabNavigationPathPrunedFromBack): it refuses such a number for the two other commands only."""
     data, notes = log(page(1, 0, "https://a.test/0"), (tabs.PRUNED_BACK, i32(1, -10))), []
     assert [e.state for e in tabs.chromium(data, notes, False)] == ["open tab: a page that the tab did not have any more"] and notes == []
+
+
+SESSION_FILES = [
+    *(f"{PROFILE}/{name}" for name in ("sessionstore.jsonlz4", "sessionstore-backups/recovery.jsonlz4", "sessionstore-backups/recovery.baklz4", "sessionstore-backups/previous.jsonlz4",
+                                       "sessionstore-backups/upgrade.jsonlz4-20260101000000")),
+    *(f"{CHROME}/{name}" for name in ("Sessions/Session_13350000000000000", "Sessions/Tabs_13350000000000000", "Sessions/Apps_13350000000000000", "Sessions_Encrypted/Session_13350000000000000",
+                                      "Current Session", "Current Tabs", "Last Session", "Last Tabs")),
+    CODEX, *(f"{folder}/{name}" for folder in (LIBRARY, CONTAINER) for name in ("SafariTabs.db", "CloudTabs.db", "BrowserState.db", "RecentlyClosedTabs.plist", "LastSession.plist"))]
+
+
+@pytest.mark.parametrize("fs_type", ["ntfs", "ext"])
+def test_the_set_of_session_files_takes_each_that_is_read_and_is_not_taken_unasked(tmp_path, fs_type):
+    """On ext the capitals count: a pattern must have those of the browser."""
+    from cdexp import targets
+    from test_aitargets import _collect
+
+    beside = [f"{LIBRARY}/SafariTabs.db-wal", f"{PROFILE}/sessionstore.js"]
+    others = [f"{PROFILE}/places.sqlite", f"{PROFILE}/cookies.sqlite", f"{CHROME}/History", f"{CHROME}/Cookies", f"{CHROME}/Login Data", f"{LIBRARY}/History.db"]
+    assert all(tabs.is_session(path) for path in SESSION_FILES)
+    assert _collect(tmp_path, [*SESSION_FILES, *beside, *others], ["browser-tabs"], fs_type) == (sorted([*SESSION_FILES, *beside]), "")
+    assert not any("browser-tabs" in names for names in targets.DEFAULTS.values())
