@@ -275,7 +275,8 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 Open, all small: the note for a `From` header with more than one author calls the second one "not the sender's"; `filename*` with an unknown character set is
 read as Windows-1252 without a note, and a raw 0x80 beside `%E9` in it loses the set that it names; the page's own filters (`looked()` in
-`frontend/src/format.ts`) do not take `ß` and `SS`, or `σ` and `ς`, for the same.
+`frontend/src/format.ts`) do not take `ß` and `SS`, or `σ` and `ς`, for the same. The single byte 9B, which begins an order in some old
+terminals, has neither a flag nor a note in `ai-settings`; a note that the file is not in UTF-8 would say it.
 
 ## From the engineering review of 2027-01-01
 
