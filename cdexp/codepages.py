@@ -244,9 +244,9 @@ def words(value: str) -> str:
     return "".join(out) + value[at:]
 
 
-def unescaped(value: str, charset: str | None = None) -> str:
+def unescaped(value: str, charset: str | None = None, guess: list | None = None) -> str:
     """A header's text whose bytes outside ASCII Python kept as halves of surrogate pairs: UTF-8 (RFC 6532) where they are that, else the character set that
-    the message names for its text, else Windows-1252."""
+    the message names for its text, else Windows-1252: that is a guess, and `guess` gets the text."""
     if value.isascii():
         return value
     try:
@@ -257,4 +257,9 @@ def unescaped(value: str, charset: str | None = None) -> str:
         return data.decode("utf-8")
     except ValueError:
         named = codec(charset)
-        return text(data, named) if named and not named.startswith(("utf", "iso2022", "hz")) else guessed(data)[0]
+        if named and not named.startswith(("utf", "iso2022", "hz")):
+            return text(data, named)
+        given, is_guess = guessed(data)
+        if is_guess and guess is not None:
+            guess.append(given)
+        return given

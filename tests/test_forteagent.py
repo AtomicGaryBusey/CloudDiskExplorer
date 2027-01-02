@@ -232,3 +232,11 @@ def test_the_account_s_own_address_is_the_sender_s_not_a_word_of_the_name():
     assert _article(b'"me@example.net" <other@example.org>\r\nSubject: s', b"x")["address"] == "other@example.org"
     assert _article(b"=?utf-8?Q?me=40example.net?= <other@example.org>\r\nSubject: s", b"x")["address"] == "other@example.org"
     assert _article(b"me@example.net (Me)\r\nSubject: s", b"x")["address"] == "me@example.net"
+
+
+def test_a_guessed_header_of_an_article_says_so():
+    found = _article(b"a@b.c\r\nSubject: caf\xe9", b"Hello")
+    assert found["subject"] == "caf\u00e9" and found["text_encoding_basis"] == "guessed" and "1 of its headers" in found["note"]
+    for headers in (b"a@b.c\r\nSubject: cafe\r\nX-Other: caf\xe9", b"a@b.c\r\nSubject: caf\xe9\r\nContent-Type: text/plain; charset=iso-8859-1"):      # a header that no row shows; a named set
+        found = _article(headers, b"Hello")
+        assert "text_encoding" not in found and found["note"] is None

@@ -30,6 +30,7 @@ from . import codepages, mbox
 MAX_GROUPS = 1_000_000
 MAX_ARTICLES = 100_000
 MAX_BODY = 2000
+GIVEN = {"from", "subject", "date", "message-id", "newsgroups", "x-agent-group", "lines", "x-newsreader", "user-agent"}       # headers that a row shows
 MAX_BODY_LINES = 200            # lines of a body looked at
 MAX_HEADER_LINES = 500          # header lines of one article
 MAX_HEADER = 4096               # characters of one header value
@@ -147,8 +148,10 @@ def articles(data: bytes, limit: int = MAX_ARTICLES) -> list[dict]:
         charset = codepages.codec(label)
         text, guess = _body(b"\n".join(body), headers.get("content-transfer-encoding"), label, "html" in kind.lower())
         text = text.strip()
-        stored = codepages.unescaped(headers.get("from") or "", charset)
-        headers = {name: codepages.words(codepages.unescaped(value, charset)) for name, value in headers.items()}
+        stored, guesses = codepages.unescaped(headers.get("from") or "", charset), []
+        headers = {name: codepages.words(codepages.unescaped(value, charset, guesses if name in GIVEN else None)) for name, value in headers.items()}
+        if guesses:
+            guess = "; ".join([*([guess] if guess else []), f"{len(guesses)} of its headers name no character set for their letters: read as Windows-1252, which is a guess"])
         out.append({"from": headers.get("from"), "address": mbox._sender_address(mbox._addresses(stored), stored), "note": guess,
                     "subject": headers.get("subject"), "date": headers.get("date"),
                     "message_id": headers.get("message-id"), "newsgroups": headers.get("newsgroups"),

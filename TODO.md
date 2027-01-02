@@ -273,8 +273,8 @@ are not listed. Fix one at a time like the mediums: a test a mutant fails.
 
 ## From the engineering review of 2027-01-02
 
-Open, both small: `filename*` with an unknown character set is read as Windows-1252 without a note, and a raw 0x80 beside `%E9` in it loses the set that it
-names. Done on 2027-01-02: the note for a `From` header with two authors, the page's own filters for `ß` and `σ`, and a note in `ai-settings` for bytes that
+All done on 2027-01-02: a header or a name of an attachment that is read as Windows-1252 by a guess says so, and `filename*` keeps the set that it names where a
+raw byte stands in it; the note for a `From` header with two authors, the page's own filters for `ß` and `σ`, and a note in `ai-settings` for bytes that
 are not UTF-8.
 
 ## From the engineering review of 2027-01-01

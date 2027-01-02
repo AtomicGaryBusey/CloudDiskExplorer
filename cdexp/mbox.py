@@ -141,12 +141,13 @@ def _charset(part) -> str | None:
         return None
 
 
-def _header(part, name: str, charset: str | None, decoded: bool = True) -> str | None:
-    """A header's text. Not `decoded`: its encoded words stay, as what is in them is no part of how an address is written."""
+def _header(part, name: str, charset: str | None, decoded: bool = True, guess: list | None = None) -> str | None:
+    """A header's text. Not `decoded`: its encoded words stay, as what is in them is no part of how an address is written. `guess` gets a text whose
+    character set is one (codepages.unescaped)."""
     value = _raw(part, name)
     if value is None:
         return None
-    value = " ".join(codepages.unescaped(value[:MAX_HEADER], charset).split())
+    value = " ".join(codepages.unescaped(value[:MAX_HEADER], charset, guess).split())
     return " ".join(codepages.words(value).split()) if decoded else value
 
 
@@ -194,18 +195,29 @@ def _attached(part) -> bool:
         not part.is_multipart() and part.get_content_maintype() not in ("text", "multipart")
 
 
-def _name(part) -> str | None:
+def _name(part, guess: list | None = None) -> str | None:
+    """`guess` gets a name whose character set is one."""
     try:
-        plain = email.message.Message()             # with its bytes outside ASCII as the letters they are
+        plain, stored, guesses = email.message.Message(), email.message.Message(), []       # with its bytes outside ASCII as the letters they are, and as Latin-1
         for header in ("Content-Disposition", "Content-Type"):
             if value := _raw(part, header):
-                plain[header] = codepages.unescaped(re.sub(r"\r?\n(?=[ \t])", "", value))         # a long header goes on in the next line
+                value = re.sub(r"\r?\n(?=[ \t])", "", value)             # a long header goes on in the next line
+                plain[header] = codepages.unescaped(value, None, guesses)
+                stored[header] = re.sub("[\udc80-\udcff]", lambda byte: chr(ord(byte[0]) - 0xDC00), value)
         value = plain.get_param("filename", None, "content-disposition")
+        bare = stored.get_param("filename", None, "content-disposition")
         if value is None:
-            value = plain.get_param("name", None, "content-type")
+            value, bare = plain.get_param("name", None, "content-type"), stored.get_param("name", None, "content-type")
         if isinstance(value, tuple):                # RFC 2231: (character set, language, text), its bytes as Latin-1
-            return (codepages.body(value[2].encode("latin-1"), value[0])[0] if max(value[2], default="") <= "\xff" else value[2]).strip()
-        return None if value is None else codepages.words(email.utils.unquote(value)[:MAX_HEADER]).strip()
+            value = bare if isinstance(bare, tuple) else value
+            name, guessed = codepages.body(value[2].encode("latin-1"), value[0]) if max(value[2], default="") <= "\xff" else (value[2], None)
+        elif value is None:
+            return None
+        else:
+            name, guessed = codepages.words(email.utils.unquote(value)[:MAX_HEADER]), guesses and not value.isascii()
+        if guessed and guess is not None:
+            guess.append(name)
+        return name.strip()
     except Exception:           # noqa: BLE001 - one in no form that there is
         return "(a name that cannot be read)"
 
@@ -292,7 +304,8 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     parsed = (len(head) + 1 if envelope else 0) + MAX_MESSAGE         # how far into it
     msg = email.message_from_bytes(rest[:MAX_MESSAGE], policy=email.policy.compat32)
     charset = next((named for part in itertools.islice(_parts(msg), MAX_PARTS) if (named := _charset(part))), None)
-    headers = {name: _header(msg, name, charset) or None
+    guesses: list[str] = []         # texts of headers, and names of attachments, in no character set that is named
+    headers = {name: _header(msg, name, charset, guess=guesses) or None
                for name in ("From", "To", "Cc", "Date", "Message-ID", "Subject")}
     date_utc, date_ns = _date(msg.get("Date"))
     attachments, of_files = [], 0
@@ -313,10 +326,10 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
         forwarded = part.get_content_type() == "message/rfc822"
         if part.is_multipart() and not forwarded:
             continue
-        name = _name(part)
+        name = _name(part, guesses)
         if forwarded and not name:
             inner = part.get_payload(0) if isinstance(part.get_payload(), list) and part.get_payload() else None
-            subject = (_header(inner, "Subject", _charset(inner)) or "")[:200] if inner is not None else ""
+            subject = (_header(inner, "Subject", _charset(inner), guess=guesses) or "")[:200] if inner is not None else ""
             name = f"{subject or 'forwarded message'}.eml"
         external = part.get("X-Mozilla-External-Attachment-URL")
         apart = part.get("X-Apple-Content-Length") is not None and not part.is_multipart() and not str(part.get_payload() or "").strip()
@@ -407,6 +420,9 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
     if address and {a.casefold().strip(".'") for a in IN_TEXT.findall(headers["From"] or "")} - {address.casefold().strip(".'")}:
         notes.append(f"its From header has another address in it too, in a name or as a second author: the sender's is taken to be {address[:200]!r}")
     notes.extend(of_charset[:3])
+    if guesses:
+        notes.append(f"{len(guesses)} of its headers or names of attachments name no character set that is known for their letters: read as Windows-1252, which is a guess. "
+                     f"The first is {guesses[0][:100]!r}")
     if outside:
         notes.append(f"it has text outside its parts, which mail programs do not show: {sum(map(len, outside))} characters, "
                      f"at the end of the body, under a line that says so. It begins {outside[0][:100]!r}")
@@ -470,7 +486,7 @@ def message(raw: bytes, folder: str, number: int, offset: int, bodies: bool = Fa
             "offset": offset, "envelope": head.decode("utf-8", "replace").strip()[5:][:200] or None,
             # A news post names its groups (RFC 5536); a mail message does not
             "newsgroups": str(msg.get("Newsgroups") or "").strip()[:MAX_HEADER] or None,
-            "note": "; ".join(notes) or None, **(codepages.GUESS if of_charset else {})}
+            "note": "; ".join(notes) or None, **(codepages.GUESS if of_charset or guesses else {})}
 
 
 def read(data: bytes, folder: str, bodies: bool = False) -> tuple[list[dict], list[str]]:

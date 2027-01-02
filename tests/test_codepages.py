@@ -244,6 +244,29 @@ def test_the_name_of_an_attachment():
     assert name(kind, "Content-Disposition: attachment; filename=\"日本.pdf\"".encode()) == ["日本.pdf"]
     assert name(kind, b"Content-Disposition: attachment; filename*=none-such''caf%E9.pdf") == ["café.pdf"]
     assert name(kind, "Content-Disposition: attachment; filename*=utf-8''日.pdf".encode()) == ["日.pdf"]
+    assert name(kind, b"Content-Disposition: attachment; filename*=windows-1251''%CF\x80%F0.pdf") == ["\u041f\u0402\u0440.pdf"]       # a raw byte beside them
     assert name(kind, b"Content-Disposition: attachment", ) == [None]
     forwarded = b"Content-Type: message/rfc822\r\n\r\nSubject: " + _word(RUSSIAN, "koi8-r").encode() + b"\r\n"
     assert name(forwarded) == [RUSSIAN + ".eml"]
+
+
+@pytest.mark.parametrize("header, guessed", [
+    (b"Content-Disposition: attachment; filename*=none-such''caf%E9.pdf", True), (b'Content-Disposition: attachment; filename="caf\xe9.pdf"', True),
+    (b'Content-Type: application/pdf; name="caf\xe9.pdf"', True), (b"Content-Disposition: attachment; filename*=none-such''cafe.pdf", False),
+    (b"Content-Disposition: attachment; filename*=iso-8859-1''caf%E9.pdf", False), ('Content-Disposition: attachment; filename="caf\u00e9.pdf"'.encode(), False),
+    (b'Content-Disposition: attachment; filename="cafe.pdf"; x="\xe9"', False)])
+def test_a_guessed_name_of_an_attachment_says_so(header, guessed):
+    row = _mail(b'Content-Type: multipart/mixed; boundary="b"', b"--b\r\n" + header + b"\r\n\r\nx\r\n--b--\r\n")
+    assert (row.get("text_encoding_basis") == "guessed") is guessed and ("1 of its headers or names of attachments" in (row["note"] or "")) is guessed
+    assert not guessed or "'caf\u00e9.pdf'" in row["note"]
+
+
+def test_a_guessed_header_says_so():
+    row = _mail(b"Subject: caf\xe9\r\nContent-Type: text/plain", b"x")
+    assert row["subject"] == "caf\u00e9" and row["text_encoding_basis"] == "guessed" and "The first is 'caf\u00e9'" in row["note"]
+    row = _mail(b"Subject: \xcf\xf0\xe8\r\nContent-Type: text/plain; charset=windows-1251", b"x")
+    assert row["subject"] == "\u041f\u0440\u0438" and "text_encoding" not in row and row["note"] is None
+    row = _mail("Subject: \u041f\u0440\u0438".encode() + b"\xff\r\nContent-Type: text/plain", b"x")           # UTF-8 with a damaged byte is no guess
+    assert row["subject"] == "\u041f\u0440\u0438\ufffd" and "text_encoding" not in row and row["note"] is None
+    forwarded = b"--b\r\nContent-Type: message/rfc822\r\n\r\nSubject: caf\xe9\r\n\r\nx\r\n--b--\r\n"
+    assert _mail(b'Content-Type: multipart/mixed; boundary="b"', forwarded)["text_encoding_basis"] == "guessed"
